@@ -24851,7 +24851,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const orcaSelectionOnSend = !!runtimeStatus.orcaRole && internalOptions.source === 'user' &&
       internalOptions.applyingUserSelectionOnSend === true;
     const verifyWindowOnSend = orcaSelectionOnSend || ownerWindowRebuild;
-    const recheckExecutor = (orcaSelectionOnSend || (ownerWindowRebuild && agentKind !== 'codex')) && runtimeStatus.agentDeviceId;
+    const recheckExecutor = (orcaSelectionOnSend || (ownerWindowRebuild && agentKind !== 'codex' && agentKind !== 'antigravity')) && runtimeStatus.agentDeviceId;
     if (recheckExecutor) {
       // Selection-time metadata may be absent or stale after a queued turn. Read
       // the execution computer again; an acknowledgement is not window metadata.
@@ -24863,7 +24863,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       targetContextWindow = resolveDeviceHandoffWindow(catalog, recheckExecutor, agentKind, model, targetProviderId) ?? undefined;
     }
     let live = maker.getSession(sessionId);
-    if (ownerWindowRebuild && agentKind !== 'codex') {
+    if (ownerWindowRebuild && agentKind !== 'codex' && agentKind !== 'antigravity') {
       if (runtimeStatus.sdkSessionId && (!targetContextWindow || agentKind === 'pi')) {
         throwIpcError('PRECONDITION_FAILED', agentKind === 'pi'
           ? 'Pi final context window on the execution computer could not be verified; runtime selection was not changed'

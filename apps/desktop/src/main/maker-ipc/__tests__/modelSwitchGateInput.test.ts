@@ -80,6 +80,19 @@ describe('model switch gate input', () => {
       expect(describeModelWindowGateFailure({ ...base, runtimeAgentKind: 'claude-code', piPreview: undefined })).toBeNull();
     });
 
+    it('exempts Antigravity ACP from catalog window verification when windows are unverified', () => {
+      expect(describeModelWindowGateFailure({
+        contextTokensKnown: true,
+        verifiedCurrentWindow: undefined,
+        targetContextWindow: undefined,
+        runtimeAgentKind: 'antigravity',
+        model: 'gemini-4-neon',
+        targetRouteProviderId: 'antigravity',
+        rebuildLiveOrcaWorker: false,
+        piPreview: undefined,
+      })).toBeNull();
+    });
+
     it('names an unverified target model by route, in the gate\'s check order', () => {
       expect(describeModelWindowGateFailure({ ...base, targetContextWindow: undefined, piPreview: undefined }))
         .toEqual({ category: 'target-window-unverified', detail: 'target model opencode-go/deepseek-v4.1-flash has no verified context window' });
