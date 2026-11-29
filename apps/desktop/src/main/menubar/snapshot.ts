@@ -382,6 +382,11 @@ function levelColor(level: MenubarLevel): MenubarColor | null {
   return null;
 }
 
+function groupPrefix(id: string): string | null {
+  const marker = id.indexOf(':group:');
+  return marker > 0 ? id.slice(0, marker) : null;
+}
+
 /** Ordered, visible sources. Pay-as-you-go connections start hidden until the user shows them. */
 export function orderSources<T extends { id: string; kind: string }>(
   sources: readonly T[],
@@ -392,9 +397,8 @@ export function orderSources<T extends { id: string; kind: string }>(
   const effectiveRank = (source: T): number | undefined => {
     const direct = rank.get(source.id);
     if (direct !== undefined) return direct;
-    const groupMarker = source.id.indexOf(':group:');
-    if (groupMarker <= 0) return undefined;
-    const prefix = source.id.slice(0, groupMarker);
+    const prefix = groupPrefix(source.id);
+    if (!prefix) return undefined;
     const hasGroupOrder = settings.order.some((id) => id.startsWith(`${prefix}:group:`));
     return hasGroupOrder ? undefined : rank.get(prefix);
   };
@@ -411,8 +415,12 @@ export function orderSources<T extends { id: string; kind: string }>(
     .map(({ source }) => source);
   const hidden = new Set(settings.hidden);
   const shown = new Set(settings.shown);
-  const isHidden = (source: T): boolean =>
-    hidden.has(source.id) || (source.kind === 'payg' && !shown.has(source.id));
+  const isHidden = (source: T): boolean => {
+    if (hidden.has(source.id)) return true;
+    if (source.kind === 'payg') return !shown.has(source.id);
+    const prefix = groupPrefix(source.id);
+    return prefix !== null && hidden.has(prefix) && !shown.has(source.id);
+  };
   return { ordered, isHidden };
 }
 
@@ -1551,6 +1559,33 @@ class Builder {
     };
   }
 
+  /**
+   * Unsplit legacy Agy snapshots (e.g. from an older peer) bundle multiple model groups into one
+   * source. Evaluate each labeled group by its own weekly/tightest limit so one depleted group
+   * does not mask another healthy group, while split `antigravity:group:*` pools use
+   * `usableRemaining` directly like every other subscription.
+   */
+  private hasHealthyLegacyAntigravityGroup(source: MenubarSubscriptionInput): boolean {
+    if (source.family !== 'antigravity' || source.lastSeenAtMs || groupPrefix(source.id) !== null) return false;
+    const grouped = new Map<string, WindowState[]>();
+    for (const state of this.state(source).windows) {
+      if (state.window.kind === 'scoped') continue;
+      const label = state.window.label?.trim();
+      if (!label) continue;
+      const list = grouped.get(label);
+      if (list) list.push(state);
+      else grouped.set(label, [state]);
+    }
+    if (grouped.size <= 1) return false;
+    for (const windows of grouped.values()) {
+      const weekly = windows.filter((state) => state.window.kind === 'week');
+      const candidates = weekly.length > 0 ? weekly : windows;
+      const tightest = candidates.reduce((min, state) => (state.remaining < min.remaining ? state : min));
+      if (tightest.remaining > QUOTA_CRIT_REMAINING_PERCENT) return true;
+    }
+    return false;
+  }
+
   /** Every visible source that can still be used is near empty (or already used up). */
   lowOnEverything(): boolean {
     const counted = this.visible.filter((source) => source.kind !== 'payg');
@@ -1564,8 +1599,7 @@ class Builder {
         continue;
       }
       if (source.kind !== 'subscription') continue;
-      // Agy tracks independent model-group windows; one depleted group does not exhaust others.
-      if (source.family === 'antigravity' && this.state(source).windows.some(w => w.remaining > QUOTA_CRIT_REMAINING_PERCENT)) return false;
+      if (this.hasHealthyLegacyAntigravityGroup(source)) return false;
       const remaining = this.usableRemaining(source);
       if (remaining === null) {
         if (!source.lastSeenAtMs) {

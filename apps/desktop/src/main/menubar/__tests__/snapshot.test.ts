@@ -772,6 +772,67 @@ describe('Agy pools and detail presentation', () => {
     expect(view.sources.map(cell => cell.id)).toEqual([gemini.id, claudeGpt.id, openai.id]);
   });
 
+  // Unit regression: split Agy pools inherit legacy single-source hidden state and allow per-pool re-show via shown[].
+  it('inherits legacy antigravity hidden state and allows unhiding an individual pool', () => {
+    const gemini = agyPool('gemini-models', 'Gemini', 10, 18);
+    const claudeGpt = agyPool('claude-and-gpt-models', 'Claude & GPT', 40, 68);
+    const openai = codex('openai', 50);
+
+    const inheritedHidden = buildMenubarView(input([openai, gemini, claudeGpt], {
+      settings: { hidden: ['antigravity'] },
+    }));
+    expect(inheritedHidden.sources.map(cell => cell.id)).toEqual([openai.id]);
+    expect(inheritedHidden.manage.find(row => row.id === gemini.id)?.hidden).toBe(true);
+    expect(inheritedHidden.manage.find(row => row.id === claudeGpt.id)?.hidden).toBe(true);
+
+    const reshowOne = buildMenubarView(input([openai, gemini, claudeGpt], {
+      settings: { hidden: ['antigravity'], shown: [gemini.id] },
+    }));
+    expect(reshowOne.sources.map(cell => cell.id)).toEqual([openai.id, gemini.id]);
+    expect(reshowOne.manage.find(row => row.id === gemini.id)?.hidden).toBe(false);
+    expect(reshowOne.manage.find(row => row.id === claudeGpt.id)?.hidden).toBe(true);
+
+    const rehideOne = buildMenubarView(input([openai, gemini, claudeGpt], {
+      settings: { hidden: ['antigravity', gemini.id], shown: [] },
+    }));
+    expect(rehideOne.sources.map(cell => cell.id)).toEqual([openai.id]);
+    expect(rehideOne.manage.find(row => row.id === gemini.id)?.hidden).toBe(true);
+  });
+
+  // Unit regression: split Agy pools must raise lowOnEverything when weekly quota is critically low even if 5h still has headroom.
+  it('evaluates lowOnEverything per split Agy pool without letting healthy 5h windows suppress weekly depletion', () => {
+    const geminiLowWeek = agyPool('gemini-models', 'Gemini', 20, 95);
+    const claudeLowWeek = agyPool('claude-and-gpt-models', 'Claude & GPT', 30, 92);
+    const claudeHealthy = agyPool('claude-and-gpt-models', 'Claude & GPT', 20, 30);
+
+    expect(isLowOnEverything(input([geminiLowWeek, claudeLowWeek]))).toBe(true);
+    expect(isLowOnEverything(input([geminiLowWeek, claudeHealthy]))).toBe(false);
+
+    const legacyUnsplitHealthySibling: MenubarSubscriptionInput = {
+      ...agyPool('legacy', 'Agy', 0, 0),
+      id: 'antigravity',
+      displayName: undefined,
+      plan: null,
+      windows: [
+        { kind: 'session', label: 'Gemini models', usedPercent: 20, resetsAtMs: NOW + 3 * HOUR, windowMinutes: 300 },
+        { kind: 'week', label: 'Gemini models', usedPercent: 95, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+        { kind: 'session', label: 'Claude and GPT models', usedPercent: 10, resetsAtMs: NOW + 3 * HOUR, windowMinutes: 300 },
+        { kind: 'week', label: 'Claude and GPT models', usedPercent: 30, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+      ],
+    };
+    const legacyUnsplitAllLow: MenubarSubscriptionInput = {
+      ...legacyUnsplitHealthySibling,
+      windows: [
+        { kind: 'session', label: 'Gemini models', usedPercent: 20, resetsAtMs: NOW + 3 * HOUR, windowMinutes: 300 },
+        { kind: 'week', label: 'Gemini models', usedPercent: 95, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+        { kind: 'session', label: 'Claude and GPT models', usedPercent: 10, resetsAtMs: NOW + 3 * HOUR, windowMinutes: 300 },
+        { kind: 'week', label: 'Claude and GPT models', usedPercent: 94, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+      ],
+    };
+    expect(isLowOnEverything(input([legacyUnsplitHealthySibling]))).toBe(false);
+    expect(isLowOnEverything(input([legacyUnsplitAllLow]))).toBe(true);
+  });
+
   it('uses the tightest weekly window for pinned account status text', () => {
     const multiWeek: MenubarSubscriptionInput = {
       ...codex('multi', 10),
