@@ -1,5 +1,4 @@
-import { sessionAllowsProjectMove, useSessionProjectMoveSheet } from './SessionProjectMoveSheet';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { Button, HStack, Image, Rectangle, Text, ZStack } from '@expo/ui/swift-ui';
@@ -20,7 +19,9 @@ import { ComposerNativeRow } from './ComposerNativeRow';
 import { TaskTagsPanel, type TaskTagsCompactState } from './TaskTags';
 import { NativeTagSwatch, NativeTaskTagsExpanded } from './TaskTagsNative';
 import { TAG_SWATCH, taskTagsPageTitle, useTaskTagsNativePage } from './taskTagsNativePage';
-import { SessionActionSheet } from './SessionActionSheet';
+import { SessionActionSheet, type SessionCopyLinkAction } from './SessionActionSheet';
+import { writeClipboardText } from './messageActions';
+import { buildMobileSessionDeepLink } from './sessionLinks';
 import type { RemoteSession } from './types';
 import { buildSessionActionMenu, type SessionSwipeAction } from './swipeRowRegistry';
 import { useTheme, iconSize } from '@/theme';
@@ -29,7 +30,6 @@ type SessionOptionsProps = {
   session?: RemoteSession | null;
   inboxMode?: boolean;
   onAction(action: SessionSwipeAction): void;
-  onMove?(): void;
   onClose(): void;
   onClosed?(): void;
   pinnedAt: string | null | undefined;
@@ -38,18 +38,32 @@ type SessionOptionsProps = {
 };
 
 export function SessionOptionsPresenter(props: SessionOptionsProps) {
-  const move = useSessionProjectMoveSheet();
-  const onMove = sessionAllowsProjectMove(props.session)
-    ? () => move.open(props.session!, props.onClose) : undefined;
-  const onClosed = () => { props.onClosed?.(); move.parentClosed(); };
-  return <>
-    {Platform.OS === 'ios' ? (
-      <SessionOptionsExpoSheet {...props} onMove={onMove} onClosed={onClosed} />
-    ) : (
-      <SessionActionSheet {...props} onMove={onMove} onClosed={onClosed} />
-    )}
-    {move.sheet}
-  </>;
+  const { t } = useTranslation();
+  const { session, visible } = props;
+  const link = visible && session ? buildMobileSessionDeepLink(session.id, { session }) : null;
+  const [copyFeedback, setCopyFeedback] = useState<'linkCopied' | 'copyFailed' | null>(null);
+  const copyRequest = useRef(0);
+  useEffect(() => {
+    setCopyFeedback(null);
+    return () => { copyRequest.current += 1; };
+  }, [link]);
+
+  const copyLink: SessionCopyLinkAction | undefined = link ? {
+    label: t(`session.menu.${copyFeedback ?? 'copyLinkAction'}`),
+    onPress: async () => {
+      const request = ++copyRequest.current;
+      try {
+        await writeClipboardText(link);
+        if (request === copyRequest.current) setCopyFeedback('linkCopied');
+      } catch {
+        if (request === copyRequest.current) setCopyFeedback('copyFailed');
+      }
+    },
+  } : undefined;
+
+  return Platform.OS === 'ios'
+    ? <SessionOptionsExpoSheet {...props} copyLink={copyLink} />
+    : <SessionActionSheet {...props} copyLink={copyLink} />;
 }
 
 const SWATCH_CELL = 44;
@@ -137,13 +151,13 @@ function SessionOptionsExpoSheet({
   session,
   inboxMode = false,
   onAction,
-  onMove,
+  copyLink,
   onClose,
   onClosed,
   pinnedAt,
   status,
   visible,
-}: SessionOptionsProps) {
+}: SessionOptionsProps & { copyLink?: SessionCopyLinkAction }) {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const [tagsExpanded, setTagsExpanded] = useState(false);
@@ -184,8 +198,8 @@ function SessionOptionsExpoSheet({
               testID={`home.sessionActions.${item.action}`}
             />
           ))}
-          {onMove ? <ComposerNativeRow title={t('session.menu.moveToProject')}
-            onPress={onMove} testID="home.sessionActions.move" /> : null}
+          {copyLink ? <ComposerNativeRow title={copyLink.label}
+            onPress={copyLink.onPress} testID="home.sessionActions.copyLink" /> : null}
         </Section>
       ) : null}
       {visible && session ? (

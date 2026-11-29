@@ -2,10 +2,9 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-// The tag shortcuts do not present project moving; isolate its unrelated native picker.
-vi.mock("@/session/SessionProjectMoveSheet", () => ({
-  sessionAllowsProjectMove: () => false,
-  useSessionProjectMoveSheet: () => ({ open: vi.fn(), parentClosed: vi.fn(), sheet: null }),
+// The tag shortcuts do not use the task menu's clipboard action.
+vi.mock("@/session/messageActions", () => ({
+  writeClipboardText: vi.fn(),
 }));
 const h = vi.hoisted(() => ({
   invoke: vi.fn(),

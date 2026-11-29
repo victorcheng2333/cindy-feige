@@ -8,7 +8,7 @@ import {
   Archive,
   Clock,
   ArchiveRestore,
-  Folder,
+  Link2,
   Pencil,
   Pin,
   PinOff,
@@ -48,11 +48,16 @@ const ACTION_ICONS: Record<SessionSwipeAction, LucideIcon> = {
   unpin: PinOff,
 };
 
+export interface SessionCopyLinkAction {
+  label: string;
+  onPress(): void;
+}
+
 export function SessionActionSheet({
   session,
   inboxMode = false,
   onAction,
-  onMove,
+  copyLink,
   onClose,
   onClosed,
   pinnedAt,
@@ -63,7 +68,7 @@ export function SessionActionSheet({
   inboxMode?: boolean;
   /** 点菜单项:父级负责关 sheet 并串后续(删除 Alert / 重命名弹窗 / 直接执行)。 */
   onAction(action: SessionSwipeAction): void;
-  onMove?(): void;
+  copyLink?: SessionCopyLinkAction;
   onClose(): void;
   /** 关闭动画完成、Modal 真正卸载后触发(兄弟 Modal 时序,同 DeviceMenuModal.onClosed)。 */
   onClosed?(): void;
@@ -137,12 +142,12 @@ export function SessionActionSheet({
                 </Pressable>
               );
             })}
-        {!tagsExpanded && onMove ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('session.menu.moveToProject')}
-            onPress={onMove} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
-            testID="home.sessionActions.move">
-            <Folder color={colors.textPrimary} size={iconSize.lg} strokeWidth={iconStroke.regular} />
-            <Text style={styles.actionLabel}>{t('session.menu.moveToProject')}</Text>
+        {!tagsExpanded && copyLink ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={copyLink.label}
+            onPress={copyLink.onPress} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+            testID="home.sessionActions.copyLink">
+            <Link2 color={colors.textPrimary} size={iconSize.lg} strokeWidth={iconStroke.regular} />
+            <Text numberOfLines={1} style={styles.actionLabel}>{copyLink.label}</Text>
           </Pressable>
         ) : null}
         {visible && session && (

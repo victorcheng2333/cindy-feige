@@ -1,6 +1,5 @@
-vi.mock('@/session/SessionProjectMoveSheet', () => ({
-  sessionAllowsProjectMove: () => false,
-  useSessionProjectMoveSheet: () => ({ open: vi.fn(), parentClosed: vi.fn(), sheet: null }),
+vi.mock('@/session/messageActions', () => ({
+  writeClipboardText: vi.fn().mockResolvedValue(undefined),
 }));
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -102,6 +101,7 @@ vi.mock('@/theme', () => ({
 }));
 
 import { SessionOptionsPresenter } from '@/session/SessionOptionsExpoSheet';
+import { writeClipboardText } from '@/session/messageActions';
 import type { SessionSwipeAction } from '@/session/swipeRowRegistry';
 
 interface Element {
@@ -170,7 +170,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
 
 function renderSheet(overrides: Record<string, unknown> = {}) {
   const props = makeProps(overrides);
-  const tree = SessionOptionsPresenter(props as never);
+  const tree = createElement(SessionOptionsPresenter, props as never);
   return { props, tree };
 }
 
@@ -235,6 +235,22 @@ describe('SessionOptionsExpoSheet 关闭生命周期', () => {
 });
 
 describe('SessionOptionsExpoSheet 菜单接线', () => {
+  // Unit regression: a task on another computer must be copyable from the row sheet.
+  // The detail menu's link tests do not exercise this entry point or its clipboard action.
+  it('copies the selected task link from the action row after pin', async () => {
+    const { tree } = renderSheet({
+      session: { id: 'task-1', title: 'Task', deviceLinkDeviceId: 'computer-1' },
+    });
+    const items = collectByType(tree, 'Button');
+    const copyIndex = items.findIndex((item) => item.props.testID === 'home.sessionActions.copyLink');
+    expect(copyIndex).toBeGreaterThan(0);
+    expect(items[copyIndex - 1].props.testID).toBe('home.sessionActions.pin');
+    expect(items.some((item) => item.props.testID === 'home.sessionActions.move')).toBe(false);
+
+    await (items[copyIndex].props.onPress as () => Promise<void>)();
+    expect(writeClipboardText).toHaveBeenCalledWith('cindy://session/task-1?device=computer-1');
+  });
+
   it('每个菜单项把自己的 action 透传给 onAction(含删除)', () => {
     const { props, tree } = renderSheet();
     const items = collectByType(tree, 'Button').filter((item) =>
