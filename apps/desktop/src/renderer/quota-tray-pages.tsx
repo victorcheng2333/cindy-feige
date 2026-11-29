@@ -45,9 +45,9 @@ export function Chart({ daily, onSelect }: {
       const bounds = event.currentTarget.getBoundingClientRect();
       onSelect?.(Math.min(daily.length - 1, Math.max(0, Math.round((event.clientX - bounds.left) / bounds.width * (daily.length - 1)))));
     }}>
-    {['claude', 'codex', 'pi'].map((name, index) => {
+    {(['claude', 'codex', 'pi', 'antigravity'] as const).map((name, index) => {
       const lower = daily.map(day => day.money.slice(0, index).reduce((a, b) => a + b, 0));
-      const upper = daily.map((day, i) => lower[i] + day.money[index]);
+      const upper = daily.map((day, i) => lower[i] + (day.money[index] ?? 0));
       return <polygon key={name} className={name} points={[...points(upper), ...points(lower).reverse()].join(' ')}/>;
     })}
     <polyline points={points(totals).join(' ')} fill="none" stroke="currentColor" strokeWidth=".6"/>
@@ -112,14 +112,19 @@ const RING_START_MS = 250;
 export function Detail({ view, id }: { view: MenubarView; id: string }) {
   const detail = view.details[id];
   if (!detail) return null;
+  const ringCount = detail.rings.length;
+  const ringStep = ringCount >= 4 ? 9 : ringCount === 3 ? 10 : 12;
+  const ringStroke = ringCount >= 4 ? 6 : ringCount === 3 ? 7 : 8;
+  const centerPadding = ringCount >= 4 ? 44 : ringCount === 3 ? 38 : 30;
+  const metricSize = ringCount >= 3 ? 26 : undefined;
   return <div className="detail">
     <Logo svg={detail.logoSvg}/><h1>{detail.title}</h1><p className="secondary">{detail.plan}</p>
     <div className="rings">
       <svg viewBox="0 0 200 200" aria-hidden="true">{detail.rings.map((ring, i) =>
-        <g key={i}><circle cx="100" cy="100" r={90 - i * 12} className="ring-track"/>
-          <circle cx="100" cy="100" r={90 - i * 12} pathLength="1" strokeDasharray={`${ring.fraction} 1`}
-            transform="rotate(-90 100 100)" style={{ stroke: `var(--${ring.color})`, animationDelay: (RING_START_MS + i * 60) + 'ms' }}/></g>)}</svg>
-      <div><b className="metric" style={{ color: detail.bigColor ? `var(--${detail.bigColor})` : undefined }}>{detail.bigValue}<small>{detail.bigUnit}</small></b><small>{detail.bigCaption}</small></div>
+        <g key={i}><circle cx="100" cy="100" r={90 - i * ringStep} className="ring-track" style={{ strokeWidth: ringStroke }}/>
+          <circle cx="100" cy="100" r={90 - i * ringStep} pathLength="1" strokeDasharray={`${ring.fraction} 1`}
+            transform="rotate(-90 100 100)" style={{ stroke: `var(--${ring.color})`, strokeWidth: ringStroke, animationDelay: (RING_START_MS + i * 60) + 'ms' }}/></g>)}</svg>
+      <div style={{ padding: centerPadding }}><b className="metric" style={{ color: detail.bigColor ? `var(--${detail.bigColor})` : undefined, fontSize: metricSize }}>{detail.bigValue}<small>{detail.bigUnit}</small></b><small title={detail.bigCaption}>{detail.bigCaption}</small></div>
     </div>
     <div className="legend">{detail.legend.map((item, i) => <small key={i}><i style={{ background: `var(--${item.color})` }}/>{item.label}</small>)}</div>
     <h2>{detail.sayPrimary}</h2><p className="secondary">{detail.saySecondary}</p>
@@ -150,9 +155,13 @@ export function Usage({ view }: { view: MenubarView }) {
     } {view.strings.tokenUnit}</small></p>
     <Chart daily={daily} onSelect={setSelected}/>
     <div className="section-caption"><small>{dates[0]}</small><small>{view.strings.today}</small></div>
-    <div className="tile">{(['claude-code', 'codex', 'pi'] as const).map((harness, index) => <div className="setting" key={harness}>
-      <span>{view.strings['harness.' + harness]}</span><b>{money(view, shown.reduce((a, day) => a + day.money[index], 0))}</b>
-    </div>)}</div>
+    <div className="tile">{(['claude-code', 'codex', 'pi', 'antigravity'] as const).map((harness, index) => {
+      const harnessTotal = shown.reduce((a, day) => a + (day.money[index] ?? 0), 0);
+      if (harness === 'antigravity' && harnessTotal <= 0) return null;
+      return <div className="setting" key={harness}>
+        <span>{view.strings['harness.' + harness] ?? 'Agy'}</span><b>{money(view, harnessTotal)}</b>
+      </div>;
+    })}</div>
     <nav className="tabs">
       <button aria-pressed={list === 'models'} onClick={() => setList('models')}>{text(view, 'listModels', { n: range })}</button>
       <button aria-pressed={list === 'tasks'} onClick={() => setList('tasks')}>{view.strings.listTasks}</button>

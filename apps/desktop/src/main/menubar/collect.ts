@@ -146,7 +146,7 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
   if (balance) sources.push(balanceSource(balance));
   const subscriptionReads = providers.map(async (provider): Promise<MenubarSourceInput | MenubarSourceInput[] | null> => {
     if (!provider.connected || provider.suspended || provider.removed) return null;
-    if (provider.id === 'antigravity') return antigravitySource(provider, await safe('antigravity', async () => await deps.readAntigravity?.() ?? null, null), deps.nowMs);
+    if (provider.id === 'antigravity') return antigravitySources(provider, await safe('antigravity', async () => await deps.readAntigravity?.() ?? null, null), deps.nowMs);
     // Migrated routes remain addressable for old tasks, but are now displayed by the pool.
     if (provider.subscriptionPoolAlias && deps.readSubscriptionPool) return null;
     if ((isSubscriptionProvider(provider.id) || provider.subscriptionPool || provider.subscriptionAccountPool) && deps.readSubscriptionPool) {
@@ -244,6 +244,7 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
     }
     if (consuming.has(source.id) && !(source.kind === 'subscription' && source.pooled)) source.consuming = true;
   }
+  markConsumingAntigravityPools(sources, tasks, consuming);
   const distinct = distinctLocalSubscriptions(sources);
   sources.splice(0, sources.length, ...distinct, ...distinctRemoteSubscriptions(distinct, currentRemote));
 
@@ -1062,21 +1063,141 @@ export function opencodeGoSource(provider: ProviderView, result: ProviderAccount
   };
 }
 
-export function antigravitySource(provider: ProviderView, snapshot: AntigravityQuotaSnapshot | null, nowMs: number): MenubarSubscriptionInput {
-  return {
-    kind: 'subscription', id: provider.id, providerId: provider.id, family: 'antigravity',
-    logoSvg: MENUBAR_HARNESS_LOGOS.antigravity, brand: 'Agy', account: null, plan: null,
-    windows: snapshot?.windows
-      .filter(window => window.resetsAtMs === null || window.resetsAtMs > nowMs)
-      .map(window => ({
+export function formatAntigravityGroupLabel(raw: string): string {
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (!trimmed) return '';
+  const withoutSuffix = trimmed.replace(/\s+models$/i, '').trim() || trimmed;
+  return withoutSuffix.replace(/\band\b/gi, '&').replace(/\s+/g, ' ').trim();
+}
+
+function antigravityGroupSlug(raw: string, used: Set<string>): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '') || 'pool';
+  let candidate = base;
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function antigravityPoolMatchesModel(displayName: string, routeModel: string): boolean {
+  const pool = displayName.toLowerCase();
+  const model = routeModel.trim().toLowerCase();
+  if (!model) return false;
+  if (model.includes('gemini')) return pool.includes('gemini');
+  if (model.includes('claude') || model.includes('gpt') || /\bo[134](?:-|\b)/.test(model)) {
+    return pool.includes('claude') || pool.includes('gpt');
+  }
+  return false;
+}
+
+function markConsumingAntigravityPools(
+  sources: readonly MenubarSourceInput[],
+  tasks: readonly MenubarTaskInput[],
+  consuming: ReadonlySet<string>,
+): void {
+  const agyPools = sources.filter(
+    (source): source is MenubarSubscriptionInput =>
+      source.kind === 'subscription' && source.family === 'antigravity' && !source.consuming,
+  );
+  if (agyPools.length === 0) return;
+  const runningAgyTasks = tasks.filter(
+    (task) => task.running && (task.providerId === 'antigravity' || task.routeAgentKind === 'antigravity'),
+  );
+  if (runningAgyTasks.length === 0 && !consuming.has('antigravity')) return;
+
+  let matchedSpecific = false;
+  for (const task of runningAgyTasks) {
+    const model = task.routeModel ?? task.model;
+    if (!model) continue;
+    for (const pool of agyPools) {
+      if (pool.displayName && antigravityPoolMatchesModel(pool.displayName, model)) {
+        pool.consuming = true;
+        matchedSpecific = true;
+      }
+    }
+  }
+  if (!matchedSpecific) {
+    for (const pool of agyPools) pool.consuming = true;
+  }
+}
+
+export function antigravitySources(
+  provider: ProviderView,
+  snapshot: AntigravityQuotaSnapshot | null,
+  nowMs: number,
+): MenubarSubscriptionInput[] {
+  const activeWindows = (snapshot?.windows ?? []).filter(
+    (window) => window.resetsAtMs === null || window.resetsAtMs > nowMs,
+  );
+  if (activeWindows.length === 0) {
+    return [{
+      kind: 'subscription',
+      id: provider.id,
+      providerId: provider.id,
+      family: 'antigravity',
+      logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
+      brand: 'Agy',
+      account: null,
+      plan: null,
+      windows: [],
+      credits: null,
+      creditsUnlimited: false,
+      prepaidUsd: null,
+      updatedAtMs: snapshot?.fetchedAtMs ?? null,
+    }];
+  }
+
+  const grouped = new Map<string, typeof activeWindows>();
+  for (const window of activeWindows) {
+    const list = grouped.get(window.group);
+    if (list) list.push(window);
+    else grouped.set(window.group, [window]);
+  }
+
+  const usedSlugs = new Set<string>();
+  const result: MenubarSubscriptionInput[] = [];
+  for (const [group, rawWindows] of grouped) {
+    const slug = antigravityGroupSlug(group, usedSlugs);
+    const label = formatAntigravityGroupLabel(group) || group.trim();
+    const windows: MenubarWindowInput[] = [...rawWindows]
+      .sort((a, b) => a.minutes - b.minutes)
+      .map((window) => ({
         kind: window.minutes >= WEEK_MINUTES ? 'week' : 'session',
-        label: window.group,
+        label: null,
         usedPercent: clampPercent(100 - window.remaining),
         resetsAtMs: window.resetsAtMs,
         windowMinutes: window.minutes,
-      })) ?? [],
-    credits: null, creditsUnlimited: false, prepaidUsd: null, updatedAtMs: snapshot?.fetchedAtMs ?? null,
-  };
+      }));
+    result.push({
+      kind: 'subscription',
+      id: `${provider.id}:group:${slug}`,
+      providerId: provider.id,
+      family: 'antigravity',
+      logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
+      brand: 'Agy',
+      account: null,
+      displayName: label,
+      plan: label,
+      windows,
+      credits: null,
+      creditsUnlimited: false,
+      prepaidUsd: null,
+      updatedAtMs: snapshot?.fetchedAtMs ?? null,
+      accountKeys: [`antigravity:group:${slug}`],
+    });
+  }
+  return result;
+}
+
+export function antigravitySource(provider: ProviderView, snapshot: AntigravityQuotaSnapshot | null, nowMs: number): MenubarSubscriptionInput {
+  return antigravitySources(provider, snapshot, nowMs)[0]!;
 }
 
 function currentZhipuQuota(source: MenubarSubscriptionInput, now: number): MenubarSubscriptionInput {

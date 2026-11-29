@@ -9,12 +9,14 @@ vi.mock('../../maker-host/model-disable-store.js', () => ({ readModelDisableOver
 beforeEach(() => { disabled.providers = {}; });
 
 import {
+  antigravitySources,
   kimiSource,
   claudeSource,
   codexSource,
   collectMenubarInputs,
   dayKeysEndingAt,
   distinctRemoteSubscriptions,
+  formatAntigravityGroupLabel,
   paygSource,
   pluginEngineSource,
   type MenubarCollectDeps,
@@ -1290,5 +1292,76 @@ describe('mixed currency usageScope, collectTasks and menubar projection', () =>
     const origView = makeView({ currency: 'original', usdToCny: 6.7 });
     expect(origView.moneySymbol).toBe('≈ ¥');
     expect(origView.usage.scopes.all.daily.at(-1)?.money[3]).toBe(67);
+  });
+});
+
+// Unit: split Agy model pools into independent tubes, order 5h before weekly, keep fallback for unread, and match running task ripples.
+describe('Agy model pool splitting', () => {
+  const agyProvider = provider({ id: 'antigravity', name: 'Antigravity' });
+
+  it('simplifies group labels and splits each active pool with 5h before weekly', () => {
+    expect(formatAntigravityGroupLabel('Gemini Models')).toBe('Gemini');
+    expect(formatAntigravityGroupLabel('Claude and GPT models')).toBe('Claude & GPT');
+    const sources = antigravitySources(
+      agyProvider,
+      {
+        fetchedAtMs: NOW,
+        windows: [
+          { group: 'Gemini Models', minutes: 10_080, remaining: 82, resetsAtMs: NOW + 86_400_000 },
+          { group: 'Gemini Models', minutes: 300, remaining: 95, resetsAtMs: NOW + 7_200_000 },
+          { group: 'Claude and GPT models', minutes: 10_080, remaining: 32, resetsAtMs: NOW + 172_800_000 },
+          { group: 'Claude and GPT models', minutes: 300, remaining: 60, resetsAtMs: NOW + 3_600_000 },
+        ],
+      },
+      NOW,
+    );
+    expect(sources.map(s => ({ id: s.id, displayName: s.displayName, plan: s.plan, providerId: s.providerId }))).toEqual([
+      { id: 'antigravity:group:gemini-models', displayName: 'Gemini', plan: 'Gemini', providerId: 'antigravity' },
+      { id: 'antigravity:group:claude-and-gpt-models', displayName: 'Claude & GPT', plan: 'Claude & GPT', providerId: 'antigravity' },
+    ]);
+    expect(sources[0]!.windows.map(w => [w.kind, w.label, w.usedPercent])).toEqual([
+      ['session', null, 5],
+      ['week', null, 18],
+    ]);
+    expect(sources[1]!.windows.map(w => [w.kind, w.label, w.usedPercent])).toEqual([
+      ['session', null, 40],
+      ['week', null, 68],
+    ]);
+  });
+
+  it('falls back to a single unread antigravity source when snapshot is null or all windows expired', () => {
+    expect(antigravitySources(agyProvider, null, NOW)).toMatchObject([{ id: 'antigravity', brand: 'Agy', windows: [] }]);
+    expect(antigravitySources(
+      agyProvider,
+      { fetchedAtMs: NOW, windows: [{ group: 'Gemini Models', minutes: 300, remaining: 50, resetsAtMs: NOW }] },
+      NOW,
+    )).toMatchObject([{ id: 'antigravity', brand: 'Agy', windows: [] }]);
+  });
+
+  it('marks only the matching Agy pool as consuming based on running task routeModel', async () => {
+    const collected = await collectMenubarInputs({
+      nowMs: NOW,
+      listProviders: async () => [agyProvider],
+      readAntigravity: async () => ({
+        fetchedAtMs: NOW,
+        windows: [
+          { group: 'Gemini Models', minutes: 10_080, remaining: 82, resetsAtMs: NOW + 86_400_000 },
+          { group: 'Claude and GPT models', minutes: 10_080, remaining: 32, resetsAtMs: NOW + 172_800_000 },
+        ],
+      }),
+      readCodex: async () => null,
+      readClaude: async () => null,
+      readXai: async () => null,
+      readBalance: async () => null,
+      readUsage: async () => null,
+      activities: () => [{ sessionId: 'run-gemini', phase: 'running' } as never],
+      sessionRow: async () => ({ title: 'Gemini task', model: 'gemini-4-neon', agentKind: 'antigravity', providerId: 'antigravity' }),
+      selfDeviceName: 'Mac',
+    });
+    const agySources = collected.sources.filter((s): s is MenubarSubscriptionInput => s.kind === 'subscription' && s.family === 'antigravity');
+    expect(agySources.map(s => [s.displayName, Boolean(s.consuming)])).toEqual([
+      ['Gemini', true],
+      ['Claude & GPT', false],
+    ]);
   });
 });

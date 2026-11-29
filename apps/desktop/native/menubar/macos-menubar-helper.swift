@@ -321,6 +321,9 @@ enum Palette {
   static var claude3: Color { shared("claude3", Color(nsColor: hex(0xF2C9B6))) }
   static var codex: Color { shared("codex", Color(nsColor: hex(0x7A9DFF))) }
   static var pi: Color { shared("pi", dynamic(hex(0x14B8A6), hex(0x2DD4BF))) }
+  static var antigravity: Color { shared("antigravity", dynamic(hex(0x8B6CE8), hex(0xA38BFF))) }
+  static var antigravity2: Color { shared("antigravity2", dynamic(hex(0xBEB0F4), hex(0xC5B6FF))) }
+  static var antigravity3: Color { shared("antigravity3", dynamic(hex(0xD9D1F9), hex(0xDDD5FF))) }
 
   static func named(_ name: String?) -> Color {
     switch name {
@@ -334,7 +337,9 @@ enum Palette {
     case "claude3": return claude3
     case "codex": return codex
     case "pi": return pi
-    case "antigravity": return ink
+    case "antigravity": return antigravity
+    case "antigravity2": return antigravity2
+    case "antigravity3": return antigravity3
     default: return ink
     }
   }
@@ -351,7 +356,7 @@ enum Palette {
     switch harness {
     case "claude-code": return claude
     case "pi": return pi
-    case "antigravity": return ink
+    case "antigravity": return antigravity
     default: return codex
     }
   }
@@ -2980,7 +2985,7 @@ struct UsageChart: View {
       "codex": gradient(Palette.codex),
       "claude-code": gradient(Palette.claude),
       "pi": gradient(Palette.pi),
-      "antigravity": gradient(Palette.ink),
+      "antigravity": gradient(Palette.antigravity),
     ])
     .chartLegend(.hidden)
     .chartYAxis(.hidden)
@@ -3080,9 +3085,20 @@ struct RingsView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var shown = true
 
+  static func lineWidth(for size: CGFloat, count: Int) -> CGFloat {
+    let ratio: CGFloat
+    switch count {
+    case ...1: ratio = 0.068
+    case 2: ratio = 0.06
+    case 3: ratio = 0.05
+    default: ratio = 0.042
+    }
+    return (size * ratio).rounded()
+  }
+
   var body: some View {
-    // Line width follows the ring size so the nested rings keep the same proportions.
-    let lineWidth: CGFloat = (size * (rings.count > 1 ? 0.06 : 0.068)).rounded()
+    // Line width follows the ring size and count so nested rings leave room for the center text.
+    let lineWidth = Self.lineWidth(for: size, count: rings.count)
     let gap: CGFloat = 3
     ZStack {
       ForEach(Array(rings.enumerated()), id: \.offset) { index, ring in
@@ -3109,6 +3125,63 @@ struct RingsView: View {
     transaction.disablesAnimations = true
     withTransaction(transaction) { shown = false }
     DispatchQueue.main.async { shown = true }
+  }
+}
+
+struct CenteredFlowLayout: Layout {
+  var horizontalSpacing: CGFloat = 12
+  var verticalSpacing: CGFloat = 6
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let maxWidth = proposal.width ?? .infinity
+    let lines = arrange(maxWidth: maxWidth, subviews: subviews)
+    let height = lines.reduce(CGFloat(0)) { $0 + $1.height }
+      + CGFloat(max(0, lines.count - 1)) * verticalSpacing
+    let width = proposal.width ?? lines.map(\.width).max() ?? 0
+    return CGSize(width: width, height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let lines = arrange(maxWidth: bounds.width, subviews: subviews)
+    var y = bounds.minY
+    for line in lines {
+      var x = bounds.minX + max(0, (bounds.width - line.width) / 2)
+      for item in line.items {
+        let size = item.size
+        subviews[item.index].place(
+          at: CGPoint(x: x, y: y + (line.height - size.height) / 2),
+          proposal: ProposedViewSize(size)
+        )
+        x += size.width + horizontalSpacing
+      }
+      y += line.height + verticalSpacing
+    }
+  }
+
+  private struct Line {
+    var items: [(index: Int, size: CGSize)] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Line] {
+    var lines: [Line] = []
+    var current = Line()
+    for index in subviews.indices {
+      let measured = subviews[index].sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+      let itemWidth = maxWidth.isFinite ? min(measured.width, maxWidth) : measured.width
+      let size = CGSize(width: itemWidth, height: measured.height)
+      let addedWidth = current.items.isEmpty ? size.width : horizontalSpacing + size.width
+      if !current.items.isEmpty && current.width + addedWidth > maxWidth {
+        lines.append(current)
+        current = Line()
+      }
+      current.items.append((index, size))
+      current.width += current.items.count == 1 ? size.width : horizontalSpacing + size.width
+      current.height = max(current.height, size.height)
+    }
+    if !current.items.isEmpty { lines.append(current) }
+    return lines
   }
 }
 
@@ -3142,32 +3215,42 @@ struct DetailPage: View {
         VStack(alignment: .leading, spacing: 0) {
 
         let ring: CGFloat = store.short ? PanelDesign.metric("ringShort", 160) : PanelDesign.metric("ringTall", 188)
+        let ringCount = max(1, detail.rings.count)
+        let ringLineWidth = RingsView.lineWidth(for: ring, count: ringCount)
+        let innerDiameter = max(48, ring - 2 * (3 + CGFloat(ringCount) * ringLineWidth + CGFloat(max(0, ringCount - 1)) * 3) - 10)
+        let bigBase: CGFloat = ringCount >= 3 ? 38 : (detail.bigCompact ? 48 : 68)
+        let unitBase: CGFloat = ringCount >= 3 ? 19 : 24
         ZStack {
           RingsView(rings: detail.rings, fillToken: store.fillToken, size: ring)
           VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
-              CountUpText(text: detail.bigValue, font: NumFont.font((detail.bigCompact ? 48 : 68) * ring / 188, .medium), replayToken: store.fillToken)
+              CountUpText(text: detail.bigValue, font: NumFont.font(bigBase * ring / 188, .medium), replayToken: store.fillToken)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.65)
               if let unit = detail.bigUnit {
-                Text(unit).font(NumFont.font(24 * ring / 188, .medium)).foregroundStyle(Palette.ink3)
+                Text(unit).font(NumFont.font(unitBase * ring / 188, .medium)).foregroundStyle(Palette.ink3)
               }
             }
             .monospacedDigit()
             .foregroundStyle(detail.bigColor.map(Palette.named) ?? Palette.ink)
-            Text(detail.bigCaption).font(.system(size: 11)).foregroundStyle(Palette.ink3).lineLimit(1)
+            Text(detail.bigCaption)
+              .font(.system(size: 11))
+              .foregroundStyle(Palette.ink3)
+              .lineLimit(1)
+              .minimumScaleFactor(0.8)
+              .truncationMode(.tail)
           }
-          .frame(maxWidth: ring - 44)
+          .frame(maxWidth: innerDiameter)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
 
         if !detail.legend.isEmpty {
-          HStack(spacing: 12) {
+          CenteredFlowLayout(horizontalSpacing: 12, verticalSpacing: 6) {
             ForEach(detail.legend, id: \.self) { item in
               HStack(spacing: 5) {
                 Circle().fill(Palette.named(item.color)).frame(width: 7, height: 7)
-                Text(item.label).lineLimit(1)
+                Text(item.label).lineLimit(1).truncationMode(.tail)
               }
             }
           }

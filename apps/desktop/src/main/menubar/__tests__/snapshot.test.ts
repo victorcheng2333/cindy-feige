@@ -704,3 +704,85 @@ it('omits the approximation prefix when all active amounts are already in USD an
   expect(view.statusTextByMode.today).toBe('$12.50');
   expect(view.statusTextByMode.task).toBe('$12.50');
 });
+
+// Unit: split Agy pools keep independent tubes, purple palette, non-repeating manage subtitles, privacy names, legacy order, and tightest pinned week.
+describe('Agy pools and detail presentation', () => {
+  function agyPool(slug: string, name: string, used5h: number, usedWeek: number): MenubarSubscriptionInput {
+    return {
+      kind: 'subscription',
+      id: `antigravity:group:${slug}`,
+      providerId: 'antigravity',
+      family: 'antigravity',
+      logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
+      brand: 'Agy',
+      account: null,
+      displayName: name,
+      plan: name,
+      windows: [
+        { kind: 'session', label: null, usedPercent: used5h, resetsAtMs: NOW + 3 * HOUR, windowMinutes: 300 },
+        { kind: 'week', label: null, usedPercent: usedWeek, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+      ],
+      credits: null,
+      creditsUnlimited: false,
+      prepaidUsd: null,
+      updatedAtMs: NOW - 60_000,
+      accountKeys: [`antigravity:group:${slug}`],
+    };
+  }
+
+  it('renders independent tubes, purple detail rings, clean legends and Agy new-task action', () => {
+    const gemini = agyPool('gemini-models', 'Gemini', 10, 18);
+    const claudeGpt = agyPool('claude-and-gpt-models', 'Claude & GPT', 40, 68);
+    const view = buildMenubarView(input([gemini, claudeGpt], { locale: 'zh-CN' }));
+
+    expect(view.sources.map(cell => [cell.name, cell.value, cell.emphasized])).toEqual([
+      ['Gemini', '82', true],
+      ['Claude & GPT', '32', false],
+    ]);
+    expect(view.headlinePrimary).toContain('Gemini');
+    expect(isLowOnEverything(input([gemini, claudeGpt]))).toBe(false);
+
+    const detail = view.details[claudeGpt.id];
+    expect(detail.title).toBe('Agy');
+    expect(detail.plan).toBe('Claude & GPT');
+    expect(detail.rings).toEqual([
+      { fraction: 0.6, color: 'antigravity' },
+      { fraction: 0.32, color: 'antigravity2' },
+    ]);
+    expect(detail.legend).toEqual([
+      { label: '5 小时 60%', color: 'antigravity' },
+      { label: '本周 32%', color: 'antigravity2' },
+    ]);
+    expect(detail.actionLabel).toBe('用 Agy 开新任务');
+    expect(detail.action).toEqual({ kind: 'new-task', providerId: 'antigravity' });
+
+    const manage = view.manage.find(row => row.id === claudeGpt.id)!;
+    expect(manage.title).toBe('Claude & GPT');
+    expect(manage.subtitle).toBe('订阅 · Agy · 5 小时 + 本周');
+  });
+
+  it('preserves pool names in privacy mode and inherits legacy antigravity order', () => {
+    const gemini = agyPool('gemini-models', 'Gemini', 10, 18);
+    const claudeGpt = agyPool('claude-and-gpt-models', 'Claude & GPT', 40, 68);
+    const openai = codex('openai', 50);
+    const view = buildMenubarView(input([openai, gemini, claudeGpt], {
+      settings: { privacy: true, order: ['antigravity', 'openai'] },
+    }));
+    expect(view.sources.map(cell => cell.name)).toEqual(['Gemini', 'Claude & GPT', 'o•••i']);
+    expect(view.sources.map(cell => cell.id)).toEqual([gemini.id, claudeGpt.id, openai.id]);
+  });
+
+  it('uses the tightest weekly window for pinned account status text', () => {
+    const multiWeek: MenubarSubscriptionInput = {
+      ...codex('multi', 10),
+      windows: [
+        { kind: 'week', label: 'A', usedPercent: 10, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+        { kind: 'week', label: 'B', usedPercent: 68, resetsAtMs: NOW + 4 * DAY, windowMinutes: 10_080 },
+      ],
+    };
+    const view = buildMenubarView(input([multiWeek], {
+      settings: { statusText: 'account', pinnedSourceId: multiWeek.id },
+    }));
+    expect(view.statusTextByMode.account).toBe('multi 32%');
+  });
+});

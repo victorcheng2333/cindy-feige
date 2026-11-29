@@ -39,6 +39,9 @@ export const QUOTA_PANEL_DESIGN = {
     claude3: ['#f2c9b6', '#f2c9b6'],
     codex: ['#7a9dff', '#7a9dff'],
     pi: ['#14b8a6', '#2dd4bf'],
+    antigravity: ['#8b6ce8', '#a38bff'],
+    antigravity2: ['#beb0f4', '#c5b6ff'],
+    antigravity3: ['#d9d1f9', '#ddd5ff'],
   },
 };
 export type QuotaPanelDesign = typeof QUOTA_PANEL_DESIGN;

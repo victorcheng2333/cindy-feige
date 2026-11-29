@@ -116,6 +116,7 @@ button:disabled { opacity: .3; cursor: default; }
 .chart .claude { fill: var(--claude); }
 .chart .codex { fill: var(--codex); }
 .chart .pi { fill: var(--pi); }
+.chart .antigravity { fill: var(--antigravity); }
 .expand { display: inline-flex; align-items: center; color: var(--ink2); font-size: 12px; white-space: nowrap; }
 footer { justify-content: space-between; padding: 8px 10px 12px 12px; }
 footer[hidden] { display: none; }
@@ -155,7 +156,8 @@ select { max-width: 100%; background: var(--tile); padding: 5px; border: 1px sol
 .rings > svg { width: 100%; height: 100%; }
 .rings circle { fill: none; stroke-width: 8px; stroke-linecap: round; }
 .ring-track { stroke: var(--ink5); }
-.rings > div { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 30px; }
+.rings > div { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 30px; min-width: 0; text-align: center; }
+.rings > div > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rings b { font-size: 34px; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; text-align: left; margin: 16px 0; }
 .facts > div { padding: 10px; }

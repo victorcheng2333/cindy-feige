@@ -58,7 +58,10 @@ export type MenubarColor =
   | 'claude2'
   | 'claude3'
   | 'codex'
-  | 'pi';
+  | 'pi'
+  | 'antigravity'
+  | 'antigravity2'
+  | 'antigravity3';
 
 export type MenubarLevel = 'normal' | 'warn' | 'error';
 

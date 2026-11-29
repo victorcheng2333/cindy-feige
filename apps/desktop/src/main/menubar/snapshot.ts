@@ -285,7 +285,7 @@ const FAMILY_COLORS: Record<MenubarFamily, MenubarColor[]> = {
   kimi: ['fill'],
   'opencode-go': ['fill'],
   zhipu: ['fill'],
-  antigravity: ['fill', 'ink2'],
+  antigravity: ['antigravity', 'antigravity2', 'antigravity3'],
   plugin: ['fill'],
   shared: ['fill'],
 };
@@ -389,12 +389,21 @@ export function orderSources<T extends { id: string; kind: string }>(
 ): { ordered: T[]; isHidden: (source: T) => boolean } {
   const rank = new Map(settings.order.map((id, index) => [id, index]));
   const naturalRank = (source: T): number => (source.kind === 'balance' ? 0 : source.kind === 'subscription' ? 1 : 2);
+  const effectiveRank = (source: T): number | undefined => {
+    const direct = rank.get(source.id);
+    if (direct !== undefined) return direct;
+    const groupMarker = source.id.indexOf(':group:');
+    if (groupMarker <= 0) return undefined;
+    const prefix = source.id.slice(0, groupMarker);
+    const hasGroupOrder = settings.order.some((id) => id.startsWith(`${prefix}:group:`));
+    return hasGroupOrder ? undefined : rank.get(prefix);
+  };
   const ordered = sources
     .map((source, index) => ({ source, index }))
     .sort((a, b) => {
-      const ra = rank.get(a.source.id);
-      const rb = rank.get(b.source.id);
-      if (ra !== undefined && rb !== undefined) return ra - rb;
+      const ra = effectiveRank(a.source);
+      const rb = effectiveRank(b.source);
+      if (ra !== undefined && rb !== undefined) return ra - rb || a.index - b.index;
       if (ra !== undefined) return -1;
       if (rb !== undefined) return 1;
       return naturalRank(a.source) - naturalRank(b.source) || a.index - b.index;
@@ -605,7 +614,12 @@ class Builder {
     const base = window.kind === 'session'
       ? this.t('window.session', { hours: Math.round(window.windowMinutes / 60) })
       : this.t('window.week');
-    return source?.family === 'antigravity' && window.label ? `${window.label} · ${base}` : base;
+    if (source?.family === 'antigravity' && window.label) {
+      const trimmed = window.label.trim().replace(/\s+/g, ' ');
+      const short = (trimmed.replace(/\s+models$/i, '').trim() || trimmed).replace(/\band\b/gi, '&').replace(/\s+/g, ' ').trim();
+      return short ? `${short} · ${base}` : base;
+    }
+    return base;
   }
 
   // ── Identity ──────────────────────────────────────────────────────────────
@@ -634,8 +648,11 @@ class Builder {
 
   /** Short name under a tube and in sentences: the other computer, else the account handle, else the brand. */
   private baseName(source: MenubarSourceInput): string {
-    if (source.kind === 'subscription') return this.sharedIdentity(source)?.label ??
-      (source.pooled ? this.handle(source) ?? source.device?.name : source.device?.name ?? this.handle(source)) ?? source.brand;
+    if (source.kind === 'subscription') {
+      if (source.family === 'antigravity' && source.displayName) return source.displayName;
+      return this.sharedIdentity(source)?.label ??
+        (source.pooled ? this.handle(source) ?? source.device?.name : source.device?.name ?? this.handle(source)) ?? source.brand;
+    }
     if (source.kind === 'balance') return this.t('balance.short');
     return source.name;
   }
@@ -1076,7 +1093,9 @@ class Builder {
     // An account on another computer runs there; this computer cannot start a task on it directly.
     let actionLabel = source.device || source.shared
       ? this.t('action.openApp')
-      : this.t('action.newTask', { name: source.pooled ? source.brand : handle ?? source.brand });
+      : this.t('action.newTask', {
+          name: source.pooled || source.family === 'antigravity' ? source.brand : handle ?? source.brand,
+        });
     let action: MenubarDetailAction = source.device || source.shared
       ? { kind: 'open-app' }
       : { kind: 'new-task', providerId: source.providerId };
@@ -1422,13 +1441,16 @@ class Builder {
     const plan = source.plan ? ` · ${source.plan}` : '';
     const windows = source.windows
       .filter((window) => window.kind !== 'scoped')
-      .map((window) => this.windowLabel(window))
+      .map((window) => this.windowLabel(window, source))
       .join(' + ');
     const subtitle = source.family === 'codex'
       ? `Codex${plan}`
       : !windows && this.primaryBalance(source)
         ? this.t('manage.balance')
-        : this.t('manage.subscription', { plan: source.plan ?? source.brand, windows: windows || '—' });
+        : this.t('manage.subscription', {
+            plan: source.family === 'antigravity' ? source.brand : source.plan ?? source.brand,
+            windows: windows || '—',
+          });
     return source.device ? this.t('manage.onDevice', { name: source.device.name, subtitle }) : subtitle;
   }
 
@@ -1486,10 +1508,13 @@ class Builder {
       : null;
     const running = this.input.tasks.filter((task) => task.running);
     const pinned = this.visibleSubscriptions().find(source => source.id === this.input.settings.pinnedSourceId);
-    const week = pinned?.windows.find(window => window.kind === 'week' &&
-      window.resetsAtMs !== null && window.resetsAtMs > this.input.nowMs);
+    const pinnedLimit = pinned ? this.state(pinned).limit : null;
+    const pinnedWeek = pinnedLimit && pinnedLimit.window.kind === 'week' &&
+      pinnedLimit.window.resetsAtMs !== null && pinnedLimit.window.resetsAtMs > this.input.nowMs
+      ? pinnedLimit
+      : null;
     return {
-      account: pinned ? `${Array.from(this.who(pinned)).slice(0, 10).join('')}${Array.from(this.who(pinned)).length > 10 ? '…' : ''} ${week ? `${Math.round(100 - week.usedPercent)}%` : '—'}` : '—',
+      account: pinned ? `${Array.from(this.who(pinned)).slice(0, 10).join('')}${Array.from(this.who(pinned)).length > 10 ? '…' : ''} ${pinnedWeek ? `${Math.round(pinnedWeek.remaining)}%` : '—'}` : '—',
       icon: null,
       lowest: tightest ? `${Math.round(this.remaining(tightest) ?? 0)}%` : hasSubscriptions ? '0%' : null,
       today: mixedTodaySum !== null
