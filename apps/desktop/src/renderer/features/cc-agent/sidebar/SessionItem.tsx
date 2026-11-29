@@ -98,6 +98,7 @@ import { useOfflineInboxIntent } from '@/features/device-link/offlineInboxIntent
 import { Tip } from '@/components/ui/tooltip';
 import { prefetchDirtyWorktreeForRemoval } from '@/lib/worktreeRemovalWarning';
 import { useSessionAttentionKind } from '@/lib/sessionAttentionStore';
+import { useSessionQueuedInput } from '@/hooks/useSessionQueuedInput';
 import {
   mergeOrcaLeadAttentionKind,
   useOrcaLeadWorkerAttentionKind,
@@ -106,7 +107,8 @@ import { useSessionAttentionUrgency } from '../contexts/SessionAttentionUrgencyC
 import { useRemoteSessionScheduleInfo } from '@/features/device-link/remoteProjectsStore';
 import { useRemoteSessionActivity } from '@/features/device-link/remoteSessionActivityStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
-import { projectSidebarSessionActivity, resolveSidebarRightStatus } from './sidebarRightStatus';
+import { projectSidebarSessionActivity, resolveSessionRowRightStatus } from './sidebarRightStatus';
+import { useWorktreeCreation } from '@/lib/worktreeCreationStore';
 import { useSidebarIssueConfirm } from './useSidebarIssueConfirm';
 import { AutomationSessionButton } from './AutomationSessionButton';
 import { SidebarRightStatusIndicator } from './SidebarRightStatusIndicator';
@@ -445,6 +447,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   // 会话恒 undefined 零开销)。镜像只保留活跃态与未读终态,映射与本地五档同一张色表。
   const remoteActivity = useRemoteSessionActivity(session.id, session.deviceLinkDeviceId);
   const remoteSchedule = useRemoteSessionScheduleInfo(session.id);
+  const worktreeCreation = useWorktreeCreation(session.deviceLinkDeviceId ? undefined : session.id);
   const pendingIssueConfirm = useSidebarIssueConfirm(
     session.deviceLinkDeviceId || session.remoteHostId || navigationOnly ? undefined : session.id,
   );
@@ -456,17 +459,23 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
     recordStatus: session.status,
     liveActivity: session.deviceLinkDeviceId ? remoteActivity : islandActivity,
     attentionKind,
-    isUrgentFromContext: isUrgentFromContext || remoteSchedule?.hasUnreadFailedRun === true,
+    isUrgentFromContext:
+      isUrgentFromContext ||
+      remoteSchedule?.hasUnreadFailedRun === true ||
+      worktreeCreation?.status === 'failed',
     isRunning: session.deviceLinkDeviceId
       ? remoteActivity?.phase === 'running'
-      : isRunning || cindyMakeActivity != null,
+      : isRunning || cindyMakeActivity != null || worktreeCreation?.status === 'creating',
     hasAttentionNotification:
       hasAttentionNotification ||
       orcaWorkerAttentionKind !== undefined ||
       remoteSchedule?.hasUnreadRun === true,
   });
   const leftIconRunning = sessionActivity.currentTurnActive === true;
-  const rightStatusKind = resolveSidebarRightStatus(sessionActivity);
+  // 队列里还有没派发的消息 → 会话不是空闲：气泡已经标「排队中」，
+  // 侧栏行不能按空闲渲染(同一个事实，两处一致)(#11299)。
+  const hasQueuedInput = useSessionQueuedInput(session.id);
+  const rightStatusKind = resolveSessionRowRightStatus(sessionActivity, hasQueuedInput);
   const showRightStatus = rightStatusKind !== 'time';
   const remoteIconKind = session.deviceLinkDeviceId
     ? 'device-link'

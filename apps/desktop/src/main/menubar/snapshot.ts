@@ -215,6 +215,7 @@ export interface MenubarUsageDeviceInput {
 }
 
 export interface MenubarUsageScopeInput {
+  monthAmounts?: { recorded: number; estimated: number };
   currency?: 'USD' | 'CNY';
   daily: MenubarUsageScopeData['daily'];
   models: MenubarUsageScopeData['models'];
@@ -1306,6 +1307,12 @@ class Builder {
     const fallbackCurrency = this.baseUsageCurrency();
     for (const scope of ['local', 'all'] as const) {
       const data = this.input.usage.scopes[scope];
+      const amount = (value: number | undefined) => value === undefined ? '—'
+        : this.exactMoney(value, data.currency ?? (this.input.moneySymbol === '¥' ? 'CNY' : 'USD'));
+      const monthSummary: [string, string] = [
+        this.t('usage.recordedSpend', { amount: amount(data.monthAmounts?.recorded) }),
+        this.t('usage.subscriptionEstimate', { amount: amount(data.monthAmounts?.estimated) }),
+      ];
       const mixed = data.mixedCurrency;
       if (mixed) {
         const scopeFallback = data.currency ?? fallbackCurrency;
@@ -1343,6 +1350,7 @@ class Builder {
             '90': combineModels(mixed.models['90']),
           },
           note: this.usageNote(scope, data.devices),
+          monthSummary,
         };
       } else {
         scopes[scope] = {
@@ -1356,6 +1364,7 @@ class Builder {
             '90': data.models['90'].map(row => ({ ...row, money: this.usageMoney(row.money).amount })),
           },
           note: this.usageNote(scope, data.devices),
+          monthSummary,
         };
       }
     }

@@ -173,6 +173,7 @@ export interface MenubarActivity {
 }
 
 export interface MenubarUsageScopeData {
+  monthSummary?: string[];
   /** One entry per day, oldest first, aligned with `MenubarUsage.days`. */
   daily: {
     /** Subscription-equivalent value by harness: claude-code, codex, pi, cursor, antigravity (trailing entries absent in older snapshots). */

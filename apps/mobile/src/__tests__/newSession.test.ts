@@ -2265,9 +2265,9 @@ describe('new session worktree wiring (source locks)', () => {
       detectEffect,
     );
     const detectBlock = newSource.slice(detectEffect, preferenceEffect);
-    expect(detectBlock).toContain('connectionEpoch,');
+    expect(detectBlock).toContain('worktreeConnectionEpoch,');
     expect(detectBlock).toContain('deviceLinkStatus,');
-    expect(detectBlock).toContain('presenceVersion,');
+    expect(detectBlock).toContain('worktreePresenceEpoch,');
   });
 
   it('settles an unowned cleanup obligation before creating another worktree', () => {
@@ -2364,10 +2364,9 @@ describe('new session worktree wiring (source locks)', () => {
     expect(newSource).toContain('const worktreeTarget = {');
     expect(newSource).toContain('deviceId: selectedDeviceId ??');
     expect(newSource).toContain('worktreeEligibilityForTarget(worktreeProbe, worktreeTarget)');
-    expect(newSource).toContain('const worktreeDeviceAvailability = selectedDeviceId ? getPresenceAvailability(selectedDeviceId) : null;');
-    expect(newSource).toContain('const worktreeProbeGeneration = `${connectionEpoch}\\u0000${worktreeDeviceAvailability}`;');
-    expect(newSource).toContain('probeGeneration: worktreeProbeGeneration,');
+    expect(newSource).toContain('probeGeneration: `${worktreeConnectionEpoch}\\u0000${worktreePresenceEpoch}`');
     expect(newSource).toContain('worktreeSourceBranchFromPreference(');
+    expect(newSource).toContain('settleWorktreeSourceBranchForDisplay({');
     expect(newSource).toContain('shouldAcceptWorktreeBranchListResult({');
     expect(newSource).toContain('sourceBranch: worktreeIntent.sourceBranch,');
     expect(newSource).toContain('const worktreeIntent = prepareWorktreeCreateIntent(');
@@ -2926,8 +2925,9 @@ describe('new.tsx worktree 探测 effect 的离线起始态(#4046,源码契约)'
     const depsEnd = source.indexOf(']);', depsStart);
     const deps = source.slice(depsStart, depsEnd);
     for (const dep of [
-      'worktreeProbeGeneration',
+      'worktreeConnectionEpoch',
       'deviceLinkStatus',
+      'worktreePresenceEpoch',
       'worktreeDetectRetryNonce',
       'selectedDeviceId',
       'draft.workspaceKind',

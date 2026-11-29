@@ -42,6 +42,7 @@ import {
 } from '@cindy/maker-shared/subagent-workspace';
 
 import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
+import { isRemoteControlUpdateRequired, reportBackgroundTaskStopFailure } from '@/lib/backgroundTaskStopFailure';
 import type { TabKindHostContext } from '../../types';
 import type { SubagentsState } from './index';
 import { DetailView, type SubagentControlIntent } from './DetailView';
@@ -517,12 +518,12 @@ function ScopedSubagentsBody({
       action: SubagentControlIntent,
       message: string,
       childId?: string,
-    ): Promise<boolean> => {
+    ): Promise<'ok' | 'upgrade' | 'failed'> => {
       const api = window.electronAPI?.maker;
       const allowed = action === 'resume'
         ? run.capabilities.resume && run.status !== 'running'
         : run.capabilities.steer && run.status === 'running';
-      if (run.provider !== 'pi' || !allowed || !api?.controlPiSubagent) return false;
+      if (run.provider !== 'pi' || !allowed || !api?.controlPiSubagent) return 'failed';
       const taskId = run.parentToolUseId ?? run.logicalAgentId;
       const input = {
         sessionId: ctx.sessionId,
@@ -543,9 +544,9 @@ function ScopedSubagentsBody({
           setTranscriptForRunId(null);
           setDetailRefreshVersion((version) => version + 1);
         }
-        return result.ok;
-      } catch {
-        return false;
+        return result.ok ? 'ok' : 'failed';
+      } catch (error) {
+        return remoteDevice && isRemoteControlUpdateRequired(error) ? 'upgrade' : 'failed';
       }
     },
     [ctx.deviceLinkDeviceId, ctx.sessionId, remoteDevice],
@@ -581,13 +582,14 @@ function ScopedSubagentsBody({
             })
           : api.stopAgentTask(ctx.sessionId, controlTaskId);
       void request
-        .catch(() => {
+        .catch((error: unknown) => {
           // Keep the durable status as the source of truth. A failed request
           // leaves the run visible and retryable instead of painting it stopped.
+          if (remoteDevice) reportBackgroundTaskStopFailure(error, t);
         })
         .finally(() => setStoppingRunId((current) => (current === run.id ? null : current)));
     },
-    [ctx.deviceLinkDeviceId, ctx.sessionId, remoteDevice],
+    [ctx.deviceLinkDeviceId, ctx.sessionId, remoteDevice, t],
   );
 
   const loadMoreTranscript = useCallback(() => {
