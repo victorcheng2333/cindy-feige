@@ -6202,15 +6202,15 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
                       accessibilityRole="button"
                       accessibilityState={{
                         busy: worktreeBranchPreferenceSaving || undefined,
-                        disabled: worktreeBranchDisabled || undefined,
+                        disabled: creating || undefined,
                         expanded: worktreeBranchSheetVisible || undefined,
                       }}
-                      disabled={worktreeBranchDisabled}
+                      disabled={creating}
                       onPress={openWorktreeBranchPicker}
                       style={({ pressed }) => [
                         styles.worktreeBranchSegment,
                         pressed && styles.pressed,
-                        worktreeBranchDisabled && styles.disabled,
+                        creating && styles.disabled,
                       ]}
                       testID="newSession.worktreeBranchPicker"
                     >
@@ -6223,7 +6223,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
                       <Text style={styles.worktreeBranchLabel} numberOfLines={1} ellipsizeMode="tail">
                         {displayWorktreeSourceBranch}
                       </Text>
-                      {!worktreeBranchDisabled ? (
+                      {!creating ? (
                         <ChevronDown
                           style={styles.workspaceFixedIcon}
                           color={colors.textTertiary}
@@ -6231,35 +6231,6 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
                           strokeWidth={iconStroke.regular}
                         />
                       ) : null}
-                    </Pressable>
-                    <View style={styles.worktreeControlDivider} />
-                    <Pressable
-                      accessibilityLabel={t('session.new.useWorktree')}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{
-                        checked: worktreeChecked,
-                        disabled: worktreeToggleDisabled || undefined,
-                      }}
-                      disabled={worktreeToggleDisabled}
-                      onPress={toggleWorktree}
-                      style={({ pressed }) => [
-                        styles.worktreeToggleRow,
-                        pressed && styles.pressed,
-                        worktreeToggleDisabled && styles.disabled,
-                      ]}
-                      testID="newSession.worktreeToggle"
-                    >
-                      <View style={[
-                        styles.worktreeCheckbox,
-                        worktreeChecked && styles.worktreeCheckboxChecked,
-                      ]}>
-                        {worktreeChecked ? (
-                          <Check color={colors.ctaText} size={iconSize.xs} strokeWidth={iconStroke.bold} />
-                        ) : null}
-                      </View>
-                      <Text style={styles.worktreeToggleLabel} numberOfLines={1}>
-                        {t('session.new.worktreeShortLabel')}
-                      </Text>
                     </Pressable>
                   </View>
                 ) : null}
@@ -6980,7 +6951,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
           ) : (
             <MobileChoicePickerList
               activeId={displayWorktreeSourceBranch}
-              disabled={creating}
+              disabled={worktreeBranchDisabled}
               onSelect={selectWorktreeSourceBranch}
               options={worktreeBranchOptions}
               testID="newSession.worktreeBranchSheet.option"
@@ -7555,12 +7526,6 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     fontWeight: fontWeight.regular,
     lineHeight: lineHeight.caption,
     minWidth: 0,
-  },
-  worktreeControlDivider: {
-    alignSelf: 'center',
-    backgroundColor: colors.border,
-    height: 16,
-    width: StyleSheet.hairlineWidth,
   },
   worktreeToggleRow: {
     alignItems: 'center',

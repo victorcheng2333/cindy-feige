@@ -183,6 +183,12 @@ export interface MenubarMixedCurrencyModel {
 export interface MenubarMixedCurrencyScope {
   daily: MenubarMixedCurrencyDay[];
   models: Record<keyof MenubarUsageScopeData['models'], MenubarMixedCurrencyModel[]>;
+  monthAmounts?: {
+    recordedUSD: number;
+    recordedCNY: number;
+    estimatedUSD: number;
+    estimatedCNY: number;
+  };
   hasUSD: boolean;
   hasCNY: boolean;
 }
@@ -1307,15 +1313,24 @@ class Builder {
     const fallbackCurrency = this.baseUsageCurrency();
     for (const scope of ['local', 'all'] as const) {
       const data = this.input.usage.scopes[scope];
-      const amount = (value: number | undefined) => value === undefined ? '—'
-        : this.exactMoney(value, data.currency ?? (this.input.moneySymbol === '¥' ? 'CNY' : 'USD'));
-      const monthSummary: [string, string] = [
-        this.t('usage.recordedSpend', { amount: amount(data.monthAmounts?.recorded) }),
-        this.t('usage.subscriptionEstimate', { amount: amount(data.monthAmounts?.estimated) }),
-      ];
+      const scopeFallback = data.currency ?? fallbackCurrency;
       const mixed = data.mixedCurrency;
+      const formatAmount = (value: number | undefined, usd: number | undefined, cny: number | undefined) => {
+        if (value === undefined) return '—';
+        const money = mixed?.monthAmounts
+          ? this.combineMixedMoney(usd ?? 0, cny ?? 0, scopeFallback)
+          : convertDisplayMoney({ amount: value, currency: scopeFallback }, this.moneyDisplayPrefs());
+        return `${money.converted ? '≈ ' : ''}${this.exactMoney(money.amount, money.currency)}`;
+      };
+      const monthSummary: [string, string] = [
+        this.t('usage.recordedSpend', {
+          amount: formatAmount(data.monthAmounts?.recorded, mixed?.monthAmounts?.recordedUSD, mixed?.monthAmounts?.recordedCNY),
+        }),
+        this.t('usage.subscriptionEstimate', {
+          amount: formatAmount(data.monthAmounts?.estimated, mixed?.monthAmounts?.estimatedUSD, mixed?.monthAmounts?.estimatedCNY),
+        }),
+      ];
       if (mixed) {
-        const scopeFallback = data.currency ?? fallbackCurrency;
         const combineDayMoney = (usdArr: readonly number[], cnyArr: readonly number[]) => {
           const len = Math.max(usdArr.length, cnyArr.length, 3);
           return Array.from({ length: len }, (_, i) =>

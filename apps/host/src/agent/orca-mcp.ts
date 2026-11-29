@@ -122,8 +122,10 @@ export function createHostOrcaMcp(ports: OrcaMcpPorts) {
         const row = await getSessionRowSnapshotStrict(found.sessionId);
         if (!row) return { ok: false as const, errorCode: 'WORKER_NOT_FOUND' as const, message: 'Worker not found' };
         await orca.assertLocalExecution(found.sessionId, row);
-        if (row.agentKind === 'acp' || row.agentKind === 'antigravity') return { ok: false as const, errorCode: 'UNSUPPORTED_CAPABILITY' as const,
+        if (row.agentKind === 'acp') return { ok: false as const, errorCode: 'UNSUPPORTED_CAPABILITY' as const,
           message: "Change the plugin engine's model in the Worker's own task" };
+        if (row.agentKind === 'antigravity') return { ok: false as const, errorCode: 'UNSUPPORTED_CAPABILITY' as const,
+          message: 'Antigravity tasks do not support runtime model switching in collaboration' };
         orca.assertLocalWorkerOptions(patch);
         check();
         const result = await ports.selection.setOrcaWorkerRuntime({

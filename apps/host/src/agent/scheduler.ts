@@ -54,6 +54,7 @@ function unsupportedScheduleFeature(schedule: Schedule): string | undefined {
   if (schedule.targetSessionId || schedule.persistentSession) return 'existing task targets';
   if (schedule.agentDeviceId || schedule.modelAgentDeviceId) return 'Agents on other devices';
   if (schedule.agentKind === 'acp' || schedule.modelAgentKind === 'acp') return 'plugin engines';
+  if (schedule.agentKind === 'antigravity' || schedule.modelAgentKind === 'antigravity') return 'Antigravity';
   if (schedule.modelGroup) return 'model groups';
   if (schedule.useWorktree) return 'worktree creation';
   if (schedule.preRunHook || schedule.preRunPlugin || schedule.primaryHostKey) return 'pre-run hooks or plugin-owned tasks';
@@ -120,6 +121,7 @@ export function createHostScheduler(ports: HostSchedulerPorts) {
           resolveModelSelection: async selection => {
             const { agentKind } = selection;
             if (agentKind === 'acp') return unsupported('plugin engines');
+            if (agentKind === 'antigravity') return unsupported('Antigravity');
             return resolveScheduledModelSelection({ ...selection, agentKind }, await listProvidersForFire());
           },
           checkModelRoute: (...args) => verdictForModelRouteWithProviders(listProvidersForFire, ...args),

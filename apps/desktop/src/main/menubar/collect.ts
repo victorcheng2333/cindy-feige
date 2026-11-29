@@ -736,8 +736,24 @@ export function usageScope(
   // History covers 90 days here. Daily spend is independent of model-level estimates.
   const month = new Set(days.slice(-30));
   const monthAmounts = { recorded: 0, estimated: 0 };
+  const monthMixed = { recordedUSD: 0, recordedCNY: 0, estimatedUSD: 0, estimatedCNY: 0 };
+  let hasUSD = false;
+  let hasCNY = false;
+  const currencyOf = (money: { currency?: unknown } | null | undefined): 'USD' | 'CNY' =>
+    money?.currency === 'CNY' ? 'CNY' : money?.currency === 'USD' ? 'USD' : scopeCurrency;
   for (const row of payload.days ?? []) {
-    if (month.has(row.day)) monthAmounts.recorded += finite(row.money.amount);
+    if (!month.has(row.day)) continue;
+    monthAmounts.recorded += amountInCurrency(row.money, scopeCurrency);
+    const rawRecorded = finite(row.money.amount);
+    if (rawRecorded > 0) {
+      if (currencyOf(row.money) === 'CNY') {
+        hasCNY = true;
+        monthMixed.recordedCNY += rawRecorded;
+      } else {
+        hasUSD = true;
+        monthMixed.recordedUSD += rawRecorded;
+      }
+    }
   }
   scope.monthAmounts = monthAmounts;
   const indexOfDay = new Map(days.map((day, index) => [day, index]));
@@ -757,12 +773,22 @@ export function usageScope(
     '30': new Map(),
     '90': new Map(),
   };
-  let hasUSD = false;
-  let hasCNY = false;
   for (const row of payload.modelDaily) {
     const index = indexOfDay.get(row.day);
     if (index === undefined) continue;
-    if (month.has(row.day)) monthAmounts.estimated += finite(row.subscriptionEstimateMoney?.amount);
+    if (month.has(row.day)) {
+      monthAmounts.estimated += amountInCurrency(row.subscriptionEstimateMoney, scopeCurrency);
+      const rawEstimated = finite(row.subscriptionEstimateMoney?.amount);
+      if (rawEstimated > 0) {
+        if (currencyOf(row.subscriptionEstimateMoney) === 'CNY') {
+          hasCNY = true;
+          monthMixed.estimatedCNY += rawEstimated;
+        } else {
+          hasUSD = true;
+          monthMixed.estimatedUSD += rawEstimated;
+        }
+      }
+    }
     const daily = scope.daily[index];
     if (row.agentKind === 'auxiliary') {
       // Append auxiliary tokens after the built-in harness slots.
@@ -838,6 +864,7 @@ export function usageScope(
         '30': [...mixedModelBuckets['30'].values()],
         '90': [...mixedModelBuckets['90'].values()],
       },
+      monthAmounts: monthMixed,
       hasUSD,
       hasCNY,
     };
