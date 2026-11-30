@@ -811,6 +811,8 @@ export function usageScope(
     }
     const mixedDay = mixedDaily[index];
     if (harness === 'acp') {
+      if (row.acpHasEstimate) daily.acpEstimate = (daily.acpEstimate ?? 0) + money;
+      if (row.acpMissingPrice || !row.acpHasEstimate) daily.acpMissingPrice = true;
       // Append ACP tokens after the built-in harness slots and auxiliary slot.
       const slot = HARNESSES.length + 1;
       while (daily.tokens.length <= slot) daily.tokens.push(0);

@@ -305,6 +305,8 @@ export interface OrcaWorkspaceInfo {
   } | null;
   ui_capacity: number;
   worker_count: number;
+  /** Internal provenance used by the host's approval context. Omitted from the tool payload. */
+  executionDirectoryAuthoritative?: true;
   workers: Array<{
     worker_id: string;
     session_id: string;
@@ -318,7 +320,7 @@ export interface OrcaWorkspaceInfo {
     queue_paused: boolean;
     label: string | null;
     role: string;
-    agent_kind: ControlWorkerEngine;
+    agent_kind: ControlWorkerEngine | 'antigravity';
     model: string;
     effort: string | null;
     focused: boolean;

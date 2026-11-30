@@ -34,7 +34,9 @@ import {
 } from './claude-long-lived-token.js';
 import { runClaudeSetupToken, type SpawnSetupTokenTerminal } from './claude-setup-token.js';
 import {
+  claudeCliLoginRevision,
   isClaudeCliLoginStatusFresh,
+  isSameClaudeCliLoginStatus,
   peekClaudeCliLoginStatus,
   publishClaudeCliLoginStatus,
   resetClaudeCliLoginStatusForTest,
@@ -295,9 +297,27 @@ async function readClaudeCliLoginStatus(options?: {
 // ── 套餐余量 ──────────────────────────────────────────────────────────────────
 
 const PLAN_USAGE_TIMEOUT_MS = 20_000;
-const PLAN_USAGE_EXIT_GRACE_MS = 3_000;
+/**
+ * 收到响应（或超时）发送 EOF 后给 CLI 的优雅退出宽限：内置 Claude CLI 在 stdin 关闭后
+ * 还要跑完退出钩子及在途 OAuth refresh 的凭证落盘（正常退出约 10s，且内部
+ * waitForHeldOAuthRefresh 会额外等待数秒完成写回）；提前强杀会丢失已轮换的一次性
+ * refresh token，导致下一次请求 invalid_grant 被迫登出。
+ */
+const PLAN_USAGE_EXIT_GRACE_MS = 25_000;
+/** 发送 SIGTERM 后再给 CLI 一段软退窗口，超时才 SIGKILL（Windows 上 SIGTERM 即硬退）。 */
+const PLAN_USAGE_FORCE_KILL_GRACE_MS = 5_000;
 const PLAN_USAGE_REQUEST_ID = 'cindy-plan-usage';
 
+interface PlanUsageSlot {
+  inflight?: {
+    loginRevision: number;
+    settingSources: string;
+    viaStoredLogin: boolean;
+    promise: Promise<ClaudeCliPlanUsage | null>;
+  };
+  /** 上一个在途或收尾中的子进程关闭后 resolve，避免同配置目录并发刷新凭证。 */
+  tail: Promise<void>;
+}
 
 /**
  * 读 Claude 订阅套餐余量:拉起内置 CLI 的 SDK 模式,发 `get_usage` 控制请求(CLI 的
@@ -313,22 +333,43 @@ const PLAN_USAGE_REQUEST_ID = 'cindy-plan-usage';
  * 这里不交令牌句柄;令牌在用户设置里时跳过用户设置,让 CLI 改读存着的普通登录。普通登录
  * 已退出或到期时抛错,调用方沿用任务运行时带回的余量,不把「查不了」当成「没有套餐」。
  */
+// 同配置目录已由 planUsageSlots 串行(含等待上一进程收尾退出);不再套全局读取队列,
+// 否则等待收尾的请求会占住队列名额,阻塞其它目录。
 function readClaudeCliPlanUsage(configDir?: string, isCurrent: () => boolean = () => true): Promise<ClaudeCliPlanUsage | null> {
-  return runClaudeControlRead(async () => {
-    if (!isCurrent()) throw new Error('Claude account changed');
-    return queryClaudeCliPlanUsage(configDir, isCurrent);
-  });
+  if (!isCurrent()) return Promise.reject(new Error('Claude account changed'));
+  return queryClaudeCliPlanUsage(configDir, isCurrent);
 }
 
-async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent: () => boolean): Promise<ClaudeCliPlanUsage | null> {
-  const binary = cliBinaryPath();
-  if (!binary) throw new Error('claude cli unavailable');
-  const status = peekClaudeCliLoginStatus(configDir);
-  if (status?.longLivedToken && status.storedLogin === false) throw new Error('claude stored login unavailable');
-  const viaStoredLogin = !!status?.longLivedToken;
-  // 读余量是用订阅登录发出的 SDK 模式请求,入口与正式订阅会话一致,不继承外层终端的值。
-  const env = { ...await cliEnv({ network: true, configDir }), CLAUDE_CODE_ENTRYPOINT: CLAUDE_SUBSCRIPTION_ENTRYPOINT };
-  if (!isCurrent()) throw new Error('Claude account changed');
+const planUsageSlots = new Map<string, PlanUsageSlot>();
+const activePlanUsageCleanups = new Set<() => void>();
+let planUsageGeneration = 0;
+
+function planUsageKey(configDir?: string): string {
+  if (!configDir) return '';
+  const normalize = (p: string) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const resolved = normalize(configDir);
+  return resolved === normalize(path.join(homedir(), '.claude')) ? '' : resolved;
+}
+
+function currentPlanUsageLoginContext(configDir?: string): {
+  key: string;
+  status: ClaudeCliLoginStatus | null;
+  loginRevision: number;
+} {
+  const key = planUsageKey(configDir);
+  // 显式传入 ~/.claude 与默认账号是同一份登录:统一按默认账号读状态与世代号。
+  const statusDir = key ? configDir : undefined;
+  return { key, status: peekClaudeCliLoginStatus(statusDir), loginRevision: claudeCliLoginRevision(statusDir) };
+}
+
+function runPlanUsageSubprocess(options: {
+  binary: string;
+  env: NodeJS.ProcessEnv;
+  settingSources: string;
+  viaStoredLogin: boolean;
+  onSettled: () => void;
+  onExited: () => void;
+}): Promise<ClaudeCliPlanUsage | null> {
   // --setting-sources user:不读工作区的项目级设置(它们可改写上游 / 鉴权);
   // --strict-mcp-config:不拉起用户配置的 MCP server;--no-session-persistence:不落会话记录。
   const args = [
@@ -338,35 +379,83 @@ async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent:
     '--verbose',
     '--no-session-persistence',
     '--strict-mcp-config',
-    '--setting-sources', status?.longLivedToken === 'settings' ? '' : 'user',
+    '--setting-sources', options.settingSources,
   ];
   return new Promise((resolve, reject) => {
     let child: ChildProcess;
     try {
-      child = spawn(binary, args, { env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      child = spawn(options.binary, args, { env: options.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     } catch (err) {
+      options.onSettled();
+      options.onExited();
       reject(err);
       return;
     }
     let settled = false;
+    let draining = false;
+    let exited = false;
     let buffer = '';
     let exitTimer: ReturnType<typeof setTimeout> | undefined;
+    let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanupTimers = () => {
+      clearTimeout(timer);
+      clearTimeout(exitTimer);
+      clearTimeout(forceKillTimer);
+    };
+    const markExited = () => {
+      if (exited) return;
+      exited = true;
+      cleanupTimers();
+      activePlanUsageCleanups.delete(cleanupForReset);
+      options.onExited();
+    };
     const finish = (err: Error | null, value?: ClaudeCliPlanUsage | null) => {
       if (settled) return;
       settled = true;
+      buffer = '';
       clearTimeout(timer);
+      options.onSettled();
       if (err) reject(err);
       else resolve(value ?? null);
     };
-    const fail = (err: Error) => {
-      if (settled) return;
-      finish(err);
-      child.kill();
+    const drainChild = () => {
+      if (exited || draining) return;
+      draining = true;
+      exitTimer = setTimeout(() => {
+        if (exited) return;
+        log.warn('claude get_usage cli did not exit after EOF; sending SIGTERM');
+        try { child.kill('SIGTERM'); } catch { /* already gone */ }
+        if (exited) return;
+        forceKillTimer = setTimeout(() => {
+          if (exited) return;
+          log.warn('claude get_usage cli did not exit after SIGTERM; sending SIGKILL');
+          try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        }, PLAN_USAGE_FORCE_KILL_GRACE_MS);
+        forceKillTimer.unref?.();
+      }, PLAN_USAGE_EXIT_GRACE_MS);
+      exitTimer.unref?.();
+      try { child.stdin?.end(); } catch { /* stdin already closed */ }
     };
-    const timer = setTimeout(() => fail(new Error('claude get_usage timed out')), PLAN_USAGE_TIMEOUT_MS);
-    child.once('error', fail);
+    const cleanupForReset = () => {
+      exited = true;
+      settled = true;
+      buffer = '';
+      cleanupTimers();
+      activePlanUsageCleanups.delete(cleanupForReset);
+    };
+    activePlanUsageCleanups.add(cleanupForReset);
+
+    const timer = setTimeout(() => {
+      finish(new Error('claude get_usage timed out'));
+      drainChild();
+    }, PLAN_USAGE_TIMEOUT_MS);
+    child.once('error', (err) => {
+      finish(err);
+      markExited();
+    });
     child.once('close', (code) => {
-      clearTimeout(exitTimer);
+      markExited();
       finish(new Error(`claude cli exited before get_usage response (code ${code})`));
     });
     child.stdin?.on('error', () => {
@@ -382,16 +471,13 @@ async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent:
         if (!line) continue;
         const outcome = parseClaudeCliPlanUsageLine(line);
         if (!outcome) continue;
-        if (outcome.error) {
-          fail(new Error(outcome.error));
-          return;
-        }
-        // Quota readers have their own deadlines. Return the reply while EOF
-        // lets the SDK process finish outstanding writes before exiting.
-        if (viaStoredLogin && !outcome.usage) finish(new Error('claude stored login has no plan usage'));
+        // Quota readers have their own deadlines. Return the reply (or error)
+        // while EOF lets the SDK process finish outstanding credential writes
+        // before exiting; only escalate to SIGTERM/SIGKILL if it hangs.
+        if (outcome.error) finish(new Error(outcome.error));
+        else if (options.viaStoredLogin && !outcome.usage) finish(new Error('claude stored login has no plan usage'));
         else finish(null, outcome.usage);
-        exitTimer = setTimeout(() => child.kill('SIGKILL'), PLAN_USAGE_EXIT_GRACE_MS);
-        child.stdin?.end();
+        drainChild();
         return;
       }
     });
@@ -403,6 +489,117 @@ async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent:
       request: { subtype: 'get_usage', skip_behaviors: true },
     });
   });
+}
+
+/**
+ * 读 Claude 订阅套餐余量:拉起内置 CLI 的 SDK 模式,发 `get_usage` 控制请求(CLI 的
+ * /usage 同源,结构化返回),拿到响应后发送 EOF,给 CLI 留出收尾与凭证写回的时间。
+ * 请求由 CLI 用自己的登录发出,Cindy 不接触凭证;不发用户消息,不产生模型调用。
+ * 同一配置目录的并发请求复用在途进程,若上一进程仍在收尾退出则等其关闭后再拉起,
+ * 避免多个 CLI 子进程同时对同一账号轮换一次性 OAuth refresh token。
+ *
+ * `get_usage` 是 CLI 标注为 Experimental 的控制请求,响应形状可能变化 —— 这里只取
+ * `rate_limits` 原样交给调用方解析。CLI 明确声明当前账号没有套餐余量
+ * (`rate_limits_available: false`)时返回 null;启动失败、超时、控制请求报错或响应缺
+ * `rate_limits` 时抛错,由调用方退避。
+ *
+ * 账号改用长期令牌后,余量仍由它旁边那份普通登录来查(长期令牌只有模型请求权限,查不了):
+ * 这里不交令牌句柄;令牌在用户设置里时跳过用户设置,让 CLI 改读存着的普通登录。普通登录
+ * 已退出或到期时抛错,调用方沿用任务运行时带回的余量,不把「查不了」当成「没有套餐」。
+ */
+async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent: () => boolean): Promise<ClaudeCliPlanUsage | null> {
+  const binary = cliBinaryPath();
+  if (!binary) throw new Error('claude cli unavailable');
+  const { key, status, loginRevision } = currentPlanUsageLoginContext(configDir);
+  if (status?.longLivedToken && status.storedLogin === false) throw new Error('claude stored login unavailable');
+  const viaStoredLogin = !!status?.longLivedToken;
+  const settingSources = status?.longLivedToken === 'settings' ? '' : 'user';
+  const effectiveConfigDir = key ? configDir : undefined;
+  const existing = planUsageSlots.get(key);
+  if (
+    existing?.inflight &&
+    existing.inflight.loginRevision === loginRevision &&
+    existing.inflight.settingSources === settingSources &&
+    existing.inflight.viaStoredLogin === viaStoredLogin
+  ) {
+    return existing.inflight.promise;
+  }
+
+  const generation = planUsageGeneration;
+  const previousTail = existing?.tail ?? Promise.resolve();
+  let resolveExit!: () => void;
+  const exitPromise = new Promise<void>((resolve) => {
+    resolveExit = resolve;
+  });
+  const slot: PlanUsageSlot = existing ?? { tail: exitPromise };
+  slot.tail = exitPromise;
+  planUsageSlots.set(key, slot);
+
+  let exitResolved = false;
+  const releaseSlotIfIdle = () => {
+    if (exitResolved && planUsageSlots.get(key) === slot && slot.tail === exitPromise && !slot.inflight) {
+      planUsageSlots.delete(key);
+    }
+  };
+
+  let inflightEntry: NonNullable<PlanUsageSlot['inflight']> | undefined;
+  const clearInflight = () => {
+    if (inflightEntry && slot.inflight === inflightEntry) {
+      slot.inflight = undefined;
+      releaseSlotIfIdle();
+    }
+  };
+
+  const run = (async (): Promise<ClaudeCliPlanUsage | null> => {
+    let delegatedExit = false;
+    const markExited = () => {
+      if (exitResolved) return;
+      exitResolved = true;
+      resolveExit();
+      releaseSlotIfIdle();
+    };
+    try {
+      await previousTail;
+      if (generation !== planUsageGeneration) {
+        clearInflight();
+        markExited();
+        return null;
+      }
+      const currentBinary = cliBinaryPath();
+      if (!currentBinary) throw new Error('claude cli unavailable');
+      const latestLogin = currentPlanUsageLoginContext(configDir);
+      if (latestLogin.status?.longLivedToken && latestLogin.status.storedLogin === false) {
+        throw new Error('claude stored login unavailable');
+      }
+      const effectiveViaStoredLogin = !!latestLogin.status?.longLivedToken;
+      const effectiveSettingSources = latestLogin.status?.longLivedToken === 'settings' ? '' : 'user';
+      // 读余量是用订阅登录发出的 SDK 模式请求,入口与正式订阅会话一致,不继承外层终端的值。
+      const env = { ...await cliEnv({ network: true, configDir: effectiveConfigDir }), CLAUDE_CODE_ENTRYPOINT: CLAUDE_SUBSCRIPTION_ENTRYPOINT };
+      if (!isCurrent()) throw new Error('Claude account changed');
+      if (generation !== planUsageGeneration) {
+        clearInflight();
+        markExited();
+        return null;
+      }
+      delegatedExit = true;
+      return await runPlanUsageSubprocess({
+        binary: currentBinary,
+        env,
+        settingSources: effectiveSettingSources,
+        viaStoredLogin: effectiveViaStoredLogin,
+        onSettled: clearInflight,
+        onExited: markExited,
+      });
+    } catch (err) {
+      clearInflight();
+      if (!delegatedExit) markExited();
+      throw err;
+    }
+  })();
+
+  inflightEntry = { loginRevision, settingSources, viaStoredLogin, promise: run };
+  slot.inflight = inflightEntry;
+  return run;
 }
 
 /**
@@ -603,6 +800,10 @@ function resetClaudeNativeCliForTest(): void {
   resetClaudeCliLoginStatusForTest();
   statusReads.clear();
   cancelAllClaudeCliLogins();
+  planUsageGeneration += 1;
+  for (const cleanup of [...activePlanUsageCleanups]) cleanup();
+  activePlanUsageCleanups.clear();
+  planUsageSlots.clear();
 }
 
 return { claudeCliNetworkEnv, refreshClaudeCliLoginStatus, readClaudeCliLoginStatus, readClaudeCliPlanUsage, parseClaudeCliPlanUsageLine, beginClaudeCliLogin, cancelClaudeCliLogin, cancelAllClaudeCliLogins, invalidateClaudeCliLoginStatus, logoutManagedClaudeCli, runClaudeCliLogin, runClaudeCliLongLivedToken, removeClaudeCliLongLivedToken, resetClaudeNativeCliForTest };

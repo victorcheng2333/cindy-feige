@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+vi.mock('@/session/SessionProjectMoveSheet', () => ({
+  sessionAllowsProjectMove: () => false,
+  useSessionProjectMoveSheet: () => ({ open: vi.fn(), parentClosed: vi.fn(), sheet: null }),
+}));
 vi.mock('@/session/messageActions', () => ({
   writeClipboardText: vi.fn().mockResolvedValue(undefined),
 }));

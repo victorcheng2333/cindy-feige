@@ -72,6 +72,7 @@ import type * as broadcastTap from './device-link/broadcast-tap.js';
 import type { commitMessageMediaRefs } from './cindy-media/chatAttachments.js';
 import { takeMediaToolResult } from './mcp-integrations/mediaToolResultFallback.js';
 import { capToolResultTextForPersist } from '../shared/toolResultPersistCap.js';
+import { snapshotTurnStallDiagnostics, type TurnStallDiagnostics } from './turnStallDiagnostics.js';
 import { redactSensitiveText } from '@cindy/maker-shared/error-redaction';
 import { redactToolInputForUntrustedBoundary } from './toolInputRedaction.js';
 import {
@@ -110,6 +111,12 @@ export interface MessagePersistencePorts {
     ownerScope: ReturnType<typeof broadcastTap.captureDataOwnerBroadcastScope> | null,
   ) => void;
 }
+
+type TurnErrorData = Partial<Record<
+  | 'message' | 'reason' | 'sdkError' | 'toolLoop' | 'outputLimit' | 'reconnectHandoff'
+  | keyof TurnStallDiagnostics,
+  unknown
+>>;
 
 export interface DeferredTurnErrorRow {
   content: Record<string, unknown>;
@@ -3367,17 +3374,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
 
   function onTurnErrorEvent(
     sessionId: string,
-    data:
-      | {
-          message?: unknown;
-          reason?: unknown;
-          sdkError?: unknown;
-          toolLoop?: unknown;
-          outputLimit?: unknown;
-          reconnectHandoff?: unknown;
-        }
-      | null
-      | undefined,
+    data: TurnErrorData | null | undefined,
     agentMeta: AgentMeta | null = null,
     reservedPersistId?: string,
   ): string | undefined {
@@ -3441,13 +3438,10 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
     return persistId;
   }
 
-  /** error 行 content：{ message, reason?, sdkError?, toolLoop?, providerId? }，在入队前同步取值。 */
+  /** 在入队前同步捕获错误内容及适用于该原因的诊断字段。 */
   function buildTurnErrorContent(
     sessionId: string,
-    data:
-      | { reason?: unknown; sdkError?: unknown; toolLoop?: unknown; outputLimit?: unknown; reconnectHandoff?: unknown }
-      | null
-      | undefined,
+    data: TurnErrorData | null | undefined,
     message: string,
   ): Record<string, unknown> {
     const content: Record<string, unknown> = { message };
@@ -3458,6 +3452,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
     if (data?.reason === 'codex_reconnect_stalled' && (data.reconnectHandoff === 'disabled' || data.reconnectHandoff === 'exhausted')) {
       content.reconnectHandoff = data.reconnectHandoff;
     }
+    Object.assign(content, snapshotTurnStallDiagnostics(data));
     const toolLoop = parseToolLoopErrorDetails(data?.toolLoop);
     const outputLimit = parseOutputLimitDetails(data?.outputLimit);
     if (toolLoop) content.toolLoop = toolLoop satisfies ToolLoopErrorDetails;
@@ -3550,16 +3545,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
   /** 在失败那一轮里(错误到达时)同步调用，取好补落要用的 error 行；没有错误文案时返回 null。 */
   function captureDeferredTurnError(
     sessionId: string,
-    data:
-      | {
-          message?: unknown;
-          reason?: unknown;
-          sdkError?: unknown;
-          toolLoop?: unknown;
-          outputLimit?: unknown;
-        }
-      | null
-      | undefined,
+    data: TurnErrorData | null | undefined,
     agentMeta: AgentMeta | null = null,
   ): DeferredTurnErrorRow | null {
     const message = typeof data?.message === 'string' ? redactSensitiveText(data.message) : '';

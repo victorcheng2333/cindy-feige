@@ -1,3 +1,4 @@
+import { sessionAllowsProjectMove, useSessionProjectMoveSheet } from './SessionProjectMoveSheet';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
@@ -30,6 +31,9 @@ type SessionOptionsProps = {
   session?: RemoteSession | null;
   inboxMode?: boolean;
   onAction(action: SessionSwipeAction): void;
+  onMove?(): void;
+  onOpenSharing?(): void;
+  sharingOnly?: boolean;
   onClose(): void;
   onClosed?(): void;
   pinnedAt: string | null | undefined;
@@ -40,7 +44,7 @@ type SessionOptionsProps = {
 export function SessionOptionsPresenter(props: SessionOptionsProps) {
   const { t } = useTranslation();
   const { session, visible } = props;
-  const link = visible && session ? buildMobileSessionDeepLink(session.id, { session }) : null;
+  const link = visible && session && !props.sharingOnly ? buildMobileSessionDeepLink(session.id, { session }) : null;
   const [copyFeedback, setCopyFeedback] = useState<'linkCopied' | 'copyFailed' | null>(null);
   const copyRequest = useRef(0);
   useEffect(() => {
@@ -61,9 +65,18 @@ export function SessionOptionsPresenter(props: SessionOptionsProps) {
     },
   } : undefined;
 
-  return Platform.OS === 'ios'
-    ? <SessionOptionsExpoSheet {...props} copyLink={copyLink} />
-    : <SessionActionSheet {...props} copyLink={copyLink} />;
+  const move = useSessionProjectMoveSheet();
+  const onMove = !props.sharingOnly && sessionAllowsProjectMove(props.session)
+    ? () => move.open(props.session!, props.onClose) : undefined;
+  const onClosed = () => { props.onClosed?.(); move.parentClosed(); };
+  return <>
+    {Platform.OS === 'ios' ? (
+      <SessionOptionsExpoSheet {...props} copyLink={copyLink} onMove={onMove} onClosed={onClosed} />
+    ) : (
+      <SessionActionSheet {...props} copyLink={copyLink} onMove={onMove} onClosed={onClosed} />
+    )}
+    {move.sheet}
+  </>;
 }
 
 const SWATCH_CELL = 44;
@@ -152,6 +165,9 @@ function SessionOptionsExpoSheet({
   inboxMode = false,
   onAction,
   copyLink,
+  onMove,
+  onOpenSharing,
+  sharingOnly = false,
   onClose,
   onClosed,
   pinnedAt,
@@ -165,7 +181,7 @@ function SessionOptionsExpoSheet({
   useEffect(() => {
     if (!visible) setTagsExpanded(false);
   }, [visible]);
-  const menu = buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined);
+  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined);
   const regular = menu.filter(
     (item) => !item.destructive && item.action !== 'archive' && item.action !== 'restore',
   );
@@ -198,11 +214,15 @@ function SessionOptionsExpoSheet({
               testID={`home.sessionActions.${item.action}`}
             />
           ))}
+          {onMove ? <ComposerNativeRow title={t('session.menu.moveToProject')}
+            onPress={onMove} testID="home.sessionActions.move" /> : null}
           {copyLink ? <ComposerNativeRow title={copyLink.label}
             onPress={copyLink.onPress} testID="home.sessionActions.copyLink" /> : null}
+          {onOpenSharing ? <ComposerNativeRow title={t('sharedTask.title')}
+            onPress={onOpenSharing} testID="session.sharingButton" /> : null}
         </Section>
       ) : null}
-      {visible && session ? (
+      {visible && session && !sharingOnly ? (
         <TaskTagsPanel
           key={`${session.canonicalDeviceId ?? session.deviceLinkDeviceId}:${session.id}`}
           session={session}
@@ -215,7 +235,7 @@ function SessionOptionsExpoSheet({
           onPageChange={tagPage.onPageChange}
         />
       ) : null}
-      {!tagsExpanded ? (
+      {!tagsExpanded && destructive.length > 0 ? (
         <Section>
           {destructive.map((item) => (
             <Button

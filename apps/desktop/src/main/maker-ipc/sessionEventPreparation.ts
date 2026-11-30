@@ -109,7 +109,7 @@ export interface PrepareSessionEventDeps extends InteractionDismissedDeps {
   readonly agentInputCoordinatorHolder: Pick<
     AgentInputCoordinator,
     'onTurnEvent' | 'noteSuppressedTerminalError' | 'getActiveInputClientId' | 'getActiveInputClientIds' | 'getAcceptedInputProvenance' | 'isActiveTaskCoordination'
-  > & Partial<Pick<AgentInputCoordinator, 'isActiveInputOwnerAuthored' | 'onBackgroundTurnYieldable'>> | null;
+  > & Partial<Pick<AgentInputCoordinator, 'isActiveInputOwnerAuthored' | 'onBackgroundTurnYieldable' | 'reclaimDiscardedSteers'>> | null;
   readonly handleSilentStopTurnEnd: (
     session: Session,
     doneAt: number,
@@ -259,6 +259,19 @@ export function prepareSessionEvent(
   if (event.type === 'account_usage' && event.source === 'codex' && !session.remoteHostId && !session.agentDeviceId
       && !(event.data as { [NATIVE_SUBSCRIPTION_ACCOUNT]?: boolean })?.[NATIVE_SUBSCRIPTION_ACCOUNT]) {
     pendingCodexAccountUsageSnapshot = event.data;
+  }
+  if (event.type === 'status' || event.type === 'done') {
+    const rawDiscardedSteers = (
+      event.data as { discardedSteerMessageUuids?: unknown } | null | undefined
+    )?.discardedSteerMessageUuids;
+    if (Array.isArray(rawDiscardedSteers)) {
+      const discardedUuids = rawDiscardedSteers.filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      if (discardedUuids.length > 0) {
+        deps.agentInputCoordinatorHolder?.reclaimDiscardedSteers?.(session.id, discardedUuids);
+      }
+    }
   }
   if (event.type === 'status') {
     const data = event.data as {

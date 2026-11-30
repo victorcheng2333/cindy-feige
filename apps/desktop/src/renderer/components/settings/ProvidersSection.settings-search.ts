@@ -32,9 +32,10 @@ export const providersSettings = defineSettings({
       'subscriptionAccounts.add',
       'subscriptionAccounts.existing.connect',
       'subscriptionAccounts.existing.choose',
-      'modelGroups.auto.adjust',
+      'modelGroups.auto.viewInRouting',
       'settings.providers.detail.sameAccountConnections',
       'settings.providers.detail.sameAccountConnectionsHint',
+      'settings.providers.order.hint',
     ],
     aliases: [
       '多账号',
@@ -110,6 +111,7 @@ export const providersSettings = defineSettings({
       'settings.providers.menu.icon',
       'settings.providers.menu.ownImage',
       'settings.providers.wizard.nameLabel',
+      'settings.providers.order.hint',
     ],
   },
   agyAiCredits: {

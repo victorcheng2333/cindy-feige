@@ -113,7 +113,7 @@ export function buildUsageWidgetSnapshot(
           day.tokens[2] ?? 0,
           ...extraTokens,
         ];
-        return { money: [day.money[0], day.money[1], day.money[2]], paid: day.paid, tokens, ...(models && modelTokens ? { models, modelTokens } : {}) };
+        return { ...day, money: [day.money[0], day.money[1], day.money[2]], tokens, ...(models && modelTokens ? { models, modelTokens } : {}) };
       }) : [],
       ...(seriesDaily ? { models: series!.models.flatMap(model => model.harness === 'antigravity' ? [] : [{ ...model, harness: model.harness }]) } : {}),
     },

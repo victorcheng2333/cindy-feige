@@ -36,6 +36,8 @@ export type RemoteMessageRole =
 export interface RemoteSession {
   /** An unsent host draft is not proof that maker:create-session completed. */
   provisional?: boolean;
+  pluginSession?: import('@cindy/maker-shared/mcp-apps').PluginSessionSource;
+  pluginPageActivityPhase?: import('@cindy/maker-shared/session-list').RemoteSessionListSessionLike['pluginPageActivityPhase'];
   /** Explicit host project membership; older hosts fall back to workingDir. */
   projectDir?: string | null;
   tags?: import('@cindy/maker-shared').TaskTag[];

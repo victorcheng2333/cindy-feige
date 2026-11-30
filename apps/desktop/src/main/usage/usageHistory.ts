@@ -108,6 +108,7 @@ function usageAgentKind(value: string): UsageHistoryModel['agentKind'] {
 }
 
 export interface UsageHistoryModel {
+  acpMissingPrice?: boolean;
   agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity' | 'acp' | 'media' | 'auxiliary';
   model: string;
   /** SDK 实报美元 (Claude); Codex 恒 0。 */
@@ -122,6 +123,8 @@ export interface UsageHistoryModel {
 
 /** 每日 × 模型的一行明细 — 右栏堆叠柱状图的分段数据。 */
 export interface UsageHistoryModelDay {
+  acpHasEstimate?: boolean;
+  acpMissingPrice?: boolean;
   requestCount?: number;
   source?: string;
   providerId?: string;
@@ -247,6 +250,7 @@ export function combineUsageDeviceRows(sources: readonly UsageDeviceRows[]): Usa
         modelByKey.set(key, { ...row });
         continue;
       }
+      if (row.acpMissingPrice) existing.acpMissingPrice = true;
       existing.money =
         addCompatibleRegionalMoney([existing.money, row.money], row.money.currency) ?? existing.money;
       if (row.requestCount !== undefined) existing.requestCount = (existing.requestCount ?? 0) + row.requestCount;
@@ -689,7 +693,7 @@ export async function readUsageHistoryWith(
       const quote = getSubscriptionValuePriceFor(usageAgentKind(row.agentKind), displayModelName(row.model), pricing, row.day, priceOverrides);
       money = computePriceQuoteTurnMoney(row, quote) ?? money;
     }
-    if (money.amount > 0) available.add(money.currency);
+    if (money.amount > 0 || (row.agentKind === 'acp' && money.kind === 'value-estimate')) available.add(money.currency);
     return { ...row, money };
   });
   const currencies = [...available].sort();
@@ -735,6 +739,8 @@ export async function readUsageHistoryWith(
   const allModelRows = pricedModels.map((row) => ({
     ...row,
     money: keepCompatibleMoney(row.money),
+    acpHasEstimate: row.agentKind === 'acp' && row.money.kind === 'value-estimate' && row.money.currency === ledgerCurrency,
+    acpMissingPrice: row.agentKind === 'acp' && (row.acpMissingPrice === true || row.money.kind !== 'value-estimate' || row.money.currency !== ledgerCurrency),
   }));
   const modelRows = modelCutoff === null
     ? allModelRows
@@ -824,8 +830,9 @@ export async function readUsageHistoryWith(
     agg.outputTokens += row.outputTokens;
     agg.cacheReadTokens += row.cacheReadTokens;
     agg.cacheCreateTokens += row.cacheCreateTokens;
-    const taggedSubscription = isSubscriptionUsageModel(row.model);
-    const estimate = (taggedSubscription || agentKind === 'antigravity') && row.money.kind === 'value-estimate'
+    if (row.acpMissingPrice) agg.acpMissingPrice = true;
+    const taggedSubscription = agentKind !== 'acp' && isSubscriptionUsageModel(row.model);
+    const estimate = (taggedSubscription || agentKind === 'antigravity' || row.acpHasEstimate) && row.money.kind === 'value-estimate'
       ? row.money
       : taggedSubscription
         ? computePriceQuoteTurnMoney(
@@ -833,7 +840,7 @@ export async function readUsageHistoryWith(
             getSubscriptionValuePriceFor(agentKind, model, pricing, row.day, priceOverrides),
           )
         : null;
-    if (estimate?.amount) {
+    if (estimate && (estimate.amount || row.acpHasEstimate)) {
       subscriptionEstimatesByRow.set(row, estimate);
       if (row.money.kind !== 'actual-cost' || row.money.amount === 0) {
         const estimates = subscriptionEstimatesByKey.get(key) ?? [];
@@ -861,6 +868,7 @@ export async function readUsageHistoryWith(
     const subscriptionEstimateMoney = subscriptionEstimatesByRow.get(row) ?? zeroEstimate();
     const money = apiMoney.amount > 0 ? apiMoney : subscriptionEstimateMoney;
     return {
+      ...(agentKind === 'acp' ? { acpHasEstimate: row.acpHasEstimate, acpMissingPrice: Boolean(row.acpMissingPrice) } : {}),
       day: row.day,
       agentKind,
       requestCount: row.requestCount,

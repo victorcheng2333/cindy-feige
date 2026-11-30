@@ -11,6 +11,7 @@ export type { ClaudeCliLoginStatus } from '@cindy/maker-core/claude-cli-login-st
 let revision = 0;
 const revisions = new Map<string, number>();
 export function claudeCliLoginRevision(configDir?: string): number { return revisions.get(configDir ?? '') ?? 0; }
+let loginStatusRevision = 0;
 
 const statuses = new Map<string, { status: ClaudeCliLoginStatus; at: number }>();
 const statusListeners = new Map<(status: ClaudeCliLoginStatus, configDir?: string) => void, boolean>();
@@ -19,6 +20,11 @@ let onListenerError: (error: unknown) => void = () => {};
 /** 最近一次读到的 CLI 登录态;尚未读过时为 null(调用方按未登录处理)。 */
 export function peekClaudeCliLoginStatus(configDir?: string): ClaudeCliLoginStatus | null {
   return statuses.get(configDir ?? '')?.status ?? null;
+}
+
+/** 默认 CLI 登录态的单调世代号：每次实质登录态变化（换号、登出、令牌变化等）递增。 */
+export function peekClaudeCliLoginStatusRevision(): number {
+  return loginStatusRevision;
 }
 
 /** 缓存是否不超过 maxAgeMs(从未读到过 = 不新鲜)。 */
@@ -41,7 +47,8 @@ export function setClaudeCliLoginStatusListenerErrorHandler(handler: (error: unk
   onListenerError = handler;
 }
 
-function sameLoginStatus(a: ClaudeCliLoginStatus | null, b: ClaudeCliLoginStatus): boolean {
+/** 判断两次登录态是否在账号/凭证维度等价（忽略仅展示文案 planDisplayName）。 */
+export function isSameClaudeCliLoginStatus(a: ClaudeCliLoginStatus | null, b: ClaudeCliLoginStatus): boolean {
   return (
     a !== null &&
     a.loggedIn === b.loggedIn &&
@@ -62,9 +69,10 @@ function sameLoginStatus(a: ClaudeCliLoginStatus | null, b: ClaudeCliLoginStatus
 /** @internal 由 claude-native-cli 写入最新读取结果;变化时通知监听器。 */
 export function publishClaudeCliLoginStatus(status: ClaudeCliLoginStatus, configDir?: string): void {
   const previous = peekClaudeCliLoginStatus(configDir);
-  const loginChanged = !sameLoginStatus(previous, status);
+  const loginChanged = !isSameClaudeCliLoginStatus(previous, status);
   const changed = loginChanged || previous?.planDisplayName !== status.planDisplayName;
   statuses.set(configDir ?? '', { status, at: Date.now() });
+  if (loginChanged && configDir === undefined) loginStatusRevision += 1;
   if (!changed) return;
   if (!previous || previous.loggedIn !== status.loggedIn || previous.email !== status.email ||
       previous.orgId !== status.orgId || previous.authMethod !== status.authMethod)
@@ -85,5 +93,6 @@ export function resetClaudeCliLoginStatusForTest(): void {
   statuses.clear();
   revisions.clear();
   revision++;
+  loginStatusRevision = 0;
   statusListeners.clear();
 }

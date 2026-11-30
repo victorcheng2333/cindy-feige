@@ -181,6 +181,8 @@ export interface MenubarUsageScopeData {
   daily: {
     /** Subscription-equivalent value by harness: claude-code, codex, pi, cursor, antigravity (trailing entries absent in older snapshots). */
     money: [number, number, number, ...number[]];
+    acpEstimate?: number;
+    acpMissingPrice?: boolean;
     /** Actually paid (API) part of `money`, summed across harnesses. */
     paid: number;
     tokens: [number, number, number, ...number[]];

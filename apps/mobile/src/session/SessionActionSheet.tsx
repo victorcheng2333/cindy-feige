@@ -8,6 +8,7 @@ import {
   Archive,
   Clock,
   ArchiveRestore,
+  Folder,
   Link2,
   Pencil,
   Pin,
@@ -58,6 +59,9 @@ export function SessionActionSheet({
   inboxMode = false,
   onAction,
   copyLink,
+  onMove,
+  onOpenSharing,
+  sharingOnly = false,
   onClose,
   onClosed,
   pinnedAt,
@@ -69,6 +73,9 @@ export function SessionActionSheet({
   /** 点菜单项:父级负责关 sheet 并串后续(删除 Alert / 重命名弹窗 / 直接执行)。 */
   onAction(action: SessionSwipeAction): void;
   copyLink?: SessionCopyLinkAction;
+  onMove?(): void;
+  onOpenSharing?(): void;
+  sharingOnly?: boolean;
   onClose(): void;
   /** 关闭动画完成、Modal 真正卸载后触发(兄弟 Modal 时序,同 DeviceMenuModal.onClosed)。 */
   onClosed?(): void;
@@ -84,7 +91,7 @@ export function SessionActionSheet({
   const { colors } = useTheme();
   const { t } = useTranslation();
   const nativeSheet = Platform.OS === "android";
-  const menu = buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined);
+  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined);
 
   return (
     <SessionActionSheetFrame
@@ -142,7 +149,15 @@ export function SessionActionSheet({
                 </Pressable>
               );
             })}
-        {!tagsExpanded && copyLink ? (
+        {!tagsExpanded && onMove ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('session.menu.moveToProject')}
+            onPress={onMove} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+            testID="home.sessionActions.move">
+            <Folder color={colors.textPrimary} size={iconSize.lg} strokeWidth={iconStroke.regular} />
+            <Text style={styles.actionLabel}>{t('session.menu.moveToProject')}</Text>
+          </Pressable>
+        ) : null}
+        {!tagsExpanded && !sharingOnly && copyLink ? (
           <Pressable accessibilityRole="button" accessibilityLabel={copyLink.label}
             onPress={copyLink.onPress} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
             testID="home.sessionActions.copyLink">
@@ -150,7 +165,15 @@ export function SessionActionSheet({
             <Text numberOfLines={1} style={styles.actionLabel}>{copyLink.label}</Text>
           </Pressable>
         ) : null}
-        {visible && session && (
+        {!tagsExpanded && onOpenSharing ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('sharedTask.title')}
+            onPress={onOpenSharing} style={({ pressed }) => [styles.actionRow, pressed && styles.pressed]}
+            testID="session.sharingButton">
+            <Link2 color={colors.textPrimary} size={iconSize.lg} strokeWidth={iconStroke.regular} />
+            <Text style={styles.actionLabel}>{t('sharedTask.title')}</Text>
+          </Pressable>
+        ) : null}
+        {visible && session && !sharingOnly && (
           <TaskTagsPanel
             key={`${session.canonicalDeviceId ?? session.deviceLinkDeviceId}:${session.id}`}
             session={session}

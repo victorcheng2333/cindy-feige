@@ -81,7 +81,11 @@ vi.mock('@/session/remoteSessionStore', async importOriginal => {
       const off = actual.remoteSessionStore.subscribe(listener);
       return () => { state.listeners.delete(listener); off(); };
     },
-  } };
+  },
+  useRemoteSessionDetail: (deviceId: string, sessionId: string) => state.realStore
+    ? actual.useRemoteSessionDetail(deviceId, sessionId)
+    : state.sessions.find(session => session.id === sessionId && session.deviceLinkDeviceId === deviceId) ?? null,
+  };
 });
 vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ accountGeneration: state.accountGeneration }) }));
 vi.mock('@/device-link/DeviceLinkContext', () => ({ useDeviceLink: () => ({
