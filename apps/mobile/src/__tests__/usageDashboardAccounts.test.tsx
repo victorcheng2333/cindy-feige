@@ -11,7 +11,14 @@ const auth = vi.hoisted(() => ({ user: { membershipKind: 'personal' } }));
 vi.mock('@/auth/AuthContext', () => ({ useAuth: () => auth }));
 const sync = vi.hoisted(() => ({ state: null as unknown }));
 vi.mock('@/widgets/usageWidgetSync', () => ({
-  automaticUsageState: () => sync.state, readUsageWidgetStore: () => null, subscribeUsageWidgetStore: () => () => {},
+  automaticUsageState: () => sync.state,
+  usageStateForDevice: () => sync.state,
+  readUsageWidgetStore: () => null,
+  subscribeUsageWidgetStore: () => () => {},
+}));
+const moneyDisplay = vi.hoisted(() => ({ currency: 'original' as 'original' | 'USD' | 'CNY', usdToCny: 6.7 }));
+vi.mock('@/settings/moneyDisplayPreferences', () => ({
+  useMoneyDisplayPreferences: () => moneyDisplay,
 }));
 vi.mock('@/session/MobileProviderMark', () => ({ MobileProviderMark: () => null }));
 // Reduce Motion as the phone last reported it; null is "not known yet".
@@ -236,5 +243,33 @@ describe('drawer without a reading', () => {
     const html = renderToStaticMarkup(<DrawerUsage onOpen={() => {}} />);
     expect(html).toContain(copy);
     expect(html).not.toContain('session.menu.usage.quotaUnavailable');
+  });
+});
+
+// Usage page currency conversion (unit, rendered UsageDashboard): when the user sets display
+// currency to USD, CNY spend and balance must render in USD rather than raw `¥`.
+describe('usage dashboard display currency', () => {
+  it('converts CNY daily spend and balance to USD when moneyDisplay is USD', () => {
+    moneyDisplay.currency = 'USD';
+    moneyDisplay.usdToCny = 6.7;
+    try {
+      const cnyWallet: Source = { ...wallet, value: '¥67.00' };
+      for (const moneySymbol of ['¥', '≈ ¥']) {
+        const snapshot = snapshotOf([cnyWallet], {
+          moneySymbol,
+          usage: {
+            scope: 'all',
+            days: ['2026-11-30'],
+            daily: [{ money: [67, 0, 0], paid: 6.7, tokens: [1000, 0, 0] }],
+          },
+        });
+        const text = new DOMParser().parseFromString(renderToStaticMarkup(<UsageDashboard snapshot={snapshot} />), 'text/html').body.textContent ?? '';
+        expect(text).toContain('≈ $10.00');
+        expect(text).toContain('≈ $1.00');
+        expect(text).not.toContain('¥');
+      }
+    } finally {
+      moneyDisplay.currency = 'original';
+    }
   });
 });

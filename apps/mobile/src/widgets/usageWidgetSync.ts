@@ -4,7 +4,13 @@ import {
   DEVICE_LINK_USAGE_WIDGET_SNAPSHOT_CHANNEL,
   type MobileUsageWidgetSnapshot,
 } from '@cindy/maker-shared/device-link-contract';
+import type { MoneyDisplayPreferences } from '@cindy/maker-shared/money-display';
 import { mobileDebugLog } from '@/debug/mobileDebugLog';
+import {
+  ensureMoneyDisplayPreferencesLoaded,
+  getMoneyDisplayPreferences,
+} from '@/settings/moneyDisplayPreferences';
+import { projectUsageWidgetSnapshotForMoneyDisplay } from './usageWidgetMoneyDisplay';
 
 /** One computer's answer. `update-desktop`: its Cindy is too old to answer. */
 export type UsageWidgetState =
@@ -23,7 +29,12 @@ export interface UsageWidgetStore {
   autoDeviceId: string | null;
   /** Computers a widget can be set to, as listed in its edit sheet. */
   computers: { id: string; name: string }[];
+  /** Display-projected states read by the native iOS/Android widgets. */
   states: Record<string, UsageWidgetState>;
+  /** Original unconverted states from each computer, retained so currency/rate edits re-project losslessly. */
+  rawStates?: Record<string, UsageWidgetState>;
+  /** Last display currency applied to `states`, used if AsyncStorage is transiently unreadable in background. */
+  moneyDisplay?: MoneyDisplayPreferences;
 }
 
 // Absent on binaries built before the widgets (OTA updates reach them too).
@@ -73,9 +84,44 @@ export function subscribeUsageWidgetStore(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-export function writeUsageWidgetStore(store: UsageWidgetStore): boolean {
-  const persisted = native?.writeSnapshot(JSON.stringify(store)) ?? false;
-  publishStore(store);
+function rawUsageStates(store: UsageWidgetStore): Record<string, UsageWidgetState> {
+  return store.rawStates ?? store.states;
+}
+
+function projectUsageWidgetStoreForMoneyDisplay(
+  store: UsageWidgetStore,
+  preferences: MoneyDisplayPreferences,
+): UsageWidgetStore {
+  const rawStates = rawUsageStates(store);
+  const states: Record<string, UsageWidgetState> = {};
+  for (const [id, state] of Object.entries(rawStates)) {
+    states[id] = state.kind === 'snapshot'
+      ? { ...state, snapshot: projectUsageWidgetSnapshotForMoneyDisplay(state.snapshot, preferences) }
+      : state;
+  }
+  return { ...store, states, rawStates, moneyDisplay: preferences };
+}
+
+export function writeUsageWidgetStore(
+  store: UsageWidgetStore,
+  preferences: MoneyDisplayPreferences = getMoneyDisplayPreferences(),
+): boolean {
+  const projected = projectUsageWidgetStoreForMoneyDisplay(store, preferences);
+  const persisted = native?.writeSnapshot(JSON.stringify(projected)) ?? false;
+  publishStore(projected);
+  return persisted;
+}
+
+export function reapplyUsageWidgetMoneyDisplay(
+  userId: string,
+  preferences: MoneyDisplayPreferences = getMoneyDisplayPreferences(),
+): boolean {
+  const stored = readUsageWidgetStore();
+  if (!stored || stored.accountId !== userId) return false;
+  const projected = projectUsageWidgetStoreForMoneyDisplay(stored, preferences);
+  if (JSON.stringify(projected.states) === JSON.stringify(stored.states)) return false;
+  const persisted = native?.writeSnapshot(JSON.stringify(projected)) ?? false;
+  publishStore(projected);
   return persisted;
 }
 
@@ -95,9 +141,15 @@ export function clearUsageWidgetState(): void {
   publishStore(null);
 }
 
+export function usageStateForDevice(store: UsageWidgetStore | null, userId?: string, deviceId?: string | null) {
+  if (!userId || store?.accountId !== userId) return null;
+  const states = rawUsageStates(store);
+  if (deviceId && states[deviceId]) return states[deviceId];
+  return store.autoDeviceId ? states[store.autoDeviceId] ?? null : null;
+}
+
 export function automaticUsageState(store: UsageWidgetStore | null, userId?: string) {
-  if (!userId || store?.accountId !== userId || !store.autoDeviceId) return null;
-  return store.states[store.autoDeviceId] ?? null;
+  return usageStateForDevice(store, userId);
 }
 
 /** Computers that home-screen widgets are set to; the widgets record them when they draw. */
@@ -152,7 +204,7 @@ export async function refreshUsageWidgetStore(
   // dropping its reading then emptied the drawer until that computer answered again.
   const onAccount = new Set(devices.filter(device => !device.isSelf).map(device => device.deviceId));
   const states: Record<string, UsageWidgetState> = {};
-  for (const [id, state] of Object.entries(previous?.states ?? {})) {
+  for (const [id, state] of Object.entries(previous ? rawUsageStates(previous) : {})) {
     if (onAccount.has(id)) states[id] = state;
   }
   let autoDeviceId = previous?.autoDeviceId && onAccount.has(previous.autoDeviceId) ? previous.autoDeviceId : null;
@@ -243,5 +295,8 @@ export async function refreshUsageWidgets(
     readPinnedUsageWidgetDevices(), Date.now, isCurrent,
   );
   if (!isCurrent()) return false;
-  return writeUsageWidgetStore({ ...store, accountId });
+  const loadedPreferences = await ensureMoneyDisplayPreferencesLoaded();
+  if (!isCurrent()) return false;
+  const preferences = loadedPreferences ?? (stored?.accountId === accountId ? stored.moneyDisplay : undefined) ?? getMoneyDisplayPreferences();
+  return writeUsageWidgetStore({ ...store, accountId }, preferences);
 }

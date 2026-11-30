@@ -1,22 +1,32 @@
-import { useState } from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Platform, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { UsageDashboard, useAutomaticUsage } from '@/widgets/UsageDashboard';
+import { useAuth } from '@/auth/AuthContext';
+import { UsageDashboard, useUsageState } from '@/widgets/UsageDashboard';
 import { usageWidgetsSupported } from '@/widgets/usageWidgetSync';
 import { UsageWidgetGuide } from '@/widgets/UsageWidgetGuide';
 import { MainWindowEmptyState } from '@/components/MobilePrimitives';
 import { SimpleStackHeader, simpleScrollInsetProps, simpleScrollScreenSafeAreaEdges } from '@/platform/chrome';
 import { useTheme } from '@/theme';
 import { spacing } from '@/theme/tokens';
-import { goBackGuarded } from '@/utils/backGuard';
+import { coldStartWithHomeUnderneath, goBackGuarded } from '@/utils/backGuard';
 
 export default function UsageScreen() {
   const { t } = useTranslation();
   const { colors } = useTheme();
+  const { initialized, isAuthenticated } = useAuth();
   const router = useRouter();
-  const state = useAutomaticUsage();
+  const navigation = useNavigation();
+  const params = useLocalSearchParams<{ deviceId?: string | string[] }>();
+  const requestedDeviceId = Array.isArray(params.deviceId) ? params.deviceId[0] : params.deviceId;
+  const state = useUsageState(requestedDeviceId);
+  useEffect(() => {
+    if (!initialized || !isAuthenticated) return;
+    const nextState = coldStartWithHomeUnderneath(navigation.getState?.(), 'usage');
+    if (nextState) navigation.reset?.(nextState as never);
+  }, [initialized, isAuthenticated, navigation]);
   const title = t('devices.usageTitle');
   const iosVersion = Platform.OS === 'ios' ? Number.parseInt(String(Platform.Version), 10) : 0;
   const canShowWidgetGuide = usageWidgetsSupported && (iosVersion >= 17 || Platform.OS === 'android');

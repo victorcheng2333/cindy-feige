@@ -19,3 +19,34 @@ export function goBackGuarded(router: Router, fallback: Parameters<Router['repla
   }
   router.replace(fallback);
 }
+
+export interface StackStateLike<T extends { name: string } = { key?: string; name: string; params?: object }> {
+  index: number;
+  routes: readonly T[];
+  routeNames?: readonly string[];
+  key?: string;
+  type?: string;
+  routeKeySeq?: number;
+  stale?: boolean;
+}
+
+/**
+ * 冷启动深链直达内页时，导航栈里只有目标页本身，iOS 原生侧滑返回手势没有上一页可退。
+ * 保留目标页原 route 对象（含 key/params，不重挂、不触发推入动画），仅把首页 `index`
+ * 补插到栈底，使系统侧滑返回与返回按钮一致地回到首页。
+ */
+export function coldStartWithHomeUnderneath<T extends { name: string }>(
+  state: StackStateLike<T> | undefined,
+  expectedRouteName: string,
+) {
+  if (!state || state.index !== 0 || state.routes.length !== 1) return null;
+  const current = state.routes[0];
+  if (!current || current.name !== expectedRouteName) return null;
+  if (state.routeNames && !state.routeNames.includes('index')) return null;
+  return {
+    ...state,
+    stale: false as const,
+    index: 1,
+    routes: [{ name: 'index' }, current],
+  };
+}

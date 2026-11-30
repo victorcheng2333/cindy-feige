@@ -3,9 +3,14 @@ import { AppState, Platform } from 'react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { useDeviceLink } from '@/device-link/DeviceLinkContext';
 import {
+  isMoneyDisplayPreferencesHydrated,
+  useMoneyDisplayPreferences,
+} from '@/settings/moneyDisplayPreferences';
+import {
   clearUsageWidgetState,
   onUsageWidgetBackgroundRefresh,
   readUsageWidgetStore,
+  reapplyUsageWidgetMoneyDisplay,
   refreshUsageWidgets,
   usageWidgetsSupported,
 } from './usageWidgetSync';
@@ -23,6 +28,7 @@ const BACKGROUND_BUDGET_MS = 25_000;
 export function UsageWidgetBridge() {
   const { invoke, readDeviceList, status, holdBackgroundConnection } = useDeviceLink();
   const { initialized, isAuthenticated, accountGeneration, user } = useAuth();
+  const moneyDisplay = useMoneyDisplayPreferences();
   const userId = user?.id ?? null;
   const refreshId = useRef(0);
   const latest = useRef({ invoke, readDeviceList, accountGeneration, userId, holdBackgroundConnection });
@@ -38,6 +44,13 @@ export function UsageWidgetBridge() {
       if (stored && stored.accountId !== userId) clearUsageWidgetState();
     }
   }, [initialized, isAuthenticated, userId]);
+
+  // Keep the App Group snapshot synced with the device's display currency / rate preference.
+  // Wait for hydration so cold start never overwrites a saved USD/CNY widget back to original.
+  useEffect(() => {
+    if (!initialized || !isAuthenticated || !userId || !isMoneyDisplayPreferencesHydrated()) return;
+    reapplyUsageWidgetMoneyDisplay(userId, moneyDisplay);
+  }, [initialized, isAuthenticated, userId, moneyDisplay]);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !userId || !isAuthenticated || status !== 'online') return;

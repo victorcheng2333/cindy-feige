@@ -1,7 +1,9 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { goBackGuarded } from '@/utils/backGuard';
+import { StackRouter } from 'expo-router/build/react-navigation/routers/StackRouter';
+import { coldStartWithHomeUnderneath, goBackGuarded } from '@/utils/backGuard';
+import { reduceStack, stackState } from './navigationFixture';
 
 type RouterLike = Parameters<typeof goBackGuarded>[0];
 
@@ -40,6 +42,31 @@ describe('goBackGuarded', () => {
     const router = makeRouter(() => false);
     goBackGuarded(router, '/devices');
     expect(router.replace).toHaveBeenCalledWith('/devices');
+  });
+});
+
+// Cold-start widget deep link: StackRouter must accept the reset state placing `index`
+// underneath `usage` while preserving `usage`'s route key/params so iOS interactive swipe-back
+// pops to `index` without remounting `usage`. Prior tests did not cover cold-start stack seeding.
+// Minimal input: single-route `usage` StackRouter state; tier: unit via real StackRouter.
+describe('coldStartWithHomeUnderneath', () => {
+  it('inserts index underneath a sole cold-start route so native swipe-back pops to home', () => {
+    const router = StackRouter({ initialRouteName: 'usage' });
+    const config = { routeNames: ['index', 'usage'], routeParamList: { index: undefined, usage: { deviceId: 'mac-1' } }, routeGetIdList: {} };
+    const initial = stackState(config, 'usage');
+    const payload = coldStartWithHomeUnderneath(initial, 'usage');
+    expect(payload).not.toBeNull();
+    const seeded = reduceStack(router, initial, { type: 'RESET', payload: payload as never } as never, config);
+    expect(seeded.index).toBe(1);
+    expect(seeded.routes.map(route => route.name)).toEqual(['index', 'usage']);
+    expect(seeded.routes[0]!.key).toBeTruthy();
+    expect(seeded.routes[1]!.key).toBe(initial.routes[0]!.key);
+    expect(seeded.routes[1]!.params).toEqual({ deviceId: 'mac-1' });
+    // Calling again once index is underneath is a no-op.
+    expect(coldStartWithHomeUnderneath(seeded, 'usage')).toBeNull();
+    // Going back (interactive swipe-back or back button) pops cleanly to index.
+    const afterBack = reduceStack(router, seeded, { type: 'GO_BACK' }, config);
+    expect(afterBack.routes.map(route => route.name)).toEqual(['index']);
   });
 });
 

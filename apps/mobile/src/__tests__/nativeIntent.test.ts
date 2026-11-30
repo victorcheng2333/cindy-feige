@@ -47,6 +47,20 @@ describe('mobile native deep-link redirects', () => {
     }
   });
 
+  // Widget tap contract: iOS home/lock-screen usage widgets open `<scheme>://usage` (optionally
+  // carrying the pinned computer's `deviceId`). Prior tests did not cover `/usage` deep links.
+  // Minimal failing input: `cindycn://usage` / `cindycn://usage?deviceId=mac-1`; tier: unit.
+  it.each([true, false])('routes widget usage links with optional computer scope (initial=%s)', initial => {
+    for (const scheme of ['cindy', 'cindycn', 'cindydev', 'xdt-maker']) {
+      expect(redirectSystemPath({ path: `${scheme}://usage`, initial })).toBe('/usage');
+      expect(redirectSystemPath({ path: `${scheme}://usage?deviceId=mac-1`, initial })).toBe('/usage?deviceId=mac-1');
+      expect(redirectSystemPath({ path: `${scheme}://usage?device=mac-2`, initial })).toBe('/usage?deviceId=mac-2');
+      expect(redirectSystemPath({ path: `${scheme}://usage?deviceId=bad%20id`, initial })).toBe('/usage');
+    }
+    expect(redirectSystemPath({ path: '/usage?deviceId=mac-1', initial })).toBe('/usage?deviceId=mac-1');
+    expect(redirectSystemPath({ path: 'evil://usage', initial })).toBe('evil://usage');
+  });
+
   // 契约：礼品卡兑换码等同于余额，原生入口必须在交给路由前把它收进内存。此前没有任何用例
   // 覆盖 gift 链接；单元层即可验证（一条原生 URL，无网络、存储或原生运行时）。
   it.each([true, false])('receives gift card links without routing their redeem code (initial=%s)', initial => {

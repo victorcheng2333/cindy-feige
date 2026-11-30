@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DeviceView } from '@cindy/device-link';
 import { DEVICE_LINK_USAGE_WIDGET_SNAPSHOT_CHANNEL } from '@cindy/maker-shared/device-link-contract';
 
-const native = vi.hoisted(() => ({ readSnapshot: () => null, readPinnedDeviceIds: () => ['b'], writeSnapshot: vi.fn(() => true) }));
+const native = vi.hoisted(() => ({ readSnapshot: () => null, readPinnedDeviceIds: () => ['b'], writeSnapshot: vi.fn((_json: string) => true) }));
+const storage = vi.hoisted(() => ({ getItem: vi.fn(async () => null as string | null), setItem: vi.fn(async () => undefined), removeItem: vi.fn(async () => undefined) }));
 vi.mock('expo-modules-core', () => ({ requireOptionalNativeModule: () => native }));
+vi.mock('@react-native-async-storage/async-storage', () => ({ default: storage }));
 
 const { refreshUsageWidgetStore, refreshUsageWidgets } = await import('@/widgets/usageWidgetSync');
 
@@ -135,4 +137,127 @@ it('publishes the automatic reading to the active account only', async () => {
   expect(automaticUsageState(readUsageWidgetStore(), 'other')).toBeNull();
   expect(automaticUsageState(readUsageWidgetStore())).toBeNull();
   unsubscribe();
+});
+
+// Regression: mobile moneyDisplay (USD/CNY/rate) must project the widget App Group payload
+// without double-converting across rate edits or reverting to original, and pinned widget links
+// must resolve the pinned computer's state when available. Minimal input: CNY snapshot with
+// daily spend + balance; tier: unit via production writeUsageWidgetStore / reapply / usageStateForDevice.
+it('projects widget snapshots into the selected display currency losslessly and resolves pinned devices', async () => {
+  const {
+    readUsageWidgetStore,
+    reapplyUsageWidgetMoneyDisplay,
+    usageStateForDevice,
+    writeUsageWidgetStore,
+  } = await import('@/widgets/usageWidgetSync');
+  const cnySnapshot = {
+    version: 1 as const,
+    generatedAtMs: 1,
+    updatedAtMs: 1,
+    locale: 'zh-CN',
+    moneySymbol: '¥',
+    sources: [
+      {
+        id: 'cindy-balance', kind: 'balance' as const, name: '余额', logo: 'cindy' as const, monogram: 'C',
+        value: '¥67.00', unit: null, label: null, level: 'normal' as const, fill: 0.5, reserve: false,
+        emphasized: false, when: '', resetsAtMs: null,
+        detail: { title: 'Cindy', plan: '', rings: [], bigValue: '¥67.00', bigUnit: null, bigColor: null, bigCompact: true, bigCaption: '', legend: [] },
+      },
+    ],
+    usage: {
+      scope: 'all' as const,
+      days: ['2026-11-30'],
+      daily: [{ money: [67, 13.4, 0] as [number, number, number], paid: 6.7, acpEstimate: 6.7, models: [67, 13.4], tokens: [1000, 500, 0] as [number, number, number] }],
+    },
+    strings: {},
+  };
+  native.writeSnapshot.mockClear();
+  writeUsageWidgetStore({
+    version: 2,
+    accountId: 'owner',
+    autoDeviceId: 'a',
+    computers: [{ id: 'a', name: 'Mac A' }, { id: 'b', name: 'Mac B' }],
+    states: {
+      a: { kind: 'snapshot', receivedAtMs: 1, deviceName: 'Mac A', snapshot: cnySnapshot },
+      b: { kind: 'snapshot', receivedAtMs: 2, deviceName: 'Mac B', snapshot: { ...cnySnapshot, moneySymbol: '$' } },
+      c: { kind: 'snapshot', receivedAtMs: 3, deviceName: 'Mac C', snapshot: { ...cnySnapshot, moneySymbol: '≈ ¥' } },
+    },
+  }, { currency: 'USD', usdToCny: 6.7 });
+
+  const writtenUsd = JSON.parse(native.writeSnapshot.mock.calls[0]![0] as string);
+  expect(writtenUsd.states.a.snapshot.moneySymbol).toBe('≈ $');
+  expect(writtenUsd.states.a.snapshot.usage.daily[0].money[0]).toBeCloseTo(10, 5);
+  expect(writtenUsd.states.a.snapshot.usage.daily[0].paid).toBeCloseTo(1, 5);
+  expect(writtenUsd.states.a.snapshot.usage.daily[0].acpEstimate).toBeCloseTo(1, 5);
+  expect(writtenUsd.states.a.snapshot.sources[0].value).toBe('≈ $10.00');
+  expect(writtenUsd.states.a.snapshot.sources[0].detail.bigValue).toBe('≈ $10.00');
+  // Already-USD computer stays `$` without conversion prefix.
+  expect(writtenUsd.states.b.snapshot.moneySymbol).toBe('$');
+  // Mixed-currency CN desktop snapshot (`≈ ¥`) must also convert to USD.
+  expect(writtenUsd.states.c.snapshot.moneySymbol).toBe('≈ $');
+  expect(writtenUsd.states.c.snapshot.usage.daily[0].money[0]).toBeCloseTo(10, 5);
+
+  // Changing rate re-projects from rawStates (no double conversion).
+  native.writeSnapshot.mockClear();
+  expect(reapplyUsageWidgetMoneyDisplay('owner', { currency: 'USD', usdToCny: 10 })).toBe(true);
+  const writtenNewRate = JSON.parse(native.writeSnapshot.mock.calls[0]![0] as string);
+  expect(writtenNewRate.states.a.snapshot.usage.daily[0].money[0]).toBeCloseTo(6.7, 5);
+  expect(writtenNewRate.states.a.snapshot.sources[0].value).toBe('≈ $6.70');
+
+  // Same preference is a no-op (does not trigger an extra WidgetKit reload).
+  native.writeSnapshot.mockClear();
+  expect(reapplyUsageWidgetMoneyDisplay('owner', { currency: 'USD', usdToCny: 10 })).toBe(false);
+  expect(native.writeSnapshot).not.toHaveBeenCalled();
+
+  // Switching back to original restores raw CNY values cleanly.
+  expect(reapplyUsageWidgetMoneyDisplay('owner', { currency: 'original', usdToCny: 10 })).toBe(true);
+  const writtenOrig = JSON.parse(native.writeSnapshot.mock.calls[0]![0] as string);
+  expect(writtenOrig.states.a.snapshot.moneySymbol).toBe('¥');
+  expect(writtenOrig.states.a.snapshot.sources[0].value).toBe('¥67.00');
+
+  // Pinned device resolves that device's raw state and falls back to automatic when unknown.
+  expect(usageStateForDevice(readUsageWidgetStore(), 'owner', 'b')).toMatchObject({ deviceName: 'Mac B' });
+  expect(usageStateForDevice(readUsageWidgetStore(), 'owner', 'missing')).toMatchObject({ deviceName: 'Mac A' });
+  expect(usageStateForDevice(readUsageWidgetStore(), 'other', 'b')).toBeNull();
+});
+
+// Regression: if AsyncStorage fails transiently (unhydrated), refreshUsageWidgets must preserve
+// the previously persisted display currency instead of reverting the App Group widget to original.
+// Minimal input: persisted USD store + failing AsyncStorage.getItem; tier: unit via refreshUsageWidgets.
+it('preserves persisted display currency when preference storage read fails', async () => {
+  // reset-modules: simulate cold process restart before AsyncStorage hydration
+  vi.resetModules();
+  storage.getItem.mockRejectedValueOnce(new Error('storage unavailable'));
+  const { isMoneyDisplayPreferencesHydrated } = await import('@/settings/moneyDisplayPreferences');
+  const { refreshUsageWidgets, writeUsageWidgetStore } = await import('@/widgets/usageWidgetSync');
+  const cnySnapshot = {
+    version: 1 as const,
+    generatedAtMs: 1,
+    updatedAtMs: 1,
+    locale: 'zh-CN',
+    moneySymbol: '≈ ¥',
+    sources: [],
+    usage: { scope: 'all' as const, days: ['2026-11-30'], daily: [{ money: [67, 0, 0] as [number, number, number], paid: 6.7, tokens: [100, 0, 0] as [number, number, number] }] },
+    strings: {},
+  };
+  writeUsageWidgetStore({
+    version: 2,
+    accountId: 'owner',
+    autoDeviceId: 'a',
+    computers: [{ id: 'a', name: 'Mac A' }],
+    states: { a: { kind: 'snapshot', receivedAtMs: 1, deviceName: 'Mac A', snapshot: cnySnapshot } },
+  }, { currency: 'USD', usdToCny: 6.7 });
+  native.writeSnapshot.mockClear();
+  const latest = { current: {
+    readDeviceList: async () => ({ devices: [device('a')] }),
+    invoke: (async () => ({ ok: true, snapshot: cnySnapshot })) as never,
+    accountGeneration: 1,
+    userId: 'owner',
+  } };
+  expect(isMoneyDisplayPreferencesHydrated()).toBe(false);
+  expect(await refreshUsageWidgets(latest, 1, () => true)).toBe(true);
+  expect(isMoneyDisplayPreferencesHydrated()).toBe(false);
+  const written = JSON.parse(native.writeSnapshot.mock.calls[0]![0] as string);
+  expect(written.states.a.snapshot.moneySymbol).toBe('≈ $');
+  expect(written.states.a.snapshot.usage.daily[0].money[0]).toBeCloseTo(10, 5);
 });

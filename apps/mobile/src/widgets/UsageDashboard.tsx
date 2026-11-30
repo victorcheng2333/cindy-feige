@@ -7,9 +7,22 @@ import { UsageQuotaColumns } from './UsageQuotaColumns';
 import { CountUp, useOpeningMotion } from './usageOpeningMotion';
 import { Text } from '@/components/AppText';
 import { useAuth } from '@/auth/AuthContext';
-import { automaticUsageState, readUsageWidgetStore, subscribeUsageWidgetStore } from './usageWidgetSync';
+import { useMoneyDisplayPreferences } from '@/settings/moneyDisplayPreferences';
+import {
+  automaticUsageState,
+  readUsageWidgetStore,
+  subscribeUsageWidgetStore,
+  usageStateForDevice,
+} from './usageWidgetSync';
+import { projectUsageWidgetSnapshotForMoneyDisplay } from './usageWidgetMoneyDisplay';
 import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
 import { fontWeight, iconSize, lineHeight, radius, spacing, typeScale } from '@/theme/tokens';
+
+export function useUsageState(deviceId?: string | null) {
+  const { user, isAuthenticated } = useAuth();
+  const store = useSyncExternalStore(subscribeUsageWidgetStore, readUsageWidgetStore, () => null);
+  return usageStateForDevice(store, isAuthenticated ? user?.id : undefined, deviceId);
+}
 
 export function useAutomaticUsage() {
   const { user, isAuthenticated } = useAuth();
@@ -157,13 +170,15 @@ export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: 
   const { colors } = useTheme();
   const s = useThemedStyles(styles);
   const { user } = useAuth();
-  const { sources, usage, strings } = snapshot;
+  const moneyDisplay = useMoneyDisplayPreferences();
+  const displaySnapshot = projectUsageWidgetSnapshotForMoneyDisplay(snapshot, moneyDisplay);
+  const { sources, usage, strings } = displaySnapshot;
   const day = usage.daily.at(-1);
-  const money = (amount: number) => snapshot.moneySymbol + amount.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const money = (amount: number) => displaySnapshot.moneySymbol + amount.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const grouped = usageSeries(usage, colors, t('devices.usageOther'));
   // Largest first; a merged "Other" always closes the list.
   const series = [...grouped].sort((a, b) => (a.index < 0 ? 1 : b.index < 0 ? -1 : b.tokens - a.tokens));
-  const staleNotice = useStaleNotice(snapshot);
+  const staleNotice = useStaleNotice(displaySnapshot);
   const periodTotal = usage.daily.reduce((total, day) => total + sum(day.tokens), 0);
   const accounts = sources.filter(source => source.kind === 'subscription');
   return <View style={{ gap: spacing.lg }}>
@@ -174,14 +189,14 @@ export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: 
         <UsageQuotaColumns sources={accounts} strings={strings} stale={!!staleNotice} />
       </View>}
     <View style={s.card}>
-      <View style={s.between}><Text style={s.section}>{usageDayLabel(snapshot, t('session.menu.usage.today'))}</Text>
+      <View style={s.between}><Text style={s.section}>{usageDayLabel(displaySnapshot, t('session.menu.usage.today'))}</Text>
         <TokenScope scope={usage.scope} name={name} /></View>
       {day ? <>
         <View><Text style={s.hero}>{compact(sum(day.tokens), i18n.language)} <Text style={s.meta}>{t('session.menu.usage.tokenUnit')}</Text></Text>
-          <Text style={s.meta}>{t('session.menu.usage.estimatedValue')} {money(sum(day.money))} · {t('session.menu.usage.actualCost')} {money(day.paid)}</Text></View>
+          <Text style={s.meta}>{t('session.menu.usage.estimatedValue')} {money(sum(day.money) + (day.acpEstimate ?? 0))} · {t('session.menu.usage.actualCost')} {money(day.paid)}</Text></View>
         <View>{strings.dailyAverage && <Text style={[s.meta, { textAlign: 'right', marginBottom: spacing.sm }]}>
           {strings.dailyAverage} {compact(periodTotal / usage.daily.length, i18n.language)} {t('session.menu.usage.tokenUnit')}</Text>}
-          <HistoryBars snapshot={snapshot} />
+          <HistoryBars snapshot={displaySnapshot} />
           <View style={s.between}><Text style={s.meta}>{usage.days.at(-Math.min(30, usage.days.length))}</Text><Text style={s.meta}>{usage.days.at(-1)}</Text></View></View>
         <View style={s.breakdown}>
           <View style={s.between}><Text style={s.section}>{t('session.menu.usage.totalTokens')}</Text>
@@ -200,7 +215,7 @@ export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: 
         <Text style={s.meta}>{source.value ?? source.label}</Text>
       </View>
     ))}
-    {snapshot.updatedAtMs != null && <Text style={s.meta}>{t('session.menu.usage.lastUpdated', { time: new Date(snapshot.updatedAtMs).toLocaleString(i18n.language) })}</Text>}
+    {displaySnapshot.updatedAtMs != null && <Text style={s.meta}>{t('session.menu.usage.lastUpdated', { time: new Date(displaySnapshot.updatedAtMs).toLocaleString(i18n.language) })}</Text>}
   </View>;
 }
 

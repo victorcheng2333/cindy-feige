@@ -284,7 +284,17 @@ struct WidgetFormat {
   }
 
   func referenceValue(_ value: Double, missing: Bool, hasQuote: Bool) -> String {
-    let formatted = value > 0 && value < 0.01 ? "<" + money(0.01) : money(value)
+    let formatted: String
+    if value > 0 && value < 0.01 {
+      let symbol = snapshot?.moneySymbol ?? "$"
+      if symbol.hasPrefix("≈ ") {
+        formatted = "≈ <" + String(symbol.dropFirst(2)) + String(format: "%.2f", 0.01)
+      } else {
+        formatted = "<" + money(0.01)
+      }
+    } else {
+      formatted = money(value)
+    }
     guard missing else { return formatted }
     if value > 0 || hasQuote { return "\(formatted) · \(WidgetText.text("partialEstimate", locale: locale))" }
     return WidgetText.text("estimateUnavailable", locale: locale)

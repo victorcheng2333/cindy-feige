@@ -9,6 +9,7 @@ import {
 
 const KEY = "cindy.mobile.money-display.v1";
 let snapshot = normalizeMoneyDisplay(null);
+let hydrated = false;
 let loaded: Promise<void> | undefined;
 let writes = Promise.resolve();
 const listeners = new Set<() => void>();
@@ -20,16 +21,22 @@ const subscribe = (listener: () => void) => {
   };
 };
 export const getMoneyDisplayPreferences = () => snapshot;
+export const isMoneyDisplayPreferencesHydrated = () => hydrated;
 function load() {
   loaded ??= AsyncStorage.getItem(KEY)
     .then((raw) => {
       snapshot = normalizeMoneyDisplay(JSON.parse(raw ?? "{}"));
+      hydrated = true;
       notify();
     })
     .catch(() => {
       loaded = undefined;
     });
   return loaded;
+}
+export async function ensureMoneyDisplayPreferencesLoaded(): Promise<MoneyDisplayPreferences | null> {
+  await load();
+  return hydrated ? snapshot : null;
 }
 export function saveMoneyDisplayPreferences(
   value: Partial<MoneyDisplayPreferences>,
@@ -44,6 +51,7 @@ export function saveMoneyDisplayPreferences(
         await AsyncStorage.setItem(KEY, JSON.stringify(overrides));
       else await AsyncStorage.removeItem(KEY);
       snapshot = next;
+      hydrated = true;
       notify();
     });
   writes = write;

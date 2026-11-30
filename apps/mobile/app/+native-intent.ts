@@ -120,6 +120,32 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       const normalizedQuery = normalizedParams.join('&');
       return `/sessions/${encodeURIComponent(sessionId)}${normalizedQuery ? `?${normalizedQuery}` : ''}${fragment}`;
     }
+    // Home-screen / lock-screen usage widgets open `/usage` (optionally pinned to a computer).
+    if (supportedScheme && pathname === '/usage') {
+      const fragmentIndex = noScheme.indexOf('#');
+      const pathAndQuery = fragmentIndex < 0 ? noScheme : noScheme.slice(0, fragmentIndex);
+      const queryIndex = pathAndQuery.indexOf('?');
+      const query = queryIndex < 0 ? '' : pathAndQuery.slice(queryIndex + 1);
+      let requestedDeviceId: string | null = null;
+      let fallbackDeviceId: string | null = null;
+      for (const pair of query.split('&')) {
+        if (!pair) continue;
+        const equalsIndex = pair.indexOf('=');
+        const rawKey = equalsIndex < 0 ? pair : pair.slice(0, equalsIndex);
+        const rawValue = equalsIndex < 0 ? '' : pair.slice(equalsIndex + 1);
+        try {
+          const key = decodeURIComponent(rawKey);
+          const value = decodeURIComponent(rawValue);
+          if (!/^[A-Za-z0-9._:-]{1,128}$/.test(value)) continue;
+          if (key === 'deviceId') requestedDeviceId = value;
+          else if (key === 'device' && !fallbackDeviceId) fallbackDeviceId = value;
+        } catch {
+          // Ignore malformed query pairs.
+        }
+      }
+      const targetDeviceId = requestedDeviceId ?? fallbackDeviceId;
+      return targetDeviceId ? `/usage?deviceId=${encodeURIComponent(targetDeviceId)}` : '/usage';
+    }
     // OAuth 冷启动回首页；热回跳不导航，保留正在处理授权的页面。
     // PKCE 仍由 AuthProvider 的独立 Linking 监听处理。其余深链沿用原规则。
     const device = /^(?:(?:cindy|cindycn|cindydev):\/\/|\/)devices\/([A-Za-z0-9_-]{1,128})$/.exec(path);

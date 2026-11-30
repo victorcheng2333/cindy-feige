@@ -7,6 +7,8 @@ struct UsageEntry: TimelineEntry {
   let state: WidgetState
   /// How many leading sources the edit sheet placed first (`QuotaWidgetView.pinnedCount`).
   var pinnedCount = 0
+  /// Pinned computer ID from the edit sheet, nil when following "automatic".
+  var computerID: String? = nil
 }
 
 /// Reads the state the app last wrote for the widget's computer. Entries every 15 minutes keep
@@ -31,17 +33,24 @@ struct UsageProvider<Configuration: UsageWidgetConfiguration>: AppIntentTimeline
   }
 
   private static func entry(_ configuration: Configuration, at date: Date) -> UsageEntry {
+    let computerID = configuration.computerID.flatMap { $0 == ComputerEntity.autoID ? nil : $0 }
     let state = WidgetState.load(computer: configuration.computerID)
     if let arranged = state.arranged(pinned: configuration.pinnedAccounts, hidden: configuration.hiddenAccounts) {
-      return UsageEntry(date: date, state: arranged.state, pinnedCount: arranged.pinnedCount)
+      return UsageEntry(date: date, state: arranged.state, pinnedCount: arranged.pinnedCount, computerID: computerID)
     }
-    return UsageEntry(date: date, state: state)
+    return UsageEntry(date: date, state: state, computerID: computerID)
   }
 }
 
-private func openAppURL() -> URL? {
+private func openUsageURL(computerID: String? = nil) -> URL? {
   guard let scheme = Bundle.main.object(forInfoDictionaryKey: "CindyURLScheme") as? String else { return nil }
-  return URL(string: "\(scheme)://")
+  var components = URLComponents()
+  components.scheme = scheme
+  components.host = "usage"
+  if let computerID, !computerID.isEmpty, computerID != ComputerEntity.autoID {
+    components.queryItems = [URLQueryItem(name: "deviceId", value: computerID)]
+  }
+  return components.url
 }
 
 /// The Mac desktop has no lock screen accessories.
@@ -57,7 +66,7 @@ struct QuotaWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: "CindyQuotaWidget", intent: QuotaWidgetIntent.self, provider: UsageProvider()) { entry in
       UsageWidgetRoot(entry: entry, quota: true)
-        .widgetURL(openAppURL())
+        .widgetURL(openUsageURL(computerID: entry.computerID))
     }
     .configurationDisplayName(WidgetText.text("quotaName"))
     .description(WidgetText.text("quotaDescription"))
@@ -70,7 +79,7 @@ struct DailyUsageWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: "CindyDailyUsageWidget", intent: SelectComputerIntent.self, provider: UsageProvider()) { entry in
       UsageWidgetRoot(entry: entry, quota: false)
-        .widgetURL(openAppURL())
+        .widgetURL(openUsageURL(computerID: entry.computerID))
     }
     .configurationDisplayName(WidgetText.text("usageName"))
     .description(WidgetText.text("usageDescription"))

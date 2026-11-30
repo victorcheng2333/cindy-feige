@@ -9,6 +9,8 @@ const mock = vi.hoisted(() => ({
   platform: { OS: 'ios', Version: '18.0' },
   supported: true,
   nativeButton: false,
+  reset: vi.fn(),
+  navState: { index: 1, routes: [{ key: 'index-1', name: 'index' }, { key: 'usage-1', name: 'usage' }], routeNames: ['index', 'usage'] },
 
   action: undefined as { onPress(): void } | undefined,
 }));
@@ -18,11 +20,17 @@ vi.mock('react-native', () => ({ Platform: mock.platform, View: ({ children, acc
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock('expo-router', () => ({
   useRouter: () => ({}),
+  useNavigation: () => ({ getState: () => mock.navState, reset: mock.reset }),
+  useLocalSearchParams: () => ({}),
   Stack: { Toolbar: Object.assign(({ children }: { children: ReactNode }) => children, {
     Button: (props: { onPress(): void }) => { mock.nativeButton = true; mock.action = props; return null; },
   }) },
 }));
-vi.mock('@/utils/backGuard', () => ({ goBackGuarded: vi.fn() }));
+vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ initialized: true, isAuthenticated: true }) }));
+vi.mock('@/utils/backGuard', async () => {
+  const actual = await vi.importActual<typeof import('@/utils/backGuard')>('@/utils/backGuard');
+  return { ...actual, goBackGuarded: vi.fn() };
+});
 vi.mock('@/theme', () => ({ useTheme: () => ({ colors: {} }), useThemedStyles: () => ({}) }));
 vi.mock('@/components/AppText', () => ({ Text: ({ children }: { children: ReactNode }) => <span>{children}</span> }));
 vi.mock('react-native-svg', () => ({
@@ -36,7 +44,7 @@ vi.mock('@/components/MobilePrimitives', () => ({
 vi.mock('@/session/CompanionSheet', () => ({
   CompanionSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => visible ? <section>{children}</section> : null,
 }));
-vi.mock('@/widgets/UsageDashboard', () => ({ useAutomaticUsage: () => null }));
+vi.mock('@/widgets/UsageDashboard', () => ({ useAutomaticUsage: () => null, useUsageState: () => null }));
 vi.mock('@/widgets/usageWidgetSync', () => ({ get usageWidgetsSupported() { return mock.supported; } }));
 vi.mock('@/platform/chrome', () => ({
   SimpleStackHeader: ({ action, rightToolbar }: { action?: typeof mock.action; rightToolbar?: ReactNode }) => {
@@ -59,6 +67,8 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mock.supported = true;
   mock.nativeButton = false;
+  mock.reset.mockClear();
+  mock.navState = { index: 1, routes: [{ key: 'index-1', name: 'index' }, { key: 'usage-1', name: 'usage' }], routeNames: ['index', 'usage'] };
   host = document.createElement('div');
   root = createRoot(host);
 });
@@ -97,4 +107,16 @@ it.each([
   mock.supported = supported;
   act(() => root.render(<UsageScreen />));
   expect(mock.action).toBeUndefined();
+});
+
+// Cold-start widget deep link into UsageScreen (unit, rendered UsageScreen): when `usage` is the
+// only route in the stack, UsageScreen seeds `index` underneath so native swipe-back works.
+it('seeds index underneath usage on cold start so swipe-back returns to home', () => {
+  mock.navState = { index: 0, routes: [{ key: 'usage-cold', name: 'usage' }], routeNames: ['index', 'usage'] };
+  act(() => root.render(<UsageScreen />));
+  expect(mock.reset).toHaveBeenCalledWith(expect.objectContaining({
+    stale: false,
+    index: 1,
+    routes: [{ name: 'index' }, { key: 'usage-cold', name: 'usage' }],
+  }));
 });
