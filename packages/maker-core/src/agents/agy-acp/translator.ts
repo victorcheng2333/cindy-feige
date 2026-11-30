@@ -38,6 +38,7 @@ const OUTPUT_LIMIT_MESSAGE = 'The model reached its output limit. The response m
 
 interface ToolState extends AcpToolCallFields {
   settled: boolean;
+  startedAt: number;
 }
 
 interface ThinkingBlock {
@@ -69,6 +70,8 @@ export interface AcpUpdateTranslatorOptions {
   /** Enables Antigravity `invoke_subagent` → `agent_task_update` lifecycle events. */
   emitAgySubagentTasks?: boolean;
   onSubagentLaunched?: (launch: AcpLaunchedSubagent) => void;
+  /** Fired whenever a subagent launcher (`invoke_subagent` / `swarm add`) completes, even without a childId in tool output. */
+  onSubagentLauncherCompleted?: (startedAt: number) => void;
   onSubagentsKilled?: (childIds: readonly string[] | 'all') => void;
   onSubagentMessaged?: (childId: string) => void;
   classifyWarning?: (text: string) => AcpWarningClassification | undefined;
@@ -355,6 +358,10 @@ export class AcpUpdateTranslator {
     this.awaitingOtherAsyncLaunch = false;
   }
 
+  clearAwaitingSubagentLaunch(): void {
+    this.awaitingSubagentLaunch = false;
+  }
+
   hasOpenThinking(): boolean {
     return this.thinking !== null;
   }
@@ -487,7 +494,7 @@ export class AcpUpdateTranslator {
     }
     let tool = this.tools.get(fields.toolCallId);
     if (!tool) {
-      tool = { ...fields, settled: false };
+      tool = { ...fields, settled: false, startedAt: this.now() };
       this.tools.set(fields.toolCallId, tool);
       this.emitToolUse(tool, events);
     } else {
@@ -516,8 +523,10 @@ export class AcpUpdateTranslator {
     if (!tool.settled && (tool.status === 'completed' || tool.status === 'failed')) {
       if (tool.status === 'completed') {
         const launchKind = classifyAsyncBackgroundLauncher(tool);
-        if (launchKind === 'subagent') this.awaitingSubagentLaunch = true;
-        else if (launchKind === 'other') this.awaitingOtherAsyncLaunch = true;
+        if (launchKind === 'subagent') {
+          this.awaitingSubagentLaunch = true;
+          this.options.onSubagentLauncherCompleted?.(tool.startedAt);
+        } else if (launchKind === 'other') this.awaitingOtherAsyncLaunch = true;
         else if (isAsyncBackgroundCanceller(tool)) this.awaitingSubagentLaunch = false;
       }
       this.settleTool(tool, events, tool.status === 'failed' ? 'failed' : 'done');

@@ -2281,6 +2281,141 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       vi.useRealTimers();
     }
   });
+
+  // 测试价值
+  // - 生产入口与可观察结果：AcpSession.send → session/update(invoke_subagent / tool / text) → session/prompt(end_turn) → AcpSession.isTurnRunning / events；
+  //   验证同一轮中在途子代理已经完成（经由在途活跃观测或晚于发起时刻的磁盘完成时间戳）时，
+  //   `session/prompt` 返回 `end_turn` 立即结束回合而非卡死在 30 分钟后台等待，同时仍保护新拉起尚未落盘的子代理与未结束的后台工具。
+  // - Bug／规则依据：真实线上复现（2026-11-30，`i6h3872n5i6fcoiwc8hfm0b9`）：同轮拉起的子代理汇报完成后，`awaitingSubagentLaunch` 未清零，
+  //   `settleLease` 跳过磁盘探测并以 `observedActiveSubagents = false` 进入 30 分钟后台等待，导致任务在全部工作结束后仍长期显示「运行中」。
+  // - 现有覆盖缺口：现有用例只覆盖「`invoke_subagent` 后立刻 `end_turn`」与「`session/prompt` 挂起不返回」，未覆盖子代理在途完成后再返回 `end_turn` 的路径。
+  // - 最小失败输入：同轮调用 `Run invoke_subagent`、子代理在途完成（`activeSubagents: false`）后 `session/prompt` 返回 `end_turn`。
+  // - tier：unit（fake ACP transport + fake timers，无外部进程或网络）。
+  it('settles cleanly when end_turn lands after an in-flight subagent already finished without prematurely ending fresh launches', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-11-30T14:19:23.000Z'));
+      let state: {
+        pendingReply: boolean;
+        hasPendingTranscriptStep?: boolean;
+        activeSubagents: boolean | null;
+        hasIdleAliveSubagents?: boolean;
+        latestSubagentFinishedAtMs?: number;
+      } = { pendingReply: false, activeSubagents: true, hasIdleAliveSubagents: false };
+      let childSnapshotStatus: 'running' | 'completed' = 'running';
+      const agent = createFakeAgent();
+      const { session, events } = await open(agent, {
+        agentKind: 'antigravity',
+        steerByPrompt: true,
+        continueWhileToolsPending: true,
+        replyEndsWithUsageUpdate: true,
+        backgroundCommandHoldMaxMs: 30 * 60_000,
+        backgroundContinuationDelaysMs: { afterToolSettledMs: 30, afterThinkingMs: 40, afterTextMs: 50, pollMs: 40 },
+        checkBackgroundActivity: async () => state,
+        pollSubagentRuns: async () => [{
+          childId: 'sub-in-flight-1',
+          status: childSnapshotStatus,
+          startedAt: Date.now() - 500,
+          updatedAt: Date.now(),
+          ...(childSnapshotStatus === 'completed' ? { endedAt: Date.now(), returnedResult: 'NO P0/P1' } : {}),
+        }],
+      });
+
+      // 1. Observed active during in-flight turn (even without childId in invoke_subagent output),
+      // then child completes, parent runs follow-up work, and prompt resolves end_turn.
+      await session.send({ type: 'user', content: 'commit and push' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-1', title: 'Run invoke_subagent', status: 'completed' });
+      agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Waiting for review.' } });
+      agent.update({ sessionUpdate: 'usage_update', used: 1_000, size: 100_000 });
+      await vi.advanceTimersByTimeAsync(60); // in-flight check sees activeSubagents: true and adopts running child
+      expect(session.isTurnRunning()).toBe(true);
+
+      // Subagent finishes while session/prompt is still open; parent pushes and resolves end_turn.
+      await vi.advanceTimersByTimeAsync(5_000);
+      state = { pendingReply: false, activeSubagents: false, hasIdleAliveSubagents: true };
+      childSnapshotStatus = 'completed';
+      await vi.advanceTimersByTimeAsync(60); // subagent snapshot flips to completed
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'push-1', title: 'git push', status: 'completed' });
+      agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Pushed.' } });
+      agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(1));
+      expect(session.isTurnRunning()).toBe(false);
+      expect(events.at(-1)?.data).toMatchObject({ status: 'completed', result: 'Pushed.' });
+
+      // 2. Fast-finishing subagent never polled while running: latestSubagentFinishedAtMs >= launch start proves completion.
+      await session.send({ type: 'user', content: 'quick subagent' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
+      const launch2At = Date.now();
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-2', title: 'Run invoke_subagent', status: 'completed' });
+      await vi.advanceTimersByTimeAsync(500);
+      state = {
+        pendingReply: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: launch2At + 400,
+      };
+      agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Quick done.' } });
+      agent.prompts[1]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(2));
+      expect(session.isTurnRunning()).toBe(false);
+
+      // 3. Guard: a freshly launched second subagent whose file has not hit disk yet (stale older finish timestamp)
+      // must STILL hold the turn open until it runs and completes.
+      await session.send({ type: 'user', content: 'fresh launch guard' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(3));
+      const launch3At = Date.now();
+      state = {
+        pendingReply: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: launch3At - 1_000, // stale finish from turn 2
+      };
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-3', title: 'Run invoke_subagent', status: 'completed' });
+      agent.prompts[2]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(session.isTurnRunning()).toBe(true);
+      expect(events.filter(e => e.type === 'done')).toHaveLength(2);
+
+      // Once the new child finishes after launch3At, polling settles cleanly.
+      state = {
+        pendingReply: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: launch3At + 300,
+      };
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(3));
+      expect(session.isTurnRunning()).toBe(false);
+
+      // 4. Stale finished subagent + pending background tool on end_turn settles once the tool completes.
+      await session.send({ type: 'user', content: 'finished subagent plus bg push' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(4));
+      const launch4At = Date.now();
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-4', title: 'Run invoke_subagent', status: 'completed' });
+      await vi.advanceTimersByTimeAsync(200);
+      state = {
+        pendingReply: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: launch4At + 150,
+      };
+      agent.update({ sessionUpdate: 'tool_call', toolCallId: 'bg-push-4', title: 'git push', status: 'in_progress' });
+      agent.prompts[3]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.advanceTimersByTimeAsync(80);
+      expect(session.isTurnRunning()).toBe(true);
+      agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'bg-push-4', status: 'completed' });
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(4));
+      expect(session.isTurnRunning()).toBe(false);
+
+      await session.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('AcpSession background wait yielding & steer flush', () => {

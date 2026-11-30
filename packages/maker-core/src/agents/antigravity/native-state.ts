@@ -725,6 +725,13 @@ export interface AntigravityBackgroundState {
    * etc.) after reporting back without being cancelled by a system stop notice.
    */
   hasIdleAliveSubagents: boolean;
+  /**
+   * Newest unix ms timestamp at which a finished/reported detached subagent completed
+   * (present only when `activeSubagents === false`). Lets the session distinguish a subagent
+   * that already finished after the current turn's launch from a stale finished child left
+   * behind by an earlier turn.
+   */
+  latestSubagentFinishedAtMs?: number;
 }
 
 /**
@@ -765,6 +772,12 @@ export async function readAntigravityBackgroundState(
   const subagentsDir = await resolveAntigravityManagedPath(stateDir, subagentDirSegments, 'directory');
   let activeSubagents: boolean | null = null;
   let hasIdleAliveSubagents = false;
+  let latestSubagentFinishedAtMs: number | undefined;
+  const recordFinishedAt = (ts: number | undefined): void => {
+    if (ts !== undefined && ts > 0 && (latestSubagentFinishedAtMs === undefined || ts > latestSubagentFinishedAtMs)) {
+      latestSubagentFinishedAtMs = ts;
+    }
+  };
   if (subagentsDir) {
     const entries = await fsp.readdir(subagentsDir.path).catch(() => undefined);
     const childFiles = entries?.filter(name => name.endsWith('.json') && NATIVE_SESSION_ID.test(name.slice(0, -5))) ?? [];
@@ -788,15 +801,16 @@ export async function readAntigravityBackgroundState(
         anyReadable = true;
         const state = typeof record.state === 'string' ? record.state.trim().toUpperCase() : '';
         const convId = typeof record.conversationId === 'string' ? record.conversationId : childId;
-        if (TERMINAL_SUBAGENT_STATES.has(state)) {
-          continue;
-        }
         const reportByConv = inbox.latestReportAtBySender.get(convId);
         const reportByChild = inbox.latestReportAtBySender.get(childId);
         const latestReportAtMs =
           reportByConv !== undefined && reportByChild !== undefined
             ? Math.max(reportByConv, reportByChild)
             : reportByConv ?? reportByChild;
+        if (TERMINAL_SUBAGENT_STATES.has(state)) {
+          recordFinishedAt(Math.max(latestReportAtMs ?? 0, Math.floor(recordFile.info.mtimeMs)));
+          continue;
+        }
         if (latestReportAtMs !== undefined) {
           // A `SUBAGENT_STATE_ALIVE` child that already reported back can later be revived via
           // `send_message`. Treat it as running again if its own inbox has an unread or newer
@@ -831,6 +845,8 @@ export async function readAntigravityBackgroundState(
               }
             }
             if (!stoppedBySystem) hasIdleAliveSubagents = true;
+            recordFinishedAt(latestReportAtMs);
+            if (stoppedBySystem) recordFinishedAt(inbox.systemStopAtMs);
             continue;
           }
         }
@@ -847,6 +863,7 @@ export async function readAntigravityBackgroundState(
             ?? childTail?.mtimeMs
             ?? Math.floor(recordFile.info.mtimeMs);
           if (lastActivityMs > 0 && lastActivityMs <= inbox.systemStopAtMs) {
+            recordFinishedAt(inbox.systemStopAtMs);
             continue;
           }
         }
@@ -857,5 +874,13 @@ export async function readAntigravityBackgroundState(
     }
   }
 
-  return { pendingReply, hasPendingTranscriptStep, activeSubagents, hasIdleAliveSubagents };
+  return {
+    pendingReply,
+    hasPendingTranscriptStep,
+    activeSubagents,
+    hasIdleAliveSubagents,
+    ...(activeSubagents === false && latestSubagentFinishedAtMs !== undefined
+      ? { latestSubagentFinishedAtMs }
+      : {}),
+  };
 }

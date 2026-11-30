@@ -494,16 +494,16 @@ describe('Antigravity native state inspection', () => {
 
       // Child reports back with high-priority message -> activeSubagents becomes false, pendingReply becomes true.
       await writeFile(path.join(messagesDir, 'msg-1.json'), JSON.stringify({ id: 'msg-1', sender: 'child-1', priority: 'MESSAGE_PRIORITY_HIGH' }));
-      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: true, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: true, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true, latestSubagentFinishedAtMs: expect.any(Number) });
 
       // Parent reads the message and transcript ends with SYSTEM_MESSAGE -> still pendingReply until planner responds.
       await writeFile(path.join(messagesDir, 'read.json'), JSON.stringify({ 'msg-1': true }));
       await writeFile(path.join(logsDir, 'transcript.jsonl'), `${JSON.stringify({ step_index: 5, type: 'SYSTEM_MESSAGE', content: '[Message] priority=MESSAGE_PRIORITY_HIGH' })}\n`);
-      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: true, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: true, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true, latestSubagentFinishedAtMs: expect.any(Number) });
 
       // Once planner responds, both are clear.
       await writeFile(path.join(logsDir, 'transcript.jsonl'), `${JSON.stringify({ step_index: 6, type: 'PLANNER_RESPONSE', content: 'Done' })}\n`);
-      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true, latestSubagentFinishedAtMs: expect.any(Number) });
 
       // Stale SUBAGENT_STATE_ALIVE child stopped by a newer system notice does not pin activeSubagents,
       // while subsequent activity newer than the stop notice marks it active again.
@@ -527,7 +527,7 @@ describe('Antigravity native state inspection', () => {
           content: '[Notice] All your subagents and background tasks have been stopped due to server restart.',
         }),
       );
-      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-bg')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true, latestSubagentFinishedAtMs: expect.any(Number) });
 
       await writeFile(
         path.join(childLogsDir, 'transcript.jsonl'),
@@ -584,7 +584,13 @@ describe('Antigravity native state inspection', () => {
           JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', created_at: '2026-11-26T10:00:04.000Z', content: 'Sent report.' }),
         ].join('\n') + '\n',
       );
-      expect(await readAntigravityBackgroundState(dir, 'sess-revive')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-revive')).toEqual({
+        pendingReply: false,
+        hasPendingTranscriptStep: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: Date.parse('2026-11-26T10:00:00.000Z'),
+      });
 
       // 1. Parent revives child via send_message (unread high-priority wake in child inbox).
       await writeFile(
@@ -622,7 +628,13 @@ describe('Antigravity native state inspection', () => {
         }),
       );
       await writeFile(path.join(parentMessages, 'read.json'), JSON.stringify({ 'report-1': true, 'report-2': true }));
-      expect(await readAntigravityBackgroundState(dir, 'sess-revive')).toEqual({ pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: false, hasIdleAliveSubagents: true });
+      expect(await readAntigravityBackgroundState(dir, 'sess-revive')).toEqual({
+        pendingReply: false,
+        hasPendingTranscriptStep: false,
+        activeSubagents: false,
+        hasIdleAliveSubagents: true,
+        latestSubagentFinishedAtMs: Date.parse('2026-11-26T10:02:00.000Z'),
+      });
 
       // 4. Even without a newer child inbox file, a newer SYSTEM_MESSAGE in child transcript marks it active.
       await writeFile(
@@ -665,6 +677,7 @@ describe('Antigravity native state inspection', () => {
         hasPendingTranscriptStep: true,
         activeSubagents: false,
         hasIdleAliveSubagents: false,
+        latestSubagentFinishedAtMs: expect.any(Number),
       });
 
       await writeFile(
@@ -676,6 +689,7 @@ describe('Antigravity native state inspection', () => {
         hasPendingTranscriptStep: true,
         activeSubagents: false,
         hasIdleAliveSubagents: false,
+        latestSubagentFinishedAtMs: expect.any(Number),
       });
     } finally {
       await rm(dir, { recursive: true, force: true });

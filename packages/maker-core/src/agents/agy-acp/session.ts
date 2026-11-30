@@ -334,6 +334,7 @@ export interface OpenAcpSessionOptions {
     hasPendingTranscriptStep?: boolean;
     activeSubagents: boolean | null;
     hasIdleAliveSubagents?: boolean;
+    latestSubagentFinishedAtMs?: number;
   }>;
   /**
    * Optional read-only snapshot reader for detached subagents (e.g. Antigravity's native
@@ -566,6 +567,8 @@ interface ActiveTurn {
   awaitingSubagentWakeup: boolean;
   /** True once the current subagent wait has observed `activeSubagents === true` on disk. */
   observedActiveSubagents: boolean;
+  /** Unix ms timestamp when the latest subagent launch or revival in this turn started. */
+  subagentLaunchStartedAtMs: number | null;
   /** True once a settle trigger fired (settle timer, closing usage_update, or nativePending-only entry) so the turn settles as soon as native activity clears. */
   settleWhenClear: boolean;
   /** Re-run `verifyBackgroundContinuation` immediately after an in-flight probe finishes. */
@@ -819,6 +822,7 @@ export class AcpSession {
       blockIdPrefix: `acp-${init.sessionId}`,
       emitAgySubagentTasks: init.options.agentKind === 'antigravity',
       onSubagentLaunched: (launch) => this.handleSubagentLaunched(launch),
+      onSubagentLauncherCompleted: (startedAt) => this.handleSubagentLauncherCompleted(startedAt),
       onSubagentsKilled: (targets) => this.handleSubagentsKilled(targets),
       onSubagentMessaged: (childId) => this.handleSubagentMessaged(childId),
       classifyWarning: init.options.classifyWarning,
@@ -1394,6 +1398,7 @@ export class AcpSession {
       awaitingAsyncWakeup: false,
       awaitingSubagentWakeup: false,
       observedActiveSubagents: false,
+      subagentLaunchStartedAtMs: null,
       settleWhenClear: false,
       recheckBackgroundAfterFlight: false,
       replyOpen: false,
@@ -1428,6 +1433,7 @@ export class AcpSession {
     turn.awaitingAsyncWakeup = false;
     turn.awaitingSubagentWakeup = false;
     turn.observedActiveSubagents = false;
+    turn.subagentLaunchStartedAtMs = null;
     turn.settleWhenClear = false;
     turn.recheckBackgroundAfterFlight = false;
     turn.replyOpen = false;
@@ -1521,16 +1527,31 @@ export class AcpSession {
       && effectiveOutcome.stopReason === 'end_turn'
       && this.pendingPrompts.length === 0
     ) {
-      const hasPendingTools = this.translator.hasPendingNonDaemonTools();
-      const hasAsyncLaunch = this.translator.hasAwaitingAsyncLaunch();
-      const hasSubagentOnlyLaunch = this.translator.hasAwaitingSubagentOnlyLaunch();
+      let hasPendingTools = this.translator.hasPendingNonDaemonTools();
+      let hasAsyncLaunch = this.translator.hasAwaitingAsyncLaunch();
+      let hasSubagentOnlyLaunch = this.translator.hasAwaitingSubagentOnlyLaunch();
       let nativePending = false;
       let nativeActiveSubagents = false;
-      if (!hasPendingTools && !hasAsyncLaunch && this.checkBackgroundActivity) {
+      if (this.checkBackgroundActivity && ((!hasPendingTools && !hasAsyncLaunch) || hasSubagentOnlyLaunch)) {
         const state = await this.probeBackgroundActivity();
         if (turn.settled || this.turn !== turn || lease !== turn.lease || turn.outstanding.size > 0) return;
         nativePending = state.pendingReply;
         nativeActiveSubagents = state.activeSubagents === true;
+        if (nativeActiveSubagents) {
+          turn.observedActiveSubagents = true;
+        }
+        if (hasSubagentOnlyLaunch && state.activeSubagents === false) {
+          if (this.pollSubagentRuns && this.hasTrackedSubagentsNeedingPoll()) {
+            await this.syncSubagentSnapshots();
+            if (turn.settled || this.turn !== turn || lease !== turn.lease || turn.outstanding.size > 0) return;
+          }
+          if (this.isSubagentWaitSatisfied(turn, state)) {
+            this.translator.clearAwaitingSubagentLaunch();
+          }
+        }
+        hasPendingTools = this.translator.hasPendingNonDaemonTools();
+        hasAsyncLaunch = this.translator.hasAwaitingAsyncLaunch();
+        hasSubagentOnlyLaunch = this.translator.hasAwaitingSubagentOnlyLaunch();
       }
       if (hasPendingTools || hasAsyncLaunch || nativePending || nativeActiveSubagents) {
         // Agy resolves `session/prompt` when the model yields to wait for a
@@ -1539,7 +1560,7 @@ export class AcpSession {
         turn.continuingInBackground = true;
         turn.awaitingAsyncWakeup = hasAsyncLaunch || nativeActiveSubagents;
         turn.awaitingSubagentWakeup = hasSubagentOnlyLaunch || (!hasAsyncLaunch && nativeActiveSubagents);
-        turn.observedActiveSubagents = nativeActiveSubagents;
+        turn.observedActiveSubagents = nativeActiveSubagents || turn.observedActiveSubagents;
         turn.settleWhenClear = !hasPendingTools && !turn.awaitingAsyncWakeup && nativePending;
         turn.recheckBackgroundAfterFlight = false;
         turn.replyOpen = false;
@@ -1768,6 +1789,12 @@ export class AcpSession {
     (turn.backgroundHoldTimer as unknown as { unref?: () => void }).unref?.();
   }
 
+  private handleSubagentLauncherCompleted(startedAt: number): void {
+    if (!this.turn) return;
+    this.turn.observedActiveSubagents = false;
+    this.turn.subagentLaunchStartedAtMs = startedAt;
+  }
+
   private handleSubagentLaunched(launch: AcpLaunchedSubagent): void {
     this.trackedSubagents.set(launch.childId, {
       childId: launch.childId,
@@ -1826,6 +1853,8 @@ export class AcpSession {
       this.turn.inFlightAsyncWaitYieldable = false;
       this.turn.backgroundHoldYieldableEmitted = false;
       this.turn.inFlightActivitySeq += 1;
+      this.turn.observedActiveSubagents = false;
+      this.turn.subagentLaunchStartedAtMs = Date.now();
     }
     const tracked = this.trackedSubagents.get(childId);
     if (!tracked) return;
@@ -1932,6 +1961,9 @@ export class AcpSession {
         if (tracked.lastStatus === 'stopped' && !tracked.revivePollPending && status === 'running') {
           continue;
         }
+        if (status === 'running' && this.turn) {
+          this.turn.observedActiveSubagents = true;
+        }
         const isTerminal = status !== 'running';
         const observationKind = !tracked.spawnEmitted
           ? 'spawn'
@@ -2020,6 +2052,7 @@ export class AcpSession {
     hasPendingTranscriptStep?: boolean;
     activeSubagents: boolean | null;
     hasIdleAliveSubagents?: boolean;
+    latestSubagentFinishedAtMs?: number;
   }> {
     if (!this.checkBackgroundActivity) {
       return { pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: null, hasIdleAliveSubagents: false };
@@ -2029,6 +2062,26 @@ export class AcpSession {
     } catch {
       return { pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: null, hasIdleAliveSubagents: false };
     }
+  }
+
+  /**
+   * True when disk state confirms every detached subagent is idle/terminal AND we have proof
+   * that the current turn's launch actually ran/finished (either observed running in this turn
+   * or recorded a completion timestamp at/after the launch started), preventing both stale-child
+   * premature settles and post-completion deadlocks.
+   */
+  private isSubagentWaitSatisfied(
+    turn: ActiveTurn,
+    state: { activeSubagents: boolean | null; latestSubagentFinishedAtMs?: number },
+  ): boolean {
+    if (state.activeSubagents !== false) return false;
+    if (this.pollSubagentRuns && this.hasTrackedSubagentsNeedingPoll()) return false;
+    if (turn.observedActiveSubagents) return true;
+    return (
+      turn.subagentLaunchStartedAtMs !== null
+      && state.latestSubagentFinishedAtMs !== undefined
+      && state.latestSubagentFinishedAtMs >= turn.subagentLaunchStartedAtMs
+    );
   }
 
   private scheduleBackgroundPoll(turn: ActiveTurn): void {
@@ -2097,11 +2150,11 @@ export class AcpSession {
         return;
       }
       if (turn.awaitingAsyncWakeup) {
-        // Only settle a subagent-only wait on `activeSubagents === false` once an active
-        // child was actually observed in this wait so historical finished subagents from
-        // earlier turns cannot prematurely kill a fresh `schedule`, `run_workflow`, or
-        // not-yet-flushed `invoke_subagent`.
-        if (state.activeSubagents === false && turn.awaitingSubagentWakeup && turn.observedActiveSubagents) {
+        // Only settle a subagent-only wait on `activeSubagents === false` once the current
+        // launch was actually observed active or completed at/after launch start, so historical
+        // finished subagents from earlier turns cannot prematurely kill a fresh `schedule`,
+        // `run_workflow`, or not-yet-flushed `invoke_subagent`.
+        if (turn.awaitingSubagentWakeup && this.isSubagentWaitSatisfied(turn, state)) {
           turn.awaitingAsyncWakeup = false;
           turn.awaitingSubagentWakeup = false;
           this.finishTurn(turn.token, this.resolveBackgroundOutcome(turn));
@@ -2160,6 +2213,7 @@ export class AcpSession {
       awaitingAsyncWakeup: false,
       awaitingSubagentWakeup: false,
       observedActiveSubagents: false,
+      subagentLaunchStartedAtMs: null,
       settleWhenClear: false,
       recheckBackgroundAfterFlight: false,
       replyOpen: false,
@@ -2276,6 +2330,7 @@ export class AcpSession {
       }
       if (state.activeSubagents !== false || state.hasIdleAliveSubagents === false) {
         if (state.activeSubagents === true) {
+          turn.observedActiveSubagents = true;
           turn.inFlightAsyncWaitYieldable = true;
           this.emitBackgroundHoldYieldable(turn);
         }
