@@ -300,13 +300,6 @@ const ProjectHeader = memo(function ProjectHeader({
   const inputRef = useRef<HTMLInputElement>(null);
   const committedRef = useRef(false);
 
-  const beginRename = useCallback(() => {
-    setMenuPos(null);
-    setEditValue(project.displayName);
-    committedRef.current = false;
-    setIsEditingName(true);
-  }, [project.displayName]);
-
   const commitRename = useCallback(async () => {
     if (committedRef.current) return;
     committedRef.current = true;
@@ -349,11 +342,6 @@ const ProjectHeader = memo(function ProjectHeader({
         aria-expanded={!isCollapsed}
         onClick={() => {
           if (!isEditingName) onToggle(project.projectKey);
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          beginRename();
         }}
         onKeyDown={(e) => {
           if (isEditingName) return;
