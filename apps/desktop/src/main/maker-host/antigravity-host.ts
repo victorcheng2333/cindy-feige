@@ -81,6 +81,8 @@ function binaryPath(): string | undefined {
 }
 
 let executable: string | undefined;
+/** Cindy's version for ACP `clientInfo`; set when the agent is built at startup. */
+let clientVersion: string | undefined;
 let snapshot: {
   scope: string;
   capabilities?: Capabilities;
@@ -418,6 +420,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
       const env = { ...configuredEnvironment(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
       const rawCapabilities = await probeAntigravityCatalog(bin, probe, env, {
         onMeta: ({ tier }) => { discoveredTier = tier?.name; },
+        clientVersion,
       });
       const enriched = enrichAntigravityCapabilities(rawCapabilities);
       capabilities = enriched.capabilities;
@@ -495,7 +498,7 @@ async function changeAgyAccount(action: 'authenticate' | 'logout', signal?: Abor
   await mkdir(directory, { recursive: true, mode: 0o700 });
   signal?.throwIfAborted();
   if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed.');
-  await runAntigravityAccountCommand({ binary, directory, env: configuredEnvironment(), action, signal });
+  await runAntigravityAccountCommand({ binary, directory, env: configuredEnvironment(), action, signal, clientVersion });
   if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed.');
   refreshAntigravityProxyRouting();
 }
@@ -550,11 +553,15 @@ export function buildAntigravityAgent(
   reviewAutoPermissionAction?: AgentDeps['reviewAutoPermissionAction'],
   /** Shared/project/managed Skill list matching Pi's discovery and Cindy's enable switches. */
   listSessionSkills?: AntigravityAgentDeps['listSessionSkills'],
+  /** Cindy's app version, reported to Agy as ACP `clientInfo.version`. */
+  appVersion?: string,
 ) {
+  clientVersion = appVersion;
   executable = binaryPath();
   if (!executable) return null;
   return new AntigravityAgent({
     binaryPath: executable,
+    ...(appVersion ? { clientVersion: appVersion } : {}),
     auth,
     logger,
     makerMemory,

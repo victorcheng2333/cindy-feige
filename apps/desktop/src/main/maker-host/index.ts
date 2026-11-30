@@ -2512,6 +2512,7 @@ export function getMaker(): Maker {
       makerMemoryManager,
       reviewAutoPermissionAction,
       sessionSkillLister,
+      app.getVersion(),
     );
     if (antigravity) makerAgents.antigravity = antigravity;
 

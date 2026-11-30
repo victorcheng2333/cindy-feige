@@ -118,6 +118,7 @@ async function withAgy(run: (start: (overrides?: Partial<StartSessionOptions>) =
     getEnv: () => ({}),
     localSystemPrompt: 'Fixture local shell notes',
     getDiscoveredCapabilities: () => undefined,
+    clientVersion: '9.8.7',
   });
   const handles: AgentSessionHandle[] = [];
   try {
@@ -170,6 +171,9 @@ describe('Agy ACP-only sessions', () => {
         }),
       }));
       expect(spawnMock.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(['acp', '--process-per-session']));
+      // ACP `clientInfo` is the host's real implementation version (it lands in Agy's logs).
+      expect(fresh.requests.find(request => request.method === 'initialize')?.params.clientInfo)
+        .toEqual({ name: 'cindy', title: 'Cindy', version: '9.8.7' });
       const events = await sendTurn(handle);
       expect(events).toContainEqual({ type: 'session_id', source: 'antigravity', data: 'acp-saved' });
       await handle.close();
@@ -312,6 +316,8 @@ it.each(['authenticate', 'logout'] as const)('sends the explicit account action 
   const child = new AgyProcess('account-only');
   await runAntigravityAccountCommand({ binary: '/test/agy', directory: '/test', env: {}, action });
   expect(child.requests.map(request => request.method)).toEqual(['initialize', action]);
+  // A host that does not pass its version keeps the previous placeholder.
+  expect(child.requests[0]?.params.clientInfo).toEqual({ name: 'cindy', title: 'Cindy', version: '1.0.0' });
   expect(child.requests[1]?.params).toEqual(action === 'authenticate' ? { methodId: 'oauth-personal' } : {});
   expect(child.stdin.writableEnded).toBe(true);
 });

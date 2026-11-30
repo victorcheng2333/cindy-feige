@@ -38,7 +38,7 @@ import { deviceHostedGhostRoster } from '../shared/device-hosted.js';
 import { normalizeAcpToolForAutoReview } from '../agy-acp/auto-review-policy.js';
 import { openAcpSession, type AcpSession } from '../agy-acp/session.js';
 import { asRecord, type AcpAntigravityTier, type AcpMcpServer } from '../agy-acp/protocol.js';
-import { seedAgyStateDir, startAgyAcpProcess } from './acp-process.js';
+import { agyClientInfo, seedAgyStateDir, startAgyAcpProcess } from './acp-process.js';
 import { describeAntigravityCatalog, resolveAntigravityModel } from './models.js';
 import {
   classifyAntigravityErrorText,
@@ -107,6 +107,8 @@ export interface AntigravityAgentDeps extends AgentDeps {
   localSystemPrompt?: string;
   getDiscoveredCapabilities(): Capabilities | undefined;
   getCliVersion?(): Promise<string | null>;
+  /** Cindy's own version, reported to Agy as ACP `clientInfo.version`. */
+  clientVersion?: string;
   /** Optional host-injected Agy launch settings (e.g. `useG1Credits` AI Credits overflow). */
   getSettings?(): { useG1Credits?: boolean };
   /** Optional host-injected read-only SQLite opener for native trajectory inspection. */
@@ -151,6 +153,8 @@ export interface ProbeAntigravityCatalogOptions {
   onMeta?: (meta: { tier?: AcpAntigravityTier }) => void;
   /** Max wait (ms) for post-handshake `available_commands_update` / `usage_update` notifications. */
   initialUpdateSettleMs?: number;
+  /** Cindy's own version, reported to Agy as ACP `clientInfo.version`. */
+  clientVersion?: string;
 }
 
 /** The same ACP handshake used by a task, with no prompt or registered tools. */
@@ -167,7 +171,7 @@ export async function probeAntigravityCatalog(
     endpoint = startAgyAcpProcess(binary, directory, directory, env);
     const session = await openAcpSession({
       agentKind: 'antigravity', transport: endpoint.transport, cwd: directory,
-      clientInfo: { name: 'cindy', version: '1.0.0' }, requestTimeoutMs: 15_000,
+      clientInfo: agyClientInfo(options?.clientVersion), requestTimeoutMs: 15_000,
       nativeCompactCommand: true,
     });
     try {
@@ -456,7 +460,7 @@ export class AntigravityAgent extends BaseAgent {
         agentKind: this.kind,
         transport: endpoint.transport,
         cwd: launchCwd,
-        clientInfo: { name: 'cindy', version: '1.0.0' },
+        clientInfo: agyClientInfo(this.agyDeps.clientVersion),
         mcpServers: hostedMcp ? hostedMcp.servers : taskBridge.servers,
         resumeSessionId,
         logger: this.agyDeps.logger,

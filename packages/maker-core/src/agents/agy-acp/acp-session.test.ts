@@ -48,7 +48,7 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
   const lineListeners = new Set<(line: string) => void>();
   const closeListeners = new Set<(info: AcpTransportClosed) => void>();
   const sent: AcpRecord[] = [];
-  const pendingAgentRequests = new Map<number, (result: AcpRecord) => void>();
+  const pendingAgentRequests = new Map<number, (response: AcpRecord) => void>();
   const prompts: Array<{ params: AcpRecord; settle: ReturnType<typeof deferred<AcpRecord>> }> = [];
   let nextAgentRequestId = 1000;
   let closed = false;
@@ -89,7 +89,15 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
       }
       return;
     }
-    if (typeof message.id === 'number') pendingAgentRequests.get(message.id)?.((message.result ?? {}) as AcpRecord);
+    if (typeof message.id === 'number') pendingAgentRequests.get(message.id)?.(message);
+  };
+
+  const requestPermissionResponse = (params: AcpRecord): Promise<AcpRecord> => {
+    const id = nextAgentRequestId++;
+    return new Promise((resolve) => {
+      pendingAgentRequests.set(id, resolve);
+      toClient({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'sess-1', ...params } });
+    });
   };
 
   const transport: AcpLineTransport = {
@@ -125,12 +133,10 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
     rawLine(line: string) {
       for (const listener of [...lineListeners]) listener(line);
     },
+    /** Resolves with the full JSON-RPC response, including `error` replies. */
+    requestPermissionResponse,
     requestPermission(params: AcpRecord): Promise<AcpRecord> {
-      const id = nextAgentRequestId++;
-      return new Promise((resolve) => {
-        pendingAgentRequests.set(id, resolve);
-        toClient({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'sess-1', ...params } });
-      });
+      return requestPermissionResponse(params).then(response => (response.result ?? {}) as AcpRecord);
     },
     exit() {
       closed = true;
@@ -305,6 +311,30 @@ describe('AcpSession turns', () => {
     expect(events.every((event) => event.turnScope === undefined)).toBe(true);
   });
 
+  // Tier: unit. Production entry: `openAcpSession` → `session/prompt` result → turn end events.
+  // Rule: ACP v1 StopReason `max_tokens` means the reply was cut off; Cindy's shared `output-limit`
+  // reason (as Pi reports it) tells the user the answer is incomplete. Before this fix the turn
+  // ended as an ordinary `done: completed`, so a truncated answer looked finished.
+  it('reports a max_tokens stop as an output-limit error and keeps the partial reply', async () => {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent);
+    await session.send({ type: 'user', content: 'write the report' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Part one of the rep' } });
+    agent.prompts[0]!.settle.resolve({ stopReason: 'max_tokens', usage: { inputTokens: 10, outputTokens: 20 } });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe('error'));
+    expect(events.some((event) => event.type === 'done')).toBe(false);
+    expect(events.filter((event) => event.type === 'text').at(-1)?.data).toMatchObject({ text: 'Part one of the rep', isFinal: true });
+    expect(events.at(-1)?.data).toMatchObject({
+      isTerminal: true,
+      reason: 'output-limit',
+      result: 'Part one of the rep',
+      usage: { inputTokens: 10, outputTokens: 20 },
+    });
+    expect(session.isTurnRunning()).toBe(false);
+    await session.close();
+  });
+
   // Tier: unit. Production entry: `AcpUpdateTranslator` via `openAcpSession`.
   // Gap: ACP agents may send late title/kind/locations in `tool_call_update` without changing `rawInput`.
   // Minimal failing input: initial `tool_call` with bare title/no kind, followed by `tool_call_update` with title/kind/locations.
@@ -445,6 +475,25 @@ describe('AcpSession permissions', () => {
     expect(answer).toEqual({ outcome: { outcome: 'selected', optionId } });
     expect(seen).toHaveLength(asked ? 1 : 0);
     if (asked) expect(seen[0]).toMatchObject({ kind: 'permission', toolUseId: 't9', toolName: 'Run npm test', input: { command: 'npm test' } });
+  });
+
+  // ACP v1 error.mdx: -32601 means the receiver does not implement the method, and an unknown
+  // session is -32002. Before this fix a request naming another session was answered
+  // "Method not found", telling the agent this client cannot handle permissions at all.
+  it('fails closed with resource-not-found for a permission request naming another session', async () => {
+    const agent = createFakeAgent();
+    const { session } = await open(agent, { permissionMode: 'bypassPermissions' });
+    const seen: InteractionRequest[] = [];
+    session.setInteractionResolver(async (request) => { seen.push(request); return { kind: 'permission', behavior: 'allow' } as InteractionDecision; });
+    const response = await agent.requestPermissionResponse({
+      sessionId: 'other-session',
+      toolCall: { toolCallId: 't1', title: 'Write' },
+      options: PERMISSION_OPTIONS,
+    });
+    expect(response.result).toBeUndefined();
+    expect(response.error).toMatchObject({ code: -32002 });
+    expect(seen).toHaveLength(0);
+    await session.close();
   });
 
   it('rejects when no one can answer (no resolver attached)', async () => {

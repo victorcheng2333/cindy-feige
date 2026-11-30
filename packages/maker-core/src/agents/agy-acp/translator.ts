@@ -34,6 +34,7 @@ import {
 } from './protocol.js';
 
 const MAX_TOOL_OUTPUT_CHARS = 200_000;
+const OUTPUT_LIMIT_MESSAGE = 'The model reached its output limit. The response may be incomplete.';
 
 interface ToolState extends AcpToolCallFields {
   settled: boolean;
@@ -393,6 +394,16 @@ export class AcpUpdateTranslator {
       const refusalFailure = this.options.classifyRefusal?.();
       if (refusalFailure) outcome = { ...refusalFailure, usage: outcome.usage };
     }
+    // ACP `max_tokens` means the reply was cut off. Report it as the shared `output-limit`
+    // stop (as Pi does) so the user is told the answer is incomplete; streamed text stays.
+    if ('stopReason' in outcome && outcome.stopReason === 'max_tokens') {
+      outcome = {
+        error: OUTPUT_LIMIT_MESSAGE,
+        reason: 'output-limit',
+        sdkError: 'ACP prompt stopped with max_tokens',
+        ...(outcome.usage ? { usage: outcome.usage } : {}),
+      };
+    }
     // If an external outcome watcher promoted a warning-shaped message to a terminal error,
     // drop the raw held warning banner instead of echoing it as a normal assistant reply.
     if (this.holdingWarning && 'error' in outcome) {
@@ -428,6 +439,8 @@ export class AcpUpdateTranslator {
             ? { usageResetAt: outcome.usageResetAt }
             : {}),
           ...(outcome.usage ? { usage: outcome.usage } : {}),
+          // Consumers may settle on this error and ignore a paired done; keep the partial reply.
+          ...(outcome.reason === 'output-limit' && result ? { result } : {}),
         },
       });
       return events;

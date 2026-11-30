@@ -995,6 +995,26 @@ Agy 执行（远程执行要求 agy ≥ 1.5.13），本机 Session 不再拿本�
 `capabilitiesForSession`）。回归见 `acp-session.test.ts`（AcpSession steering by prompt）与
 `maker.agentDevice.test.ts`。
 
+### ACP 引擎（Agy）的协议兼容边界
+
+2026-11-30 对照 ACP v1 规范（schema 1.35）与 agy 1.5.20 的握手和二进制核对：
+
+- `session/prompt` 以 `max_tokens` 结束表示回复被截断，translator 按共用的 `output-limit`
+  终止错误上报并保留已流出的正文（与 Pi 一致），不再当作正常完成。agy 1.5.20 不发
+  `max_turn_requests`，该值仍按完成处理。
+- `session/request_permission` 指向别的会话时回 `-32002`（资源不存在）并拒绝，不回
+  `-32601`：后者告诉 agy 本客户端不支持权限请求。
+- `session/resume` 对不在内存里的会话也回 `-32002`，此时 `session/load` 仍能从磁盘恢复，
+  所以恢复失败后照常回落到 `session/load`，不能因 `-32002` 提前放弃。
+- 握手的 `clientInfo` 报告 Cindy 的真实版本（任务、模型发现、登录／退出三处一致，由 Desktop
+  宿主经 `buildAntigravityAgent` 传入；没有版本的宿主沿用旧占位值）。
+- 不声明 `elicitation`、`fs`、`terminal` 客户端能力：agy 的 `elicitation/create` 被拒后会改在
+  对话里提问。agy 1.5.20 也没有实现 `$/cancel_request`、`subagent_update`、`compaction_update`、
+  `plan_update`，在 agy 支持之前声明这些能力不会带来任何变化。
+
+回归见 `acp-session.test.ts`（max_tokens、未知会话的权限请求、`session/load` 回落）与 Agy
+`index.test.ts`（`clientInfo`）。
+
 ### Auto 模式的同范围自动跟进
 
 用户授权完成一项工作时，可以通过定时任务在原目标与操作范围内继续跟进；延后执行、

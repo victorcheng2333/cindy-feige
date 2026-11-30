@@ -362,6 +362,15 @@ export function startAgyAcpProcess(
 }
 
 
+/**
+ * ACP `clientInfo` for every Agy handshake. ACP asks clients to report their real
+ * implementation version (it ends up in Agy's logs and diagnostics); hosts that do not
+ * know it keep the previous placeholder.
+ */
+export function agyClientInfo(version?: string): { name: string; title: string; version: string } {
+  return { name: 'cindy', title: 'Cindy', version: version?.trim() || '1.0.0' };
+}
+
 export async function runAntigravityAccountCommand(options: {
   binary: string;
   directory: string;
@@ -369,6 +378,8 @@ export async function runAntigravityAccountCommand(options: {
   action: 'authenticate' | 'logout';
   authMethod?: 'oauth-personal' | 'oauth-business';
   signal?: AbortSignal;
+  /** Cindy's own version, reported as ACP `clientInfo.version`. */
+  clientVersion?: string;
 }): Promise<void> {
   options.signal?.throwIfAborted();
   const endpoint = startAgyAcpProcess(options.binary, options.directory, options.directory, options.env);
@@ -379,7 +390,7 @@ export async function runAntigravityAccountCommand(options: {
   try {
     const result = await connection.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {},
-      clientInfo: { name: 'cindy', version: '1.0.0' },
+      clientInfo: agyClientInfo(options.clientVersion),
     }, { signal: options.signal });
     const init = normalizeInitializeResult(result);
     if (init.protocolVersion !== ACP_PROTOCOL_VERSION) throw new Error('Unsupported Agy ACP version.');

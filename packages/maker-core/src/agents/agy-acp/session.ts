@@ -27,11 +27,12 @@ import {
   findModelOption,
   mapEffortValues,
 } from './capabilities.js';
-import { AcpConnection, AcpConnectionClosedError, AcpRpcError, methodNotFound } from './connection.js';
+import { AcpConnection, AcpConnectionClosedError, AcpHandlerError, AcpRpcError, methodNotFound } from './connection.js';
 import { defusePluginEngineSlashMentions, isLeadingSlashCommand } from '../acp/briefing.js';
 import type { AcpLineTransport, AcpTransportClosed } from './line-transport.js';
 import {
   ACP_ERROR_AUTH_REQUIRED,
+  ACP_ERROR_RESOURCE_NOT_FOUND,
   ACP_PROTOCOL_VERSION,
   asNonEmptyString,
   asRecord,
@@ -1341,10 +1342,14 @@ export class AcpSession {
 
   /** @internal Called by the connection router. */
   async handleRequest(method: string, params: AcpRecord, signal: AbortSignal): Promise<unknown> {
-    if (method === 'session/request_permission' && params.sessionId === this.nativeId) {
-      return { outcome: await this.decidePermission(params, signal) };
+    if (method === 'session/request_permission') {
+      if (params.sessionId === this.nativeId) return { outcome: await this.decidePermission(params, signal) };
+      // The method is supported; only the session is unknown. Fail closed with ACP's
+      // resource-not-found code instead of telling the agent permissions are unsupported.
+      this.logger?.warn('acp: permission request for an unknown session; rejecting');
+      throw new AcpHandlerError(ACP_ERROR_RESOURCE_NOT_FOUND, 'Unknown session');
     }
-    // fs/* and terminal/* are not advertised in phase 1.
+    // fs/*, terminal/* and elicitation are not advertised; agy falls back to asking in chat.
     throw methodNotFound(method);
   }
 
