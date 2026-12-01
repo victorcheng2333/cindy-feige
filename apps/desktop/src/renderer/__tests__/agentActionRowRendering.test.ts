@@ -15,6 +15,7 @@ import { EMPTY_PLUGIN_UI_MESSAGE_CANDIDATES } from '@/cindy-brain/PluginUiContri
  *     spinner 切换;settledIds(orca 隐藏结果)按 done 渲染
  *   - 友好命令不重复显示次行，点击后仍可查看命令原文
  *   - Codex file_change 与 Claude 文件编辑共用 diff lightbox
+ *   - Agy(ACP)行按 acpKind 识别:未完成的编辑给出统计与 diff,命令行展开只显示命令
  */
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -507,6 +508,46 @@ describe('AgentActionRow — 行主文案', () => {
     expect(document.body.textContent).toContain('"newString":"new A"');
     // 空 diffs 数组会渲染成 "diffs":[] —— 明确断死它没退化。
     expect(document.body.textContent).not.toContain('"diffs":[]');
+  });
+
+  // Agy (ACP) edits are titled by the file and use agy's own argument names (shape measured
+  // from real agy 1.5.20 rows). Before its whole-file diff arrives the row only expanded JSON.
+  it('Agy edit before completion: edit verb, real stats and a diff from Target/Replacement', () => {
+    render(
+      createElement(AgentActionRow, { pluginUi: EMPTY_PLUGIN_UI_MESSAGE_CANDIDATES,
+        message: mkTool('t1', 'File app.ts', {
+          acpKind: 'edit',
+          Path: '/repo/src/app.ts',
+          Target: 'old A\nold B',
+          Replacement: 'new A',
+        }),
+      }),
+    );
+    expect(screen.getByText('chat.agentActionRow.verb.edited')).toBeTruthy();
+    expect(screen.getByText('+1')).toBeTruthy();
+    expect(screen.getByText('-2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button'));
+    expect(document.body.textContent).toContain('"oldString":"old A\\nold B"');
+    expect(document.body.textContent).toContain('"newString":"new A"');
+  });
+
+  // Agy names a command row after the command itself and sends `CommandLine` plus agy-only
+  // fields; the expanded detail showed that whole record as JSON.
+  it('Agy command row: the expanded detail is the command line, not the raw arguments', () => {
+    render(
+      createElement(AgentActionRow, { pluginUi: EMPTY_PLUGIN_UI_MESSAGE_CANDIDATES,
+        message: mkTool('t1', 'pnpm test', {
+          acpKind: 'execute',
+          CommandLine: 'pnpm test',
+          WaitMsBeforeAsync: 500,
+          toolSummary: 'Run the tests',
+        }),
+        toolResult: 'ok',
+      }),
+    );
+    fireEvent.click(screen.getByRole('button'));
+    expect(document.querySelector('pre')?.textContent).toBe('pnpm test');
+    expect(document.body.textContent).not.toContain('WaitMsBeforeAsync');
   });
 
   it('状态图标:running / done 经 aria-label 可达,缺省为 done', () => {

@@ -273,7 +273,14 @@ export async function diagnoseAgyStartup(stateDir: string, cursor: AgyLogCursor)
     };
   }
   if (AGY_NOT_SIGNED_IN.test(text) && !AGY_SIGNED_IN.test(text)) {
-    return { message: 'Agy is not signed in. Sign in to Agy in Settings, then try again.', reason: 'acp-auth-required' };
+    // Cindy checks the Agy sign-in before starting agy, and agy logs this line on every boot until
+    // the saved login loads (2026-12-01, this Mac: 414 launches logged it, 46 then loaded the
+    // login). A start that failed before the login loaded is more often a stalled connection
+    // than a signed-out account, so the message names both instead of claiming either.
+    return {
+      message: "Agy could not load its sign-in. Check your network or the Agy proxy in Settings; if they're fine, sign in to Agy again.",
+      reason: 'agy-sign-in-not-loaded',
+    };
   }
   return undefined;
 }

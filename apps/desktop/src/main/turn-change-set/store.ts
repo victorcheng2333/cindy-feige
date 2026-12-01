@@ -128,6 +128,11 @@ export interface KnownFilePreimageCapture {
   beforeExists: boolean;
   beforeText: string;
   remote?: boolean;
+  /**
+   * When the provider reported the completed write, as `performance.timeOrigin + performance.now()`
+   * in this process; see `recordKnownFilePreimage`.
+   */
+  observedAtMs?: number;
 }
 
 export interface OpaqueTurnChangeCapture {
@@ -150,6 +155,17 @@ const sessionWriteChains = new Map<string, Promise<unknown>>();
 const workspaceActionChains = new Map<string, Promise<unknown>>();
 const workspaceSealChains = new Map<string, Promise<void>>();
 const beginEpochBySession = new Map<string, number>();
+/**
+ * When each session's latest dispatched turn began capturing, on the clock providers stamp
+ * `observedAtMs` with (`captureClockMs`, same process). A provider record observed earlier
+ * belongs to an earlier turn, whichever pending set it would land in.
+ */
+const dispatchBeganAtBySession = new Map<string, number>();
+
+/** Monotonic within the process, epoch-aligned: wall-clock steps cannot reorder records. */
+function captureClockMs(): number {
+  return performance.timeOrigin + performance.now();
+}
 const pendingWorkspaceBySession = new Map<string, string>();
 const pendingWorkspaceCounts = new Map<string, number>();
 const retainedSessionDirs = new Map<string, number>();
@@ -825,6 +841,8 @@ export async function beginTurnChangeSet(input: BeginTurnChangeSetInput): Promis
     clearPendingTurnChangeSets(input.sessionId);
     return;
   }
+  // Before any wait: a record that lands while this begin waits must already be judged by it.
+  dispatchBeganAtBySession.set(input.sessionId, captureClockMs());
   const existing = pendingBySession.get(input.sessionId);
   if (existing) {
     if (existing.anchorClientId === input.anchorClientId) return;
@@ -995,6 +1013,14 @@ export async function captureKnownFileBefore(input: KnownFileWriteCapture): Prom
  */
 export async function recordKnownFilePreimage(input: KnownFilePreimageCapture): Promise<void> {
   if (input.remote) return;
+  // A write reported before the latest dispatched turn began belongs to an earlier turn (a held
+  // turn whose check landed after the next message was dispatched, also while that dispatch is
+  // still waiting to open its set). Its `oldText` is not this turn's preimage: recording it would
+  // make this turn's Undo revert the earlier turn too. The earlier turn's set is already sealed.
+  const dispatchBeganAt = dispatchBeganAtBySession.get(input.sessionId);
+  if (input.observedAtMs !== undefined && dispatchBeganAt !== undefined && input.observedAtMs < dispatchBeganAt) {
+    return;
+  }
   const pending = ensurePending(input.sessionId, input.provider, input.cwd);
   const target = safeRelativeTarget(input.cwd, input.targetPath);
   if (!target) {
@@ -1568,6 +1594,7 @@ export async function getTurnChangeSets(
 }
 
 export async function removeTurnChangeSetsForSession(sessionId: string): Promise<void> {
+  dispatchBeganAtBySession.delete(sessionId);
   pendingBySession.delete(sessionId);
   unregisterPendingWorkspace(sessionId);
   cancelPendingBegin(sessionId);

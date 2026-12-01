@@ -90,6 +90,8 @@ export const AGY_POST_COMPACTION_NOTICE = [
 const DEFAULT_CANCEL_GRACE_MS = 15_000;
 /** Longest the inactivity watchdog waits on subagents without other progress, if no hold ceiling is set. */
 const DEFAULT_INACTIVITY_DEFER_MAX_MS = 30 * 60_000;
+/** The watchdog's native-state read counts as "no subagent seen" past this. */
+const INACTIVITY_PROBE_MAX_MS = 10_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
 const DEFAULT_BG_AFTER_TOOL_SETTLED_MS = 20_000;
 const DEFAULT_BG_AFTER_THINKING_MS = 30_000;
@@ -523,8 +525,10 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
             { ...parameters, sessionId: opts.resumeSessionId },
             {
               onResult: () => router.markSessionOpened(),
-              // Only `session/load` replays history before answering; `session/resume` does not.
-              ...(method === 'session/load' && opts.restoreTimeoutMs !== undefined ? { timeoutMs: opts.restoreTimeoutMs } : {}),
+              // Restoring a long conversation can take longer than the handshake budget. A resume
+              // timeout is rethrown below (it says nothing about the saved conversation), so it
+              // gets the same restore budget as `session/load`.
+              ...(opts.restoreTimeoutMs !== undefined ? { timeoutMs: opts.restoreTimeoutMs } : {}),
             },
           );
           const returnedId = asNonEmptyString(candidateResult.sessionId);
@@ -680,7 +684,12 @@ interface TrackedAcpSubagent {
   spawnEmitted: boolean;
   revivePollPending: boolean;
   lastEmittedFingerprint?: string;
+  /** When native state last listed it (or it was launched). */
+  lastSeenAtMs?: number;
 }
+
+/** A tracked subagent missing from native state this long no longer counts as running. */
+const SUBAGENT_SEEN_FRESH_MS = 60_000;
 
 const MAX_COMPACT_TEXT_CHARS = 8_192;
 
@@ -851,6 +860,8 @@ export class AcpSession {
           hooks: init.options.turnChangeCapture,
           sessionId: init.options.captureSessionId,
           cwd: init.options.cwd,
+          mcpServerNames: this.mcpServerNames,
+          subagentsLive: () => this.hasRecentlyRunningSubagents(),
           ...(init.options.logger ? { logger: init.options.logger } : {}),
         })
       : undefined;
@@ -992,7 +1003,8 @@ export class AcpSession {
           stopReason: 'end_turn' as const,
           ...(turn.usage ? { usage: turn.usage } : {}),
         };
-    this.finishTurn(turn.token, outcome);
+    // The held work (timer, workflow, subagent) goes on while the queued message runs.
+    this.finishTurn(turn.token, outcome, { yielded: true });
     return true;
   }
 
@@ -1443,7 +1455,7 @@ export class AcpSession {
     ) {
       // A queued follow-up prompt explicitly starts a new turn; settle the
       // background continuation first so `finishTurn` pumps the queued prompt.
-      this.finishTurn(this.turn.token, this.resolveBackgroundOutcome(this.turn));
+      this.finishTurn(this.turn.token, this.resolveBackgroundOutcome(this.turn), { yielded: true });
       return;
     }
     if (this.turn) return;
@@ -1490,6 +1502,7 @@ export class AcpSession {
       outcomeWatchers: new Map(),
     };
     this.turn = turn;
+    this.turnChanges?.beginTurn();
     if (!this.identityPublished) {
       this.identityPublished = true;
       this.queue.push({ type: 'session_id', data: this.nativeId, source: this.agentKind });
@@ -1675,7 +1688,8 @@ export class AcpSession {
     this.finishTurn(turn.token, turn.usage ? { ...effectiveOutcome, usage: turn.usage } : effectiveOutcome);
   }
 
-  private finishTurn(token: number, outcome: AcpTurnOutcome): void {
+  /** `yielded`: a held background continuation handed over to a queued prompt; its work goes on. */
+  private finishTurn(token: number, outcome: AcpTurnOutcome, options: { yielded?: boolean } = {}): void {
     const turn = this.turn;
     if (!turn || turn.token !== token || turn.settled) return;
     let finalOutcome = outcome;
@@ -1689,7 +1703,7 @@ export class AcpSession {
     this.clearTurnTimers(turn);
     this.cancelAllInteractions();
     // Before the end is published: the host seals the change set when it sees the turn end.
-    this.turnChanges?.endTurn();
+    this.turnChanges?.endTurn({ yielded: options.yielded === true });
     this.turn = null;
     if ('error' in finalOutcome && finalOutcome.brokenSession) {
       this.usage = { ...this.usage, needsRollover: true };
@@ -1765,7 +1779,9 @@ export class AcpSession {
       || this.translator.hasPendingNonDaemonTools();
     if (stale()) return;
     const subagentWorking = this.hasTrackedSubagentsNeedingPoll()
-      || (this.checkBackgroundActivity ? (await this.probeBackgroundActivity()).activeSubagents === true : false);
+      || (this.checkBackgroundActivity
+        ? (await this.probeBackgroundActivity(INACTIVITY_PROBE_MAX_MS)).activeSubagents === true
+        : false);
     // New activity during the probe re-armed the watchdog: this expiry is obsolete.
     if (stale() || turn.inactivityTimer !== null) return;
     if (subagentWorking) {
@@ -1773,7 +1789,8 @@ export class AcpSession {
       const now = Date.now();
       const since = this.inactivityDeferredSince.get(turn) ?? now;
       this.inactivityDeferredSince.set(turn, since);
-      if (now - since < (this.backgroundCommandHoldMaxMs ?? DEFAULT_INACTIVITY_DEFER_MAX_MS)) {
+      // `0` disables the background hold ceiling; the watchdog still needs one.
+      if (now - since < (this.backgroundCommandHoldMaxMs || DEFAULT_INACTIVITY_DEFER_MAX_MS)) {
         this.armPromptInactivityTimer(turn);
         return;
       }
@@ -1910,6 +1927,7 @@ export class AcpSession {
       lastStatus: 'running',
       spawnEmitted: true,
       revivePollPending: false,
+      lastSeenAtMs: Date.now(),
     });
     this.scheduleSubagentPoll();
   }
@@ -2009,6 +2027,16 @@ export class AcpSession {
     this.clearSubagentPollTimer();
   }
 
+  /** A tracked subagent still running that native state listed recently (a vanished one stops counting). */
+  private hasRecentlyRunningSubagents(): boolean {
+    const now = Date.now();
+    for (const tracked of this.trackedSubagents.values()) {
+      if (tracked.lastStatus !== 'running') continue;
+      if (now - (tracked.lastSeenAtMs ?? tracked.spawnedAt) <= SUBAGENT_SEEN_FRESH_MS) return true;
+    }
+    return false;
+  }
+
   private hasTrackedSubagentsNeedingPoll(): boolean {
     for (const tracked of this.trackedSubagents.values()) {
       if (tracked.lastStatus === 'running' || tracked.revivePollPending) return true;
@@ -2062,6 +2090,7 @@ export class AcpSession {
           };
           this.trackedSubagents.set(snapshot.childId, tracked);
         }
+        tracked.lastSeenAtMs = Date.now();
         const status = snapshot.status;
         if (tracked.lastStatus === 'stopped' && !tracked.revivePollPending && status === 'running') {
           continue;
@@ -2100,6 +2129,8 @@ export class AcpSession {
         tracked.lastEmittedFingerprint = fingerprint;
         tracked.lastStatus = status;
         tracked.spawnEmitted = true;
+        // A subagent making progress is activity: the quiet parent's watchdog ceiling restarts.
+        if (status === 'running' && this.turn) this.inactivityDeferredSince.delete(this.turn);
         const aliases = tracked.parentToolUseId
           ? [tracked.parentToolUseId, snapshot.childId]
           : [snapshot.childId];
@@ -2152,20 +2183,28 @@ export class AcpSession {
     }
   }
 
-  private async probeBackgroundActivity(): Promise<{
+  /** `maxWaitMs`: answer "unknown" if the native-state read takes longer (a hung read). */
+  private async probeBackgroundActivity(maxWaitMs?: number): Promise<{
     pendingReply: boolean;
     hasPendingTranscriptStep?: boolean;
     activeSubagents: boolean | null;
     hasIdleAliveSubagents?: boolean;
     latestSubagentFinishedAtMs?: number;
   }> {
-    if (!this.checkBackgroundActivity) {
-      return { pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: null, hasIdleAliveSubagents: false };
-    }
+    const unknown = { pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: null, hasIdleAliveSubagents: false };
+    if (!this.checkBackgroundActivity) return unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await this.checkBackgroundActivity(this.nativeId);
+      const read = this.checkBackgroundActivity(this.nativeId);
+      if (maxWaitMs === undefined) return await read;
+      return await Promise.race([
+        read,
+        new Promise<typeof unknown>(done => { timer = setTimeout(() => done(unknown), maxWaitMs); }),
+      ]);
     } catch {
-      return { pendingReply: false, hasPendingTranscriptStep: false, activeSubagents: null, hasIdleAliveSubagents: false };
+      return unknown;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -2335,6 +2374,7 @@ export class AcpSession {
       outcomeWatchers: new Map(),
     };
     this.turn = turn;
+    this.turnChanges?.beginTurn();
     if (!this.identityPublished) {
       this.identityPublished = true;
       this.queue.push({ type: 'session_id', data: this.nativeId, source: this.agentKind });

@@ -1,0 +1,463 @@
+{
+ "agy": "1.5.20",
+ "recorded": "2026-12-01",
+ "note": "Recorded with a throwaway workspace; local paths replaced. Only what the prompt produced is kept, plus agy's command list (descriptions shortened).",
+ "messages": [
+  {
+   "at": 2433,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+       {
+        "name": "goal",
+        "description": "Run until the specified goal is completely finished."
+       },
+       {
+        "name": "compact",
+        "description": "Compact the conversation now (summarize history to free up the context window)."
+       },
+       {
+        "name": "schedule",
+        "description": "Run an instruction on a recurring schedule or as a one-time timer."
+       },
+       {
+        "name": "browser",
+        "description": "Invoke a browser agent for web tasks."
+       },
+       {
+        "name": "plan",
+        "description": "Plan carefully before executing a task."
+       },
+       {
+        "name": "grill-me",
+        "description": "Interview me to align on a plan."
+       },
+       {
+        "name": "teamwork",
+        "description": "Invoke a team of agents to autonomously tackle large projects."
+       },
+       {
+        "name": "learn",
+        "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+       },
+       {
+        "name": "boost",
+        "description": "Invoke the Boost multi-agent orchestrator for complex tasks."
+       },
+       {
+        "name": "agy-customizations",
+        "description": "Comprehensive guide and reference for the Antigravity Customization System."
+       },
+       {
+        "name": "antigravity-guide",
+        "description": "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), includ..."
+       },
+       {
+        "name": "run-workflow",
+        "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that..."
+       },
+       {
+        "name": "swarm",
+        "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its..."
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 2432,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 0,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 4373,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "session_info_update",
+      "title": "Edit Notes.txt File"
+     }
+    }
+   }
+  },
+  {
+   "at": 7397,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "agent_thought_chunk",
+      "content": {
+       "type": "text",
+       "text": "Target file inspection required prior to modification to verify exact content and spacing. Initial assumption favors immediate editing, but checking the existing text prevents unintended structural changes.\n\n"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 7901,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 10185,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 7908,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_13273275185166127024",
+      "name": "read_file",
+      "args": {
+       "Path": "/work/notes.txt"
+      },
+      "status": "in_progress",
+      "kind": "read",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 7915,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_13273275185166127024",
+      "name": "read_file",
+      "args": {
+       "Path": "/work/notes.txt"
+      },
+      "status": "completed",
+      "kind": "read",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt"
+      },
+      "rawOutput": "Showing lines 1-8 of 8\n1: alpha\n2: beta\n3: gamma\n4: delta\n5: epsilon\n6: zeta\n7: eta\n8: theta",
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Showing lines 1-8 of 8\n1: alpha\n2: beta\n3: gamma\n4: delta\n5: epsilon\n6: zeta\n7: eta\n8: theta"
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 13036,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 10431,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 13042,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_769376986364003857",
+      "name": "edit_file",
+      "args": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "status": "in_progress",
+      "kind": "edit",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 14195,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_769376986364003857",
+      "name": "edit_file",
+      "args": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "status": "pending",
+      "kind": "edit",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 14195,
+   "message": {
+    "id": "jetski-acp-front:2",
+    "jsonrpc": "2.0",
+    "method": "session/request_permission",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "toolCall": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_769376986364003857",
+      "name": "edit_file",
+      "args": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "status": "pending",
+      "kind": "edit",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "content": [
+       {
+        "type": "diff",
+        "path": "/work/notes.txt",
+        "newText": "EPSILON",
+        "oldText": "epsilon"
+       }
+      ]
+     },
+     "options": [
+      {
+       "optionId": "allow",
+       "name": "Allow",
+       "kind": "allow_once"
+      },
+      {
+       "optionId": "deny",
+       "name": "Deny",
+       "kind": "reject_once"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "at": 14197,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_769376986364003857",
+      "name": "edit_file",
+      "args": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "status": "in_progress",
+      "kind": "edit",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 14203,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_769376986364003857",
+      "name": "edit_file",
+      "args": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "status": "completed",
+      "kind": "edit",
+      "title": "File notes.txt",
+      "locations": [
+       {
+        "path": "/work/notes.txt"
+       }
+      ],
+      "rawInput": {
+       "Path": "/work/notes.txt",
+       "Replacement": "EPSILON",
+       "Target": "epsilon"
+      },
+      "rawOutput": {},
+      "content": [
+       {
+        "type": "diff",
+        "path": "/work/notes.txt",
+        "newText": "alpha\nbeta\ngamma\ndelta\nEPSILON\nzeta\neta\ntheta\n",
+        "oldText": "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\n"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 18518,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "done"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 18561,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "eb6c68b1-9a2e-4ac8-a487-6252b8c0b6ec",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 10611,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 18566,
+   "message": {
+    "jsonrpc": "2.0",
+    "result": {
+     "stopReason": "end_turn",
+     "usage": {
+      "inputTokens": 14707,
+      "outputTokens": 427,
+      "cachedReadTokens": 16093,
+      "cachedWriteTokens": 0,
+      "thoughtTokens": 228,
+      "totalTokens": 31227
+     }
+    },
+    "id": 6
+   }
+  }
+ ]
+}

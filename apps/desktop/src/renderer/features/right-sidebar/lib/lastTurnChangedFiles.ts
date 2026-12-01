@@ -71,10 +71,27 @@ function collectCodexFileChangePaths(input: Record<string, unknown> | null): str
   return paths;
 }
 
+/** ACP kinds that change files; Agy rows are named after the file, so the kind is what counts. */
+const ACP_FILE_MUTATION_KINDS = new Set(['edit', 'delete', 'move']);
+
+function collectAcpEditPaths(input: Record<string, unknown>): string[] {
+  // A completed Agy edit carries Codex-shaped `changes` (whole-file diff).
+  const changed = collectCodexFileChangePaths(input);
+  if (changed.length > 0) return changed;
+  const paths: string[] = [];
+  for (const key of ['Path', 'TargetFile', 'AbsolutePath', 'Source', 'Destination', 'acpPath']) {
+    addPathLike(paths, input[key]);
+  }
+  return [...new Set(paths)];
+}
+
 function extractToolFilePaths(msg: ChatMessage): string[] {
   if (msg.role !== 'tool_use' || !msg.toolName) return [];
   const input = (msg.toolInput as Record<string, unknown> | null) ?? null;
   if (msg.toolName === 'file_change') return collectCodexFileChangePaths(input);
+  if (typeof input?.acpKind === 'string' && ACP_FILE_MUTATION_KINDS.has(input.acpKind)) {
+    return collectAcpEditPaths(input);
+  }
   if (!EDIT_TOOL_NAMES.has(msg.toolName)) return [];
   const filePath = input?.file_path ?? input?.path;
   return typeof filePath === 'string' && filePath ? [filePath] : [];

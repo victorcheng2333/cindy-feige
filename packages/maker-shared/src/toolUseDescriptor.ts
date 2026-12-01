@@ -233,6 +233,35 @@ export function piEditReplacements(input: unknown): PiEditReplacement[] {
   return out;
 }
 
+/**
+ * Agy (ACP, `acpKind: 'edit'`) edit inputs as old/new text pairs, for rows whose completed
+ * whole-file `changes` are not there yet (running, failed, or rendered on another device).
+ * agy 1.5.x sends `{ Path, Target, Replacement }`; a new file is `{ Path, Content }`, and
+ * `ReplacementChunks: [{ TargetContent, ReplacementContent }]` / `CodeContent` are older spellings.
+ * Unknown shapes give no pairs, so callers fall back to their generic display.
+ */
+export function acpEditReplacements(input: unknown): PiEditReplacement[] {
+  const inp = readRecord(input);
+  if (!inp) return [];
+  const out: PiEditReplacement[] = [];
+  if (typeof inp.Target === 'string' && typeof inp.Replacement === 'string') {
+    out.push({ oldText: inp.Target, newText: inp.Replacement });
+  }
+  if (Array.isArray(inp.ReplacementChunks)) {
+    for (const raw of inp.ReplacementChunks) {
+      const chunk = readRecord(raw);
+      if (typeof chunk?.TargetContent === 'string' && typeof chunk.ReplacementContent === 'string') {
+        out.push({ oldText: chunk.TargetContent, newText: chunk.ReplacementContent });
+      }
+    }
+  }
+  if (out.length === 0) {
+    const whole = typeof inp.CodeContent === 'string' ? inp.CodeContent : inp.Content;
+    if (typeof whole === 'string') out.push({ oldText: '', newText: whole });
+  }
+  return out;
+}
+
 /** 下划线（含双下划线）转空格并收敛连续空白，得到可读的 token。 */
 export function humanizeToolToken(token: string): string {
   return token.replace(/_+/g, ' ').replace(/\s+/g, ' ').trim();

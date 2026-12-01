@@ -28,6 +28,18 @@ function canProjectInput(toolName: unknown): toolName is string {
     && !isOrcaCommunicationTool(toolName);
 }
 
+/**
+ * A completed Agy (ACP) edit carries `changes`, a desktop-only whole-file diff (up to the
+ * translator's cap). Mobile draws Agy edits from `Target`/`Replacement` instead, so the diff is
+ * dropped before the budget check; it would otherwise null out the input the phone needs.
+ */
+function withoutDesktopOnlyInput(input: unknown): unknown {
+  const inp = record(input);
+  if (!inp || inp.acpKind !== 'edit' || !('changes' in inp)) return input;
+  const { changes: _desktopDiff, ...rest } = inp;
+  return rest;
+}
+
 function exceedsInputBudget(input: unknown): boolean {
   try {
     const serialized = JSON.stringify(input);
@@ -110,12 +122,15 @@ export function projectMobileToolMessage(message: unknown): unknown {
   if (!row) return message;
   const meta = record(row.agentMeta);
   if (row.role === 'tool_use') {
-    const content = record(row.content);
+    const original = record(row.content);
+    const slimInput = original ? withoutDesktopOnlyInput(original.input) : undefined;
+    const content = original && slimInput !== original.input ? { ...original, input: slimInput } : original;
+    const base = content === original ? message : { ...row, content };
     const toolName = content?.toolName;
     const toolUseId = row.toolUseId || content?.toolUseId;
     if (!content || !canProjectInput(toolName) || typeof row.id !== 'string' || !row.id
       || typeof toolUseId !== 'string' || !toolUseId || row.mobileToolInputProjection
-      || meta?.remoteContentTruncated === true || !exceedsInputBudget(content.input)) return message;
+      || meta?.remoteContentTruncated === true || !exceedsInputBudget(content.input)) return base;
     return {
       ...row,
       content: { ...content, input: /(?:^|:|__)ghost_call$/.test(toolName)
@@ -156,8 +171,10 @@ export function projectMobileToolPush(channel: string, payload: unknown): unknow
   if (!event || !data || !['tool_use', 'tool_result', 'tool_result_full'].includes(String(event.type))) return payload;
   let projectedData = data;
   if (event.type === 'tool_use') {
-    if (canProjectInput(data.toolName) && exceedsInputBudget(data.input)) {
-      projectedData = { ...data, input: null };
+    const slimInput = withoutDesktopOnlyInput(data.input);
+    if (slimInput !== data.input) projectedData = { ...data, input: slimInput };
+    if (canProjectInput(data.toolName) && exceedsInputBudget(projectedData.input)) {
+      projectedData = { ...projectedData, input: null };
     }
   } else {
     for (const key of ['fullText', 'summary']) {

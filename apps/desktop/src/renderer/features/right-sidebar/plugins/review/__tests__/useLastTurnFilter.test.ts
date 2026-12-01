@@ -103,6 +103,38 @@ describe('useLastTurnFilter path collection', () => {
     expect([...paths].sort()).toEqual(['docs/new.md', 'docs/old.md', 'src/new.ts', 'src/old.ts']);
   });
 
+  // Agy rows are titled by the file ("File app.ts"), so only their ACP kind marks them as
+  // edits: a running edit carries `Path`, a completed one Codex-shaped `changes`.
+  it('collects Agy edit paths by ACP kind, and ignores Agy reads', () => {
+    const paths = collectLastTurnPaths(
+      [
+        msg({ role: 'user', content: 'edit files' }),
+        msg({
+          role: 'tool_use',
+          toolName: 'File running.ts',
+          toolInput: { acpKind: 'edit', Path: '/repo/src/running.ts', Target: 'a', Replacement: 'b' },
+        }),
+        msg({
+          role: 'tool_use',
+          toolName: 'File done.ts',
+          toolInput: {
+            acpKind: 'edit',
+            Path: '/repo/src/done.ts',
+            changes: [{ path: '/repo/src/done.ts', kind: { type: 'update' }, diff: '' }],
+          },
+        }),
+        msg({
+          role: 'tool_use',
+          toolName: 'File read.ts',
+          toolInput: { acpKind: 'read', Path: '/repo/src/read.ts' },
+        }),
+      ],
+      '/repo',
+    );
+
+    expect([...paths].sort()).toEqual(['src/done.ts', 'src/running.ts']);
+  });
+
   it('only scans messages after the latest user turn', () => {
     const paths = collectLastTurnPaths(
       [

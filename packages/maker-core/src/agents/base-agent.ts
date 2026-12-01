@@ -599,6 +599,12 @@ export interface TurnChangeCaptureHooks {
     beforeExists: boolean;
     beforeText: string;
     remote?: boolean;
+    /**
+     * When the provider reported the completed write, as `performance.timeOrigin +
+     * performance.now()` (monotonic, same process as the host). The host ignores a preimage
+     * observed before its latest dispatched turn began: it belongs to an earlier turn.
+     */
+    observedAtMs?: number;
   }): Promise<void>;
   /** Record a tool whose filesystem effects cannot be known before execution. */
   noteOpaqueWrite(input: {

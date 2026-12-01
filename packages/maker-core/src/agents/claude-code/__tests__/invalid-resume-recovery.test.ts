@@ -283,7 +283,8 @@ describe('Claude invalid-resume recovery', () => {
     processMock.spawn.mockReturnValue(child);
     const stream = createControlledStream();
     sdkMock.query.mockImplementation(({ options }) => {
-      options.spawnClaudeCodeProcess({});
+      // The SDK always passes `env` (SpawnOptions); the spawn hook reads CLAUDE_CONFIG_DIR from it.
+      options.spawnClaudeCodeProcess({ command: 'claude', args: [], env: {} });
       options.abortController.signal.addEventListener('abort', () => stream.end());
       return createFakeQuery(stream);
     });

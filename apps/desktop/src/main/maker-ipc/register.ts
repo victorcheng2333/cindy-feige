@@ -21559,6 +21559,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       // Local renderer only: not on the device-link allowlist, and the sender must be the app window.
       assertTrustedAppRendererEvent(event);
       if (!isProvisionalSession(sid)) return { discarded: false, remaining: false };
+      const owner = getCurrentDbClientSnapshot();
       // Under the send lock: a prewarm that is still starting finishes first, and one queued
       // behind us finds no row and does nothing.
       const discarded = await withSendToSessionLock(sid, async () => {
@@ -21569,7 +21570,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         // Same close as idle prewarm reclaim; the row goes away right after.
         if (live) await live.closeIfIdle();
         if (maker.getSession(sid)) return false;
-        return discardProvisionalSessionRow(sid);
+        const removed = await discardProvisionalSessionRow(sid);
+        // A prewarmed Agy draft already has agy state of its own; with the row gone nothing
+        // could ever open it again. Same cleanup as a discarded controller draft, still under
+        // the lock so typing again cannot start agy on a folder that is being removed.
+        if (removed && getCurrentDbClientSnapshot() === owner) {
+          await removeAntigravityTaskState(sid).catch(() => {
+            log.warn('Failed to remove unused Antigravity draft state');
+          });
+        }
+        return removed;
       });
       // remaining: the unsent task still exists (its runtime could not be closed), so the
       // renderer keeps tracking it and retries instead of reopening the same id.
