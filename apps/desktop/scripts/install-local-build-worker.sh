@@ -28,11 +28,22 @@ background_denied() {
     2>/dev/null | grep -Fq "\"$APP_NAME\" BTM said"
 }
 finish() { rm -f "$LOCK"; rm -rf "$STAGING"; exit "$1"; }
+# Reopen Cindy with a clean GUI environment so proxy, agent, or package-manager
+# variables from the calling task never leak into the relaunched app process.
+clean_open() {
+  local env_args=("PATH=/usr/bin:/bin:/usr/sbin:/sbin")
+  local key val
+  for key in HOME USER LOGNAME SHELL TMPDIR SSH_AUTH_SOCK __CF_USER_TEXT_ENCODING LANG LC_ALL LC_CTYPE; do
+    val="${!key-}"
+    [ -n "$val" ] && env_args+=("${key}=${val}")
+  done
+  /usr/bin/env -i "${env_args[@]}" /usr/bin/open "$@"
+}
 # Cindy was quit by this worker, so the tasks it interrupted (normally the one
 # that started this replacement) continue without the startup resume dialog.
 # Builds without the flag ignore it.
 reopen() {
-  if [ "$RESUME" = 1 ]; then open "$TARGET" --args --resume-interrupted-tasks; else open "$TARGET"; fi
+  if [ "$RESUME" = 1 ]; then clean_open "$TARGET" --args --resume-interrupted-tasks; else clean_open "$TARGET"; fi
 }
 main_pids() { ps -axo pid=,comm= | awk -v p="$MAIN_EXE" '{ pid=$1; $1=""; sub(/^ +/, ""); if ($0 == p) print pid }'; }
 # Poll every 0.5s; argument is a timeout in seconds.

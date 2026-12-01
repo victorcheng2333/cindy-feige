@@ -74,8 +74,23 @@ function parseArgs(argv) {
   return args;
 }
 
-function run(cmd, cmdArgs) {
-  return execFileSync(cmd, cmdArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const GUI_LAUNCH_ENV_ALLOWLIST = /^(HOME|USER|LOGNAME|SHELL|TMPDIR|SSH_AUTH_SOCK|__CF_USER_TEXT_ENCODING|LANG|LC_\w+)$/;
+
+/**
+ * Strip task-scoped variables (proxy overrides, agent tokens/metadata, npm/pnpm
+ * lifecycle vars) before handing off via LaunchServices so the restarted Cindy
+ * gets a clean desktop environment like a normal Dock/Finder launch.
+ */
+export function buildCleanGuiLaunchEnv(sourceEnv = process.env) {
+  const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (value && GUI_LAUNCH_ENV_ALLOWLIST.test(key)) env[key] = value;
+  }
+  return env;
+}
+
+function run(cmd, cmdArgs, options = {}) {
+  return execFileSync(cmd, cmdArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
 }
 
 function plistValue(appPath, key) {
@@ -181,7 +196,7 @@ int main(int argc, char **argv) {
   );
 
   try {
-    run('/usr/bin/open', ['-n', '-g', bundle, '--args', ...workerArgs]);
+    run('/usr/bin/open', ['-n', '-g', bundle, '--args', ...workerArgs], { env: buildCleanGuiLaunchEnv() });
   } catch (err) {
     fail(`启动替换进程失败：${err.stderr?.trim() || err.message}（未做任何替换）`);
   }
@@ -259,4 +274,5 @@ function main() {
   console.log(`    结果：${STATUS_PATH}`);
 }
 
-main();
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) main();

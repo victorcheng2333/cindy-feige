@@ -25,6 +25,20 @@ describe('Antigravity child environment', () => {
     expect(parent.HTTPS_PROXY).toBe('http://proxy.example:8080');
   });
 
+  it('deduplicates NO_PROXY and no_proxy entries across repeated invocations', () => {
+    const first = antigravityEnv({
+      CINDY_AGY_PROXY: 'http://127.0.0.1:7897',
+      NO_PROXY: 'intranet.example, localhost, 127.0.0.1',
+      no_proxy: 'INTRANET.EXAMPLE,other.example,::1,localhost',
+    });
+    expect(first.NO_PROXY).toBe('intranet.example,localhost,127.0.0.1,other.example,::1');
+    expect(first.no_proxy).toBe(first.NO_PROXY);
+
+    const second = antigravityEnv({ ...first, CINDY_AGY_PROXY: 'http://127.0.0.1:7897' });
+    expect(second.NO_PROXY).toBe(first.NO_PROXY);
+    expect(second.no_proxy).toBe(first.NO_PROXY);
+  });
+
   it('preserves the inherited proxy variants when the override is unset or blank', () => {
     for (const value of [undefined, ' ']) {
       expect(antigravityEnv({ CINDY_AGY_PROXY: value, https_proxy: 'http://proxy.example' })).toMatchObject({

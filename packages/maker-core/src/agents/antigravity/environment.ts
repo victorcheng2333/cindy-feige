@@ -10,6 +10,23 @@ const gcpAdcKeys = [
   'CLOUDSDK_CONFIG',
 ] as const;
 
+function mergeNoProxy(...values: (string | undefined)[]): string {
+  const seen = new Set<string>();
+  const entries: string[] = [];
+  for (const value of values) {
+    if (!value) continue;
+    for (const raw of value.split(',')) {
+      const entry = raw.trim();
+      if (!entry) continue;
+      const key = entry.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push(entry);
+    }
+  }
+  return entries.join(',');
+}
+
 export function antigravityEnv(
   inherited: NodeJS.ProcessEnv = process.env,
   options: { pathPrepends?: readonly string[] } = {},
@@ -36,7 +53,7 @@ export function antigravityEnv(
     if (!valid) throw new Error('CINDY_AGY_PROXY must be an HTTP or SOCKS5 proxy URL.');
   }
   for (const key of proxyKeys) env[key] = proxy || inherited[key];
-  const bypass = [inherited.NO_PROXY, inherited.no_proxy, 'localhost', '127.0.0.1', '::1'].filter(Boolean).join(',');
+  const bypass = mergeNoProxy(inherited.NO_PROXY, inherited.no_proxy, 'localhost', '127.0.0.1', '::1');
   env.NO_PROXY = bypass;
   env.no_proxy = bypass;
   return env;
