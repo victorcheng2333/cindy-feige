@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   isSharedTaskPeer,
   REMOTE_DESKTOP_CHANNEL,
@@ -118,37 +118,40 @@ export function useRemoteDesktopAvailability(deviceId: string) {
             ? 'remoteDesktop.shortcut.controlDisabled'
             : device && !directoryOffline && !device.remoteControlEnabled
               ? 'remoteDesktop.remoteDisabled'
-              : unresponsive.has(deviceId)
-                ? 'remoteDesktop.shortcut.unresponsive'
-                : null;
-  // Presence/permission/responsiveness changes invalidate a check; hover and
-  // directory object refreshes do not, except that `retry` repeats a probe the
-  // link interrupted. Keep this scoped to the mounted device row, not disk.
+              : device && device.remoteDesktopEnabled === false
+                ? 'remoteDesktop.disabled'
+                : unresponsive.has(deviceId)
+                  ? 'remoteDesktop.shortcut.unresponsive'
+                  : null;
+  // Presence/permission/responsiveness/link-reset changes invalidate a check;
+  // hover, directory object refreshes, and routine 30-minute directory budget
+  // renewals (list -> null/loading -> same list) do not, except that `retry`
+  // repeats a probe the link interrupted. Keep this scoped to the mounted row.
   const present = !!device || liveConnected;
-  const version = device?.appVersion;
-  const platform = device?.platform;
+  const version = device?.appVersion ?? '';
+  const platform = device?.platform ?? '';
+  const remoteDesktopFlag =
+    device?.remoteDesktopEnabled === undefined ? '' : String(device.remoteDesktopEnabled);
   const [attemptState, setAttemptState] = useState({ count: 0, background: false });
-  const scope = useMemo(
-    () => ({ deviceId, present, blockedReason, version, platform, attempt: attemptState.count }),
-    [deviceId, present, blockedReason, version, platform, attemptState.count],
-  );
+  const [resetEpoch, setResetEpoch] = useState(0);
+  const baseScopeKey =
+    present && !blockedReason
+      ? `${deviceId}\0${version}\0${platform}\0${remoteDesktopFlag}\0${resetEpoch}`
+      : null;
+  const probeKey = baseScopeKey ? `${baseScopeKey}\0${attemptState.count}` : null;
   const [checked, setChecked] = useState<{
-    scope: typeof scope;
+    deviceId: string;
+    key: string;
     baseScopeKey: string;
+    resetEpoch: number;
     reason: string | null;
     autoRetryable: boolean;
   } | null>(null);
-  const baseScopeKey = JSON.stringify([
-    deviceId,
-    present,
-    blockedReason,
-    version ?? null,
-    platform ?? null,
-  ]);
+  const checkedRef = useRef(checked);
   const autoRetryRef = useRef({ key: '', count: 0 });
   const pendingReconnectRef = useRef(false);
-  if (autoRetryRef.current.key !== baseScopeKey) {
-    autoRetryRef.current = { key: baseScopeKey, count: 0 };
+  if (autoRetryRef.current.key !== (baseScopeKey ?? '')) {
+    autoRetryRef.current = { key: baseScopeKey ?? '', count: 0 };
     pendingReconnectRef.current = false;
   }
   const retry = useCallback(() => {
@@ -156,14 +159,58 @@ export function useRemoteDesktopAvailability(deviceId: string) {
     setAttemptState((value) => ({ count: value.count + 1, background: false }));
   }, []);
 
-  // Probe when an eligible device first appears, independently of pointer/focus.
+  // Invalidate any cached probe on real disconnect, directory invalidation, or
+  // negative presence edge (even if a quick status/presence flip collapses
+  // before React renders an intermediate blocked frame).
   useEffect(() => {
-    if (!scope.present || scope.blockedReason) return;
+    const api = typeof window !== 'undefined' ? window.electronAPI?.deviceLink : undefined;
+    const invalidate = () => {
+      if (checkedRef.current === null) return;
+      checkedRef.current = null;
+      setChecked(null);
+      setResetEpoch((value) => value + 1);
+    };
+    const offStatus = api?.onStatusChanged?.(({ status }) => {
+      if (status !== 'online') invalidate();
+    });
+    const offInvalidated = api?.onDeviceDirectoryInvalidated?.(() => {
+      invalidate();
+    });
+    const offPresence = api?.onPresenceChanged?.((snapshot) => {
+      if (snapshot.deviceId !== deviceId) return;
+      if (
+        !snapshot.online ||
+        !snapshot.remoteControlEnabled ||
+        snapshot.remoteDesktopEnabled === false ||
+        (snapshot.remoteDesktopEnabled === true &&
+          checkedRef.current !== null &&
+          checkedRef.current.reason !== null)
+      ) {
+        invalidate();
+      }
+    });
+    return () => {
+      offStatus?.();
+      offInvalidated?.();
+      offPresence?.();
+    };
+  }, [deviceId]);
+
+  // Probe when an eligible device first appears (or its eligibility epoch
+  // genuinely changes), independently of pointer/focus.
+  useEffect(() => {
+    if (blockedReason) {
+      checkedRef.current = null;
+      setChecked((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!probeKey) return;
+    if (checkedRef.current?.key === probeKey) return;
     let current = true;
     void Promise.resolve()
       .then(() =>
         current
-          ? window.electronAPI.deviceLink.invoke(scope.deviceId, REMOTE_DESKTOP_CHANNEL, [
+          ? window.electronAPI.deviceLink.invoke(deviceId, REMOTE_DESKTOP_CHANNEL, [
               { op: 'capabilities' },
             ])
           : undefined,
@@ -172,53 +219,74 @@ export function useRemoteDesktopAvailability(deviceId: string) {
         if (!current) return;
         const nextReason = remoteDesktopUnavailableReason(value);
         if (nextReason === null) {
-          autoRetryRef.current = { key: baseScopeKey, count: 0 };
+          autoRetryRef.current = { key: baseScopeKey!, count: 0 };
           pendingReconnectRef.current = false;
         }
-        setChecked({
-          scope,
-          baseScopeKey,
+        const next = {
+          deviceId,
+          key: probeKey,
+          baseScopeKey: baseScopeKey!,
+          resetEpoch,
           reason: nextReason,
           autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason ?? ''),
-        });
+        };
+        checkedRef.current = next;
+        setChecked(next);
       })
       .catch((error: unknown) => {
         if (!current) return;
         const nextReason = remoteDesktopAvailabilityError(error);
-        setChecked({
-          scope,
-          baseScopeKey,
+        const next = {
+          deviceId,
+          key: probeKey,
+          baseScopeKey: baseScopeKey!,
+          resetEpoch,
           reason: nextReason,
           autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason) && !isNonAutoRetryableError(error),
-        });
+        };
+        checkedRef.current = next;
+        setChecked(next);
       });
     return () => {
       current = false;
     };
-  }, [scope, baseScopeKey]);
+  }, [blockedReason, deviceId, probeKey, baseScopeKey, resetEpoch]);
 
+  const retainedDuringRenewal =
+    !device &&
+    !liveConnected &&
+    directoryStatus === 'loading' &&
+    !blockedReason &&
+    checked !== null &&
+    checked.deviceId === deviceId &&
+    checked.resetEpoch === resetEpoch;
   const keepingFailureDuringBgRetry =
     !blockedReason &&
     attemptState.background &&
+    baseScopeKey !== null &&
     checked?.baseScopeKey === baseScopeKey &&
-    checked.scope !== scope &&
+    checked.key !== probeKey &&
     checked.reason !== null;
-  const reason =
-    blockedReason ??
-    (checked?.scope === scope
-      ? checked.reason
-      : keepingFailureDuringBgRetry
-        ? checked.reason
-        : null);
+  const matchedChecked =
+    probeKey !== null && checked?.key === probeKey
+      ? checked
+      : retainedDuringRenewal || keepingFailureDuringBgRetry
+        ? checked
+        : null;
+  const reason = blockedReason ?? matchedChecked?.reason ?? null;
   const retryable =
     !blockedReason &&
-    ((checked?.scope === scope && RETRYABLE_PROBE_REASONS.has(checked.reason ?? '')) ||
-      (keepingFailureDuringBgRetry && RETRYABLE_PROBE_REASONS.has(checked?.reason ?? '')));
-  const autoRetryArmed = !blockedReason && checked?.scope === scope && checked.autoRetryable;
-  const reconnectListenActive = retryable;
+    matchedChecked !== null &&
+    RETRYABLE_PROBE_REASONS.has(matchedChecked.reason ?? '');
+  const autoRetryArmed =
+    !blockedReason &&
+    probeKey !== null &&
+    checked?.key === probeKey &&
+    checked.autoRetryable;
+  const reconnectListenActive = retryable && baseScopeKey !== null;
 
   useEffect(() => {
-    if (!reconnectListenActive) return;
+    if (!reconnectListenActive || !baseScopeKey) return;
     if (autoRetryRef.current.key !== baseScopeKey) {
       autoRetryRef.current = { key: baseScopeKey, count: 0 };
       pendingReconnectRef.current = false;
@@ -308,21 +376,26 @@ export function useRemoteDesktopAvailability(deviceId: string) {
   }, [reconnectListenActive, autoRetryArmed, baseScopeKey, deviceId]);
 
   return {
-    checking: !reason && !keepingFailureDuringBgRetry && checked?.scope !== scope,
-    available: !blockedReason && checked?.scope === scope && checked.reason === null,
+    checking: !reason && matchedChecked === null,
+    available: !blockedReason && matchedChecked !== null && matchedChecked.reason === null,
     reason,
     retryable,
     retry,
     markUnavailable: (error: unknown) => {
+      if (!probeKey || !baseScopeKey) return;
       autoRetryRef.current = { key: baseScopeKey, count: 0 };
       pendingReconnectRef.current = false;
       const nextReason = remoteDesktopAvailabilityError(error);
-      setChecked({
-        scope,
+      const next = {
+        deviceId,
+        key: probeKey,
         baseScopeKey,
+        resetEpoch,
         reason: nextReason,
         autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason) && !isNonAutoRetryableError(error),
-      });
+      };
+      checkedRef.current = next;
+      setChecked(next);
     },
   };
 }

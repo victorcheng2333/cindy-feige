@@ -31,6 +31,8 @@ vi.mock('electron', () => ({
 }));
 vi.mock('../../../../main/appSessionState.js', () => ({
   activeOwnerScopeKey: () => 'isolated-owner',
+  getDataOwnerLifetime: () => 0,
+  getActiveAppSession: () => null,
   isAppSessionBoundaryPending: () => false,
   onAppSessionInvalidated: () => () => {},
   ownerScopedUserDataPath: (file: string) => `${state.root}/${file}`,
@@ -62,6 +64,7 @@ vi.mock('../../../../main/device-link/index.js', () => ({ remoteBackgroundInvoke
 vi.mock('../../../../main/device-link/providerShareApi.js', () => ({
   providerShareApi: {},
   providerShareOwnerKey: () => 'isolated-owner',
+  isAgentNetProviderShare: () => false,
   fetchIdentityCard: vi.fn(),
   sha256Hex: (v: string) => v,
 }));

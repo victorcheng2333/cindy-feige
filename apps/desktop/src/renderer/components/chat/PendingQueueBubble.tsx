@@ -1,6 +1,6 @@
 import { buildQueueRowPresentation } from '@cindy/maker-shared/queue';
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, ListEnd, Pencil, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, ListEnd, Pencil, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { QueuedMessage, RemoteQueueDelivery } from '@/lib/makerChatStore';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,7 @@ export interface PendingQueueBubbleProps {
   editLocks: readonly string[];
   interactionLocks: readonly string[];
   readOnly?: boolean;
+  retainedUnsent?: boolean;
   localSend?: boolean;
   simplifiedBotConversation?: boolean;
   onEdit(entry: QueuedMessage): void;
@@ -91,6 +92,7 @@ export function PendingQueueBubble({
   editLocks,
   interactionLocks,
   readOnly,
+  retainedUnsent,
   localSend,
   simplifiedBotConversation = false,
   onEdit,
@@ -260,7 +262,8 @@ export function PendingQueueBubble({
         sourceDevice={entry.sourceDevice ?? entry.chatMessage.sourceDevice}
         sourcePlugin={entry.sourcePlugin ?? entry.chatMessage.sourcePlugin}
         pendingIndicator={
-          editing ? <Pencil size={14} /> : sending && statusShown && !entry.remoteDelivery ? <Spinner size={14} /> : null
+          retainedUnsent ? <CircleAlert size={14} aria-hidden className="text-[var(--error-fg)]" />
+            : editing ? <Pencil size={14} /> : sending && statusShown && !entry.remoteDelivery ? <Spinner size={14} /> : null
         }
         simplifiedBotConversation={simplifiedBotConversation}
         pendingEditing={editing}

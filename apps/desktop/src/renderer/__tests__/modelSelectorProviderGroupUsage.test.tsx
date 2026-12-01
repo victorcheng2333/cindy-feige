@@ -190,7 +190,7 @@ const GROUP = 'C Open · Studio · 供应商组 · 2 台电脑';
 
 function renderTask(route: { deviceId: string | null; providerId: string }, taskStarted: boolean) {
   render(
-    React.createElement(ModelSelectorContent, {
+    React.createElement(ModelSelectorContent, { purpose: 'chat',
       modelId: 'opus',
       effort: 'high',
       onModelChange: vi.fn(),
@@ -235,7 +235,7 @@ describe('模型列表里供应商组那一项的用量', () => {
     const key = modelCatalogKey('device-d', 'device-c')!;
     catalogs.byDevice[key] = catalogs.byDevice['device-d'];
     try {
-      render(<ModelSelectorContent unifiedPanel modelId="opus" effort="high" onModelChange={vi.fn()}
+      render(<ModelSelectorContent purpose="chat" unifiedPanel modelId="opus" effort="high" onModelChange={vi.fn()}
         onEffortChange={vi.fn()} currentProviderId="d-solo" onProviderChange={vi.fn()} vendorKey="cc"
         remoteAgent={{ devices: [{ deviceId: 'device-d', name: 'A' }], selectedDeviceId: 'device-d',
           homeDeviceId: 'device-c', catalogHostDeviceId: 'device-c', selfDeviceId: 'device-d',
@@ -247,6 +247,7 @@ describe('模型列表里供应商组那一项的用量', () => {
   it('远控任务的普通供应商读任务所在电脑，浏览其它电脑后仍保持归属', async () => {
     render(
       <ModelSelectorContent
+        purpose="chat"
         unifiedPanel
         modelId="opus"
         effort="high"
@@ -327,7 +328,7 @@ describe('模型列表里供应商组那一项的用量', () => {
     };
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           modelId: 'opus',
           effort: 'high',
           onModelChange: vi.fn(),
@@ -367,6 +368,7 @@ describe('模型列表里供应商组那一项的用量', () => {
 describe('同一个供应商在几台自己的电脑上只列一项', () => {
   const renderNewTask = () => render(
     React.createElement(ModelSelectorContent, {
+      purpose: 'chat',
       unifiedPanel: true,
       modelId: 'opus', effort: 'high', onModelChange: vi.fn(), onEffortChange: vi.fn(),
       currentProviderId: 'a-local', onProviderChange: vi.fn(), vendorKey: 'cc',

@@ -2,7 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { Effort } from '@/lib/userPreferences.types';
 
@@ -457,7 +457,6 @@ import {
   UNIFIED_COMPACT_PANEL_WIDTH_CLASS,
   modelCompactEffortLabel,
   modelEffortLabel,
-  modelListMaxHeightForRows,
   modelTagDensityForWidth,
   resolveRemoteModelListStatus,
   resolveModelSelectorAgentIdentity,
@@ -590,11 +589,34 @@ describe('resolveRemoteModelListStatus', () => {
   });
 });
 
+/**
+ * 面板宽度在 jsdom 里量不出来(没有 ResizeObserver,测量前按 320px 处理并收起订阅标签)。
+ * 需要看完整标签的用例用它把面板量成指定宽度。
+ */
+function measurePanesAt(width: number): () => void {
+  const originalResizeObserver = globalThis.ResizeObserver;
+  class StaticResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: StaticResizeObserver });
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    () => ({ width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect,
+  );
+  return () => {
+    rect.mockRestore();
+    Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: originalResizeObserver });
+  };
+}
+
 describe('ModelSelector trigger variants', () => {
   // Unit regression for #9453: the existing trigger tests do not opt into the local shortcut. A connected
   // multi-effort model must render both controls, then hide the shortcut under route management.
-  it('only splits out the effort menu for an unmanaged task', () => {
+  // 2026-11-30: the shortcut opens the shared slider + speed menu (EffortQuickMenu), not a radio list.
+  it('only splits out the effort button for an unmanaged task', () => {
     const props = {
+      purpose: 'chat' as const,
       remoteAgent: undefined,
       modelId: 'claude-opus-4-8',
       currentProviderId: 'anthropic',
@@ -610,10 +632,10 @@ describe('ModelSelector trigger variants', () => {
     const modelButton = { name: /Current: Opus 4\.8/ };
     const { rerender } = render(React.createElement(ModelSelector, props));
     expect(screen.getByRole('button', modelButton)).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole('button', effortButton), { key: 'Enter' });
-    const menu = screen.getByRole('menu', effortButton);
-    expect(within(menu).getByRole('menuitemradio', { checked: true })).toBeTruthy();
-    fireEvent.keyDown(menu, { key: 'Escape' });
+    // 这个文件里的 Popover 是常开的替身:只核对强度按钮带着「拉杆」这份内容;开合与 Esc 逐层关闭
+    // 由 ui:check 的 model-quick-config 场景在真实窗口里验证。
+    const menu = document.querySelector('[data-effort-quick-menu]') as HTMLElement;
+    expect(within(menu).getByRole('slider').getAttribute('aria-valuetext')).toBeTruthy();
 
     const selection = { type: 'route' as const, id: 'managed' };
     rerender(React.createElement(ModelSelector, {
@@ -655,7 +677,7 @@ describe('ModelSelector trigger variants', () => {
     deviceProvidersRef.loading = true;
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'remote-model',
         effort: 'medium',
@@ -689,7 +711,7 @@ describe('ModelSelector trigger variants', () => {
     agentCapabilitiesRef.error = 'offline';
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'remote-model',
         effort: 'medium',
@@ -727,6 +749,7 @@ describe('ModelSelector trigger variants', () => {
   it('keeps a remote catalog failure in the picker when the current task model is known', async () => {
     deviceProvidersRef.error = '[DEVICE_LINK_TIMEOUT] directory read timed out';
     const props: React.ComponentProps<typeof SharedModelSelector> = {
+      purpose: 'chat',
       remoteAgent: { devices: [], selectedDeviceId: null, homeDeviceId: 'dev-a' },
       deviceId: 'dev-a',
       actualRoute: true,
@@ -773,7 +796,7 @@ describe('ModelSelector trigger variants', () => {
       models: { pi: [{ id: 'saved-model', name: 'Saved model', contextWindow: 200000, efforts: ['high'], defaultEffort: 'high' }] },
     }];
     try {
-      render(React.createElement(SharedModelSelector, {
+      render(React.createElement(SharedModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         deviceId: 'dev-a',
         actualRoute: true,
@@ -802,7 +825,7 @@ describe('ModelSelector trigger variants', () => {
     agentCapabilitiesRef.error = 'offline';
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(SharedModelSelector, {
+      React.createElement(SharedModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'remote-model',
         effort: 'medium',
@@ -843,7 +866,7 @@ describe('ModelSelector trigger variants', () => {
     // providers 过滤,置空才等价于远端目录查不到该模型)。
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -870,6 +893,7 @@ describe('ModelSelector trigger variants', () => {
     const originalError = deviceProvidersRef.error;
     visibleModelsRef.models = [];
     const props = () => ({
+      purpose: 'chat' as const,
       remoteAgent: undefined,
       modelId: 'claude-opus-4-8',
       effort: 'high' as const,
@@ -899,7 +923,7 @@ describe('ModelSelector trigger variants', () => {
     const originalModels = visibleModelsRef.models;
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -929,7 +953,7 @@ describe('ModelSelector trigger variants', () => {
     deviceProvidersRef.loading = true;
     visibleModelsRef.models = [];
     const view = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -977,7 +1001,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1000,7 +1024,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('requests a silent refresh when a local selector opens, but not for a remote device', async () => {
     const local = render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -1018,7 +1042,7 @@ describe('ModelSelector trigger variants', () => {
 
     requestProviderModelsAutoRefresh.mockClear();
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -1042,7 +1066,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1080,7 +1104,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1117,7 +1141,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1161,19 +1185,9 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('keeps row-count caps finite and within the shared 300px ceiling', () => {
-    expect(modelListMaxHeightForRows()).toBeUndefined();
-    expect(modelListMaxHeightForRows(Number.NaN)).toBeUndefined();
-    expect(modelListMaxHeightForRows(Number.POSITIVE_INFINITY)).toBeUndefined();
-    expect(modelListMaxHeightForRows(0)).toBe(36);
-    expect(modelListMaxHeightForRows(6)).toBe(226);
-    expect(modelListMaxHeightForRows(7)).toBe(264);
-    expect(modelListMaxHeightForRows(8)).toBe(300);
-    expect(modelListMaxHeightForRows(100)).toBe(300);
-  });
-
   it('retains the model name and its accessible identity in narrow composers', () => {
     const props = {
+      purpose: 'chat' as const,
       remoteAgent: undefined,
       modelId: 'claude-opus-4-8',
       effort: 'xhigh' as Effort,
@@ -1218,6 +1232,7 @@ describe('ModelSelector trigger variants', () => {
     }
     Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: MockResizeObserver });
     const props = {
+      purpose: 'chat' as const,
       remoteAgent: undefined,
       modelId: 'claude-opus-4-8',
       effort: 'xhigh' as Effort,
@@ -1311,7 +1326,7 @@ describe('ModelSelector trigger variants', () => {
     }
     Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: MockResizeObserver });
     try {
-      render(React.createElement(ModelSelector, {
+      render(React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8', effort: 'high', vendorKey: 'cc',
         onModelChange: vi.fn(), onEffortChange: vi.fn(),
@@ -1331,8 +1346,9 @@ describe('ModelSelector trigger variants', () => {
     }
   });
 
-  it('caps the toolbar panel while field panels still follow their field width', () => {
+  it('gives every entry one width rule: content width, 300–460px, never narrower than its host', () => {
     const props = {
+      purpose: 'chat' as const,
       remoteAgent: undefined,
       modelId: 'claude-opus-4-8',
       effort: 'high' as Effort,
@@ -1347,12 +1363,13 @@ describe('ModelSelector trigger variants', () => {
       `max-w-[min(${UNIFIED_COMPACT_PANEL_MAX_WIDTH_PX}px,calc(100vw-48px))]`,
     );
     expect(pane.className).toContain(UNIFIED_COMPACT_PANEL_WIDTH_CLASS);
+    // 下限取 300px 与宿主宽度(弹层按按钮宽度给下限)中的较大值:设置页的宽字段不再把面板压窄。
+    expect(UNIFIED_COMPACT_PANEL_WIDTH_CLASS).toContain('min-w-[max(300px,100%)]');
 
-    view.rerender(React.createElement(ModelSelectorContent, { ...props, fluidWidth: true }));
+    // 只有输入框入口(传 quickConfig)固定取上限宽度。
+    view.rerender(React.createElement(ModelSelectorContent, { ...props, quickConfig: {} }));
     pane = view.container.querySelector('[data-unified-model-panel]') as HTMLElement;
-    expect(pane.className).toContain('w-full min-w-0');
     expect(pane.className).not.toContain(UNIFIED_COMPACT_PANEL_WIDTH_CLASS);
-    expect(pane.className).not.toContain(`${UNIFIED_COMPACT_PANEL_MAX_WIDTH_PX}px`);
   });
 
   it('keeps the session Agent explicit when Claude Code uses an OpenAI-branded model', () => {
@@ -1389,6 +1406,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const props = {
+        purpose: 'chat' as const,
         remoteAgent: undefined,
         modelId: model.id,
         effort: 'medium' as Effort,
@@ -1426,7 +1444,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('does not infer a current Agent from the fallback vendor before session identity loads', () => {
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high' as Effort,
@@ -1454,6 +1472,7 @@ describe('ModelSelector trigger variants', () => {
     }];
     try {
       const props = {
+        purpose: 'chat' as const,
         remoteAgent: undefined,
         modelId: 'gpt-6-astra', effort: 'high' as Effort, fastMode: false,
         onModelChange: vi.fn(), onEffortChange: vi.fn(), vendorKey: 'cc' as const,
@@ -1467,7 +1486,9 @@ describe('ModelSelector trigger variants', () => {
       expect(trigger.title).not.toContain('previous-model');
       expect(trigger.title).toContain('Next message: Codex · GPT-6 Astra');
       expect(trigger.title.split('Next message:')[1]).not.toContain('快速');
-      expect(trigger.querySelector('[data-model-selection-pending]')).not.toBeNull();
+      // 2026-11-30 用户裁决:胶囊上写的就是下一条消息用的配置,待生效不再单独打标记;当前 / 下条的区分留在 title。
+      expect(trigger.querySelector('[data-model-selection-pending]')).toBeNull();
+      expect(trigger.textContent).not.toContain('下条消息');
       expect(Boolean(trigger.querySelector('[data-composer-engine-mark="codex"]'))).toBe(!ultra);
       expect(trigger.querySelector('.lucide-zap')).toBeNull();
       // The real selector must distinguish failed/preparing targets from an
@@ -1488,7 +1509,7 @@ describe('ModelSelector trigger variants', () => {
       { id: 'xd', name: 'Gateway', connected: true, agents: ['codex'], routing: { codex: {} }, models: { codex: [{ id: 'gpt-6-astra', name: 'Gateway GPT-6', contextWindow: 200000, efforts: ['low'], supportsFastMode: false }] } },
     ];
     try {
-      render(React.createElement(ModelSelector, {
+      render(React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'gpt-6-astra', effort: 'high' as Effort, fastMode: true,
         onModelChange: vi.fn(), onEffortChange: vi.fn(), vendorKey: 'codex',
@@ -1507,7 +1528,7 @@ describe('ModelSelector trigger variants', () => {
     providersRef.providers = [{ id: 'openai', name: 'OpenAI', connected, agents: ['codex'], routing: { codex: {} }, models: { codex: connected ? [] : [{ id: 'gpt-6-astra', name: 'GPT-6 Astra', contextWindow: 1000000, efforts: ['high'], defaultEffort: 'high' }] } }];
     const navigate = vi.fn();
     try {
-      render(React.createElement(ModelSelector, {
+      render(React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'gpt-6-astra', effort: 'high' as Effort, onModelChange: vi.fn(), onEffortChange: vi.fn(),
         vendorKey: 'codex', currentProviderId: 'openai', actualRoute: true, sourceDisconnected: true,
@@ -1542,6 +1563,7 @@ describe('ModelSelector trigger variants', () => {
     }, target] : [target];
     visibleModelsRef.selectFromCatalog = selectVisibleModels;
     const props = {
+      purpose: 'chat' as const,
       remoteAgent: undefined, modelId: 'auto', effort: 'high' as Effort, onModelChange: vi.fn(), onEffortChange: vi.fn(),
       vendorKey: 'pi' as const, currentProviderId: 'xd', actualRoute: true, sourceDisconnected: true,
       onProviderChange: vi.fn(), onNavigateToProviders: vi.fn(), onReconnectSource: vi.fn(), unifiedPanel: true,
@@ -1579,7 +1601,7 @@ describe('ModelSelector trigger variants', () => {
       models: { codex: [] },
       subscriptionDisplayModels: { codex: [{ id: 'gpt-6.2-astra', name: 'Astra from last confirmed list', efforts: ['high'] }] },
     }];
-    const props = { remoteAgent: undefined, modelId: 'gpt-6.2-astra', effort: 'high' as Effort,
+    const props = { purpose: 'chat' as const, remoteAgent: undefined, modelId: 'gpt-6.2-astra', effort: 'high' as Effort,
       onModelChange: vi.fn(), onEffortChange: vi.fn(), vendorKey: 'codex' as const, currentProviderId: 'openai',
       actualRoute: true, sourceDisconnected: true, unifiedPanel: true, onReconnectSource: vi.fn() };
     const refresh = vi.fn(async () => ({ ok: true }));
@@ -1603,7 +1625,7 @@ describe('ModelSelector trigger variants', () => {
     providersRef.providers = [{ ...source, subscriptionReadUnavailable: true, subscriptionReadUnreachable: true,
       subscriptionModelsConfirmedAt: Date.UTC(2026, 10, 20), models: { codex: [] } }];
     try {
-      render(React.createElement(ModelSelector, { remoteAgent: undefined, modelId: 'gpt-6.2-astra',
+      render(React.createElement(ModelSelector, { purpose: 'chat', remoteAgent: undefined, modelId: 'gpt-6.2-astra',
         effort: 'high' as Effort, onModelChange: vi.fn(), onEffortChange: vi.fn(), vendorKey: 'codex' as const,
         currentProviderId: 'openai', actualRoute: true, sourceDisconnected: false, unifiedPanel: true }));
       const trigger = screen.getByRole('button', { name: /连不上 OpenAI.*astra/i });
@@ -1617,7 +1639,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('keeps the disconnected status in the compact trigger title', () => {
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'xhigh' as Effort,
@@ -1689,7 +1711,7 @@ describe('ModelSelector trigger variants', () => {
       // 覆盖 model/provider)的组合窗口。refresh 模拟其它状态带来的无关重渲染。
       const intent = makerChatStore.getAgentSwitchIntent(sessionId);
       const displayAgent = lightState.agentSwitchIntent?.target ?? 'claude-code';
-      return React.createElement(ModelSelector, {
+      return React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: intent?.model ?? 'claude-opus-4-8',
         effort: (intent?.effort ?? 'high') as Effort,
@@ -1746,7 +1768,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('renders the field trigger as a settings input and localizes effort before provider labels', () => {
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'xhigh',
@@ -1805,7 +1827,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: models[0].id,
           effort: 'high',
@@ -1864,7 +1886,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const view = render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1877,7 +1899,7 @@ describe('ModelSelector trigger variants', () => {
       Object.defineProperty(list, 'scrollTop', { configurable: true, writable: true, value: 80 });
 
       view.rerender(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-sonnet-4-6',
           effort: 'medium',
@@ -1898,7 +1920,7 @@ describe('ModelSelector trigger variants', () => {
   it('reuses the parent pricing snapshot when the model content opens', async () => {
     pricingRef.renderCalls = 0;
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -1966,7 +1988,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const discounted = render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -1986,7 +2008,7 @@ describe('ModelSelector trigger variants', () => {
 
       pricingRef.pricing = {};
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-sonnet-4-6',
           effort: 'medium',
@@ -2046,7 +2068,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const triggerView = render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -2066,7 +2088,7 @@ describe('ModelSelector trigger variants', () => {
       triggerView.unmount();
 
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -2270,7 +2292,7 @@ describe('ModelSelector trigger variants', () => {
 
       try {
         render(
-          React.createElement(ModelSelectorContent, {
+          React.createElement(ModelSelectorContent, { purpose: 'chat',
             remoteAgent: undefined,
             modelId: currentModel.id,
             effort: 'high',
@@ -2310,7 +2332,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('renders an active fallback option without model effort metadata', () => {
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: '',
         effort: 'high',
@@ -2333,7 +2355,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('localizes missing model metadata without presenting an empty selection', () => {
     render(
-      React.createElement(ModelSelector, {
+      React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'missing-model',
         effort: 'high',
@@ -2349,7 +2371,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('can hide model effort and Fast editing controls for model-id-only settings', () => {
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -2437,7 +2459,7 @@ describe('ModelSelector trigger variants', () => {
 
       try {
         render(
-          React.createElement(ModelSelectorContent, {
+          React.createElement(ModelSelectorContent, { purpose: 'chat',
             remoteAgent: undefined,
             modelId: currentModel.id,
             effort: 'high',
@@ -2479,7 +2501,7 @@ describe('ModelSelector trigger variants', () => {
     modelVisibilityRef.isEnabled = (_agent, _providerId, model) => model.id !== 'claude-sonnet-4-6';
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: '',
           effort: 'high',
@@ -2499,7 +2521,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('forwards an overlay-specific z-index to the model information panel', () => {
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -2517,7 +2539,7 @@ describe('ModelSelector trigger variants', () => {
   it('keeps non-Gateway prices in model details without repeating them in the primary row', () => {
     vi.useFakeTimers();
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -2585,7 +2607,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -2612,6 +2634,7 @@ describe('ModelSelector trigger variants', () => {
   });
 
   it('renders selected hidden status before its subscription label', () => {
+    const restorePanes = measurePanesAt(500);
     providersRef.providers = [
       {
         ...(providersRef.DEFAULT_PROVIDERS[0] as Record<string, unknown>),
@@ -2623,6 +2646,7 @@ describe('ModelSelector trigger variants', () => {
     try {
       const draft = render(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8', currentProviderId: 'anthropic', vendorKey: 'cc',
           effort: 'high', onModelChange: vi.fn(), onEffortChange: vi.fn(), onProviderChange: vi.fn(),
@@ -2633,6 +2657,7 @@ describe('ModelSelector trigger variants', () => {
 
       render(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           actualRoute: true,
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
@@ -2642,7 +2667,6 @@ describe('ModelSelector trigger variants', () => {
           vendorKey: 'cc',
           currentProviderId: 'anthropic',
           onProviderChange: vi.fn(),
-          fluidWidth: true,
         }),
       );
 
@@ -2661,10 +2685,13 @@ describe('ModelSelector trigger variants', () => {
     } finally {
       modelVisibilityRef.isEnabled = () => true;
       providersRef.providers = providersRef.DEFAULT_PROVIDERS;
+      restorePanes();
     }
   });
 
   it('keeps only the selected hidden model in the flat picker', () => {
+    const restorePanes = measurePanesAt(500);
+    onTestFinished(restorePanes);
     providersRef.providers = [
       {
         ...(providersRef.DEFAULT_PROVIDERS[0] as Record<string, unknown>),
@@ -2675,6 +2702,7 @@ describe('ModelSelector trigger variants', () => {
 
     render(
       React.createElement(ModelSelectorContent, {
+        purpose: 'chat',
         actualRoute: true,
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
@@ -2683,7 +2711,6 @@ describe('ModelSelector trigger variants', () => {
         onEffortChange: vi.fn(),
         vendorKey: 'cc',
         currentProviderId: 'anthropic',
-        fluidWidth: true,
       }),
     );
 
@@ -2707,6 +2734,7 @@ describe('ModelSelector trigger variants', () => {
     try {
       render(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           actualRoute: true,
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
@@ -2747,6 +2775,7 @@ describe('ModelSelector trigger variants', () => {
     try {
       render(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           actualRoute: true,
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
@@ -2809,6 +2838,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const props = {
+        purpose: 'chat' as const,
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high' as Effort,
@@ -2817,7 +2847,6 @@ describe('ModelSelector trigger variants', () => {
         vendorKey: 'cc' as const,
         currentProviderId: 'anthropic',
         onProviderChange: vi.fn(),
-        fluidWidth: true,
       };
       const view = render(React.createElement(ModelSelectorContent, props));
 
@@ -2918,7 +2947,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'qwen-3.7',
           effort: 'high',
@@ -2927,15 +2956,12 @@ describe('ModelSelector trigger variants', () => {
           vendorKey: 'cc',
           currentProviderId: 'xd',
           onProviderChange: vi.fn(),
-          maxVisibleModelRows: 6,
         }),
       );
 
       // 一级菜单保持单行并保留折价标签；折后价和标准价只在完整详情展示。
       const row = screen.getByRole('option', { name: /Qwen 3\.7/ });
-      expect(row.className).toContain('min-h-9');
       expect(within(row).getByText('Qwen 3.7').className).toContain('leading-5');
-      expect(screen.getByRole('listbox', { name: '模型列表' }).style.maxHeight).toBe('226px');
       expect(row.textContent).not.toContain('¥6 / ¥18');
       expect(row.textContent).not.toContain('¥12 / ¥36');
       const rowBadge = within(row).getByText('立省 50%');
@@ -2989,7 +3015,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       const loading = render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'free-gateway-model',
           effort: 'high',
@@ -3007,7 +3033,7 @@ describe('ModelSelector trigger variants', () => {
 
       pricingRef.pricing = {};
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'free-gateway-model',
           effort: 'high',
@@ -3039,7 +3065,7 @@ describe('ModelSelector trigger variants', () => {
 
   it('shows model information even when a model has no configurable options', () => {
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -3056,32 +3082,6 @@ describe('ModelSelector trigger variants', () => {
     expect(within(information).queryByRole('option')).toBeNull();
   });
 
-  it('opens the selected model configuration when the caller opts into click access', () => {
-    const onEffortChange = vi.fn();
-    const onDismiss = vi.fn();
-
-    render(
-      React.createElement(ModelSelectorContent, {
-        remoteAgent: undefined,
-        modelId: 'claude-opus-4-8',
-        effort: 'high',
-        onModelChange: vi.fn(),
-        onEffortChange,
-        onDismiss,
-        vendorKey: 'cc',
-        selectedRowClickOpensConfiguration: true,
-      }),
-    );
-
-    fireEvent.click(screen.getByRole('option', { name: /Opus 4\.8/ }));
-
-    const options = screen.getByRole('group', { name: /Opus 4\.8/ });
-    fireEvent.click(within(options).getByRole('option', { name: 'low' }));
-
-    expect(onEffortChange).toHaveBeenCalledWith('low');
-    expect(onDismiss).not.toHaveBeenCalled();
-  });
-
   it('selects an inactive provider row after its effort preset is clicked', () => {
     const onProviderChange = vi.fn();
     const onDismiss = vi.fn();
@@ -3094,7 +3094,7 @@ describe('ModelSelector trigger variants', () => {
     };
 
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -3133,7 +3133,7 @@ describe('ModelSelector trigger variants', () => {
     const onDismiss = vi.fn();
 
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -3188,7 +3188,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -3232,7 +3232,7 @@ describe('ModelSelector trigger variants', () => {
         providerId: 'anthropic',
         modelId: 'claude-opus-4-8',
       });
-      return React.createElement(ModelSelector, {
+      return React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: selection.modelId,
         effort: 'high',
@@ -3270,7 +3270,7 @@ describe('ModelSelector trigger variants', () => {
     };
     function Harness() {
       const [switching, setSwitching] = React.useState(false);
-      return React.createElement(ModelSelector, {
+      return React.createElement(ModelSelector, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'high',
@@ -3374,7 +3374,7 @@ describe('ModelSelector trigger variants', () => {
 
     try {
       render(
-        React.createElement(ModelSelectorContent, {
+        React.createElement(ModelSelectorContent, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'medium',
@@ -3454,7 +3454,7 @@ describe('ModelSelector trigger variants', () => {
 
     // 对话 A 当前用 Sonnet,把非当前的 Opus 全局预设改成 High。
     const conversationA = render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-sonnet-4-6',
         effort: 'medium',
@@ -3477,7 +3477,7 @@ describe('ModelSelector trigger variants', () => {
 
     // 对话 B 当前用别的模型,其 Opus 非当前行立即读取同一份 High 预设。
     const conversationB = render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-haiku-4-5',
         effort: 'medium',
@@ -3499,7 +3499,7 @@ describe('ModelSelector trigger variants', () => {
 
     // 对话 C 正在用 Opus/Medium:选中行以 live 值为准,不被全局 High 覆盖。
     render(
-      React.createElement(ModelSelectorContent, {
+      React.createElement(ModelSelectorContent, { purpose: 'chat',
         remoteAgent: undefined,
         modelId: 'claude-opus-4-8',
         effort: 'medium',
@@ -3546,7 +3546,7 @@ describe('ModelSelector trigger variants', () => {
     ];
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -3591,7 +3591,7 @@ describe('ModelSelector trigger variants', () => {
     ];
     try {
       render(
-        React.createElement(ModelSelector, {
+        React.createElement(ModelSelector, { purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'claude-opus-4-8',
           effort: 'high',
@@ -3648,6 +3648,7 @@ describe('ModelSelector trigger variants', () => {
     try {
       const { rerender } = render(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'gpt-6.2-sol',
           effort: 'high',
@@ -3670,6 +3671,7 @@ describe('ModelSelector trigger variants', () => {
 
       rerender(
         React.createElement(ModelSelectorContent, {
+          purpose: 'chat',
           remoteAgent: undefined,
           modelId: 'gpt-6.2-sol',
           effort: 'high',

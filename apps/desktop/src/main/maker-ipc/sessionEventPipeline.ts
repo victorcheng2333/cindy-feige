@@ -84,7 +84,7 @@ export function handleSessionEvent(
     void recordSessionNativeSubscriptionTurnUsage(deps, session, event, terminal.turnAssistantPersistId).catch(() => {
       deps.log?.warn?.('Native subscription turn usage persistence failed');
     });
-    recordSessionAcpTurnUsage(session, event);
+    recordSessionAcpTurnUsage(session, event, terminal.turnAssistantPersistId);
     deps.recordProviderPartyUsage?.(session, event);
   };
   if (admitUsage === undefined) record();

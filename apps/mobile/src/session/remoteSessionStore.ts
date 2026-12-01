@@ -1553,6 +1553,11 @@ let storeVersion = 0;
 // same device twice in one turn.
 let emitBatchDepth = 0;
 let emitBatchPending = false;
+// A running task pushes `sessions:activity` for every step (about once a second per task, in
+// bursts when several run). Its state is written at once; subscribers are told within this
+// window, or sooner when anything else emits. Phase changes that need the user still emit now.
+const RUNNING_ACTIVITY_EMIT_WINDOW_MS = 200;
+let runningActivityEmitTimer: ReturnType<typeof setTimeout> | null = null;
 
 type LiveRowCreatedAtAnchor = {
   createdAt: string | undefined;
@@ -1641,6 +1646,10 @@ let conversationSearchDeviceModels: readonly {
 }[] = [];
 
 function emitNow(): void {
+  if (runningActivityEmitTimer !== null) {
+    clearTimeout(runningActivityEmitTimer);
+    runningActivityEmitTimer = null;
+  }
   const notifyHomeStatus = homeStatusNotifyPending;
   const notifyAllMessagePreviews = notifyAllMessagePreviewsPending;
   const changedPreviewSessionIds = [...pendingMessagePreviewSessionIds];
@@ -1673,6 +1682,18 @@ function emit(): void {
     return;
   }
   emitNow();
+}
+
+function emitRunningActivitySoon(): void {
+  if (emitBatchDepth > 0) {
+    emitBatchPending = true;
+    return;
+  }
+  if (runningActivityEmitTimer !== null) return;
+  runningActivityEmitTimer = setTimeout(() => {
+    runningActivityEmitTimer = null;
+    emit();
+  }, RUNNING_ACTIVITY_EMIT_WINDOW_MS);
 }
 
 function batch<T>(work: () => T): T {
@@ -5219,7 +5240,9 @@ export const remoteSessionStore = {
         startedAt: null,
       }) || changed;
     }
-    if (changed) emit();
+    if (!changed) return;
+    if (phase === 'running') emitRunningActivitySoon();
+    else emit();
   },
 
   applyMakerEvent(
@@ -5672,6 +5695,10 @@ export const remoteSessionStore = {
   },
 
   clear(): void {
+    if (runningActivityEmitTimer !== null) {
+      clearTimeout(runningActivityEmitTimer);
+      runningActivityEmitTimer = null;
+    }
     clearAllInteractionDrafts();
     clearRemoteHistoryViews();
     deviceSessionListMutationEpochFloor = ++nextDeviceSessionListMutationEpoch;

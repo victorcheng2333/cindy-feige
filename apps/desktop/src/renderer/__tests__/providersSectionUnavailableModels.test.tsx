@@ -475,7 +475,7 @@ describe('ProvidersSection — 双栏管理', () => {
       return <MemoryRouter>
         <section aria-label="Settings"><ProvidersSection /></section>
         <section aria-label="Picker">
-          <ModelSelectorContent modelId="test-model" currentProviderId={value.id} vendorKey="codex"
+          <ModelSelectorContent purpose="chat" modelId="test-model" currentProviderId={value.id} vendorKey="codex"
             effort="high" remoteAgent={undefined} providersOverride={[value]} unifiedPanel onModelChange={() => {}} onEffortChange={() => {}} />
         </section>
       </MemoryRouter>;

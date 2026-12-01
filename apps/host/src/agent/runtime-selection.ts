@@ -327,6 +327,7 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
   // The cleanup at a task's archive or delete (register.ts setSessionRuntimeCleanup), which
   // bindHostSessionRuntimeHooks installs: the task's runtime override and axes do not outlive it.
   const sessionRuntimeCleanup = createSessionRuntimeCleanup(explicitPorts<Parameters<typeof createSessionRuntimeCleanup>[0]>({
+    forgetPendingModelSelection: (sessionId) => pendingSwitches.forget(sessionId),
     clearDeferredCredentialSelection: sessionId => pendingCredentialSwitchService.clearDeferredSelection(sessionId),
     // The desktop stops a start still in progress on another computer; the Host starts no task on
     // another computer (send-preflight.ts refuses remote tasks), so none is ever waiting.
@@ -959,7 +960,7 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
       const result = await handleSetModel(id, model, providerId, undefined, undefined, {
         source: options?.source ?? 'user', sessionLockHeld: true, applyingUserSelectionOnSend: true,
         assertSelectionCurrent: options?.assertSelectionCurrent,
-        ...(previousRoute ? { previousPiRoute: previousRoute } : {}),
+        ...(previousRoute ? { previousNativeRoute: previousRoute } : {}),
         ...(options?.refreshPiConfiguration ? { refreshPiConfiguration: true } : {}),
       });
       if (result.superseded || result.contextWindowConfirmationRequired) {

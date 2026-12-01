@@ -160,6 +160,7 @@ function renderPanel(
   const onNavigateToProviders = vi.fn();
   const onUnifiedSelect = vi.fn(async () => true);
   const panel = () => React.createElement(ModelSelectorContent, {
+      purpose: 'chat',
       // This suite also exercises the retained unified panel's source rail.
       unifiedPanel: true,
       modelId: 'a-model',
@@ -465,6 +466,7 @@ describe('新任务引擎标签', () => {
       function DraftPicker() {
         const [vendor, setVendor] = React.useState<'cc' | 'codex' | 'pi' | 'antigravity'>('cc');
         return <ModelSelectorContent
+          purpose="chat"
           modelId={vendor === 'codex' ? 'codex-model' : 'a-model'}
           currentProviderId={vendor === 'codex' ? 'codex-source' : 'a-local'}
           effort="high" vendorKey={vendor} onModelChange={vi.fn()} onEffortChange={vi.fn()}

@@ -19,8 +19,8 @@ export default {
   name: 'scheduler-model',
   entry: './scheduler-model-fixture.tsx',
   viewport: { width: 720, height: 600 },
-  real: 'ScheduleFormDialog, form serialization/restoration, ModelEffortChip, legacy picker and boolean Fast control, source icons, themes and translations',
-  notCovered: 'Live device/share discovery, authorization, database persistence and task execution; catalogs and JSON save boundary use fixture data; the fork legacy path has no ultrafast menu',
+  real: 'ScheduleFormDialog, form serialization/restoration, ModelEffortChip, legacy picker and speed control, source icons, themes and translations',
+  notCovered: 'Live device/share discovery, authorization, database persistence and task execution; catalogs and JSON save boundary use fixture data; the fork legacy path has no unified row quick menu',
   stubs: {
     'src/renderer/hooks/useModelRouteDevices': `const devices = [{ deviceId: 'share:fixture', name: 'Shared Anthropic' }]; export const useModelRouteDevices = ({ leadAgentDeviceId }) => ({ devices, leadAgentDeviceId: leadAgentDeviceId ?? null });`,
     'src/renderer/hooks/useProviders': { partial: `const snapshot = ${snapshot}; export const useProviders = () => snapshot;` },
@@ -59,7 +59,7 @@ export default {
       return;
     }
     if (ui.case.endsWith('speed')) {
-      // Regression #6559: the portaled speed menu painted behind the editor.
+      // Regression #6559: the portaled speed control painted behind the editor.
       // Existing speed tests lacked the modal; jsdom cannot check hit testing.
       // Tier: Electron UI integration, with the actual form/picker and a fixture save boundary.
       const openConfiguration = async () => {
@@ -69,20 +69,21 @@ export default {
         await row.press('ArrowLeft');
       };
       await openConfiguration();
-      const speed = page.getByRole('button', { name: 'Fast Mode', exact: true });
-      // This fork's real automation path uses the existing boolean Fast control.
-      // Preserve modal hit-testing and save/reopen coverage for both supported values.
-      for (const saved of ['true', 'false']) {
-        await speed.waitFor();
-        const reachable = await speed.evaluate(element => {
-          const r = element.getBoundingClientRect();
-          return element.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      const speedGroup = page
+        .getByRole('radiogroup', { name: await ui.t('newChat.modelSelector.speed.label'), exact: true });
+      const option = async (mode) => speedGroup.getByRole('radio', { name: await ui.t(`newChat.modelSelector.speed.${mode}`), exact: true });
+      for (const [mode, saved] of [['fast', 'true'], ['ultrafast', 'ultrafast'], ['standard', 'false']]) {
+        const choice = await option(mode);
+        await choice.waitFor();
+        const reachable = await choice.evaluate(element => {
+          const rect = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
         });
-        assert.ok(reachable, 'Fast control is covered by the automation editor');
-        await speed.click();
-        assert.equal(await speed.getAttribute('aria-pressed'), saved);
-        await ui.capture('fast-' + saved);
-        await speed.press('Escape');
+        await ui.capture(`${mode}-menu`);
+        assert.ok(reachable, 'Speed control is covered by the automation editor');
+        await choice.click();
+        await page.waitForFunction((node) => node.getAttribute('aria-checked') === 'true', await choice.elementHandle());
+        await page.keyboard.press('Escape');
         await page.keyboard.press('Escape');
         await page.getByRole('button', { name: await ui.t('scheduler.editor.promptDialog.saveAria'), exact: true }).click();
         const reopen = page.getByTestId('reopen-editor');
@@ -90,8 +91,8 @@ export default {
         assert.equal(await reopen.getAttribute('data-saved-speed'), saved);
         await reopen.click();
         await openConfiguration();
-        assert.equal(await speed.getAttribute('aria-pressed'), saved);
-        await ui.capture('fast-saved-' + saved);
+        assert.equal(await (await option(mode)).getAttribute('aria-checked'), 'true');
+        await ui.capture(`${mode}-saved`);
       }
       return;
     }

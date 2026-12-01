@@ -63,6 +63,7 @@ export function useTaskLiveScreens(
     ((device?.online ?? false) || liveConnected) &&
     (!device || device.controlEnabled) &&
     (!device || directoryOffline || device.remoteControlEnabled) &&
+    (!device || device.remoteDesktopEnabled !== false) &&
     !revoked.has(deviceId) &&
     !unresponsive.has(deviceId);
   const key = reachable && deviceId && sessionId ? `${deviceId}:${sessionId}` : '';
