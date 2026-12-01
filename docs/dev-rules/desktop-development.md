@@ -110,6 +110,14 @@ log show --last 1d --style compact --info --predicate \
   'process == "loginwindow" AND category == "quitsupport" AND eventMessage CONTAINS "Cindy"'
 ```
 
+### 跨机传包与替换（macOS）
+
+把已签名的个人包同步到另一台同账号 Mac（或执行其他跨机任务）前，先完成两项前置检查，不要等用户提醒再补救：
+
+1. **先检查协同能力**：主动确认当前任务是否已启用协同模式、以及当前工具面是否具备 `cindy_orca` 或内置跨机传输能力。能走协同就直接用协同；若当前引擎或任务未挂协同工具但任务明显适合协同，先向用户说明当前缺少协同能力或提示开启协同，再决定是否退回普通远程任务。
+2. **先核对双端网络连通性再定传输方向**：若采用点对点临时传输（如一次性带 token 的 HTTP），先确认源机与目标机各自所在网段以及谁能主动连谁，再决定拉取或推送，不要盲目起下载服务。例如源机在家庭网 + 公司 VPN、目标机在公司内网时，公司内网通常无法反向连回家庭网或 VPN 客户端 IP，但 VPN 端可以直连公司内网 IP，应直接由源机主动推送给目标机。
+3. **保护目标机工作区并做重启后复核**：跨机覆盖安装优先把签名包与最新 `install-local-build.mjs` / `install-local-build-worker.sh` 放到目标机 `~/Library/Caches/cindy-local-install/incoming/` 独立执行，不碰目标机仓库里的未提交改动。替换完成后关闭临时传输服务、清理 `incoming/`，并核对目标机的 `status.json`（`ok`）、`cindy-source.json`（目标提交）以及新主进程不携带代理环境变量。
+
 需要正式发布产物或完整打包验收时使用原有 `pnpm release:package`，其默认行为保持不变。
 `--local` 不接受 `--version`，避免把未验收的个人包混入版本化发布流程。
 

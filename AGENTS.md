@@ -5,7 +5,7 @@ Cindy 是面向大众用户的开源 AI 助手，连接模型、工具与设备�
 
 ## 本 fork 的个人交付
 
-默认个人使用，按[个人打包](docs/dev-rules/desktop-development.md#个人打包)交付中国大陆版。
+默认个人使用，按[个人打包](docs/dev-rules/desktop-development.md#个人打包)交付中国大陆版；跨机任务先主动检查协同能力与网络连通性，见[跨机传包与替换](docs/dev-rules/desktop-development.md#跨机传包与替换macos)。
 「猫猫」指独立[Mac 猫猫](apps/remote-mac-usage/README.md)，「iOS 猫猫」指独立[iOS 猫猫](apps/remote-ios-usage/README.md)。
 
 ## 仓库边界与安全底线
