@@ -49,6 +49,80 @@ async function aged(f: ReturnType<typeof fixture>) {
 }
 afterEach(() => vi.useRealTimers());
 
+// Production entry: `createClaudeIdleReleaseWatcher` with `maxIdleRuntimes` (Agy only).
+// Basis: an idle Agy task keeps two agy processes of ~310 MB together (agy 1.5.20, measured
+// 2026-12-01), and nothing bounded how many stayed alive during the 30-minute window.
+// Minimal failing input: six idle Agy runtimes six minutes after their last activity.
+describe('idle runtime cap', () => {
+  it('releases the least recently active runtimes over the cap after 5 minutes, the rest after 30', async () => {
+    let now = 0;
+    const activity = new Map<string, () => void>();
+    const make = (id: string): IdleClaudeSession => ({
+      id, agentKind: 'antigravity', remoteHostId: null, agentDeviceId: null, sdkSessionId: `native-${id}`,
+      getStatus: () => 'active', getTurnGeneration: () => 0,
+      isTurnRunning: () => false, listBackgroundTasks: () => [], countPendingWakeContinuations: () => 0,
+      hasLiveBackgroundWork: async () => false, manageAsyncUserQuestions: () => ({ questions: [] }),
+      onEvent: (listener) => { activity.set(id, () => listener({ type: 'done', data: null })); return () => {}; },
+      closeIfIdle: async () => true, close: async () => {},
+    });
+    let live = ['a', 'b', 'c', 'd', 'e', 'f'].map(make);
+    const released: string[] = [];
+    const watcher = createClaudeIdleReleaseWatcher({
+      agentKind: 'antigravity', maxIdleRuntimes: 4,
+      listSessions: () => live, getSession: (id) => live.find(s => s.id === id),
+      readMinutes: () => 30, isOrdinaryTask: async () => true, hasPendingInput: async () => false,
+      isHostBusy: () => false, withLock: async (_id, fn) => fn(),
+      close: async (s) => { live = live.filter(item => item !== s); return true; },
+      now: () => now, released: (id) => released.push(id), warn: () => {},
+    });
+    await watcher.scanNow();
+    // Each task's last activity is 10 s apart: `a` is the least recently active.
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      activity.get(id)!();
+      now += 10_000;
+    }
+    await watcher.scanNow();
+    expect(released).toEqual([]);
+    now += 5 * 60_000;
+    await watcher.scanNow();
+    expect(released.sort()).toEqual(['a', 'b']);
+    now += 20 * 60_000;
+    await watcher.scanNow();
+    expect(released.sort()).toEqual(['a', 'b']);
+    now += 6 * 60_000;
+    await watcher.scanNow();
+    expect(released.sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    watcher.stop();
+  });
+
+  it('keeps releasing the others when one runtime cannot report its state', async () => {
+    let now = 0;
+    const make = (id: string, broken = false): IdleClaudeSession => ({
+      id, agentKind: 'antigravity', remoteHostId: null, agentDeviceId: null, sdkSessionId: `native-${id}`,
+      getStatus: () => 'active', getTurnGeneration: () => 0, isTurnRunning: () => false,
+      listBackgroundTasks: () => { if (broken) throw new Error('unavailable'); return []; },
+      countPendingWakeContinuations: () => 0, hasLiveBackgroundWork: async () => false,
+      manageAsyncUserQuestions: () => ({ questions: [] }), onEvent: () => () => {},
+      closeIfIdle: async () => true, close: async () => {},
+    });
+    let live = [make('broken', true), make('a'), make('b')];
+    const released: string[] = [];
+    const watcher = createClaudeIdleReleaseWatcher({
+      agentKind: 'antigravity', maxIdleRuntimes: 1,
+      listSessions: () => live, getSession: (id) => live.find(s => s.id === id),
+      readMinutes: () => 30, isOrdinaryTask: async () => true, hasPendingInput: async () => false,
+      isHostBusy: () => false, withLock: async (_id, fn) => fn(),
+      close: async (s) => { live = live.filter(item => item !== s); return true; },
+      now: () => now, released: (id) => released.push(id), warn: () => {},
+    });
+    await watcher.scanNow();
+    now += 6 * 60_000;
+    await watcher.scanNow();
+    expect(released).toEqual(['b']);
+    watcher.stop();
+  });
+});
+
 describe('ordinary Claude idle runtime release', () => {
   it('closes once only after the threshold, and observes a replacement for a fresh full period', async () => {
     const f = fixture(); await f.watcher.scanNow(); f.advance(29);

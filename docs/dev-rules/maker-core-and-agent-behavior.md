@@ -1015,6 +1015,74 @@ Agy 执行（远程执行要求 agy ≥ 1.5.13），本机 Session 不再拿本�
 回归见 `acp-session.test.ts`（max_tokens、未知会话的权限请求、`session/load` 回落）与 Agy
 `index.test.ts`（`clientInfo`）。
 
+### ACP 引擎（Agy）的改动卡片、权限卡与启动诊断
+
+2026-12-01 用真实 agy 1.5.20 录到一轮编辑（临时目录，最便宜模型）后定下以下做法：
+
+- **本轮改动与撤销**：`session/request_permission` 附带的 `diff` 只有被改的片段
+  （`oldText: "epsilon"`），完成后的 `tool_call_update` 才带整份文件。把前者当原文件会让撤销把
+  整个文件写成那一小段，所以 `agy-acp/turn-change-capture.ts` 从不采信它：Cindy 回答允许时，
+  agy 还没写盘，由宿主从磁盘读原文件；Auto／完全访问不发请求时，只有完成时 `newText` 与磁盘上的
+  文件逐字相同、且 `oldText` 是文本，才把它当原文件（`oldText: null` 不采信，否则撤销会删掉被
+  覆盖的文件）。命令（无论成功、失败或仍在运行）、子代理／工作流／定时任务的启动，以及回合结束时
+  仍未确认原文件的编辑，都记为「无法追踪的写入」，卡片标为不完整而不给出错误或不全的撤销。
+  `tool_call_update` 可能不带 `kind`，因此按 translator 合并后的工具状态判断。agy 先发工具完成、
+  后回 `session/prompt`，回合结束前最多等 2 秒让这些记录先于宿主封存改动集；更晚完成的检查
+  按回合代次丢弃，不会落进下一轮。通用 `acp/` 引擎在权限请求时采信 `oldText`，若以插件方式接 agy，
+  撤销会写坏文件，属上游待修问题。
+- **权限卡**：卡片、手机通知和 IM 卡按工具名概括（`describePermissionAction`）。agy 的工具名是
+  英文标题、输入键是 `CommandLine`／`Path`／`{ ServerName, ToolName, Arguments }`，因此
+  `agy-acp/permission-card.ts` 按 ACP `kind` 映射为 `Bash`／`Read`／`Edit`／`Grep`／`WebFetch`
+  或 `mcp__<server>__<tool>` 并补齐 `command`／`file_path`，标题留作 `displayName`。工具卡、历史
+  与 Auto 审核仍读原始调用。工具卡为 MCP 调用补 `mcpToolName`（`mcp:<server>:<tool>`）并展开参数，
+  插件结果卡据此配对；只有不带 `kind` 或 `kind` 为 `other` 的调用才按 MCP 识别，命令或编辑的
+  输入里恰好带 `ServerName`／`ToolName` 也仍按原类型展示。权限边界变化：IM 频道的工具守卫此前因
+  Agy 命令卡没有 `command` 字段而一律拒绝 Agy 命令，现在与其它引擎一样，危险命令照样拒绝，其余
+  命令走频道原有的审批链。
+- **安全审查延迟**：agy 对不在规则内的调用会再用模型审查（日志 `sir_flash_lite`，中位约 1.7 秒）。
+  实测在 `--settings` 里加 `permissions.allow: ["write_file(<工作目录>)"]` 后，同一编辑仍然走模型
+  审查并照常发权限请求，所以不用允许规则去省这段时间。
+- **启动失败**：握手请求超时 30 秒（`session/load` 要重放全部历史，给 120 秒），超时或进程退出时
+  只读本次启动写下的 agy 日志（`markAgyLogs` 记下的位置之后），归为连不上 Google、未登录或地区
+  受限三类固定提示；agy 每次启动都会先写「未登录」，只有之后没有 `applyAuthResult` 才算未登录。
+  `session/resume` 超时不再报成「无法恢复，请新建任务」，而是同样走诊断；120 秒只用于
+  `session/load`。
+  任务保存的模型已从 agy 目录下线时，提示用户换模型，不再显示协议错误。
+- **额度读取**：每次 `agy --print /usage` 都要启动一个完整进程（约 5 秒），而额度总览在任意任务
+  运行状态变化和每 5 分钟都会重建。读数缓存 10 分钟（不晚于下一个额度窗口重置），Agy 回合结束时
+  标记过期，手动刷新在读数超过 30 秒时重读，失败按 1、2、4…15 分钟退避；每次读取前只保留最近
+  5 个 `cli-*.log`（agy 自己从不清理，实测 8 天积累 3,706 个）。
+
+- **回合结束**：2026-12-01 在 agy 1.5.20 录到两轮真实流量：后台 `sleep 12` 在模型回复
+  「started」后才跑完，`session/prompt` 一直等到命令结束、模型再写完总结才返回 `end_turn`；
+  `invoke_subagent` 的启动工具 1 秒就完成，子代理答复转述后约 11 秒 agy 才返回 `end_turn`，
+  整轮用量只在这个结果里。因此 agy 自报版本 ≥ 1.5.19 时（`agyEndTurnCoversBackgroundWork`），
+  `AcpSession` 不再在 `end_turn` 后按工具名、计时器或私有文件推断「后台仍在跑」而继续占住回合，
+  也不在只剩空闲子代理时提前结束（提前结束会丢掉整轮用量），只标记可让出给排队输入；更早版本
+  沿用原推断。回合结束后被后台工作唤醒的输出仍按「agent 发起的回合」处理。15 分钟无进展看门狗在
+  子代理仍在运行时顺延，不再把安静等待子代理的父回合判为卡死；无其它进展的顺延最长 30 分钟
+  （后台保持上限），之后照常超时，避免卡住的子代理让回合永远显示运行中。
+- **进程与资源**：空闲 Agy 运行时（前端加 worker 约 310 MB）超过 4 个时，最久未活动的那些在空闲
+  5 分钟后释放，其余仍按 30 分钟（`maxIdleRuntimes`，其余释放条件不变）。Cindy 崩溃或被强退后，
+  agy 进程组会留下来继续占用任务状态：启动 5 秒后清扫一次，只停父进程已不在（ppid 为 1）、
+  是 Cindy 使用的 agy 可执行文件、且 `--gemini_dir` 位于 `<userData>/owners/<键>/antigravity/`
+  下的进程组（`sweepOrphanedAgyProcesses`）。
+  故障半径三问（清扫）：① 证据是进程已被 launchd 收养（父进程不在）且命令行同时是 Cindy 使用的 agy
+  可执行文件与 Cindy 账号目录下的状态目录；② 只停这些进程组，用户自己运行的 agy、仍在运行的 Cindy
+  启动的 agy、其它应用都不匹配，每次启动只清扫一次；③ `index.test.ts`「orphaned Agy process sweep」
+  以真实 `ps` 行格式覆盖匹配与不匹配的七种进程和 SIGTERM／SIGKILL 顺序。
+  故障半径三问（看门狗顺延）：① 证据是本任务的子代理记录或原生状态报告仍在运行；② 只推迟这一个回合
+  的超时，且无进展的累计顺延不超过 30 分钟，不影响其它任务；③ `acp-session.test.ts`「does not cancel
+  a quiet prompt …」与「stops postponing …」分别覆盖顺延与上限。
+- **编辑行的 diff**：完成的编辑附带整份文件，translator 把它转成 Codex `file_change` 同形的
+  `changes`，工具行沿用现有 diff 视图与 +N/−N；超过 1 MB 的编辑保持普通文件行。
+
+回归见 `acp-session.test.ts`（改动采集、权限卡映射、MCP 工具名、配置应答按线序生效、
+`end_turn` 覆盖后台工作、看门狗与子代理、编辑行 diff）、Agy `index.test.ts`（启动诊断、下线模型、
+账号验证回复、日志裁剪、孤儿进程清扫、版本门槛）、Desktop `antigravityModelDiscovery.test.ts`
+（额度缓存）、`claudeIdleReleaseWatcher.test.ts`（空闲上限）、`filePreviewLightboxHost.test.tsx`
+与 `diffStats.test.ts`（编辑行 diff）。
+
 ### Auto 模式的同范围自动跟进
 
 用户授权完成一项工作时，可以通过定时任务在原目标与操作范围内继续跟进；延后执行、

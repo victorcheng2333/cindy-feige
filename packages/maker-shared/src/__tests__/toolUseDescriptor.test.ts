@@ -670,6 +670,18 @@ describe('中间件不算成品(素材候选)', () => {
 // without `acpKind` fallback every call collapses into generic "used".
 // Minimal failing input: dynamic title + `{ acpKind: 'execute' | 'read' | 'edit' | 'search' | 'fetch', ... }`.
 describe('describeToolUse — ACP acpKind mapping', () => {
+  // Agy edit rows: the translator attaches the completed whole-file diff as Codex-shaped `changes`
+  // so the existing diff view renders it; without `changes` the row stays a plain file row.
+  it('describes an ACP edit that carries changes as a file change', () => {
+    const change = { path: '/work/notes.txt', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-epsilon\n+EPSILON\n' };
+    expect(describeToolUse('File notes.txt', { acpKind: 'edit', Path: '/work/notes.txt', changes: [change] })).toEqual({
+      kind: 'fileChange',
+      toolName: 'File notes.txt',
+      changes: [{ action: 'update', path: '/work/notes.txt', fileName: 'notes.txt', diff: change.diff }],
+    });
+    expect(describeToolUse('File notes.txt', { acpKind: 'edit', Path: '/work/notes.txt' })).toMatchObject({ kind: 'file', action: 'edit' });
+  });
+
   it('maps ACP execute/read/edit/search/fetch tools to structured descriptors', () => {
     expect(
       describeToolUse('Git status check', {

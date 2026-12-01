@@ -728,6 +728,11 @@ function describeAcpToolUse(
     case 'read':
       return fileDescriptor(toolName, 'read', inp);
     case 'edit':
+      // A completed Agy edit carries Codex-shaped `changes` (whole-file diff): show it as a diff.
+      if (Array.isArray(inp?.changes) && inp.changes.length > 0) {
+        const described = fileChangeDescriptor(toolName, inp);
+        if (described.kind === 'fileChange') return described;
+      }
       return fileDescriptor(toolName, isAcpCreateFileInput(inp) ? 'create' : 'edit', inp);
     case 'delete':
     case 'move':

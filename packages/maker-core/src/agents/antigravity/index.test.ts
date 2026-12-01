@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -9,8 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConsoleLogger } from '../../interfaces/logger.js';
 import type { AgentEvent } from '../../types/events.js';
 import type { StartSessionOptions, AgentSessionHandle } from '../base-agent.js';
-import { AntigravityAgent, probeAntigravityCatalog } from './index.js';
-import { buildAgySettingsJson, classifyAgyProcessExit, runAntigravityAccountCommand, seedAgyStateDir } from './acp-process.js';
+import { AntigravityAgent, agyEndTurnCoversBackgroundWork, probeAntigravityCatalog } from './index.js';
+import { buildAgySettingsJson, classifyAgyProcessExit, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, sweepOrphanedAgyProcesses } from './acp-process.js';
 import {
   AGY_INVALID_THINKING_SIGNATURE_REASON,
   readAntigravityBackgroundState,
@@ -102,6 +102,9 @@ class AgyProcess extends EventEmitter {
   }
 }
 
+/** Host hook the Desktop uses to mark cached Agy quota stale after each turn. */
+const turnSettled = vi.fn();
+
 async function withAgy(run: (start: (overrides?: Partial<StartSessionOptions>) => Promise<AgentSessionHandle>, agent: AntigravityAgent) => Promise<void>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-acp-test-'));
   const agent = new AntigravityAgent({
@@ -119,6 +122,7 @@ async function withAgy(run: (start: (overrides?: Partial<StartSessionOptions>) =
     localSystemPrompt: 'Fixture local shell notes',
     getDiscoveredCapabilities: () => undefined,
     clientVersion: '9.8.7',
+    onTurnSettled: turnSettled,
   });
   const handles: AgentSessionHandle[] = [];
   try {
@@ -174,8 +178,10 @@ describe('Agy ACP-only sessions', () => {
       // ACP `clientInfo` is the host's real implementation version (it lands in Agy's logs).
       expect(fresh.requests.find(request => request.method === 'initialize')?.params.clientInfo)
         .toEqual({ name: 'cindy', title: 'Cindy', version: '9.8.7' });
+      turnSettled.mockClear();
       const events = await sendTurn(handle);
       expect(events).toContainEqual({ type: 'session_id', source: 'antigravity', data: 'acp-saved' });
+      expect(turnSettled).toHaveBeenCalledTimes(1);
       await handle.close();
 
       const next = new AgyProcess('acp-saved');
@@ -1010,6 +1016,241 @@ describe('Agy settings, crash diagnostics, and catalog discovery metadata', () =
       await expect(seedAgyStateDir(freshState, { homeDir: fakeHome })).resolves.toBeUndefined();
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // Tier: unit (temp dir). Production entry: `seedAgyStateDir` before each Agy start.
+  // Gap: agy never deletes its print-mode `antigravity-cli/log/cli-*.log` files; a real quota
+  // state dir held 3,706 of them (59 MB) after 8 days. Only `acp.log.<pid>` was pruned before.
+  // Minimal failing input: seven CLI logs plus four worker logs in one state dir.
+  it('keeps only the newest Agy CLI and worker logs in a state dir', async () => {
+    const stateDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-logs-'));
+    try {
+      const cliLogDir = path.join(stateDir, 'antigravity-cli', 'log');
+      await mkdir(cliLogDir, { recursive: true });
+      const stamp = async (file: string, minutesAgo: number) => {
+        await writeFile(file, 'log');
+        const at = new Date(Date.now() - minutesAgo * 60_000);
+        await utimes(file, at, at);
+      };
+      for (let i = 0; i < 7; i += 1) await stamp(path.join(cliLogDir, `cli-20261201_00000${i}.log`), 70 - i);
+      for (let i = 0; i < 4; i += 1) await stamp(path.join(stateDir, `acp.log.${100 + i}`), 40 - i);
+      await stamp(path.join(cliLogDir, 'keep-me.txt'), 999);
+
+      await seedAgyStateDir(stateDir);
+
+      expect((await readdir(cliLogDir)).sort()).toEqual([
+        'cli-20261201_000002.log', 'cli-20261201_000003.log', 'cli-20261201_000004.log',
+        'cli-20261201_000005.log', 'cli-20261201_000006.log', 'keep-me.txt',
+      ]);
+      expect((await readdir(stateDir)).filter(name => name.startsWith('acp.log.')).sort())
+        .toEqual(['acp.log.101', 'acp.log.102', 'acp.log.103']);
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Protocol threshold (agy changelog 1.5.15 / 1.5.19, traces recorded on 1.5.20): from 1.5.19 an
+// `end_turn` covers background commands and subagents, so AcpSession skips the legacy inference.
+// An unknown or older version must keep the legacy path.
+it.each([
+  ['1.5.18', false], ['1.5.19', true], ['1.5.20', true], ['1.6.0', true], ['2.0.0-beta.1', true], ['', false], [undefined, false],
+] as const)('agy %s ends turns only after background work: %s', (version, expected) => {
+  expect(agyEndTurnCoversBackgroundWork(version)).toBe(expected);
+});
+
+// Production entry: `sweepOrphanedAgyProcesses` (run once by the Desktop host after startup).
+// Gap: agy is started `detached` (own process group) and nothing stopped those groups after a
+// Cindy crash or force-quit. The match must never reach agy the user runs themselves, another
+// app's agy, or a live Cindy's agy. Rows mimic `ps -axo pid=,ppid=,pgid=,command=` on macOS.
+describe('orphaned Agy process sweep', () => {
+  const BIN = '/Users/u/.local/bin/agy';
+  const ROOT = '/Users/u/Library/Application Support/Cindy/owners';
+  const task = `${ROOT}/7c34/antigravity/acp/aa/bb`;
+  const ps = [
+    `  501     1   501 ${BIN} --settings {"useG1Credits":false} acp --process-per-session --disable-telemetry --gemini_dir=${task} --log-file=${task}/acp.log`,
+    `  502   501   501 ${BIN} acp --worker --gemini_dir=${task}`,
+    `  610     1   300 ${BIN} --gemini_dir=${ROOT}/7c34/antigravity/quota --output-format json --print /usage`,
+    `  700  4242   700 ${BIN} --settings {} acp --process-per-session --gemini_dir=${task}`,
+    `  800     1   800 ${BIN} acp`,
+    `  900     1   900 /usr/local/bin/agy acp --gemini_dir=${task}`,
+    `  950     1   950 ${BIN} acp --gemini_dir=${ROOT}/../elsewhere/antigravity/x`,
+    `  960     1   960 ${BIN} acp --gemini_dir=${ROOT}/../antigravity/x`,
+  ].join('\n');
+
+  it('finds only agy runs Cindy started whose parent is gone', () => {
+    expect(findOrphanedAgyProcesses(parseAgyPsRows(ps), { binary: BIN, ownersRoot: ROOT }).map(row => row.pid)).toEqual([501, 610]);
+  });
+
+  it('stops a whole orphaned group, then force-kills what survived', async () => {
+    const signals: Array<[number, string | 0]> = [];
+    const alive = new Set([501, 610]);
+    const count = await sweepOrphanedAgyProcesses({
+      binary: BIN, ownersRoot: ROOT,
+      listProcesses: async () => ps,
+      kill: (pid, signal) => {
+        signals.push([pid, signal]);
+        if (signal === 0 && !alive.has(pid)) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+        if (signal === 'SIGTERM' && pid === 610) alive.delete(610);
+      },
+      wait: async () => {},
+    });
+    expect(count).toBe(2);
+    expect(signals).toEqual([[-501, 'SIGTERM'], [610, 'SIGTERM'], [501, 0], [-501, 'SIGKILL'], [610, 0]]);
+  });
+});
+
+// Production entry: `AntigravityAgent` over a fake agy. Gap: when Google wants the account
+// re-verified, agy answers the prompt with only "⚠ Verification Required" and `end_turn`; the
+// warning pattern missed it, so the task looked finished with that line as the reply. Upstream's
+// generic engine recognises the same line (90a41c4ace).
+describe('Agy account verification reply', () => {
+  beforeEach(() => spawnMock.mockReset());
+
+  it('ends the turn with an actionable error instead of a "completed" warning line', async () => {
+    await withAgy(async (start) => {
+      new AgyProcess('verify', '⚠️ Verification Required');
+      const handle = await start();
+      const events = await sendTurn(handle);
+      expect(events.some(event => event.type === 'done')).toBe(false);
+      // The shared contract clients localize (isAcpAccountVerificationRequiredError).
+      expect(events.at(-1)).toMatchObject({
+        type: 'error', data: { isTerminal: true, reason: 'acp-auth-required', message: 'Google account verification is required.' },
+      });
+      expect(events.some(event => event.type === 'text' && String((event.data as { text?: unknown }).text).includes('Verification'))).toBe(false);
+    });
+  });
+});
+
+// Tier: unit (temp dir + in-process fake agy; fake timers for the handshake timeout).
+// Production entries: `diagnoseAgyStartup` / `markAgyLogs` and `AntigravityAgent.startSession`.
+// Gap: on 2026-11-30 a send waited the 60 s ACP default and then showed
+// "ACP session/new did not answer within 60000 ms", while agy's own log already said Google's
+// servers were unreachable through the proxy. Line shapes below are copied from real agy 1.5.20 logs.
+// Minimal failing input: `session/new` never answers and the worker log holds a googleapis EOF.
+describe('Agy startup failure diagnosis', () => {
+  // Production entry: `AntigravityAgent.startSession`. Gap: agy dropped three models from its
+  // catalog overnight (2026-11-30 → 12-01); a task saved on one failed every send with the
+  // protocol text 'The agent does not offer model "…"'. Minimal failing input: saved model not offered.
+  it('tells the user a saved model was retired instead of a protocol error', async () => {
+    spawnMock.mockReset();
+    await withAgy(async (start) => {
+      new AgyProcess('retired');
+      await expect(start({ model: 'gemini-3.5-pro' })).rejects.toThrow(
+        'Agy no longer offers the model "gemini-3.5-pro". Choose another Agy model, then send again.',
+      );
+    });
+  });
+
+  const NOT_SIGNED_IN = 'E1130 20:53:35.744943      42 errorreport.go:282] error getting token source: You are not logged into Antigravity.';
+  const SIGNED_IN = 'I1130 20:53:35.820109       1 server_oauth.go:221] applyAuthResult: email=<redacted>, authMethod=consumer, quotaProject=';
+  const EOF = 'E1130 17:51:47.100000      21 errorreport.go:282] Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF';
+  const IO_TIMEOUT = 'E1130 17:51:47.100000      21 errorreport.go:282] failed to get load code assist response: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": dial tcp 142.250.1.1:443: i/o timeout';
+  const REGION = 'E1130 17:51:47.100000      21 server.go:1] User location is not supported for the API use.';
+
+  it.each([
+    { name: 'Google unreachable (EOF)', lines: [NOT_SIGNED_IN, SIGNED_IN, EOF], reason: 'agy-network-unreachable' },
+    { name: 'Google unreachable (dial timeout)', lines: [IO_TIMEOUT], reason: 'agy-network-unreachable' },
+    { name: 'region blocked', lines: [REGION], reason: 'agy-region-blocked' },
+    { name: 'never signed in', lines: [NOT_SIGNED_IN], reason: 'acp-auth-required' },
+    { name: 'boot noise before a loaded login', lines: [NOT_SIGNED_IN, SIGNED_IN], reason: undefined },
+  ])('classifies $name from this launch only', async ({ lines, reason }) => {
+    const stateDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-diag-'));
+    try {
+      // Earlier launches wrote failures too; they must not decide this one.
+      await writeFile(path.join(stateDir, 'acp.log'), `${REGION}\n${EOF}\n`);
+      await writeFile(path.join(stateDir, 'acp.log.100'), `${REGION}\n`);
+      const cursor = await markAgyLogs(stateDir);
+      await writeFile(path.join(stateDir, 'acp.log'), `${REGION}\n${EOF}\n${lines[0]}\n`);
+      await writeFile(path.join(stateDir, 'acp.log.200'), lines.slice(1).join('\n'));
+      const diagnosis = await diagnoseAgyStartup(stateDir, cursor);
+      expect(diagnosis?.reason).toBe(reason);
+      if (diagnosis) expect(diagnosis.message).not.toMatch(/googleapis|redacted|142\.250/);
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  // Review (2026-12-01): a stalled `session/resume` was wrapped as "could not restore this task,
+  // start a new task" although the cause was the network; existing tasks are the common send path.
+  it('explains a stalled session/resume of a saved task instead of declaring it unrestorable', async () => {
+    spawnMock.mockReset();
+    const stateDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-resume-stall-'));
+    await writeFile(path.join(stateDir, 'cindy-acp-session-id'), 'acp-saved');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const child = new AgyProcess('acp-saved');
+      const original = (child as unknown as { handleRequest: (request: Request) => void }).handleRequest.bind(child);
+      (child as unknown as { handleRequest: (request: Request) => void }).handleRequest = (request: Request) => {
+        if (request.method !== 'session/resume') { original(request); return; }
+        child.requests.push(request);
+        void writeFile(path.join(stateDir, 'acp.log.4343'), `${SIGNED_IN}\n${EOF}\n`);
+      };
+      const agent = new AntigravityAgent({
+        binaryPath: '/test/agy',
+        logger: createConsoleLogger('agy-resume-stall-test'),
+        auth: {
+          getState: async () => ({ authenticated: true }),
+          triggerLogin: async () => ({ authenticated: true }),
+          logout: async () => {},
+          getAuthEnv: async () => ({}),
+        },
+        runtimeConfig: { systemPrompt: 'Fixture instructions' },
+        prepareAcp: async () => ({ stateDir, servers: [], dispose() {} }),
+        getEnv: () => ({}),
+        getDiscoveredCapabilities: () => undefined,
+      });
+      const started = agent.startSession({ workingDir: stateDir, model: 'gemini-4-neon', resumeSessionId: 'acp-saved' });
+      const outcome = expect(started).rejects.toMatchObject({
+        message: "Agy could not reach Google's servers. Check your network or the Agy proxy in Settings, then try again.",
+      });
+      await vi.waitFor(() => expect(child.requests.map(request => request.method)).toContain('session/resume'));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await outcome;
+      expect(child.requests.map(request => request.method)).not.toContain('session/load');
+    } finally {
+      vi.useRealTimers();
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails a stalled session/new after 30 s with the reason agy logged', async () => {
+    spawnMock.mockReset();
+    const stateDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-stall-'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const child = new AgyProcess('stalled');
+      const original = (child as unknown as { handleRequest: (request: Request) => void }).handleRequest.bind(child);
+      (child as unknown as { handleRequest: (request: Request) => void }).handleRequest = (request: Request) => {
+        if (request.method !== 'session/new') { original(request); return; }
+        child.requests.push(request);
+        void writeFile(path.join(stateDir, 'acp.log.4242'), `${SIGNED_IN}\n${EOF}\n`);
+      };
+      const agent = new AntigravityAgent({
+        binaryPath: '/test/agy',
+        logger: createConsoleLogger('agy-stall-test'),
+        auth: {
+          getState: async () => ({ authenticated: true }),
+          triggerLogin: async () => ({ authenticated: true }),
+          logout: async () => {},
+          getAuthEnv: async () => ({}),
+        },
+        runtimeConfig: { systemPrompt: 'Fixture instructions' },
+        prepareAcp: async () => ({ stateDir, servers: [], dispose() {} }),
+        getEnv: () => ({}),
+        getDiscoveredCapabilities: () => undefined,
+      });
+      const started = agent.startSession({ workingDir: stateDir, model: 'gemini-4-neon' });
+      const outcome = expect(started).rejects.toMatchObject({
+        cause: expect.objectContaining({ message: "Agy could not reach Google's servers. Check your network or the Agy proxy in Settings, then try again." }),
+      });
+      await vi.waitFor(() => expect(child.requests.map(request => request.method)).toContain('session/new'));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+      await rm(stateDir, { recursive: true, force: true });
     }
   });
 });

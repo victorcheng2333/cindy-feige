@@ -108,7 +108,16 @@ export class AcpConnection {
   request(
     method: string,
     params: AcpRecord,
-    opts: { timeoutMs?: number | null; signal?: AbortSignal } = {},
+    opts: {
+      timeoutMs?: number | null;
+      signal?: AbortSignal;
+      /**
+       * Runs synchronously when the response line is read, before any later line. Use it for state
+       * the response carries: an `await` resumes a microtask later, after notifications that followed
+       * the response in the same chunk, and would apply the older state last.
+       */
+      onResult?: (result: AcpRecord) => void;
+    } = {},
   ): Promise<AcpRecord> {
     if (this.closedInfo) return Promise.reject(new AcpConnectionClosedError(this.closedInfo));
     const id = this.nextId++;
@@ -120,7 +129,17 @@ export class AcpConnection {
         entry.cleanupAbort?.();
         this.pending.delete(id);
       };
-      entry.resolve = (value) => { settle(); resolve(value); };
+      entry.resolve = (value) => {
+        settle();
+        if (opts.onResult) {
+          try {
+            opts.onResult(value);
+          } catch (error) {
+            this.options.logger?.error('acp: response handler failed', { method, error: String(error) });
+          }
+        }
+        resolve(value);
+      };
       entry.reject = (error) => { settle(); reject(error); };
       if (timeoutMs !== null) {
         entry.timer = setTimeout(() => entry.reject(new AcpRequestTimeoutError(method, timeoutMs)), timeoutMs);

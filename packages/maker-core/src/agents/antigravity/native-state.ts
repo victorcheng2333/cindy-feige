@@ -13,6 +13,7 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
+import { ACP_ACCOUNT_VERIFICATION_REQUIRED_MESSAGE } from '@cindy/maker-shared/error-redaction';
 import type { AcpStopReason } from '../agy-acp/protocol.js';
 import type { AcpTurnOutcome } from '../agy-acp/translator.js';
 
@@ -202,6 +203,13 @@ export function classifyAntigravityErrorText(
   if (!diagnostic) return undefined;
   const nowMs = options.nowMs ?? Date.now();
   const usageResetAt = parseAntigravityResetAtMs(diagnostic, nowMs);
+
+  // agy replies with just this line (as `end_turn`) when Google wants the account re-verified.
+  if (/^⚠\uFE0F?\s*Verification Required\s*$/i.test(diagnostic)) {
+    // Same contract as the generic ACP engine: clients localize it into verification guidance
+    // and treat it as an account failure (`isAcpAccountVerificationRequiredError`).
+    return { error: ACP_ACCOUNT_VERIFICATION_REQUIRED_MESSAGE, reason: 'acp-auth-required' };
+  }
 
   if (options.requireWarningPrefix) {
     if (!/^⚠️?\s*(?:[A-Z_]+ \(code \d+\)|Error \d{3},|failed to construct executor|agent execution terminated)/i.test(diagnostic)) {

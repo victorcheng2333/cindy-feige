@@ -237,3 +237,69 @@ it('enriches Agy catalog context windows from runtime and baseModels, exposes ti
   await expect(agy.readAntigravityCliVersion()).resolves.toBe('1.5.17');
   expect(fixture.exec).toHaveBeenCalledTimes(3);
 });
+
+// Tier: unit. Production entries: `readAntigravityQuota`, `invalidateAntigravityQuota`.
+// Gap: a 60 s cache let every quota-overview rebuild (each task run/idle change, every 5 min)
+// start a ~5 s `agy --print /usage` process — about 600 a day on a real Mac, leaving 3,706 CLI logs
+// in 8 days. Minimal failing input: two plain reads 5 minutes apart started two processes.
+it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an explicit refresh, and backs off failures', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+    agy.resetAntigravityQuotaCacheForTest();
+    fixture.stat.mockResolvedValue({ mtimeMs: 1, size: 1, ino: 1 });
+    fixture.exec.mockResolvedValueOnce({ stdout: '1.5.20\n', stderr: '' });
+    fixture.exec.mockResolvedValue({
+      stdout: JSON.stringify({
+        status: 'SUCCESS',
+        num_turns: 0,
+        command: { name: 'usage', data: { groups: [{ name: 'Gemini', buckets: [{ window: '5h', remaining_fraction: 0.9 }] }] } },
+      }),
+      stderr: '',
+    });
+    const usageReads = () => fixture.exec.mock.calls.filter(call => (call[1] as string[]).includes('/usage')).length;
+    const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+    await expect(agy.readAntigravityQuota()).resolves.toMatchObject({ windows: [expect.anything()] });
+    expect(usageReads()).toBe(1);
+    advance(5 * 60_000);
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(1);
+
+    // An explicit refresh reads again, but not twice within 30 s.
+    await agy.readAntigravityQuota({ force: true });
+    await agy.readAntigravityQuota({ force: true });
+    expect(usageReads()).toBe(2);
+
+    // A finished Agy turn makes the next read fresh.
+    agy.invalidateAntigravityQuota();
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(3);
+
+    // A turn that ends while a read is running does not let that older read stay fresh.
+    agy.invalidateAntigravityQuota();
+    const inFlight = agy.readAntigravityQuota();
+    agy.invalidateAntigravityQuota();
+    await inFlight;
+    expect(usageReads()).toBe(4);
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(5);
+
+    // Failures retry after 1 min, then 2 min, instead of on every rebuild.
+    advance(11 * 60_000);
+    fixture.exec.mockRejectedValue(new Error('network'));
+    await expect(agy.readAntigravityQuota()).resolves.toBeNull();
+    expect(usageReads()).toBe(6);
+    advance(30_000);
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(6);
+    advance(31_000);
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(7);
+    advance(90_000);
+    await agy.readAntigravityQuota();
+    expect(usageReads()).toBe(7);
+  } finally {
+    vi.useRealTimers();
+  }
+});

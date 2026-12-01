@@ -98,6 +98,16 @@ const fileChangeMessage = mkTool('tool-change', 'file_change', {
   ],
 });
 
+// Agy (ACP) edit: the row is titled by the agent and carries the completed whole-file diff as
+// Codex-shaped `changes` (agy-acp translator). Gap: such rows only expanded raw JSON inline.
+const agyEditMessage = mkTool('tool-agy-edit', 'File notes.txt', {
+  acpKind: 'edit',
+  Path: FILE_PATH,
+  Target: 'old',
+  Replacement: 'new',
+  changes: [{ path: FILE_PATH, kind: { type: 'update' }, diff: '--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-old\n+new' }],
+});
+
 // 会话 store 里新增的编辑消息(与上面渲染用的行消息是两回事)。
 const editMessage = mkTool('tool-edit', 'Edit', { file_path: FILE_PATH });
 
@@ -218,6 +228,14 @@ it('keeps the file diff preview open after the tool row that opened it is gone',
 
   view.rerender(<Harness />);
   expect(document.querySelector('[data-tool-payload-lightbox-overlay]')).toBeTruthy();
+});
+
+it('opens the diff lightbox for an Agy edit row, like a Codex file change', async () => {
+  render(<Harness message={agyEditMessage} />);
+  fireEvent.click(screen.getByRole('button'));
+  await waitFor(() =>
+    expect(document.querySelector('[data-tool-payload-lightbox-overlay]')).toBeTruthy(),
+  );
 });
 
 it('flags the preview as changed only after the edit finishes, and refreshes on click', async () => {

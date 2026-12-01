@@ -12,7 +12,7 @@ import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from '
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Logger } from '../../interfaces/logger.js';
-import type { SendOptions } from '../base-agent.js';
+import type { SendOptions, TurnChangeCaptureHooks } from '../base-agent.js';
 import { NotSupportedError, type Capabilities, type ManualCompactResult } from '../../types/capabilities.js';
 import type { AgentKind, Effort, PermissionMode, UserContentBlock, UserMessage } from '../../types/common.js';
 import type { AgentEvent, InteractionRequest, InteractionResolver, UsageSnapshot } from '../../types/events.js';
@@ -27,7 +27,7 @@ import {
   findModelOption,
   mapEffortValues,
 } from './capabilities.js';
-import { AcpConnection, AcpConnectionClosedError, AcpHandlerError, AcpRpcError, methodNotFound } from './connection.js';
+import { AcpConnection, AcpConnectionClosedError, AcpHandlerError, AcpRequestTimeoutError, AcpRpcError, methodNotFound } from './connection.js';
 import { defusePluginEngineSlashMentions, isLeadingSlashCommand } from '../acp/briefing.js';
 import type { AcpLineTransport, AcpTransportClosed } from './line-transport.js';
 import {
@@ -62,6 +62,8 @@ import {
   type AcpToolCallFields,
   type AcpUserInputQuestionSpec,
 } from './protocol.js';
+import { agyPermissionCardTool } from './permission-card.js';
+import { AgyTurnChangeTracker } from './turn-change-capture.js';
 import { annotatePermissionRequestForAutoReview, type AutoReviewDecision } from '../shared/auto-review-decision.js';
 import {
   acpToolDisplayName,
@@ -86,6 +88,8 @@ export const AGY_POST_COMPACTION_NOTICE = [
 ].join('\n');
 
 const DEFAULT_CANCEL_GRACE_MS = 15_000;
+/** Longest the inactivity watchdog waits on subagents without other progress, if no hold ceiling is set. */
+const DEFAULT_INACTIVITY_DEFER_MAX_MS = 30 * 60_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
 const DEFAULT_BG_AFTER_TOOL_SETTLED_MS = 20_000;
 const DEFAULT_BG_AFTER_THINKING_MS = 30_000;
@@ -242,6 +246,22 @@ export interface OpenAcpSessionOptions {
   permissionMode?: PermissionMode;
   logger?: Logger;
   requestTimeoutMs?: number;
+  /**
+   * True when the agent's `end_turn` already means its non-daemon background work (commands,
+   * subagents) finished (agy >= 1.5.19). The legacy inference that holds a turn open after
+   * `end_turn`, or settles it early around idle subagents, is then skipped: it can only produce
+   * false "still running" holds, and settling early drops the usage agy reports with `end_turn`.
+   */
+  endTurnCoversBackgroundWork?: (init: AcpInitializeResult) => boolean;
+  /** Cindy task id for the "files changed in this turn" capture; set together with `turnChangeCapture`. */
+  captureSessionId?: string;
+  /** Host capture hooks behind the files-changed card and its Undo (local tasks only). */
+  turnChangeCapture?: TurnChangeCaptureHooks;
+  /**
+   * Timeout for `session/load`, which replays the whole conversation before it answers, so a long
+   * task can need more than `requestTimeoutMs`. `session/resume` keeps `requestTimeoutMs`.
+   */
+  restoreTimeoutMs?: number;
   /** How long a cancelled prompt may take to settle before Cindy ends the turn itself. */
   cancelGraceMs?: number;
   /** Evaluated against the agent's advertised ACP extensions before opening the task. */
@@ -419,6 +439,13 @@ function authAware(error: unknown, init: AcpInitializeResult): unknown {
 class AcpRouter {
   private target: AcpSession | null = null;
   private buffered: AcpRecord[] = [];
+  /** Buffered updates before this index preceded the session-open response on the wire. */
+  private replayCutoff = 0;
+
+  /** Marks where the session-open response arrived; buffered updates after it are newer than it. */
+  markSessionOpened(): void {
+    this.replayCutoff = this.buffered.length;
+  }
 
   notification(method: string, params: AcpRecord): void {
     if (this.target) {
@@ -437,11 +464,14 @@ class AcpRouter {
   attach(session: AcpSession, dropConfigUpdates: boolean): void {
     this.target = session;
     const buffered = this.buffered;
+    const cutoff = this.replayCutoff;
     this.buffered = [];
-    for (const params of buffered) {
-      // The handshake response carries the newest configuration; earlier updates are stale.
+    this.replayCutoff = 0;
+    for (let i = 0; i < buffered.length; i += 1) {
+      const params = buffered[i]!;
+      // The handshake response carries the newest configuration up to the cutoff; only earlier updates are stale.
       const update = asRecord(params.update).sessionUpdate;
-      if (dropConfigUpdates && (update === 'config_option_update' || update === 'current_mode_update')) continue;
+      if (dropConfigUpdates && i < cutoff && (update === 'config_option_update' || update === 'current_mode_update')) continue;
       session.handleNotification('session/update', params);
     }
   }
@@ -488,7 +518,15 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
       for (let i = 0; i < methods.length; i += 1) {
         const { method, outcome: candidateOutcome } = methods[i]!;
         try {
-          const candidateResult = await connection.request(method, { ...parameters, sessionId: opts.resumeSessionId });
+          const candidateResult = await connection.request(
+            method,
+            { ...parameters, sessionId: opts.resumeSessionId },
+            {
+              onResult: () => router.markSessionOpened(),
+              // Only `session/load` replays history before answering; `session/resume` does not.
+              ...(method === 'session/load' && opts.restoreTimeoutMs !== undefined ? { timeoutMs: opts.restoreTimeoutMs } : {}),
+            },
+          );
           const returnedId = asNonEmptyString(candidateResult.sessionId);
           if (returnedId && returnedId !== opts.resumeSessionId) {
             throw new Error('ACP returned a different conversation for resume');
@@ -497,7 +535,9 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
           break;
         } catch (error) {
           const mapped = authAware(error, init);
-          if (mapped instanceof AcpAuthRequiredError || error instanceof AcpConnectionClosedError) throw mapped;
+          // An unanswered request or a dead endpoint says nothing about the saved conversation.
+          if (mapped instanceof AcpAuthRequiredError || error instanceof AcpConnectionClosedError
+            || error instanceof AcpRequestTimeoutError) throw mapped;
           lastError = error;
           if (i + 1 < methods.length) {
             opts.logger?.debug('acp: session/resume failed; falling back to session/load', { error: String(error) });
@@ -510,7 +550,7 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
       outcome = restored.outcome;
     } else {
       try {
-        result = await connection.request('session/new', parameters);
+        result = await connection.request('session/new', parameters, { onResult: () => router.markSessionOpened() });
       } catch (error) {
         throw authAware(error, init);
       }
@@ -697,6 +737,13 @@ export class AcpSession {
   private readonly onEnded: (() => void) | undefined;
   private readonly reviewPermission: OpenAcpSessionOptions['reviewPermission'];
   private readonly interceptToolCall: OpenAcpSessionOptions['interceptToolCall'];
+  /** Names of the MCP servers handed to the agent, to recognise `mcp_<server>_<tool>` calls. */
+  private readonly mcpServerNames: readonly string[];
+  private readonly turnChanges: AgyTurnChangeTracker | undefined;
+  /** When the inactivity watchdog first started waiting on subagents without other progress. */
+  private readonly inactivityDeferredSince = new WeakMap<ActiveTurn, number>();
+  /** Pre-1.5.19 agy: infer background work after `end_turn` (see `endTurnCoversBackgroundWork`). */
+  private readonly legacyBackgroundInference: boolean;
   private readonly classifyWarning: OpenAcpSessionOptions['classifyWarning'];
   private readonly classifyRefusal: OpenAcpSessionOptions['classifyRefusal'];
   private readonly enableNativeCompact: boolean;
@@ -797,6 +844,16 @@ export class AcpSession {
     this.onEnded = init.options.onEnded;
     this.reviewPermission = init.options.reviewPermission;
     this.interceptToolCall = init.options.interceptToolCall;
+    this.mcpServerNames = (init.options.mcpServers ?? []).map(server => server.name);
+    this.legacyBackgroundInference = init.options.endTurnCoversBackgroundWork?.(init.init) !== true;
+    this.turnChanges = init.options.turnChangeCapture && init.options.captureSessionId
+      ? new AgyTurnChangeTracker({
+          hooks: init.options.turnChangeCapture,
+          sessionId: init.options.captureSessionId,
+          cwd: init.options.cwd,
+          ...(init.options.logger ? { logger: init.options.logger } : {}),
+        })
+      : undefined;
     this.steerByPrompt = init.options.steerByPrompt === true;
     this.continueWhileToolsPending = init.options.continueWhileToolsPending === true;
     this.bgAfterToolSettledMs = init.options.backgroundContinuationDelaysMs?.afterToolSettledMs ?? DEFAULT_BG_AFTER_TOOL_SETTLED_MS;
@@ -820,6 +877,7 @@ export class AcpSession {
     }
     this.translator = new AcpUpdateTranslator({
       blockIdPrefix: `acp-${init.sessionId}`,
+      mcpServerNames: this.mcpServerNames,
       emitAgySubagentTasks: init.options.agentKind === 'antigravity',
       onSubagentLaunched: (launch) => this.handleSubagentLaunched(launch),
       onSubagentLauncherCompleted: (startedAt) => this.handleSubagentLauncherCompleted(startedAt),
@@ -1319,6 +1377,10 @@ export class AcpSession {
           }
         }
         this.emit(this.translator.handleUpdate(update));
+        if (fields && this.turn && this.turnChanges) {
+          // Later updates may omit `kind`: judge the tool by everything known about it.
+          void this.turnChanges.onToolUpdate(this.translator.getToolCall(fields.toolCallId) ?? fields);
+        }
         this.flushDeferredSubagentEvents();
         this.refreshPromptInactivityTimer(this.turn);
         this.noteInFlightContentUpdate(update);
@@ -1347,7 +1409,11 @@ export class AcpSession {
   /** @internal Called by the connection router. */
   async handleRequest(method: string, params: AcpRecord, signal: AbortSignal): Promise<unknown> {
     if (method === 'session/request_permission') {
-      if (params.sessionId === this.nativeId) return { outcome: await this.decidePermission(params, signal) };
+      if (params.sessionId === this.nativeId) {
+        const outcome = await this.decidePermission(params, signal);
+        await this.captureBeforeAllowedWrite(params, outcome);
+        return { outcome };
+      }
       // The method is supported; only the session is unknown. Fail closed with ACP's
       // resource-not-found code instead of telling the agent permissions are unsupported.
       this.logger?.warn('acp: permission request for an unknown session; rejecting');
@@ -1355,6 +1421,15 @@ export class AcpSession {
     }
     // fs/*, terminal/* and elicitation are not advertised; agy falls back to asking in chat.
     throw methodNotFound(method);
+  }
+
+  /** agy has not touched the file while it waits for this answer: read its preimage now. */
+  private async captureBeforeAllowedWrite(params: AcpRecord, outcome: AcpPermissionOutcome): Promise<void> {
+    if (!this.turnChanges || !this.turn || outcome.outcome !== 'selected') return;
+    const chosen = normalizePermissionOptions(params.options).find(option => option.optionId === outcome.optionId);
+    if (chosen?.kind !== 'allow_once' && chosen?.kind !== 'allow_always') return;
+    const toolCall = normalizeToolCallFields(params.toolCall);
+    if (toolCall) await this.turnChanges.beforeApprovedWrite({ ...this.translator.getToolCall(toolCall.toolCallId), ...toolCall });
   }
 
   private pump(): void {
@@ -1474,6 +1549,9 @@ export class AcpSession {
   }
 
   private async settleLease(turn: ActiveTurn, lease: number, outcome: AcpTurnOutcome, refused = false): Promise<void> {
+    // agy sends a tool's completion before it answers the prompt; let the files-changed capture
+    // for that update reach the host before the turn ends and the host seals the change set.
+    if (this.turnChanges?.busy) await this.turnChanges.idle();
     const prompt = turn.outstanding.get(lease);
     const watcherPromise = turn.outcomeWatchers.get(lease);
     turn.outstanding.delete(lease);
@@ -1519,6 +1597,7 @@ export class AcpSession {
 
     if (
       this.continueWhileToolsPending
+      && this.legacyBackgroundInference
       && turn.outstanding.size === 0
       && !turn.settled
       && !turn.cancelTimer
@@ -1609,6 +1688,8 @@ export class AcpSession {
     turn.settled = true;
     this.clearTurnTimers(turn);
     this.cancelAllInteractions();
+    // Before the end is published: the host seals the change set when it sees the turn end.
+    this.turnChanges?.endTurn();
     this.turn = null;
     if ('error' in finalOutcome && finalOutcome.brokenSession) {
       this.usage = { ...this.usage, needsRollover: true };
@@ -1648,6 +1729,12 @@ export class AcpSession {
 
   private refreshPromptInactivityTimer(turn: ActiveTurn | null): void {
     if (!turn) return;
+    // Real activity: a later quiet stretch may again wait on subagents for the full ceiling.
+    this.inactivityDeferredSince.delete(turn);
+    this.armPromptInactivityTimer(turn);
+  }
+
+  private armPromptInactivityTimer(turn: ActiveTurn): void {
     this.clearPromptInactivityTimer(turn);
     const timeoutMs = this.promptInactivityTimeoutMs;
     if (
@@ -1663,25 +1750,43 @@ export class AcpSession {
     }
     turn.inactivityTimer = setTimeout(() => {
       turn.inactivityTimer = null;
-      if (
-        turn.settled
-        || this.turn !== turn
-        || turn.cancelTimer
-        || turn.outstanding.size === 0
-        || this.hasOpenUserInteraction()
-        || this.translator.hasPendingNonDaemonTools()
-      ) return;
-      this.logger?.warn('acp: prompt timed out without progress', { timeoutMs });
-      if (!this.connection.closed) {
-        try { this.connection.notify('session/cancel', { sessionId: this.nativeId }); } catch { /* closing */ }
-      }
-      this.retireEndpoint();
-      this.finishTurn(turn.token, {
-        error: 'The agent stopped responding during this turn. Retry to continue.',
-        reason: 'acp-prompt-timeout',
-      });
+      void this.expirePromptInactivity(turn, timeoutMs);
     }, timeoutMs);
     (turn.inactivityTimer as unknown as { unref?: () => void }).unref?.();
+  }
+
+  /** Cancels a stalled prompt, unless a subagent it waits for is still working (the parent stays quiet meanwhile). */
+  private async expirePromptInactivity(turn: ActiveTurn, timeoutMs: number): Promise<void> {
+    const stale = (): boolean => turn.settled
+      || this.turn !== turn
+      || turn.cancelTimer !== null
+      || turn.outstanding.size === 0
+      || this.hasOpenUserInteraction()
+      || this.translator.hasPendingNonDaemonTools();
+    if (stale()) return;
+    const subagentWorking = this.hasTrackedSubagentsNeedingPoll()
+      || (this.checkBackgroundActivity ? (await this.probeBackgroundActivity()).activeSubagents === true : false);
+    // New activity during the probe re-armed the watchdog: this expiry is obsolete.
+    if (stale() || turn.inactivityTimer !== null) return;
+    if (subagentWorking) {
+      // Wait on a working subagent, but not forever: native state can keep a stuck child "active".
+      const now = Date.now();
+      const since = this.inactivityDeferredSince.get(turn) ?? now;
+      this.inactivityDeferredSince.set(turn, since);
+      if (now - since < (this.backgroundCommandHoldMaxMs ?? DEFAULT_INACTIVITY_DEFER_MAX_MS)) {
+        this.armPromptInactivityTimer(turn);
+        return;
+      }
+    }
+    this.logger?.warn('acp: prompt timed out without progress', { timeoutMs });
+    if (!this.connection.closed) {
+      try { this.connection.notify('session/cancel', { sessionId: this.nativeId }); } catch { /* closing */ }
+    }
+    this.retireEndpoint();
+    this.finishTurn(turn.token, {
+      error: 'The agent stopped responding during this turn. Retry to continue.',
+      reason: 'acp-prompt-timeout',
+    });
   }
 
   private clearInFlightIdleSettleTimer(turn: ActiveTurn): void {
@@ -2342,6 +2447,13 @@ export class AcpSession {
         this.scheduleInFlightIdleSubagentCheck(turn, this.bgPollMs);
         return;
       }
+      if (!this.legacyBackgroundInference) {
+        // The agent ends this prompt itself and reports the whole turn's usage only then;
+        // settling here would drop it. Queued input may still take over (yield).
+        turn.inFlightAsyncWaitYieldable = true;
+        this.emitBackgroundHoldYieldable(turn);
+        return;
+      }
       this.logger?.info('acp: settling in-flight prompt after reply completed with only idle subagents remaining');
       this.finishTurn(turn.token, {
         stopReason: 'end_turn',
@@ -2781,15 +2893,14 @@ export class AcpSession {
     if (this.turn?.continuingInBackground) {
       this.clearBackgroundHoldTimer(this.turn);
     }
-    const input = toolCall.rawInput;
+    // Card, mobile notification and IM card summarise by tool name: map Agy's title and keys.
+    const cardTool = agyPermissionCardTool(toolCall, this.mcpServerNames);
     const card: Extract<InteractionRequest, { kind: 'permission' }> = {
       kind: 'permission',
       requestId: `acp-permission-${++this.permissionSeq}`,
       toolUseId: toolCall.toolCallId,
-      toolName: acpToolDisplayName(toolCall),
-      input: input !== null && typeof input === 'object' && !Array.isArray(input)
-        ? input as Record<string, unknown>
-        : input === undefined ? {} : { value: input },
+      toolName: cardTool.toolName,
+      input: cardTool.input,
       ...(toolCall.title ? { title: toolCall.title } : {}),
       displayName: acpToolDisplayName(toolCall),
       suggestions: [{
@@ -2876,16 +2987,21 @@ export class AcpSession {
     if (this.turn && configId !== findModeOption(this.configOptions)?.id) {
       throw new Error('Wait for the current turn to finish before changing the model or effort.');
     }
-    const result = await this.connection.request('session/set_config_option', { sessionId: this.nativeId, configId, value });
-    if (Array.isArray(result.configOptions)) {
-      this.replaceConfigOptions(result.configOptions);
-      if (this.configOptions.find(option => option.id === configId)?.currentValue !== value) {
-        throw new Error('The ACP agent did not apply the selected setting.');
-      }
-      return;
-    }
-    // Agents that omit the response state still applied the change.
-    this.updateConfigValue(configId, value);
+    let applied: string | boolean | undefined;
+    await this.connection.request('session/set_config_option', { sessionId: this.nativeId, configId, value }, {
+      // Apply the answer in wire order: a `config_option_update` right behind it is newer.
+      onResult: (result) => {
+        if (Array.isArray(result.configOptions)) {
+          this.replaceConfigOptions(result.configOptions);
+          applied = this.configOptions.find(option => option.id === configId)?.currentValue;
+        } else {
+          // Agents that omit the response state still applied the change.
+          this.updateConfigValue(configId, value);
+          applied = value;
+        }
+      },
+    });
+    if (applied !== value) throw new Error('The ACP agent did not apply the selected setting.');
   }
 
   private updateConfigValue(configId: string, value: string, reportPlanChange = false): void {

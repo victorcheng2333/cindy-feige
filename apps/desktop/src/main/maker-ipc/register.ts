@@ -970,6 +970,7 @@ import {
   ORDINARY_ANTIGRAVITY_TASK_SQL,
   ORDINARY_PLUGIN_ENGINE_TASK_SQL,
   DEFAULT_CODEX_IDLE_RELEASE_MINUTES,
+  ANTIGRAVITY_MAX_IDLE_RUNTIMES,
   DEFAULT_ANTIGRAVITY_IDLE_RELEASE_MINUTES,
   DEFAULT_PLUGIN_ENGINE_IDLE_RELEASE_MINUTES,
 } from './claudeIdleReleaseWatcher.js';
@@ -18610,6 +18611,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     listSessions: () => maker.listActiveSessions(),
     getSession: (id) => maker.getSession(id),
     readMinutes: () => DEFAULT_ANTIGRAVITY_IDLE_RELEASE_MINUTES,
+    maxIdleRuntimes: ANTIGRAVITY_MAX_IDLE_RUNTIMES,
     isOrdinaryTask: createOrdinaryIdleReleaseTaskCheck(getDbClient, ORDINARY_ANTIGRAVITY_TASK_SQL),
     hasPendingInput: hasPendingIdleReleaseInput,
     isHostBusy: (id) => isSessionTurnPendingCompletion(id)

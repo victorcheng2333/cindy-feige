@@ -170,6 +170,17 @@ describe('statsForToolCall', () => {
     expect(statsForToolCall('file_change', { changes: [{ nope: true }] })).toBeNull();
   });
 
+  // Agy (ACP) edit rows are titled by the agent ("File notes.txt"); the translator attaches the
+  // completed whole-file diff in the Codex `changes` shape. Gap: stats keyed only on `file_change`.
+  it('ACP edit with changes: counts its unified diff like file_change', () => {
+    expect(statsForToolCall('File notes.txt', {
+      acpKind: 'edit',
+      Path: '/work/notes.txt',
+      changes: [{ path: '/work/notes.txt', kind: { type: 'update' }, diff: '--- /work/notes.txt\n+++ /work/notes.txt\n@@ -3,3 +3,3 @@\n gamma\n delta\n-epsilon\n+EPSILON\n' }],
+    })).toEqual({ add: 1, del: 1 });
+    expect(statsForToolCall('File notes.txt', { acpKind: 'edit', Path: '/work/notes.txt' })).toBeNull();
+  });
+
   it('file_change: keeps counting all changes beyond the Edit segment cap', () => {
     const changes = Array.from({ length: 201 }, (_, index) => ({ diff: `+line-${index}` }));
     expect(statsForToolCall('file_change', { changes })).toEqual({ add: 201, del: 0 });

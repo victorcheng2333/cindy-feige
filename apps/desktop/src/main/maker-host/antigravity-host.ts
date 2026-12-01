@@ -5,9 +5,10 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, antigravityEnv, probeAntigravityCatalog, runAntigravityAccountCommand, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, antigravityEnv, probeAntigravityCatalog, pruneAgyCliLogs, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
+import { getUserDataDir } from '../userDataPath.js';
 import { resolveBetterSqliteNativeBinding } from '../localDb/betterSqliteFactory.js';
 import * as agySettingsStore from './antigravity-proxy-settings-store.js';
 import { antigravityStateDir, retainAntigravityTaskState } from './antigravity-state.js';
@@ -81,6 +82,25 @@ function binaryPath(): string | undefined {
 }
 
 let executable: string | undefined;
+let orphanSweepScheduled = false;
+
+/**
+ * Agy runs in its own process group so a stop can reach its worker and commands; if Cindy crashed
+ * or was force-quit, those groups outlive it and keep using the task's state. Once per app run,
+ * shortly after startup, stop the ones Cindy started (see `sweepOrphanedAgyProcesses`).
+ */
+function scheduleOrphanedAgySweep(binary: string, logger: AgentDeps['logger']): void {
+  if (orphanSweepScheduled) return;
+  orphanSweepScheduled = true;
+  const timer = setTimeout(() => {
+    let ownersRoot: string;
+    try { ownersRoot = path.join(getUserDataDir(), 'owners'); } catch { return; }
+    void sweepOrphanedAgyProcesses({ binary, ownersRoot })
+      .then(count => { if (count > 0) logger.info?.('Stopped agy processes left by an earlier Cindy run', { count }); })
+      .catch(() => { /* Best effort: a failed listing leaves processes as they are. */ });
+  }, 5_000);
+  timer.unref?.();
+}
 /** Cindy's version for ACP `clientInfo`; set when the agent is built at startup. */
 let clientVersion: string | undefined;
 let snapshot: {
@@ -100,8 +120,27 @@ const DISCOVERY_SUCCESS_TTL_MS = 6 * 60 * 60_000;
 const DISCOVERY_FAILURE_TTL_MS = 30_000;
 const DISCOVERY_FAILURE_MAX_TTL_MS = 10 * 60_000;
 let discoveryFailures: { scope: string; count: number } | undefined;
-let quota: { scope: string; expiresAt: number; connected: boolean; snapshot: AntigravityQuotaSnapshot | null } | undefined;
+// Each quota read starts a full agy process (about 5 s) and the overview rebuilds on every
+// task run/idle change, so a short cache started roughly 600 processes a day. Quota only moves
+// when Agy is used: a finished Agy turn marks the cache stale, and otherwise a read stays good
+// until the next quota window resets. Failures back off instead of retrying every rebuild.
+const QUOTA_FRESH_MS = 10 * 60_000;
+const QUOTA_FORCE_MIN_AGE_MS = 30_000;
+const QUOTA_RETRY_MS = 60_000;
+const QUOTA_RETRY_MAX_MS = 15 * 60_000;
+/** Each `--print /usage` run leaves a `cli-*.log` in the quota state dir. */
+const KEPT_QUOTA_CLI_LOGS = 5;
+let quota: {
+  scope: string;
+  readAt: number;
+  expiresAt: number;
+  failures: number;
+  connected: boolean;
+  snapshot: AntigravityQuotaSnapshot | null;
+} | undefined;
 let quotaRead: { scope: string; token: symbol; promise: Promise<AntigravityQuotaSnapshot | null> } | undefined;
+/** Bumped when an Agy turn ends; a read that started earlier may predate that turn's usage. */
+let quotaGeneration = 0;
 
 export function antigravityQuotaAvailable(): boolean {
   return quota?.scope === quotaScope() && quota.connected;
@@ -166,6 +205,12 @@ let cliVersionCache: {
   ino: number;
   version: string;
 } | undefined;
+
+export function resetAntigravityQuotaCacheForTest(): void {
+  quota = undefined;
+  quotaRead = undefined;
+  quotaGeneration = 0;
+}
 
 export function resetAntigravityCliUpdateCacheForTest(): void {
   cliLatestCache = { latestVersion: null, checkedAt: null, checkFailed: false };
@@ -291,14 +336,29 @@ function quotaScope() {
   return JSON.stringify([getActiveAppSession().generation, ownerScopedUserDataPath('antigravity'), executable]);
 }
 
-export async function readAntigravityQuota(): Promise<AntigravityQuotaSnapshot | null> {
+/** Marks the cached quota stale so the next read reflects usage from a turn that just ended. */
+export function invalidateAntigravityQuota(): void {
+  quotaGeneration += 1;
+  if (quota) quota = { ...quota, expiresAt: 0 };
+}
+
+/**
+ * Cached `agy /usage` snapshot. `force` (an explicit refresh in the quota overview) skips the
+ * cache unless the last read is under 30 s old, so repeated clicks do not start more processes.
+ */
+export async function readAntigravityQuota(options: { force?: boolean } = {}): Promise<AntigravityQuotaSnapshot | null> {
   const bin = executable;
   if (!bin) return null;
   const scope = quotaScope();
-  if (quota?.scope === scope && Date.now() < quota.expiresAt) return quota.snapshot;
+  const cached = quota?.scope === scope ? quota : undefined;
+  const now = Date.now();
+  if (cached && now < cached.expiresAt && !(options.force && now - cached.readAt >= QUOTA_FORCE_MIN_AGE_MS)) {
+    return cached.snapshot;
+  }
   if (quotaRead?.scope === scope) return quotaRead.promise;
   const token = Symbol();
   const isCurrent = () => quotaRead?.token === token && quotaScope() === scope;
+  const startedGeneration = quotaGeneration;
   const dir = ownerScopedUserDataPath('antigravity', 'quota');
   const promise = (async () => {
     let snapshot: AntigravityQuotaSnapshot | null = null;
@@ -306,6 +366,7 @@ export async function readAntigravityQuota(): Promise<AntigravityQuotaSnapshot |
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       if (!isCurrent()) return null;
+      await pruneAgyCliLogs(dir, KEPT_QUOTA_CLI_LOGS);
       const env = { ...configuredEnvironment(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true', NO_COLOR: '1', LC_ALL: 'en_US.UTF-8' };
       const version = await readAntigravityCliVersion(bin);
       if (version) supported = supportsAntigravityQuota(version);
@@ -322,12 +383,18 @@ export async function readAntigravityQuota(): Promise<AntigravityQuotaSnapshot |
       }
     } catch { /* Raw CLI output may contain account or proxy diagnostics. */ }
     if (!isCurrent()) return null;
-    const now = Date.now();
-    const futureResets = snapshot?.windows.flatMap(w => w.resetsAtMs && w.resetsAtMs > now ? [w.resetsAtMs] : []) ?? [];
-    const previouslyConnected = quota?.scope === scope && quota.connected;
-    const connected = supported !== false && (!!snapshot || previouslyConnected ||
+    const readAt = Date.now();
+    const previous = quota?.scope === scope ? quota : undefined;
+    const futureResets = snapshot?.windows.flatMap(w => w.resetsAtMs && w.resetsAtMs > readAt ? [w.resetsAtMs] : []) ?? [];
+    const connected = supported !== false && (!!snapshot || !!previous?.connected ||
       (supported === true && currentModels().length > 0));
-    quota = { scope, connected, expiresAt: Math.min(now + (snapshot ? 60_000 : 30_000), ...futureResets), snapshot };
+    // An older CLI without /usage is not a failure to retry soon.
+    const failures = snapshot || supported === false ? 0 : (previous?.failures ?? 0) + 1;
+    const expiresAt = snapshot
+      ? Math.min(readAt + QUOTA_FRESH_MS, ...futureResets)
+      : readAt + (supported === false ? QUOTA_FRESH_MS : Math.min(QUOTA_RETRY_MS * 2 ** Math.max(0, failures - 1), QUOTA_RETRY_MAX_MS));
+    // A turn ended while this read ran: keep the reading, but read again next time.
+    quota = { scope, readAt, expiresAt: startedGeneration === quotaGeneration ? expiresAt : 0, failures, connected, snapshot };
     return snapshot;
   })();
   quotaRead = { scope, token, promise };
@@ -555,13 +622,18 @@ export function buildAntigravityAgent(
   listSessionSkills?: AntigravityAgentDeps['listSessionSkills'],
   /** Cindy's app version, reported to Agy as ACP `clientInfo.version`. */
   appVersion?: string,
+  /** Host capture behind the "files changed in this turn" card and its Undo. */
+  turnChangeCapture?: AgentDeps['turnChangeCapture'],
 ) {
   clientVersion = appVersion;
   executable = binaryPath();
   if (!executable) return null;
+  scheduleOrphanedAgySweep(executable, logger);
   return new AntigravityAgent({
     binaryPath: executable,
     ...(appVersion ? { clientVersion: appVersion } : {}),
+    onTurnSettled: invalidateAntigravityQuota,
+    ...(turnChangeCapture ? { turnChangeCapture } : {}),
     auth,
     logger,
     makerMemory,

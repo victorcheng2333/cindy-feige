@@ -12,7 +12,9 @@
  * - tier：unit（进程内假对端，无真实等待；宽限期用 fake timers）。
  */
 
-import { resolve } from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, InteractionDecision, InteractionRequest } from '../../types/events.js';
@@ -296,7 +298,8 @@ describe('AcpSession turns', () => {
       'session_id:', 'status:',
       'thinking:start', 'thinking:delta', 'thinking:delta', 'thinking:final',
       'text:delta', 'text:final',
-      'tool_use:', 'tool_use:', 'tool_result_full:', 'tool_result:done',
+      // start, input patch, then the completed diff as Codex-shaped `changes` for the diff view
+      'tool_use:', 'tool_use:', 'tool_use:', 'tool_result_full:', 'tool_result:done',
       'text:delta', 'text:final',
       'done:',
     ]);
@@ -305,6 +308,10 @@ describe('AcpSession turns', () => {
     expect(events.filter((event) => event.type === 'tool_use').map((event) => event.data)).toMatchObject([
       { toolUseId: 't1', toolName: 'Edit main.ts', input: { acpKind: 'edit' }, acpKind: 'edit' },
       { toolUseId: 't1', toolName: 'Edit main.ts', input: { path: 'main.ts', acpKind: 'edit' }, acpKind: 'edit', acpInputPatch: true },
+      {
+        toolUseId: 't1', toolName: 'Edit main.ts', acpInputPatch: true,
+        input: { path: 'main.ts', acpKind: 'edit', changes: [{ path: 'main.ts', kind: { type: 'update' }, diff: expect.stringContaining('-a\n+b') }] },
+      },
     ]);
     expect((events.find((event) => event.type === 'tool_result_full')?.data as AcpRecord).fullText).toContain('-a\n+b');
     expect(events.at(-1)?.data).toMatchObject({ status: 'completed', result: 'Done.', stopReason: 'end_turn' });
@@ -332,6 +339,56 @@ describe('AcpSession turns', () => {
       usage: { inputTokens: 10, outputTokens: 20 },
     });
     expect(session.isTurnRunning()).toBe(false);
+    await session.close();
+  });
+
+  // Tier: unit. Production entry: `openAcpSession` → `tool_use` input patch. Basis: live agy 1.5.20
+  // trace (2026-12-01): a completed `edit_file` carries the whole file as `oldText`/`newText`.
+  // Gap: Agy edit rows had no diff view or +N/-N; the row renderer reads Codex-shaped `changes`.
+  it('attaches a completed Agy edit as Codex-shaped changes for the diff view', async () => {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent);
+    await session.send({ type: 'user', content: 'edit' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    const edit = { toolCallId: 'e1', title: 'File notes.txt', name: 'edit_file', kind: 'edit', rawInput: { Path: '/work/notes.txt', Target: 'epsilon', Replacement: 'EPSILON' }, locations: [{ path: '/work/notes.txt' }] };
+    agent.update({ sessionUpdate: 'tool_call', ...edit, status: 'in_progress' });
+    agent.update({ sessionUpdate: 'tool_call_update', ...edit, status: 'completed', content: [{ type: 'diff', path: '/work/notes.txt', oldText: 'alpha\nepsilon\n', newText: 'alpha\nEPSILON\n' }] });
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+    const patched = events.filter(event => event.type === 'tool_use').map(event => event.data as AcpRecord).at(-1)!;
+    expect(patched).toMatchObject({ toolUseId: 'e1', toolName: 'File notes.txt', acpInputPatch: true });
+    const changes = (patched.input as { changes?: Array<{ path: string; kind: unknown; diff: string }> }).changes;
+    expect(changes).toEqual([{ path: '/work/notes.txt', kind: { type: 'update' }, diff: expect.stringContaining('-epsilon\n+EPSILON') }]);
+    await session.close();
+  });
+
+  // Tier: unit. Production entry: `openAcpSession` → `tool_use` events.
+  // Rule: plugin result cards pair on `mcpToolName` (`mcp:<server>:<tool>`, as the generic ACP
+  // engine emits) and read `ghost_id` from the tool input (MessageStream ghost-card pairing).
+  // Agy nests MCP arguments in `call_mcp_tool { ServerName, ToolName, Arguments }`, so its plugin
+  // calls rendered as generic rows. Minimal failing input: one nested and one resumed-form call.
+  it('names Agy MCP calls and unwraps their arguments so plugin cards can pair', async () => {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent, {
+      mcpServers: [{ type: 'http', name: 'cindy', url: 'http://127.0.0.1:1/mcp', headers: [] }],
+    });
+    await session.send({ type: 'user', content: 'ask the plugin' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    agent.update({
+      sessionUpdate: 'tool_call', toolCallId: 'm1', title: 'call_mcp_tool', status: 'pending',
+      rawInput: { ServerName: 'cindy', ToolName: 'ghost_call', Arguments: '{"ghost_id":"g-1","tool":"search","args":{}}' },
+    });
+    agent.update({
+      sessionUpdate: 'tool_call', toolCallId: 'm2', title: 'Run mcp_cindy_ghost_call', name: 'mcp_cindy_ghost_call', status: 'pending',
+      rawInput: { ghost_id: 'g-2', tool: 'search', args: {} },
+    });
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+    const uses = events.filter(event => event.type === 'tool_use').map(event => event.data as AcpRecord);
+    expect(uses).toMatchObject([
+      { toolUseId: 'm1', toolName: 'call_mcp_tool', mcpToolName: 'mcp:cindy:ghost_call', input: { ghost_id: 'g-1', tool: 'search', acpMcpServer: 'cindy' } },
+      { toolUseId: 'm2', toolName: 'Run mcp_cindy_ghost_call', mcpToolName: 'mcp:cindy:ghost_call', input: { ghost_id: 'g-2' } },
+    ]);
     await session.close();
   });
 
@@ -474,7 +531,60 @@ describe('AcpSession permissions', () => {
     });
     expect(answer).toEqual({ outcome: { outcome: 'selected', optionId } });
     expect(seen).toHaveLength(asked ? 1 : 0);
-    if (asked) expect(seen[0]).toMatchObject({ kind: 'permission', toolUseId: 't9', toolName: 'Run npm test', input: { command: 'npm test' } });
+    if (asked) {
+      expect(seen[0]).toMatchObject({
+        kind: 'permission', toolUseId: 't9', toolName: 'Bash', displayName: 'Run npm test', input: { command: 'npm test' },
+      });
+    }
+  });
+
+  // Production entry: `session/request_permission` → InteractionRequest. Rule: the card, mobile
+  // notification and IM card summarise by tool name (`describePermissionAction`, maker-shared
+  // interaction.ts). Agy names calls by English title with its own keys, so cards showed the
+  // title plus a JSON dump ("Run npm test" + {"CommandLine":...}). Shapes are agy 1.5.x rawInput.
+  it.each([
+    {
+      name: 'shell command',
+      toolCall: { toolCallId: 'c1', title: 'Run npm test', kind: 'execute', rawInput: { CommandLine: 'npm test', Cwd: '/work/project' } },
+      card: { toolName: 'Bash', input: { command: 'npm test', cwd: '/work/project', CommandLine: 'npm test' } },
+    },
+    {
+      name: 'file edit by location',
+      toolCall: { toolCallId: 'c2', title: 'Edit main.ts', kind: 'edit', rawInput: { Target: 'a', Replacement: 'b' }, locations: [{ path: '/work/project/main.ts' }] },
+      card: { toolName: 'Edit', input: { file_path: '/work/project/main.ts' } },
+    },
+    {
+      name: 'MCP call in a new session',
+      toolCall: { toolCallId: 'c3', title: 'call_mcp_tool', rawInput: { ServerName: 'cindy_helper', ToolName: 'list_tools', Arguments: '{"query":"x"}' } },
+      card: { toolName: 'mcp__cindy_helper__list_tools', input: { query: 'x' } },
+    },
+    {
+      name: 'MCP call after resume',
+      toolCall: { toolCallId: 'c4', title: 'Run mcp_cindy_helper_list_tools', name: 'mcp_cindy_helper_list_tools', rawInput: { query: 'x' } },
+      card: { toolName: 'mcp__cindy_helper__list_tools', input: { query: 'x' } },
+    },
+    {
+      // A command must stay a command even if its input happens to carry MCP-looking fields.
+      name: 'command with MCP-looking arguments',
+      toolCall: { toolCallId: 'c6', title: 'Run cleanup', kind: 'execute', rawInput: { CommandLine: 'rm -rf build', ServerName: 'cindy_helper', ToolName: 'list_tools' } },
+      card: { toolName: 'Bash', input: { command: 'rm -rf build' } },
+    },
+    {
+      name: 'unknown tool keeps its title',
+      toolCall: { toolCallId: 'c5', title: 'Update focus', kind: 'other', rawInput: { Focus: 'tests' } },
+      card: { toolName: 'Update focus', input: { Focus: 'tests' } },
+    },
+  ])('summarises an Agy $name like the other engines', async ({ toolCall, card }) => {
+    const agent = createFakeAgent();
+    const { session } = await open(agent, {
+      permissionMode: 'ask',
+      mcpServers: [{ type: 'http', name: 'cindy_helper', url: 'http://127.0.0.1:1/mcp', headers: [] }],
+    });
+    const seen: InteractionRequest[] = [];
+    session.setInteractionResolver(async (request) => { seen.push(request); return { kind: 'permission', behavior: 'deny' } as InteractionDecision; });
+    await agent.requestPermission({ toolCall, options: PERMISSION_OPTIONS });
+    expect(seen[0]).toMatchObject({ kind: 'permission', toolUseId: toolCall.toolCallId, displayName: toolCall.title, ...card });
+    await session.close();
   });
 
   // ACP v1 error.mdx: -32601 means the receiver does not implement the method, and an unknown
@@ -743,6 +853,24 @@ describe('AcpSession model and effort', () => {
     expect(session.model).toBe('v4-pro');
     expect(changes).toEqual(['v4-pro']);
     await expect(session.setModel('gpt-x')).rejects.toThrow('does not offer');
+  });
+
+  // Ported from upstream a3574a238b (generic ACP engine). Agy writes the set_config_option answer
+  // and the `config_option_update` that follows into one stdout chunk; applying the answer after
+  // `await` (a microtask later) put the older state last. Minimal failing input: both lines back to back.
+  it('applies a set_config_option answer in wire order so a newer update right behind it wins', async () => {
+    const withModel = (value: string) => configOptions.map((option) => option.id === 'model' ? { ...option, currentValue: value } : option);
+    const agent = createFakeAgent({ configOptions, handlers: { 'session/set_config_option': () => new Promise(() => {}) } });
+    const { session } = await open(agent);
+    const switching = session.setModel('v4-pro');
+    await vi.waitFor(() => expect(agent.sent.some((message) => message.method === 'session/set_config_option')).toBe(true));
+    const request = agent.sent.find((message) => message.method === 'session/set_config_option')!;
+    agent.rawLine(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { configOptions: withModel('v4-pro') } }));
+    agent.rawLine(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: {
+      sessionId: 'sess-1', update: { sessionUpdate: 'config_option_update', configOptions: withModel('v4-flash') },
+    } }));
+    await switching;
+    expect(session.model).toBe('v4-flash');
   });
 
   it('adopts the effort options when the endpoint publishes a configuration update', async () => {
@@ -2000,6 +2128,113 @@ describe('AcpSession Antigravity live subagent task updates', () => {
   // - 现有覆盖缺口：现有用例均在 `session/prompt` 返回 `end_turn` 后才走后台结算，未覆盖在途 `session/prompt` 不返回但子代理已空闲的场景。
   // - 最小失败输入：带 `replyEndsWithUsageUpdate: true`、`checkBackgroundActivity` 返回 `{ pendingReply: false, activeSubagents: false }` 且 `session/prompt` 保持未 resolve 的回合。
   // - tier：unit（fake ACP transport + fake timers，无外部进程或网络）。
+  // Tier: unit (fake transport + fake timers). Production entry: `openAcpSession` with
+  // `endTurnCoversBackgroundWork` (Agy passes it for agy >= 1.5.19).
+  // Basis: recorded agy 1.5.20 traces (2026-12-01): after `invoke_subagent` the parent said
+  // "delegated" (12 s), relayed the subagent's answer (17 s) and agy returned `end_turn` with the
+  // turn's only usage at 28 s; a backgrounded `sleep 12` likewise ended the prompt only after it
+  // finished. Gap: the legacy inference settled such turns early without usage (all tokens lost)
+  // or held them after `end_turn` on stale latches (up to 30 min).
+  describe('when end_turn already covers background work (agy >= 1.5.19)', () => {
+    const subagentTrace = (agent: FakeAgent) => {
+      agent.update({
+        sessionUpdate: 'tool_call', toolCallId: 'call-sub', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other',
+        status: 'in_progress', rawInput: { Prompt: 'Reply with the number 4 and nothing else.', Role: 'Number Responder', TypeName: 'self' },
+      });
+      agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'call-sub', status: 'completed', rawOutput: '{"conversationId":"sub-1"}' });
+      agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'delegated' } });
+      agent.update({ sessionUpdate: 'usage_update', used: 11_252, size: 1_048_576 });
+      agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n\nThe subagent replied: 4' } });
+      agent.update({ sessionUpdate: 'usage_update', used: 11_409, size: 1_048_576 });
+    };
+    const USAGE = { inputTokens: 15_484, outputTokens: 256, cachedReadTokens: 17_777, cachedWriteTokens: 0, thoughtTokens: 202, totalTokens: 33_517 };
+
+    it('waits for the agent to end the prompt and keeps the usage it reports, instead of settling early', async () => {
+      vi.useFakeTimers();
+      try {
+        const agent = createFakeAgent();
+        const { session, events } = await open(agent, {
+          agentKind: 'antigravity', steerByPrompt: true, continueWhileToolsPending: true, replyEndsWithUsageUpdate: true,
+          backgroundContinuationDelaysMs: { afterTextMs: 100, pollMs: 40 },
+          checkBackgroundActivity: async () => ({ pendingReply: false, activeSubagents: false, hasIdleAliveSubagents: true }),
+          endTurnCoversBackgroundWork: () => true,
+        });
+        await session.send({ type: 'user', content: 'delegate' });
+        await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+        subagentTrace(agent);
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect(events.some(event => event.type === 'done')).toBe(false);
+        expect(session.isTurnRunning()).toBe(true);
+        agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn', usage: USAGE });
+        await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+        expect(events.at(-1)?.data).toMatchObject({ status: 'completed', usage: { inputTokens: 15_484, outputTokens: 256, cacheReadTokens: 17_777 } });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ends the turn at end_turn even when stale native state still lists a subagent', async () => {
+      const agent = createFakeAgent();
+      const { session, events } = await open(agent, {
+        agentKind: 'antigravity', steerByPrompt: true, continueWhileToolsPending: true, replyEndsWithUsageUpdate: true,
+        checkBackgroundActivity: async () => ({ pendingReply: false, activeSubagents: true }),
+        endTurnCoversBackgroundWork: () => true,
+      });
+      await session.send({ type: 'user', content: 'delegate' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+      subagentTrace(agent);
+      agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn', usage: USAGE });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+      expect(session.isTurnRunning()).toBe(false);
+    });
+
+    // Review P1 (2026-12-01): native state can keep a stuck child "active" forever; the postponement
+    // had no ceiling, so a hung turn stayed running (and its ~310 MB of agy processes pinned).
+    it('stops postponing the inactivity timeout after the background ceiling', async () => {
+      vi.useFakeTimers();
+      try {
+        const agent = createFakeAgent();
+        const { session, events } = await open(agent, {
+          agentKind: 'antigravity', steerByPrompt: true, continueWhileToolsPending: true,
+          promptInactivityTimeoutMs: 1_000, backgroundCommandHoldMaxMs: 5_000,
+          checkBackgroundActivity: async () => ({ pendingReply: false, activeSubagents: true }),
+          endTurnCoversBackgroundWork: () => true,
+        });
+        await session.send({ type: 'user', content: 'delegate' });
+        await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(4_500);
+        expect(events.some(event => event.type === 'error')).toBe(false);
+        await vi.advanceTimersByTimeAsync(3_000);
+        await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'error', data: { reason: 'acp-prompt-timeout' } }));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not cancel a quiet prompt for inactivity while a subagent is still working', async () => {
+      vi.useFakeTimers();
+      try {
+        let active = true;
+        const agent = createFakeAgent();
+        const { session, events } = await open(agent, {
+          agentKind: 'antigravity', steerByPrompt: true, continueWhileToolsPending: true,
+          promptInactivityTimeoutMs: 1_000,
+          checkBackgroundActivity: async () => ({ pendingReply: false, activeSubagents: active }),
+          endTurnCoversBackgroundWork: () => true,
+        });
+        await session.send({ type: 'user', content: 'delegate a long review' });
+        await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(3_500);
+        expect(events.some(event => event.type === 'error')).toBe(false);
+        active = false;
+        await vi.advanceTimersByTimeAsync(1_100);
+        await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'error', data: { reason: 'acp-prompt-timeout' } }));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   it('settles an in-flight prompt kept open by idle subagents after final reply + usage_update and ignores late resolution', async () => {
     vi.useFakeTimers();
     try {
@@ -2735,5 +2970,133 @@ describe('AcpSession native auto-compaction', () => {
     expect(textOf(agent.prompts[1]!.params)).toEqual(['Again']);
     expect(events.some(e => e.type === 'compact_boundary')).toBe(false);
     await session.close();
+  });
+});
+
+// Tier: unit (temp dir + in-process fake agy). Production entry: `openAcpSession` with host
+// `turnChangeCapture` hooks (the files-changed card and its Undo).
+// Basis: live agy 1.5.20 trace on 2026-12-01 — the diff on `session/request_permission` is only the
+// edited snippet (`oldText: "epsilon"`), the completed `tool_call_update` carries the whole file.
+// Treating the snippet as a preimage would make Undo replace the file with "epsilon".
+// Gap: Agy tasks had no capture at all, so no files-changed card or Undo.
+describe('AcpSession files-changed capture (Agy)', () => {
+  const BODY = 'alpha\nbeta\nepsilon\n';
+  const EDITED = 'alpha\nbeta\nEPSILON\n';
+
+  async function setup() {
+    const dir = await mkdtemp(join(tmpdir(), 'cindy-agy-capture-'));
+    const file = join(dir, 'notes.txt');
+    await writeFile(file, BODY);
+    const calls: Array<{ hook: string; [key: string]: unknown }> = [];
+    let seen: AgentEvent[] = [];
+    const doneAtPreimage: boolean[] = [];
+    const hooks = {
+      beforeKnownFileWrite: vi.fn(async (input: Record<string, unknown>) => { calls.push({ hook: 'before', ...input }); }),
+      recordKnownFilePreimage: vi.fn(async (input: Record<string, unknown>) => {
+        doneAtPreimage.push(seen.some(event => event.type === 'done'));
+        calls.push({ hook: 'preimage', ...input });
+      }),
+      noteOpaqueWrite: vi.fn((input: Record<string, unknown>) => { calls.push({ hook: 'opaque', ...input }); }),
+    };
+    const agent = createFakeAgent();
+    const opened = await open(agent, { cwd: dir, captureSessionId: 'task-1', turnChangeCapture: hooks, permissionMode: 'ask' });
+    seen = opened.events;
+    opened.session.setInteractionResolver(async () => ({ kind: 'permission', behavior: 'allow' }) as InteractionDecision);
+    await opened.session.send({ type: 'user', content: 'edit' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    const edit = (status: string, content?: unknown[]) => ({
+      sessionUpdate: 'tool_call_update', toolCallId: 'e1', title: 'File notes.txt', name: 'edit_file', kind: 'edit', status,
+      rawInput: { Path: file, Target: 'epsilon', Replacement: 'EPSILON' }, locations: [{ path: file }],
+      ...(content ? { content } : {}),
+    });
+    const fullDiff = [{ type: 'diff', path: file, oldText: BODY, newText: EDITED }];
+    return { dir, file, calls, hooks, agent, ...opened, edit, fullDiff, doneAtPreimage };
+  }
+
+  it('reads the file from disk when Cindy allows an edit, never the snippet diff', async () => {
+    const t = await setup();
+    try {
+      const answer = await t.agent.requestPermission({
+        toolCall: { ...t.edit('pending'), content: [{ type: 'diff', path: t.file, oldText: 'epsilon', newText: 'EPSILON' }] },
+        options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+      });
+      expect(answer).toEqual({ outcome: { outcome: 'selected', optionId: 'allow' } });
+      await writeFile(t.file, EDITED);
+      t.agent.update(t.edit('completed', t.fullDiff));
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
+      expect(t.calls).toEqual([{ hook: 'before', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file }]);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  // Review P1 (2026-12-01): updates were judged on their own fields. agy completions may omit
+  // `kind` (recorded subagent trace: `{ toolCallId, status, rawOutput }`), and failed or still
+  // running commands and subagent launches were never reported, so a turn could be saved as
+  // "complete" while Undo would leave command or subagent writes in place.
+  it('judges completions by the merged tool state and reports every untrackable write', async () => {
+    const t = await setup();
+    try {
+      await writeFile(t.file, EDITED);
+      // Edit first seen with its kind; the completion carries only status and content.
+      t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'e9', title: 'File notes.txt', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: t.file } });
+      t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e9', status: 'completed', content: t.fullDiff });
+      // A command that failed may still have written; a subagent edits outside this stream.
+      t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'x9', title: 'Run sed', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: "sed -i '' s/a/b/ notes.txt && false" } });
+      t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'x9', status: 'failed' });
+      t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 's9', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other', status: 'in_progress', rawInput: { Prompt: 'edit files' } });
+      // An edit that never completed with an exact diff before the turn ended.
+      t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'e8', title: 'File other.txt', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: join(t.dir, 'other.txt') } });
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
+      expect(t.calls.filter(call => call.hook === 'preimage')).toEqual([
+        { hook: 'preimage', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file, beforeExists: true, beforeText: BODY },
+      ]);
+      expect(t.calls.filter(call => call.hook === 'opaque')).toHaveLength(3);
+      expect(t.doneAtPreimage).toEqual([false]);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not trust a "new file" diff (oldText null): Undo would delete an overwritten file', async () => {
+    const t = await setup();
+    try {
+      await writeFile(t.file, EDITED);
+      t.agent.update(t.edit('completed', [{ type: 'diff', path: t.file, oldText: null, newText: EDITED }]));
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
+      expect(t.calls.map(call => call.hook)).toEqual(['opaque']);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('uses a completed whole-file diff only when it matches the file on disk, before the turn ends', async () => {
+    const t = await setup();
+    try {
+      await writeFile(t.file, EDITED);
+      t.agent.update(t.edit('completed', t.fullDiff));
+      // A snippet diff, and a command, cannot be captured exactly: the card is marked incomplete.
+      t.agent.update({ ...t.edit('completed', [{ type: 'diff', path: t.file, oldText: 'beta', newText: 'BETA' }]), toolCallId: 'e2' });
+      t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'x1', title: 'Run ls', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'ls' } });
+      // agy answers the prompt right after the last update.
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
+      expect(t.calls.map(call => call.hook).sort()).toEqual(['opaque', 'opaque', 'preimage']);
+      expect(t.calls.find(call => call.hook === 'preimage')).toEqual({
+        hook: 'preimage', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file, beforeExists: true, beforeText: BODY,
+      });
+      expect(t.hooks.beforeKnownFileWrite).not.toHaveBeenCalled();
+      // The host seals the change set on `done`; the preimage must reach it first.
+      expect(t.doneAtPreimage).toEqual([false]);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
   });
 });

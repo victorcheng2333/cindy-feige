@@ -621,7 +621,8 @@ export function requestToolDiffDetails(
 export function statsForToolCall(toolName: string, toolInput: unknown): DiffStat | null {
   const inp = readRecord(toolInput);
   if (!inp) return null;
-  if (toolName === 'file_change') {
+  // Codex file_change, and ACP edits (Agy) that carry the same `changes` shape.
+  if (toolName === 'file_change' || (inp.acpKind === 'edit' && Array.isArray(inp.changes))) {
     const changes = Array.isArray(inp.changes) ? inp.changes : [];
     let add = 0;
     let del = 0;

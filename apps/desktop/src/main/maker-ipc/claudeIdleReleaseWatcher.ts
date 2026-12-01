@@ -11,6 +11,15 @@ export const DEFAULT_CODEX_IDLE_RELEASE_MINUTES = 30;
 /** Agy ACP processes use the same 30-minute idle reclamation default as Codex and Pi. */
 export const DEFAULT_ANTIGRAVITY_IDLE_RELEASE_MINUTES = 30;
 /**
+ * An idle Agy task keeps two agy processes (front + worker) of about 310 MB together (measured
+ * on agy 1.5.20). Beyond this many idle runtimes, the least recently active ones are released
+ * after `IDLE_RELEASE_OVER_CAP_MINUTES` instead of the full idle window; the next send resumes
+ * them (about 3 s).
+ */
+export const ANTIGRAVITY_MAX_IDLE_RUNTIMES = 4;
+/** Minimum idle time before a runtime over the cap is released, so a just-finished turn is never cut short. */
+export const IDLE_RELEASE_OVER_CAP_MINUTES = 5;
+/**
  * Plugin engines (ACP) keep a longer idle window (90 minutes) because closing and
  * resuming an engine process frequently busts provider-side prompt caches that
  * remain warm across 30–60 minute pauses while the live process stays attached.
@@ -32,6 +41,12 @@ export interface ClaudeIdleReleaseDeps {
   listSessions(): IdleClaudeSession[];
   getSession(id: string): IdleClaudeSession | undefined;
   readMinutes(): number;
+  /**
+   * Optional cap on idle runtimes kept for the full `readMinutes()` window. When more are idle,
+   * the least recently active ones become releasable after `IDLE_RELEASE_OVER_CAP_MINUTES`.
+   * Every other gate (busy, questions, scope, background work, queued input) still applies.
+   */
+  maxIdleRuntimes?: number;
   isOrdinaryTask(id: string, sdkSessionId: string): Promise<boolean>;
   hasPendingInput(id: string): Promise<boolean>;
   isHostBusy(id: string): boolean;
@@ -148,6 +163,21 @@ export function createClaudeIdleReleaseWatcher(deps: ClaudeIdleReleaseDeps) {
       const sessions = deps.listSessions().filter(s => s.agentKind === agentKind && !s.remoteHostId && !s.agentDeviceId);
       const live = new Set(sessions);
       for (const session of tracked.keys()) if (!live.has(session)) forget(session);
+      // Over the cap, the least recently active idle runtimes only need the shorter idle time.
+      const overCap = new Set<IdleClaudeSession>();
+      const cap = deps.maxIdleRuntimes;
+      if (cap !== undefined && Number.isFinite(cap) && cap >= 0) {
+        // A runtime whose state cannot be read counts as busy here, as in the per-session check.
+        const idleNow = (session: IdleClaudeSession) => {
+          try { return !busy(session) && !hasQuestions(session); } catch { return false; }
+        };
+        const idle = sessions
+          .filter(session => tracked.has(session) && idleNow(session))
+          .sort((a, b) => tracked.get(b)!.since - tracked.get(a)!.since);
+        for (const session of idle.slice(cap)) overCap.add(session);
+      }
+      const idleWindowMs = (session: IdleClaudeSession, windowMinutes: number) =>
+        Math.min(windowMinutes, overCap.has(session) ? IDLE_RELEASE_OVER_CAP_MINUTES : windowMinutes) * 60_000;
       for (const session of sessions) {
         if (scanEpoch !== epoch) return;
         let state = tracked.get(session);
@@ -166,7 +196,7 @@ export function createClaudeIdleReleaseWatcher(deps: ClaudeIdleReleaseDeps) {
               state.generation = session.getTurnGeneration();
               return;
             }
-            if (deps.now() - state.since < minutes * 60_000) return;
+            if (deps.now() - state.since < idleWindowMs(session, minutes)) return;
             const sdkSessionId = session.sdkSessionId;
             if (!await deps.isOrdinaryTask(session.id, sdkSessionId) || await deps.hasPendingInput(session.id)) {
               state.since = deps.now();
@@ -189,7 +219,7 @@ export function createClaudeIdleReleaseWatcher(deps: ClaudeIdleReleaseDeps) {
             if (scanEpoch !== epoch || deps.getSession(session.id) !== session || busy(session, state.closeFailed) || hasQuestions(session)
               || session.getTurnGeneration() !== state.generation || session.sdkSessionId !== sdkSessionId
               || currentMinutes <= 0
-              || !Number.isFinite(currentMinutes) || deps.now() - state.since < currentMinutes * 60_000) return;
+              || !Number.isFinite(currentMinutes) || deps.now() - state.since < idleWindowMs(session, currentMinutes)) return;
             try {
               if (await deps.close(session, state.closeFailed)) {
                 forget(session);

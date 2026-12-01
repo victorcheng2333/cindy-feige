@@ -544,7 +544,7 @@ export class QuotaOverviewService {
       nowMs,
       now: Date.now,
       listProviders: () => getDesktopProviderService().listProviders({ allowSideEffects: false }),
-      readAntigravity: () => readAntigravityQuota(),
+      readAntigravity: () => readAntigravityQuota({ force }),
       listPluginEngines: () => listPluginEngineViews(),
       readPluginEnginePool: (providerId) => readPluginEnginePoolView(providerId, undefined, force),
       readPluginEngineUsage: (key) => this.readPluginUsage(key, force, nowMs),

@@ -14,7 +14,7 @@ import {
 } from '../base-agent.js';
 import type { Capabilities } from '../../types/capabilities.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
-import type { AgentEvent } from '../../types/events.js';
+import { isTerminalAgentErrorEvent, type AgentEvent } from '../../types/events.js';
 import type { ListAgentSkillsOptions, ListAgentSkillsResult } from '../../types/palette.js';
 import {
   collectPluginEngineSkillNames,
@@ -37,8 +37,9 @@ import type { ReviewableAction } from '../shared/auto-review.js';
 import { deviceHostedGhostRoster } from '../shared/device-hosted.js';
 import { normalizeAcpToolForAutoReview } from '../agy-acp/auto-review-policy.js';
 import { openAcpSession, type AcpSession } from '../agy-acp/session.js';
+import { AcpConnectionClosedError, AcpRequestTimeoutError } from '../agy-acp/connection.js';
 import { asRecord, type AcpAntigravityTier, type AcpMcpServer } from '../agy-acp/protocol.js';
-import { agyClientInfo, seedAgyStateDir, startAgyAcpProcess } from './acp-process.js';
+import { agyClientInfo, diagnoseAgyStartup, markAgyLogs, seedAgyStateDir, startAgyAcpProcess, type AgyLogCursor } from './acp-process.js';
 import { describeAntigravityCatalog, resolveAntigravityModel } from './models.js';
 import {
   classifyAntigravityErrorText,
@@ -109,6 +110,8 @@ export interface AntigravityAgentDeps extends AgentDeps {
   getCliVersion?(): Promise<string | null>;
   /** Cindy's own version, reported to Agy as ACP `clientInfo.version`. */
   clientVersion?: string;
+  /** Called after each Agy turn ends (done or terminal error), e.g. to mark cached quota stale. */
+  onTurnSettled?: () => void;
   /** Optional host-injected Agy launch settings (e.g. `useG1Credits` AI Credits overflow). */
   getSettings?(): { useG1Credits?: boolean };
   /** Optional host-injected read-only SQLite opener for native trajectory inspection. */
@@ -203,6 +206,52 @@ function classifyAgyWarning(text: string) {
 
 const AGY_PROMPT_INACTIVITY_TIMEOUT_MS = 15 * 60_000;
 const AGY_BACKGROUND_HOLD_MAX_MS = 30 * 60_000;
+/**
+ * Handshake requests (`initialize`, `session/new`, settings). Real starts take about 3 s (p90
+ * under 5 s, worst seen under 10 s); a stalled one used to hold the send for the 60 s default.
+ */
+const AGY_HANDSHAKE_TIMEOUT_MS = 30_000;
+/** `session/load` replays the whole conversation before it answers, so long tasks need longer. */
+const AGY_RESTORE_TIMEOUT_MS = 120_000;
+
+/**
+ * From this version `session/prompt` stays open until non-daemon background commands and
+ * subagents finish (1.5.15) and quiet sessions resume on their own (1.5.19); `end_turn` then
+ * carries the whole turn's usage. Recorded on agy 1.5.20 (2026-12-01): a backgrounded
+ * `sleep 12` and an `invoke_subagent` both ended the prompt only after the work finished.
+ */
+const AGY_END_TURN_COVERS_BACKGROUND = [1, 5, 19] as const;
+
+export function agyEndTurnCoversBackgroundWork(version: string | undefined): boolean {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
+  if (!match) return false;
+  for (let i = 0; i < 3; i += 1) {
+    const part = Number(match[i + 1]);
+    const required = AGY_END_TURN_COVERS_BACKGROUND[i]!;
+    if (part !== required) return part > required;
+  }
+  return true;
+}
+
+/**
+ * Turns a failed Agy start into a message the user can act on, using what agy logged in this
+ * launch. Errors that already carry their own meaning (sign-in, resume, version) pass through.
+ */
+async function explainAgyStartupFailure(error: unknown, stateDir: string, cursor: AgyLogCursor): Promise<unknown> {
+  const timedOut = error instanceof AcpRequestTimeoutError;
+  const ended = error instanceof AcpConnectionClosedError && error.info.reason !== 'closed-by-client';
+  if (!timedOut && !ended) return error;
+  if (ended && error.info.userMessage) return new Error(error.info.userMessage, { cause: error });
+  const diagnosis = await diagnoseAgyStartup(stateDir, cursor).catch(() => undefined);
+  if (diagnosis) return Object.assign(new Error(diagnosis.message, { cause: error }), { reason: diagnosis.reason });
+  if (timedOut) {
+    return new Error(
+      `Agy did not finish starting within ${Math.round(error.timeoutMs / 1000)} seconds. Check your network or the Agy proxy, then try again.`,
+      { cause: error },
+    );
+  }
+  return error;
+}
 
 export class AntigravityAgent extends BaseAgent {
   readonly kind = 'antigravity' as const;
@@ -391,9 +440,13 @@ export class AntigravityAgent extends BaseAgent {
         intentInitialized = true;
         decisionCache.clear();
       };
+      const onTurnSettled = this.agyDeps.onTurnSettled;
       async function* observeAgentText(source: AsyncIterable<AgentEvent>): AsyncGenerator<AgentEvent> {
         for await (const event of source) {
           agentText.observe(event);
+          if (onTurnSettled && (event.type === 'done' || isTerminalAgentErrorEvent(event))) {
+            try { onTurnSettled(); } catch { /* A host hook never breaks the event stream. */ }
+          }
           yield event;
         }
       }
@@ -439,6 +492,7 @@ export class AntigravityAgent extends BaseAgent {
         readOnlySandboxDirs = resolvedExtra.filter(dir => !writableRootSet.has(dir));
       }
       const useG1Credits = this.agyDeps.getSettings?.().useG1Credits === true;
+      const logCursor = await markAgyLogs(stateDir);
       const launchedAt = Date.now();
       endpoint = startAgyAcpProcess(
         this.deps.binaryPath,
@@ -464,6 +518,13 @@ export class AntigravityAgent extends BaseAgent {
         mcpServers: hostedMcp ? hostedMcp.servers : taskBridge.servers,
         resumeSessionId,
         logger: this.agyDeps.logger,
+        requestTimeoutMs: AGY_HANDSHAKE_TIMEOUT_MS,
+        restoreTimeoutMs: AGY_RESTORE_TIMEOUT_MS,
+        endTurnCoversBackgroundWork: init => agyEndTurnCoversBackgroundWork(init.agentInfo?.version),
+        // The files-changed card and its Undo read this computer's files; remote tasks have none here.
+        ...(!hosted && opts.sessionId && this.deps.turnChangeCapture
+          ? { captureSessionId: opts.sessionId, turnChangeCapture: this.deps.turnChangeCapture }
+          : {}),
         cancelGraceMs: 5_000,
         classifyWarning: classifyAgyWarning,
         classifyRefusal: () => ({
@@ -511,7 +572,7 @@ export class AntigravityAgent extends BaseAgent {
           }
           return { antigravity: { systemPrompt: { append: systemPromptAppend } } };
         },
-      });
+      }).catch(async (error: unknown) => { throw await explainAgyStartupFailure(error, stateDir, logCursor); });
       sessionRef = session;
       const liveEndpoint = endpoint;
       if (session.droppedMcpServers.length > 0) throw new Error('Agy did not advertise support for the Cindy MCP bridge. Update Agy and try again.');
@@ -526,7 +587,15 @@ export class AntigravityAgent extends BaseAgent {
       }
       const initialPermissionMode = mode;
       const setModel = async (model: string, effort?: Effort) => {
-        const selection = resolveAntigravityModel(model, session.capabilities.availableModels);
+        const offered = session.capabilities.availableModels;
+        const selection = resolveAntigravityModel(model, offered);
+        if (offered.length > 0 && !offered.some(entry => entry.id === selection.model)) {
+          // Agy retires models from its catalog without notice; say so instead of a protocol error.
+          throw Object.assign(
+            new Error(`Agy no longer offers the model "${model}". Choose another Agy model, then send again.`),
+            { reason: 'agy-model-unavailable' },
+          );
+        }
         await session.setModel(selection.model);
         const requestedEffort = effort ?? selection.effort;
         if (requestedEffort && session.capabilities.effortLevels?.some(level => level.id === requestedEffort)) {

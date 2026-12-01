@@ -2513,6 +2513,11 @@ export function getMaker(): Maker {
       reviewAutoPermissionAction,
       sessionSkillLister,
       app.getVersion(),
+      {
+        beforeKnownFileWrite: captureKnownFileBefore,
+        recordKnownFilePreimage,
+        noteOpaqueWrite: noteOpaqueTurnChange,
+      },
     );
     if (antigravity) makerAgents.antigravity = antigravity;
 

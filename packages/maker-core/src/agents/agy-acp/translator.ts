@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createTwoFilesPatch } from 'diff';
 import { extractAgySubagentConversationId } from '@cindy/maker-shared/agent-task';
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
+import { readAgyMcpCall } from './mcp-call.js';
 import type { AgentEvent } from '../../types/events.js';
 import {
   asNonEmptyString,
@@ -39,6 +40,41 @@ const OUTPUT_LIMIT_MESSAGE = 'The model reached its output limit. The response m
 interface ToolState extends AcpToolCallFields {
   settled: boolean;
   startedAt: number;
+  /** Codex-shaped `changes` from a completed edit's diff, so the row shows a diff and +N/-N. */
+  fileChanges?: AcpFileChange[];
+}
+
+interface AcpFileChange {
+  path: string;
+  kind: { type: 'add' | 'update' };
+  diff: string;
+}
+
+/** Larger edits keep the plain row; the diff then stays in the tool result only. */
+const MAX_ROW_DIFF_SOURCE_CHARS = 1_000_000;
+
+/**
+ * Agy attaches the whole file before and after to a completed edit (`oldText` is `null` for a new
+ * file). Shape it like Codex `file_change` so the existing diff view and stats render it.
+ */
+function completedEditChanges(content: readonly unknown[] | undefined): AcpFileChange[] | undefined {
+  const changes: AcpFileChange[] = [];
+  let size = 0;
+  for (const entry of content ?? []) {
+    const item = asRecord(entry);
+    if (item.type !== 'diff') continue;
+    const path = asNonEmptyString(item.path);
+    if (!path || typeof item.newText !== 'string' || (typeof item.oldText !== 'string' && item.oldText !== null)) return undefined;
+    const oldText = typeof item.oldText === 'string' ? item.oldText : '';
+    size += oldText.length + item.newText.length;
+    if (size > MAX_ROW_DIFF_SOURCE_CHARS) return undefined;
+    changes.push({
+      path,
+      kind: { type: item.oldText === null ? 'add' : 'update' },
+      diff: createTwoFilesPatch(path, path, oldText, item.newText, undefined, undefined, { context: 3 }),
+    });
+  }
+  return changes.length > 0 ? changes : undefined;
 }
 
 interface ThinkingBlock {
@@ -69,6 +105,8 @@ export interface AcpUpdateTranslatorOptions {
   now?: () => number;
   /** Enables Antigravity `invoke_subagent` → `agent_task_update` lifecycle events. */
   emitAgySubagentTasks?: boolean;
+  /** MCP servers handed to the session, to recognise `mcp_<server>_<tool>` calls. */
+  mcpServerNames?: readonly string[];
   onSubagentLaunched?: (launch: AcpLaunchedSubagent) => void;
   /** Fired whenever a subagent launcher (`invoke_subagent` / `swarm add`) completes, even without a childId in tool output. */
   onSubagentLauncherCompleted?: (startedAt: number) => void;
@@ -331,6 +369,11 @@ export class AcpUpdateTranslator {
   }
 
   /** True while at least one non-daemon tool call has not yet received a terminal status. */
+  /** The tool call merged across all its updates (later updates may omit `kind`, title, input). */
+  getToolCall(toolCallId: string): AcpToolCallFields | undefined {
+    return this.tools.get(toolCallId);
+  }
+
   hasPendingNonDaemonTools(): boolean {
     for (const tool of this.tools.values()) {
       if (!tool.settled && !isDaemonToolInput(tool.rawInput)) return true;
@@ -520,6 +563,13 @@ export class AcpUpdateTranslator {
         this.emitToolUse(tool, events, true);
       }
     }
+    if (!tool.settled && tool.status === 'completed' && tool.kind === 'edit' && !tool.fileChanges) {
+      const changes = completedEditChanges(tool.content);
+      if (changes) {
+        tool.fileChanges = changes;
+        this.emitToolUse(tool, events, true);
+      }
+    }
     if (!tool.settled && (tool.status === 'completed' || tool.status === 'failed')) {
       if (tool.status === 'completed') {
         const launchKind = classifyAsyncBackgroundLauncher(tool);
@@ -538,9 +588,16 @@ export class AcpUpdateTranslator {
       ? tool.rawInput
       : tool.rawInput === undefined ? {} : { value: tool.rawInput };
     const locationPath = tool.locations?.[0]?.path;
-    let input = rawInput;
-    if (!Array.isArray(rawInput)) {
-      const record = rawInput as Record<string, unknown>;
+    // Plugin result cards and MCP rows pair on `mcpToolName` and read the tool's own arguments
+    // (`ghost_id`, ...), which Agy nests in `call_mcp_tool { ServerName, ToolName, Arguments }`.
+    const mcp = readAgyMcpCall(tool, this.options.mcpServerNames ?? []);
+    let input: unknown = mcp
+      ? { ...mcp.args, acpMcpServer: mcp.server, acpMcpTool: mcp.tool }
+      : tool.fileChanges && !Array.isArray(rawInput)
+        ? { ...(rawInput as Record<string, unknown>), changes: tool.fileChanges }
+        : rawInput;
+    if (!Array.isArray(input)) {
+      const record = input as Record<string, unknown>;
       const needsKind = Boolean(tool.kind && !('acpKind' in record));
       const needsPath = Boolean(locationPath && !('acpPath' in record));
       if (needsKind || needsPath) {
@@ -560,6 +617,7 @@ export class AcpUpdateTranslator {
           toolUseId: tool.toolCallId,
         }),
         toolUseId: tool.toolCallId,
+        ...(mcp ? { mcpToolName: `mcp:${mcp.server}:${mcp.tool}` } : {}),
         ...(tool.kind ? { acpKind: tool.kind } : {}),
         ...(tool.locations?.length ? { acpLocations: tool.locations } : {}),
         ...(inputPatch ? { acpInputPatch: true } : {}),

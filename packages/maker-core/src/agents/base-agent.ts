@@ -585,7 +585,7 @@ export interface TurnChangeCaptureHooks {
   /** Capture one known target before the provider is allowed to mutate it. */
   beforeKnownFileWrite(input: {
     sessionId: string;
-    provider: 'claude-code' | 'pi' | 'acp';
+    provider: 'claude-code' | 'pi' | 'acp' | 'antigravity';
     cwd: string;
     targetPath: string;
     remote?: boolean;
@@ -593,7 +593,7 @@ export interface TurnChangeCaptureHooks {
   /** Record an exact preimage supplied by a structured diff (e.g. ACP tool_call_update). */
   recordKnownFilePreimage?(input: {
     sessionId: string;
-    provider: 'claude-code' | 'pi' | 'acp';
+    provider: 'claude-code' | 'pi' | 'acp' | 'antigravity';
     cwd: string;
     targetPath: string;
     beforeExists: boolean;
@@ -603,7 +603,7 @@ export interface TurnChangeCaptureHooks {
   /** Record a tool whose filesystem effects cannot be known before execution. */
   noteOpaqueWrite(input: {
     sessionId: string;
-    provider: 'claude-code' | 'pi' | 'acp';
+    provider: 'claude-code' | 'pi' | 'acp' | 'antigravity';
     cwd: string;
     remote?: boolean;
   }): void;
