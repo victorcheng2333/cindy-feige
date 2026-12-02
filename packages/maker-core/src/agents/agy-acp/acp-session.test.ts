@@ -12,6 +12,7 @@
  * - tier：unit（进程内假对端，无真实等待；宽限期用 fake timers）。
  */
 
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -359,6 +360,50 @@ describe('AcpSession turns', () => {
     expect(patched).toMatchObject({ toolUseId: 'e1', toolName: 'File notes.txt', acpInputPatch: true });
     const changes = (patched.input as { changes?: Array<{ path: string; kind: unknown; diff: string }> }).changes;
     expect(changes).toEqual([{ path: '/work/notes.txt', kind: { type: 'update' }, diff: expect.stringContaining('-epsilon\n+EPSILON') }]);
+    await session.close();
+  });
+
+  // Review (2026-12-01): a rewrite of most of a large file was diffed with no limit, twice (row
+  // and result text), synchronously in the desktop main process: 8,000 changed lines took 11.8 s
+  // each, and the row stored a patch nearly as large as the file again. Such edits now keep the
+  // plain row and a short result line, without the slow diff.
+  it('keeps the plain row, without a slow diff, for an edit too large to diff quickly', async () => {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent);
+    await session.send({ type: 'user', content: 'rewrite' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    const lines = (prefix: string) => Array.from({ length: 8_000 }, (_, i) => `${prefix} line ${i}`).join('\n');
+    const edit = { toolCallId: 'e1', title: 'File big.txt', kind: 'edit', rawInput: { Path: '/work/big.txt' } };
+    agent.update({ sessionUpdate: 'tool_call', ...edit, status: 'in_progress' });
+    agent.update({
+      sessionUpdate: 'tool_call_update', ...edit, status: 'completed',
+      content: [{ type: 'diff', path: '/work/big.txt', oldText: lines('old'), newText: lines('new') }],
+    });
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+    const rows = events.filter(event => event.type === 'tool_use').map(event => event.data as AcpRecord);
+    expect(rows.some(row => 'changes' in (row.input as AcpRecord))).toBe(false);
+    const result = events.find(event => event.type === 'tool_result_full')?.data as { fullText?: string };
+    expect(result.fullText).toBe('/work/big.txt: changed (8000 lines before, 8000 after; too large to show as a diff)');
+    await session.close();
+  });
+
+  // Re-review P3 (2026-12-01): the edit-length limit also dropped the cheap diff of a large new
+  // file (5,000 added lines), losing its +N and the result diff.
+  it('keeps the diff of a large new file, which is cheap to compute', async () => {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent);
+    await session.send({ type: 'user', content: 'create' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    const body = Array.from({ length: 5_000 }, (_, i) => `row ${i}`).join('\n');
+    agent.update({
+      sessionUpdate: 'tool_call', toolCallId: 'n1', title: 'File new.txt', kind: 'edit', status: 'completed',
+      rawInput: { Path: '/work/new.txt' }, content: [{ type: 'diff', path: '/work/new.txt', oldText: null, newText: body }],
+    });
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+    const result = events.find(event => event.type === 'tool_result_full')?.data as { fullText?: string };
+    expect(result.fullText).toContain('+row 4999');
     await session.close();
   });
 
@@ -2233,6 +2278,43 @@ describe('AcpSession Antigravity live subagent task updates', () => {
         vi.useRealTimers();
       }
     });
+
+    // Review P2 (2026-12-01): the ceiling counted from the first quiet watchdog expiry, so a
+    // subagent visibly making progress (tool uses rising) was still cancelled at 15 + 30 min.
+    it('restarts the inactivity ceiling while a tracked subagent keeps making progress', async () => {
+      vi.useFakeTimers();
+      try {
+        let toolUses = 1;
+        let progressing = true;
+        const agent = createFakeAgent();
+        const { session, events } = await open(agent, {
+          agentKind: 'antigravity', steerByPrompt: true, continueWhileToolsPending: true,
+          promptInactivityTimeoutMs: 1_000, backgroundCommandHoldMaxMs: 5_000,
+          backgroundContinuationDelaysMs: { pollMs: 500 },
+          endTurnCoversBackgroundWork: () => true,
+          pollSubagentRuns: async () => {
+            if (progressing) toolUses += 1;
+            return [{ childId: 'sub-1', status: 'running' as const, toolUses, startedAt: 1_000, updatedAt: 2_000 }];
+          },
+        });
+        await session.send({ type: 'user', content: 'delegate a long review' });
+        await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+        agent.update({
+          sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other',
+          status: 'in_progress', rawInput: { Prompt: 'review', Role: 'Reviewer', TypeName: 'self' },
+        });
+        agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', rawOutput: '{"conversationId":"sub-1"}' });
+        // Well past timeout + ceiling (6 s) with the subagent progressing every poll.
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(events.some(event => event.type === 'error')).toBe(false);
+        // Progress stops: the ceiling now runs out.
+        progressing = false;
+        await vi.advanceTimersByTimeAsync(8_000);
+        await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'error', data: { reason: 'acp-prompt-timeout' } }));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('settles an in-flight prompt kept open by idle subagents after final reply + usage_update and ignores late resolution', async () => {
@@ -2983,7 +3065,7 @@ describe('AcpSession files-changed capture (Agy)', () => {
   const BODY = 'alpha\nbeta\nepsilon\n';
   const EDITED = 'alpha\nbeta\nEPSILON\n';
 
-  async function setup() {
+  async function setup(extra: Partial<OpenAcpSessionOptions> = {}) {
     const dir = await mkdtemp(join(tmpdir(), 'cindy-agy-capture-'));
     const file = join(dir, 'notes.txt');
     await writeFile(file, BODY);
@@ -2999,7 +3081,7 @@ describe('AcpSession files-changed capture (Agy)', () => {
       noteOpaqueWrite: vi.fn((input: Record<string, unknown>) => { calls.push({ hook: 'opaque', ...input }); }),
     };
     const agent = createFakeAgent();
-    const opened = await open(agent, { cwd: dir, captureSessionId: 'task-1', turnChangeCapture: hooks, permissionMode: 'ask' });
+    const opened = await open(agent, { cwd: dir, captureSessionId: 'task-1', turnChangeCapture: hooks, permissionMode: 'ask', ...extra });
     seen = opened.events;
     opened.session.setInteractionResolver(async () => ({ kind: 'permission', behavior: 'allow' }) as InteractionDecision);
     await opened.session.send({ type: 'user', content: 'edit' });
@@ -3052,7 +3134,7 @@ describe('AcpSession files-changed capture (Agy)', () => {
       t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
       expect(t.calls.filter(call => call.hook === 'preimage')).toEqual([
-        { hook: 'preimage', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file, beforeExists: true, beforeText: BODY },
+        { hook: 'preimage', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file, beforeExists: true, beforeText: BODY, observedAtMs: expect.any(Number) },
       ]);
       expect(t.calls.filter(call => call.hook === 'opaque')).toHaveLength(3);
       expect(t.doneAtPreimage).toEqual([false]);
@@ -3090,6 +3172,7 @@ describe('AcpSession files-changed capture (Agy)', () => {
       expect(t.calls.map(call => call.hook).sort()).toEqual(['opaque', 'opaque', 'preimage']);
       expect(t.calls.find(call => call.hook === 'preimage')).toEqual({
         hook: 'preimage', sessionId: 'task-1', provider: 'antigravity', cwd: t.dir, targetPath: t.file, beforeExists: true, beforeText: BODY,
+        observedAtMs: expect.any(Number),
       });
       expect(t.hooks.beforeKnownFileWrite).not.toHaveBeenCalled();
       // The host seals the change set on `done`; the preimage must reach it first.
@@ -3098,5 +3181,272 @@ describe('AcpSession files-changed capture (Agy)', () => {
       await t.session.close();
       await rm(t.dir, { recursive: true, force: true });
     }
+  });
+
+  // Review P2 (2026-12-01): Claude Code reports every `mcp__*` call as an untracked write; Agy MCP
+  // calls (`call_mcp_tool`, kind `other`) were not, so a plugin or computer-use tool that saved a
+  // file left the card "complete" and Undo silently skipped that file.
+  it('reports an MCP tool call as an untracked write', async () => {
+    const t = await setup();
+    try {
+      t.agent.update({
+        sessionUpdate: 'tool_call', toolCallId: 'm1', title: 'Run call_mcp_tool', kind: 'other', status: 'completed',
+        rawInput: { ServerName: 'cindy_computer', ToolName: 'save_file', Arguments: '{"path":"notes.md"}' },
+      });
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
+      expect(t.calls.map(call => call.hook)).toEqual(['opaque']);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  // Review P2 (2026-12-01): a subagent launched in one turn can keep writing while the next turn
+  // runs; that turn's card said "complete" and its Undo could erase the subagent's write.
+  // Re-review P2 (2026-12-01): the coordinator hands a turn held for a timer or workflow to a
+  // queued message through `yieldBackgroundTurnForQueuedInput`; that path did not count as a
+  // yield, so the next turn's card could say "complete" while the workflow kept writing.
+  it('reports the next turn as untracked when a turn held for background work is handed to a queued message', async () => {
+    const t = await setup({
+      agentKind: 'antigravity',
+      continueWhileToolsPending: true,
+      replyEndsWithUsageUpdate: true,
+      backgroundContinuationDelaysMs: { afterToolSettledMs: 5_000, afterThinkingMs: 5_000, afterTextMs: 100, pollMs: 40 },
+      checkBackgroundActivity: async () => ({ pendingReply: false, activeSubagents: false }),
+    });
+    try {
+      t.agent.update({
+        sessionUpdate: 'tool_call', toolCallId: 'sched-1', title: 'Run schedule', name: 'schedule', kind: 'other',
+        status: 'completed', rawInput: { DurationSeconds: 60, Prompt: 'check later' },
+      });
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.some(event => event.type === 'status'
+        && (event.data as { backgroundHoldYieldable?: boolean }).backgroundHoldYieldable === true)).toBe(true), { timeout: 3_000 });
+      expect(t.session.yieldBackgroundTurnForQueuedInput()).toBe(true);
+      await vi.waitFor(() => expect(t.events.some(event => event.type === 'done')).toBe(true));
+      t.calls.length = 0;
+      await t.session.send({ type: 'user', content: 'queued' });
+      await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(2));
+      expect(t.calls.map(call => call.hook)).toEqual(['opaque']);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  // Review P2 (2026-12-01): a subagent missing from native state stayed "running" forever, so
+  // every later turn of the task was reported as possibly incomplete.
+  it('stops treating a subagent as running once native state no longer lists it', async () => {
+    let listed = true;
+    const t = await setup({
+      agentKind: 'antigravity',
+      endTurnCoversBackgroundWork: () => true,
+      backgroundContinuationDelaysMs: { pollMs: 20 },
+      pollSubagentRuns: async () => listed ? [{ childId: 'sub-1', status: 'running' as const, startedAt: 1_000, updatedAt: 2_000 }] : [],
+    });
+    try {
+      t.agent.update({
+        sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other',
+        status: 'in_progress', rawInput: { Prompt: 'edit files', Role: 'Editor', TypeName: 'self' },
+      });
+      t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', rawOutput: '{"conversationId":"sub-1"}' });
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.some(event => event.type === 'done')).toBe(true));
+      listed = false;
+      const later = Date.now() + 61_000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      t.calls.length = 0;
+      await t.session.send({ type: 'user', content: 'next' });
+      await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(2));
+      expect(t.calls).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports the next turn as untracked while a subagent from an earlier turn is still running', async () => {
+    let subagent: 'running' | 'completed' = 'running';
+    const t = await setup({
+      agentKind: 'antigravity',
+      endTurnCoversBackgroundWork: () => true,
+      backgroundContinuationDelaysMs: { pollMs: 20 },
+      pollSubagentRuns: async () => [{ childId: 'sub-1', status: subagent, startedAt: 1_000, updatedAt: 2_000 }],
+    });
+    try {
+      t.agent.update({
+        sessionUpdate: 'tool_call', toolCallId: 's1', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other',
+        status: 'in_progress', rawInput: { Prompt: 'edit files', Role: 'Editor', TypeName: 'self' },
+      });
+      t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', rawOutput: '{"conversationId":"sub-1"}' });
+      t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.events.some(event => event.type === 'done')).toBe(true));
+      t.calls.length = 0;
+
+      // Turn 2 does nothing itself, but the subagent is still running.
+      await t.session.send({ type: 'user', content: 'next' });
+      await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(2));
+      expect(t.calls.map(call => call.hook)).toEqual(['opaque']);
+      subagent = 'completed';
+      await vi.waitFor(() => expect(t.events.some(event => event.type === 'agent_task_update'
+        && (event.data as { status?: string }).status === 'completed')).toBe(true));
+      t.agent.prompts[1]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.session.isTurnRunning()).toBe(false));
+      t.calls.length = 0;
+
+      // Once it has finished, later turns are judged on their own tools again.
+      await t.session.send({ type: 'user', content: 'third' });
+      await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(3));
+      t.agent.prompts[2]!.settle.resolve({ stopReason: 'end_turn' });
+      await vi.waitFor(() => expect(t.session.isTurnRunning()).toBe(false));
+      expect(t.calls).toEqual([]);
+    } finally {
+      await t.session.close();
+      await rm(t.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Tier: unit (in-process fake agy). Production entry: `openAcpSession` → `tool_result_full`.
+// Basis: agy 1.5.20 binary strings — `generate_image` reports "Generated image is saved at %s.";
+// ACP tool content may carry `{ type: 'content', content: { type: 'image', data, mimeType } }`.
+// Gap: Agy-generated images never reached the chat; the step only showed that sentence.
+describe('AcpSession Agy images in tool results', () => {
+  async function run(update: Record<string, unknown>) {
+    const agent = createFakeAgent();
+    const { session, events } = await open(agent);
+    await session.send({ type: 'user', content: 'draw' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    agent.update(update);
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.some(event => event.type === 'done')).toBe(true));
+    await session.close();
+    return events.find(event => event.type === 'tool_result_full')?.data as Record<string, unknown> | undefined;
+  }
+  const text = (value: string) => [{ type: 'content', content: { type: 'text', text: value } }];
+
+  it('keeps the image generate_image saved with its tool step', async () => {
+    const result = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'g1', title: 'Run generate_image', name: 'generate_image', kind: 'other', status: 'completed',
+      rawInput: { ImageName: 'cat', Prompt: 'a cat' }, content: text('Generated image is saved at /tmp/agy/brain/cat.png.'),
+    });
+    expect(result?.processMedia).toEqual([{ kind: 'image', path: '/tmp/agy/brain/cat.png' }]);
+  });
+
+  it('keeps image content blocks, and ignores the same sentence printed by a command', async () => {
+    const image = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'Run view_image', kind: 'read', status: 'completed',
+      content: [{ type: 'content', content: { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' } }],
+    });
+    expect(image?.processMedia).toEqual([{ kind: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }]);
+    const command = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'echo', kind: 'execute', status: 'completed',
+      rawInput: { CommandLine: 'echo' }, content: text('Generated image is saved at /etc/secret.png.'),
+    });
+    expect(command).toBeDefined();
+    expect(command?.processMedia).toBeUndefined();
+  });
+
+  // Review P2 (2026-12-01): the sentence was accepted from any non-command tool, so a fetched page
+  // could name a local file (e.g. a screenshot) and have it copied into the task; and its lazy
+  // regex took 12.7 s on a line ending in 100,000 spaces, in the desktop main process.
+  it('takes the path only from generate_image, quickly even for a hostile line', async () => {
+    const page = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'f1', title: 'Fetch page', kind: 'fetch', status: 'completed',
+      rawInput: { Url: 'https://example.test' }, content: text('Generated image is saved at /Users/u/Desktop/Screenshot.png.'),
+    });
+    expect(page?.processMedia).toBeUndefined();
+    const started = performance.now();
+    const hostile = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'g2', title: 'Run generate_image', name: 'generate_image', kind: 'other', status: 'completed',
+      content: text(`Generated image is saved at /tmp/a${'\u00a0'.repeat(100_000)}x`),
+    });
+    expect(hostile?.processMedia).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(2_000);
+    // The sentence may follow other lines of the tool's own result.
+    const later = await run({
+      sessionUpdate: 'tool_call', toolCallId: 'g3', title: 'Run generate_image', name: 'generate_image', kind: 'other', status: 'completed',
+      content: text('Image created.\nGenerated image is saved at /tmp/agy/brain/dog.webp.'),
+    });
+    expect(later?.processMedia).toEqual([{ kind: 'image', path: '/tmp/agy/brain/dog.webp' }]);
+  });
+});
+
+// Tier: unit (in-process fake agy replaying recorded traffic). Production entry: `openAcpSession`.
+// Basis: three turns recorded from real agy 1.5.20 on 2026-12-01 (fixtures/recorded-agy-*.json,
+// throwaway workspace, local paths replaced): an edit that asks permission, a backgrounded
+// command (`WaitMsBeforeAsync`) and a subagent. Gap: every other test hand-writes agy messages,
+// so a wrong guess about agy's real shapes (titles instead of tool names, `Path`/`Target`
+// arguments, the whole file in the completed diff) would pass them all.
+describe('AcpSession replaying recorded agy 1.5.20 turns', () => {
+  interface RecordedTurn { messages: Array<{ message: AcpRecord }> }
+  const load = (name: string): RecordedTurn =>
+    JSON.parse(readFileSync(new URL(`./fixtures/recorded-agy-${name}.json`, import.meta.url), 'utf8')) as RecordedTurn;
+
+  async function replay(name: string) {
+    const agent = createFakeAgent();
+    const opened = await open(agent, { agentKind: 'antigravity', permissionMode: 'ask', endTurnCoversBackgroundWork: () => true });
+    const cards: InteractionRequest[] = [];
+    opened.session.setInteractionResolver(async (request) => {
+      cards.push(request);
+      return { kind: 'permission', behavior: 'allow' } as InteractionDecision;
+    });
+    await opened.session.send({ type: 'user', content: 'replay' });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    const answers: AcpRecord[] = [];
+    for (const { message } of load(name).messages) {
+      const params = (message.params ?? {}) as AcpRecord;
+      if (message.method === 'session/update') agent.update(params.update as AcpRecord);
+      else if (message.method === 'session/request_permission') {
+        const { sessionId: _recorded, ...request } = params;
+        answers.push(await agent.requestPermission(request));
+      } else agent.prompts[0]!.settle.resolve(message.result as AcpRecord);
+    }
+    await vi.waitFor(() => expect(opened.events.some(event => event.type === 'done')).toBe(true));
+    await opened.session.close();
+    const rows = (type: string) => opened.events.filter(event => event.type === type).map(event => event.data as AcpRecord);
+    return { events: opened.events, cards, answers, rows };
+  }
+
+  it('edit with permission: an Edit card, Allow once, a read row and an edit row with its diff', async () => {
+    const { cards, answers, rows, events } = await replay('edit-with-permission');
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ kind: 'permission', toolName: 'Edit', input: { file_path: '/work/notes.txt' } });
+    expect(answers[0]).toMatchObject({ outcome: { outcome: 'selected' } });
+    const toolRows = rows('tool_use');
+    expect(toolRows.find(row => (row.input as AcpRecord).acpKind === 'read')).toMatchObject({ toolName: 'File notes.txt' });
+    const edit = toolRows.filter(row => (row.input as AcpRecord).acpKind === 'edit').at(-1)!;
+    const changes = (edit.input as { changes?: Array<{ diff: string }> }).changes;
+    expect(changes?.[0]?.diff).toContain('-epsilon\n+EPSILON');
+    expect(events.find(event => event.type === 'done')?.data).toMatchObject({ status: 'completed' });
+  });
+
+  it('background command: one command row that ends before the turn does', async () => {
+    const { rows, events } = await replay('background-command');
+    const command = rows('tool_use').find(row => (row.input as AcpRecord).acpKind === 'execute')!;
+    expect(command).toMatchObject({ toolName: 'sleep 12; echo bg-finished > done.txt' });
+    expect((command.input as AcpRecord).CommandLine).toBe('sleep 12; echo bg-finished > done.txt');
+    const resultAt = events.findIndex(event => event.type === 'tool_result_full');
+    expect((events[resultAt]!.data as AcpRecord).fullText).toContain('Command exited with code 0.');
+    expect(resultAt).toBeLessThan(events.findIndex(event => event.type === 'done'));
+  });
+
+  it('subagent: the launch is a task row and the turn ends at end_turn with its usage', async () => {
+    const { rows, events } = await replay('subagent');
+    expect(rows('tool_use').some(row => row.toolName === 'Run invoke_subagent')).toBe(true);
+    expect(events.find(event => event.type === 'done')?.data).toMatchObject({ status: 'completed', usage: expect.anything() });
+  });
+
+  it('offers in the / menu only commands agy itself advertises, none of the excluded ones', async () => {
+    const { ANTIGRAVITY_AGENT_COMMANDS } = await import('../antigravity/commands.js');
+    const advertised = load('edit-with-permission').messages
+      .map(({ message }) => ((message.params ?? {}) as AcpRecord).update as AcpRecord | undefined)
+      .find(update => update?.sessionUpdate === 'available_commands_update')!
+      .availableCommands as Array<{ name: string }>;
+    const names = ANTIGRAVITY_AGENT_COMMANDS.map(command => command.name);
+    expect(names.every(name => advertised.some(command => command.name === name))).toBe(true);
+    for (const excluded of ['goal', 'schedule', 'plan', 'learn', 'swarm']) expect(names).not.toContain(excluded);
   });
 });

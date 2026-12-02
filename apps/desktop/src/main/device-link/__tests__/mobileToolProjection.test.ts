@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { extractPayloadToolResultMedia, extractPayloadToolResultFiles } from '@cindy/maker-shared/payload-summary';
+import {
+  buildPayloadToolDiff, extractPayloadToolResultMedia, extractPayloadToolResultFiles,
+} from '@cindy/maker-shared/payload-summary';
 import {
   MOBILE_HISTORY_PAGE_BYTES, MOBILE_TOOL_RESULT_BYTES,
   projectMobileMessagePage, projectMobileToolMessage, projectMobileToolPush, projectMobileToolResult,
@@ -14,6 +16,31 @@ const tool = (toolName = 'Bash', input: unknown = { command: 'echo hello ' + 'x'
 });
 
 describe('mobile tool projection', () => {
+  // A completed Agy edit row carries a desktop-only whole-file diff (`changes`, up to 1 MB),
+  // which pushed it over the 4 KB budget: the phone got no input and showed no diff at all.
+  // Shape from real agy 1.5.20 rows: `{ Path, Target, Replacement }` titled "File <name>".
+  it('sends Agy edits without the desktop-only diff, so the phone can still draw the edit', () => {
+    const wholeFile = 'line\n'.repeat(20_000);
+    const input = {
+      Path: '/repo/notes.txt', Target: 'epsilon', Replacement: 'EPSILON', acpKind: 'edit', acpPath: '/repo/notes.txt',
+      changes: [{ path: '/repo/notes.txt', kind: { type: 'update' }, diff: `@@ -1 +1 @@\n-${wholeFile}\n+${wholeFile}` }],
+    };
+    const row = tool('File notes.txt', input);
+    const history = (projectMobileMessagePage([row], {}) as typeof row[])[0]!;
+    const live = projectMobileToolPush('maker:event', {
+      event: { type: 'tool_use', data: { toolName: 'File notes.txt', toolUseId: 'use-1', input } },
+    }) as { event: { data: { input: unknown } } };
+    for (const projected of [history.content.input, live.event.data.input]) {
+      expect(projected).not.toHaveProperty('changes');
+      expect(buildPayloadToolDiff('File notes.txt', projected)).toMatchObject({
+        filePath: '/repo/notes.txt',
+        segments: [{ key: 'edit:0', oldString: 'epsilon', newString: 'EPSILON' }],
+      });
+    }
+    expect(bytes(history)).toBeLessThan(4 * 1024);
+    // The host row itself is untouched.
+    expect(row.content.input).toHaveProperty('changes');
+  });
   it('keeps URLs inside long source literals as text even when the closing quote is truncated', () => {
     const source = 'const message = "Open xdt-file:///tmp/fixture.pdf '
       + 'source text '.repeat(1500) + '";';

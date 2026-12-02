@@ -1024,11 +1024,18 @@ Agy 执行（远程执行要求 agy ≥ 1.5.19），本机 Session 不再拿本�
   整个文件写成那一小段，所以 `agy-acp/turn-change-capture.ts` 从不采信它：Cindy 回答允许时，
   agy 还没写盘，由宿主从磁盘读原文件；Auto／完全访问不发请求时，只有完成时 `newText` 与磁盘上的
   文件逐字相同、且 `oldText` 是文本，才把它当原文件（`oldText: null` 不采信，否则撤销会删掉被
-  覆盖的文件）。命令（无论成功、失败或仍在运行）、子代理／工作流／定时任务的启动，以及回合结束时
-  仍未确认原文件的编辑，都记为「无法追踪的写入」，卡片标为不完整而不给出错误或不全的撤销。
+  覆盖的文件）。命令（无论成功、失败或仍在运行）、MCP 调用（与 Claude Code 的 `mcp__*` 同口径）、
+  子代理／工作流／定时任务的启动，以及回合结束时仍未确认原文件的编辑，都记为「无法追踪的写入」，
+  卡片标为不完整而不给出错误或不全的撤销。之前回合的工作可能仍在写文件时，新回合一开始就记一次
+  无法追踪的写入：上一轮在后台保持中被让给排队消息（工作仍在继续），或之前启动的子代理在原生状态里
+  60 秒内仍被列为运行中。子代理结束、或原生状态 60 秒内不再列出它，就不再这样记，避免卡住或消失的
+  子代理让之后每一轮都显示「可能不完整」。
   `tool_call_update` 可能不带 `kind`，因此按 translator 合并后的工具状态判断。agy 先发工具完成、
   后回 `session/prompt`，回合结束前最多等 2 秒让这些记录先于宿主封存改动集；更晚完成的检查
-  按回合代次丢弃，不会落进下一轮。通用 `acp/` 引擎在权限请求时采信 `oldText`，若以插件方式接 agy，
+  按回合代次丢弃（多文件编辑逐个文件复查），不会落进下一轮。被保持的回合在下一条消息派发后才
+  完成检查时，回合代次还没变；为此每条记录附带 agy 报告完成的时间（`observedAtMs`，进程内单调时钟
+  `performance.timeOrigin + performance.now()`），宿主在派发开始时（等待打开改动集之前）记下时间，
+  丢弃更早观察到的记录，无论它会落进哪个改动集，否则这一轮的撤销会连上一轮的编辑一起撤掉。通用 `acp/` 引擎在权限请求时采信 `oldText`，若以插件方式接 agy，
   撤销会写坏文件，属上游待修问题。
 - **权限卡**：卡片、手机通知和 IM 卡按工具名概括（`describePermissionAction`）。agy 的工具名是
   英文标题、输入键是 `CommandLine`／`Path`／`{ ServerName, ToolName, Arguments }`，因此
@@ -1043,10 +1050,13 @@ Agy 执行（远程执行要求 agy ≥ 1.5.19），本机 Session 不再拿本�
   实测在 `--settings` 里加 `permissions.allow: ["write_file(<工作目录>)"]` 后，同一编辑仍然走模型
   审查并照常发权限请求，所以不用允许规则去省这段时间。
 - **启动失败**：握手请求超时 30 秒（`session/load` 要重放全部历史，给 120 秒），超时或进程退出时
-  只读本次启动写下的 agy 日志（`markAgyLogs` 记下的位置之后），归为连不上 Google、未登录或地区
-  受限三类固定提示；agy 每次启动都会先写「未登录」，只有之后没有 `applyAuthResult` 才算未登录。
-  `session/resume` 超时不再报成「无法恢复，请新建任务」，而是同样走诊断；120 秒只用于
-  `session/load`。
+  只读本次启动写下的 agy 日志（`markAgyLogs` 记下的位置之后），归为连不上 Google、登录未加载或地区
+  受限三类固定提示；agy 每次启动都会先写「未登录」，之后没有 `applyAuthResult` 只说明登录没加载上。
+  Cindy 启动前已校验过登录，这种情况多半是连接卡住，所以提示同时指向网络/代理与重新登录
+  （`agy-sign-in-not-loaded`），不下「未登录」的结论，也不触发「需要重新登录」横幅。
+  `session/resume` 超时不再报成「无法恢复，请新建任务」，而是同样走诊断；恢复超时不回落
+  `session/load`，所以 `session/resume` 与 `session/load` 都用 120 秒的恢复预算，长对话恢复慢时
+  不至于每次都在 30 秒处失败。
   任务保存的模型已从 agy 目录下线时，提示用户换模型，不再显示协议错误。
 - **额度读取**：每次 `agy --print /usage` 都要启动一个完整进程（约 5 秒），而额度总览在任意任务
   运行状态变化和每 5 分钟都会重建。读数缓存 10 分钟（不晚于下一个额度窗口重置），Agy 回合结束时
@@ -1061,7 +1071,9 @@ Agy 执行（远程执行要求 agy ≥ 1.5.19），本机 Session 不再拿本�
   也不在只剩空闲子代理时提前结束（提前结束会丢掉整轮用量），只标记可让出给排队输入；更早版本
   沿用原推断。回合结束后被后台工作唤醒的输出仍按「agent 发起的回合」处理。15 分钟无进展看门狗在
   子代理仍在运行时顺延，不再把安静等待子代理的父回合判为卡死；无其它进展的顺延最长 30 分钟
-  （后台保持上限），之后照常超时，避免卡住的子代理让回合永远显示运行中。
+  （后台保持上限；上限设为 0 时也按 30 分钟），之后照常超时，避免卡住的子代理让回合永远显示运行中。
+  子代理记录在变（工具次数、用量、摘要）算作进展，上限重新计时；看门狗读原生状态最多等 10 秒，
+  读不到按「没看到子代理」处理。
 - **进程与资源**：空闲 Agy 运行时（前端加 worker 约 310 MB）超过 4 个时，最久未活动的那些在空闲
   5 分钟后释放，其余仍按 30 分钟（`maxIdleRuntimes`，其余释放条件不变）。Cindy 崩溃或被强退后，
   agy 进程组会留下来继续占用任务状态：启动 5 秒后清扫一次，只停父进程已不在（ppid 为 1）、
@@ -1072,16 +1084,61 @@ Agy 执行（远程执行要求 agy ≥ 1.5.19），本机 Session 不再拿本�
   启动的 agy、其它应用都不匹配，每次启动只清扫一次；③ `index.test.ts`「orphaned Agy process sweep」
   以真实 `ps` 行格式覆盖匹配与不匹配的七种进程和 SIGTERM／SIGKILL 顺序。
   故障半径三问（看门狗顺延）：① 证据是本任务的子代理记录或原生状态报告仍在运行；② 只推迟这一个回合
-  的超时，且无进展的累计顺延不超过 30 分钟，不影响其它任务；③ `acp-session.test.ts`「does not cancel
-  a quiet prompt …」与「stops postponing …」分别覆盖顺延与上限。
+  的超时，且无进展的累计顺延不超过 30 分钟，不影响其它任务；子代理记录在变即算进展，因此一个一直在
+  调用工具的子代理会让父回合持续运行，直到它结束或用户停止（与它真实在工作一致）；原生状态读取超过
+  10 秒按未见子代理处理，这时没有子代理记录的回合照常超时；③ `acp-session.test.ts`「does not cancel
+  a quiet prompt …」「stops postponing …」「restarts the inactivity ceiling …」覆盖顺延、上限与进展。
 - **编辑行的 diff**：完成的编辑附带整份文件，translator 把它转成 Codex `file_change` 同形的
-  `changes`，工具行沿用现有 diff 视图与 +N/−N；超过 1 MB 的编辑保持普通文件行。
+  `changes`，工具行沿用现有 diff 视图与 +N/−N。Agy 跑在 Desktop 主进程里，而大部分行都变了的
+  大文件同步 diff 很慢（8,000 行全变实测 11.8 秒，工具结果文本还要再算一次），所以每次 diff 都
+  限制编辑量（4,000 行）和时间（100 毫秒）。工具行：超出这两个限制、原文加新文超过 256K 字符或补丁
+  超过 128K 字符时保持普通文件行。结果文本：超出这两个限制或原文加新文超过 1M 字符（此时不计算 diff，
+  只数行数）时改为一行「改动过大，不显示 diff」的说明，否则仍是完整 diff。新建或清空的文件 diff 是
+  线性的，不受编辑量限制。
 
 回归见 `acp-session.test.ts`（改动采集、权限卡映射、MCP 工具名、配置应答按线序生效、
 `end_turn` 覆盖后台工作、看门狗与子代理、编辑行 diff）、Agy `index.test.ts`（启动诊断、下线模型、
 账号验证回复、日志裁剪、孤儿进程清扫、版本门槛）、Desktop `antigravityModelDiscovery.test.ts`
 （额度缓存）、`claudeIdleReleaseWatcher.test.ts`（空闲上限）、`filePreviewLightboxHost.test.tsx`
-与 `diffStats.test.ts`（编辑行 diff）。
+与 `diffStats.test.ts`（编辑行 diff）、`store.git-integration.test.ts`（派发前的记录被丢弃）。
+
+### ACP 引擎（Agy）在界面、手机与 `/` 菜单里的呈现
+
+2026-12-01 按本机 Agy 任务里的真实工具输入（只统计键名）定下：读文件是 `{ Path, StartLine, EndLine }`，
+编辑是 `{ Path, Target, Replacement }`，命令是 `{ CommandLine, WaitMsBeforeAsync, toolSummary }`；
+读文件与编辑的行以「File <文件名>」为标题，命令行以命令本身为标题。所以界面按 `acpKind` 而不是
+工具名识别它们：
+
+- **工具行**：读文件行点开即预览文件（与 Read 相同）；尚未完成的编辑用 `Target`／`Replacement`
+  给出 diff 与 +N/−N（`acpEditReplacements`，也认旧写法 `ReplacementChunks`／`CodeContent`／
+  新建文件的 `Content`），完成后换成整份文件的 diff；命令行展开只显示命令与工作目录，搜索与抓取
+  显示关键词／网址，不再显示原始 JSON。右侧「最近一轮改动」按 `acpKind` 为 edit／delete／move
+  收集路径。
+- **手机**：完成的编辑带有只给桌面用的整份文件 diff（`changes`），会让输入超过 4 KB 投影预算而被
+  整个置空，手机就画不出改动。投影时先去掉 `changes`（宿主行本身不变），手机用
+  `Target`／`Replacement` 画 diff（`buildPayloadToolDiff`）。旧版手机本来就不认 Agy 编辑，不受影响。
+- **图片**：`generate_image` 的结果是「Generated image is saved at <路径>.」（agy 1.5.x 二进制
+  文案）；ACP 内容块也可能直接带图片。两者都作为工具步骤内的 `processMedia` 交给宿主，宿主读文件
+  并确认是图片才入库（与 Codex `view_image` 相同）。路径只从工具名为 `generate_image` 的结果首行
+  读取（不用正则，文本由模型控制），且须是绝对路径与图片扩展名；网页、文件、命令或 MCP 工具的输出
+  含有同一句话不会把本机文件拉进任务。
+- **`/` 菜单**：`antigravity/commands.ts` 是手选白名单（与 Claude Code 同一约定）：`compact`、
+  `teamwork`、`boost`。`goal`／`schedule` 会产生 Cindy 任务模型之外的自主回合与定时器，`plan` 与
+  Cindy 计划模式重叠，`learn` 写进任务私有的 agy 目录、不会带到别处，`swarm` 被 agy 标为预览且
+  耗额度，`grill-me` 依赖没有 Cindy 问题卡的 `ask_question`，`browser` 需要 agy 自己的浏览器，
+  其余是 agy 自身配置说明，均不列出。
+- **后台命令**：agy 1.5.20 里 `IsDaemon` 是 `schedule` 工具的字段（持续触发的定时任务），命令没有
+  这个字段，本机 499 次真实命令调用也都没有；超过 `WaitMsBeforeAsync` 转入后台的命令在 ACP 上
+  一直是运行中，回合等它结束才返回 `end_turn`，行上已经显示运行中。后台任务面板只列有停止通道的
+  引擎，agy 没有按命令停止的 ACP 接口，因此不为 Agy 命令建面板条目。
+- **草稿状态**：Agy 草稿会预热，键入时就已为它建好 agy 状态目录；清空输入丢弃草稿时，同一把发送锁
+  内连同状态目录一起删除（与控制端草稿一致）。不做按数据库比对的批量清扫：比对一旦出错会删掉
+  在用任务的历史。
+
+回归见 `acp-session.test.ts`「replaying recorded agy 1.5.20 turns」（三段真实流量，
+`agy-acp/fixtures/recorded-agy-*.json`，已替换本机路径）、「Agy images in tool results」，以及
+`agentActionRowRendering.test.ts`、`filePreviewLightboxHost.test.tsx`、`useLastTurnFilter.test.ts`、
+`mobileToolProjection.test.ts`、`agyDraftDiscardCleanup.test.ts`。
 
 ### Auto 模式的同范围自动跟进
 

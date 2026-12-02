@@ -238,6 +238,24 @@ it('opens the diff lightbox for an Agy edit row, like a Codex file change', asyn
   );
 });
 
+// An Agy read row is titled by the file and carries `{ acpKind: 'read', Path }` (agy 1.5.20).
+// Gap: it was not treated as a read, so a click expanded the raw arguments instead of the file.
+it('opens the document preview for an Agy read row, like Read', async () => {
+  render(
+    <Harness
+      message={mkTool('tool-agy-read', 'File notes.txt', {
+        acpKind: 'read',
+        Path: FILE_PATH,
+        StartLine: 1,
+        EndLine: 8,
+      })}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button'));
+  await waitFor(() => expect(document.querySelector('[data-text-lightbox-overlay]')).toBeTruthy());
+  expect(screen.getByText('v1')).toBeTruthy();
+});
+
 it('flags the preview as changed only after the edit finishes, and refreshes on click', async () => {
   render(<Harness message={readMessage} />);
   fireEvent.click(screen.getByRole('button'));

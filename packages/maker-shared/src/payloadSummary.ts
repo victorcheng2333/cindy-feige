@@ -1,5 +1,6 @@
 import { base64DecodedByteLength, isLooseBase64Chars, parseBase64DataUrl } from './dataUrl.js';
 import {
+  acpEditReplacements,
   describeToolUse,
   formatCollabTargetsSummary,
   piEditReplacements,
@@ -259,6 +260,21 @@ export function formatPayloadToolUseSummary(toolName: string, input: unknown): s
 export function buildPayloadToolDiff(toolName: string, input: unknown): PayloadToolDiffLike | undefined {
   const inp = readPayloadRecord(input);
   if (!inp) return undefined;
+  // Agy (ACP) edits are titled by the file and use agy's own argument names.
+  if (inp.acpKind === 'edit') {
+    const acpPath = readPayloadString(inp.Path)
+      ?? readPayloadString(inp.TargetFile)
+      ?? readPayloadString(inp.AbsolutePath)
+      ?? readPayloadString(inp.acpPath);
+    const replacements = acpEditReplacements(inp);
+    if (!acpPath || replacements.length === 0) return undefined;
+    return createPayloadToolDiff(acpPath, replacements.map((edit, index) => ({
+      key: `edit:${index}`,
+      oldString: edit.oldText,
+      newString: edit.newText,
+      ...(replacements.length > 1 ? { label: `Edit ${index + 1}/${replacements.length}` } : {}),
+    })));
+  }
   const filePath = readPayloadString(inp.file_path) ?? readPayloadString(inp.path);
   if (!filePath) return undefined;
 

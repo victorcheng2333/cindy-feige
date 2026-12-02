@@ -10,16 +10,20 @@
  *  - when an edit completes without that (Auto and Full access skip the request), its diff is
  *    used only if `newText` equals the file now on disk, which proves it is the whole file, and
  *    only when `oldText` is text (a `null` "new file" claim is not trusted: Undo would delete);
- *  - every command, every subagent / workflow / timer launch (their own tool calls never reach
- *    this stream) and every edit not proven exact by the end of the turn is reported as an
- *    untracked ("opaque") write, so the card says it may be incomplete instead of offering a
- *    wrong or partial Undo.
+ *  - every command, every MCP call (like Claude Code's `mcp__*`), every subagent / workflow /
+ *    timer launch (their own tool calls never reach this stream) and every edit not proven exact
+ *    by the end of the turn is reported as an untracked ("opaque") write, so the card says it may
+ *    be incomplete instead of offering a wrong or partial Undo;
+ *  - a turn that starts while work from an earlier turn may still be running (that turn was
+ *    yielded to a new message while held for background work, or a subagent it launched is
+ *    still seen running) is reported as untracked too: that work can write during this turn.
  * Callers pass the translator's merged tool state: `tool_call_update` may omit `kind`.
  */
 import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Logger } from '../../interfaces/logger.js';
 import type { TurnChangeCaptureHooks } from '../base-agent.js';
+import { readAgyMcpCall } from './mcp-call.js';
 import { asNonEmptyString, asRecord, type AcpToolCallFields } from './protocol.js';
 
 const FILE_MUTATION_KINDS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
@@ -31,6 +35,8 @@ const BACKGROUND_WORK_TOOLS: ReadonlySet<string> = new Set([
 const MAX_VERIFY_BYTES = 4 * 1024 * 1024;
 /** Turn end waits at most this long for completion checks, so capture never holds a reply back. */
 const IDLE_WAIT_MAX_MS = 2_000;
+/** Opaque-note key for delegated work carried over from an earlier turn. */
+const INHERITED_BACKGROUND = 'background-work-from-earlier-turn';
 const PATH_KEYS = ['AbsolutePath', 'Path', 'TargetFile', 'file_path', 'filePath', 'path', 'Source', 'Destination'] as const;
 
 function targetPaths(toolCall: AcpToolCallFields): string[] {
@@ -72,6 +78,10 @@ export interface AgyTurnChangeTrackerOptions {
   /** Cindy task id the host keys the change set by. */
   sessionId: string;
   cwd: string;
+  /** MCP servers handed to the session, to recognise `mcp_<server>_<tool>` calls. */
+  mcpServerNames?: readonly string[];
+  /** True while a subagent this session launched was recently seen running. */
+  subagentsLive?: () => boolean;
   logger?: Logger;
 }
 
@@ -86,6 +96,13 @@ export class AgyTurnChangeTracker {
   private readonly inFlight = new Set<Promise<void>>();
   /** Bumped at every turn end; work that started in an earlier turn never reaches the host. */
   private generation = 0;
+  /** This turn launched delegated work (subagent, workflow, swarm, timer, message). */
+  private launchedBackground = false;
+  /**
+   * Work from an earlier turn may still be running: `yield` (that turn was handed over while held
+   * for background work) or `subagents` (a subagent it launched was still seen running).
+   */
+  private inheritedBackground: 'yield' | 'subagents' | null = null;
 
   constructor(private readonly options: AgyTurnChangeTrackerOptions) {}
 
@@ -115,6 +132,7 @@ export class AgyTurnChangeTracker {
     const paths = targetPaths(toolCall);
     if (paths.length === 0) return;
     const { hooks, sessionId, cwd } = this.options;
+    const generation = this.generation;
     for (const targetPath of paths) {
       try {
         await hooks.beforeKnownFileWrite({ sessionId, provider: 'antigravity', cwd, targetPath });
@@ -125,7 +143,16 @@ export class AgyTurnChangeTracker {
         return;
       }
     }
-    this.accounted.add(toolCall.toolCallId);
+    if (generation === this.generation) this.accounted.add(toolCall.toolCallId);
+  }
+
+  /**
+   * Call when a turn starts (user prompt or autonomous turn), after the previous one ended.
+   * Delegated work an earlier turn left running can write during this turn.
+   */
+  beginTurn(): void {
+    if (this.inheritedBackground === 'subagents' && !this.subagentsLive()) this.inheritedBackground = null;
+    if (this.inheritedBackground) this.noteOpaque(INHERITED_BACKGROUND);
   }
 
   /** Call with the merged tool state after every `tool_call` / `tool_call_update` while a turn runs. */
@@ -140,7 +167,7 @@ export class AgyTurnChangeTracker {
     if (this.checked.has(id) || this.accounted.has(id)) return Promise.resolve();
     this.checked.add(id);
     const generation = this.generation;
-    const work = this.recordCompletedEdit(toolCall, generation);
+    const work = this.recordCompletedEdit(toolCall, generation, performance.timeOrigin + performance.now());
     this.inFlight.add(work);
     void work.finally(() => this.inFlight.delete(work));
     return work;
@@ -149,36 +176,72 @@ export class AgyTurnChangeTracker {
   /**
    * Call when a turn ends, before its end is published. Edits whose preimage is still unknown
    * are reported as untracked; per-turn state is cleared and late checks are dropped.
+   * `yielded`: the turn was handed to a new message while held for background work.
    */
-  endTurn(): void {
+  endTurn(options: { yielded?: boolean } = {}): void {
     for (const id of this.mutations) if (!this.accounted.has(id)) this.noteOpaque(id);
+    this.inheritedBackground = options.yielded
+      ? 'yield'
+      : (this.launchedBackground || this.inheritedBackground) && this.subagentsLive() ? 'subagents' : null;
     this.generation += 1;
+    this.launchedBackground = false;
     this.mutations.clear();
     this.accounted.clear();
     this.opaque.clear();
     this.checked.clear();
   }
 
+  private subagentsLive(): boolean {
+    try {
+      return this.options.subagentsLive?.() === true;
+    } catch {
+      return false;
+    }
+  }
+
   private noteToolSeen(toolCall: AcpToolCallFields): void {
-    if (toolCall.kind === 'execute' || BACKGROUND_WORK_TOOLS.has(toolBaseName(toolCall))) {
-      // Commands and delegated work can write anywhere, whether they finish, fail or keep running.
+    const delegated = BACKGROUND_WORK_TOOLS.has(toolBaseName(toolCall));
+    if (delegated) this.launchedBackground = true;
+    if (
+      toolCall.kind === 'execute'
+      || delegated
+      || readAgyMcpCall(toolCall, this.options.mcpServerNames ?? [])
+    ) {
+      // Commands, MCP tools and delegated work can write anywhere, whether they finish, fail or
+      // keep running.
       this.noteOpaque(toolCall.toolCallId);
       return;
     }
     if (toolCall.kind && FILE_MUTATION_KINDS.has(toolCall.kind)) this.mutations.add(toolCall.toolCallId);
   }
 
-  private async recordCompletedEdit(toolCall: AcpToolCallFields, generation: number): Promise<void> {
+  /**
+   * `observedAtMs`: when the completed edit arrived. The host drops a preimage observed before
+   * its current turn began, which happens when a held turn's check lands after the next
+   * message was dispatched.
+   */
+  private async recordCompletedEdit(
+    toolCall: AcpToolCallFields,
+    generation: number,
+    observedAtMs: number,
+  ): Promise<void> {
     const diffs = completedDiffs(toolCall.content);
     const { hooks, sessionId, cwd } = this.options;
     if (!diffs || !hooks.recordKnownFilePreimage) return;
     const matches = await Promise.all(diffs.map(diff => this.matchesDisk(diff)));
-    // The turn ended while reading: `endTurn` already reported this edit as untracked.
-    if (generation !== this.generation || matches.includes(false)) return;
+    if (matches.includes(false)) return;
     try {
       for (const diff of diffs) {
+        // The turn ended meanwhile: `endTurn` already reported this edit as untracked.
+        if (generation !== this.generation) return;
         await hooks.recordKnownFilePreimage({
-          sessionId, provider: 'antigravity', cwd, targetPath: diff.path, beforeExists: true, beforeText: diff.oldText,
+          sessionId,
+          provider: 'antigravity',
+          cwd,
+          targetPath: diff.path,
+          beforeExists: true,
+          beforeText: diff.oldText,
+          observedAtMs,
         });
       }
       if (generation === this.generation) this.accounted.add(toolCall.toolCallId);

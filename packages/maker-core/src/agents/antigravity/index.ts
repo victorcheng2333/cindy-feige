@@ -15,7 +15,8 @@ import {
 import type { Capabilities } from '../../types/capabilities.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
 import { isTerminalAgentErrorEvent, type AgentEvent } from '../../types/events.js';
-import type { ListAgentSkillsOptions, ListAgentSkillsResult } from '../../types/palette.js';
+import type { AgentBuiltinCommand, ListAgentSkillsOptions, ListAgentSkillsResult } from '../../types/palette.js';
+import { ANTIGRAVITY_AGENT_COMMANDS } from './commands.js';
 import {
   collectPluginEngineSkillNames,
   formatPluginEngineSkillList,
@@ -256,6 +257,11 @@ export class AntigravityAgent extends BaseAgent {
 
   constructor(private readonly agyDeps: AntigravityAgentDeps) {
     super(agyDeps);
+  }
+
+  /** agy's own commands in the `/` menu: a chosen subset (see ./commands.ts). */
+  override listAgentCommands(): AgentBuiltinCommand[] {
+    return ANTIGRAVITY_AGENT_COMMANDS;
   }
 
   /**

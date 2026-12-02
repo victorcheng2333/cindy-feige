@@ -1153,7 +1153,9 @@ describe('Agy startup failure diagnosis', () => {
     { name: 'Google unreachable (EOF)', lines: [NOT_SIGNED_IN, SIGNED_IN, EOF], reason: 'agy-network-unreachable' },
     { name: 'Google unreachable (dial timeout)', lines: [IO_TIMEOUT], reason: 'agy-network-unreachable' },
     { name: 'region blocked', lines: [REGION], reason: 'agy-region-blocked' },
-    { name: 'never signed in', lines: [NOT_SIGNED_IN], reason: 'acp-auth-required' },
+    // Cindy checked the sign-in before starting agy: a login that never loaded is not proof of a
+    // signed-out account (it is also what a stalled connection leaves), so no "sign in" verdict.
+    { name: 'login never loaded', lines: [NOT_SIGNED_IN], reason: 'agy-sign-in-not-loaded' },
     { name: 'boot noise before a loaded login', lines: [NOT_SIGNED_IN, SIGNED_IN], reason: undefined },
   ])('classifies $name from this launch only', async ({ lines, reason }) => {
     const stateDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-diag-'));
@@ -1206,7 +1208,14 @@ describe('Agy startup failure diagnosis', () => {
         message: "Agy could not reach Google's servers. Check your network or the Agy proxy in Settings, then try again.",
       });
       await vi.waitFor(() => expect(child.requests.map(request => request.method)).toContain('session/resume'));
-      await vi.advanceTimersByTimeAsync(30_000);
+      let settled = false;
+      started.then(() => { settled = true; }, () => { settled = true; });
+      // Restoring a long conversation gets the restore budget (120 s), not the 30 s handshake one.
+      await vi.advanceTimersByTimeAsync(60_000);
+      // The failure path reads agy's logs from disk: let real I/O finish before checking.
+      for (let i = 0; i < 50; i += 1) await new Promise(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(60_000);
       await outcome;
       expect(child.requests.map(request => request.method)).not.toContain('session/load');
     } finally {

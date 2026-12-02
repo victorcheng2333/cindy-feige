@@ -60,6 +60,7 @@ import {
   describeToolUse,
   formatCollabToolResultText,
   normalizeDisplayCommand,
+  acpEditReplacements,
   piEditReplacements,
   type CommandIntent,
   type ToolUseDescriptor,
@@ -595,8 +596,62 @@ function humanizeCollabToolResult(
   });
 }
 
+function isAcpFileRead(descriptor: ToolUseDescriptor, inp: Record<string, unknown> | null): boolean {
+  return descriptor.kind === 'file' && descriptor.action === 'read' && inp?.acpKind === 'read';
+}
+
+/**
+ * An Agy file read, or an edit with a readable diff: opens the file / diff like Read and Edit
+ * do. An edit in an unknown shape keeps the inline view, so its row still expands.
+ */
+function isAcpFileRow(descriptor: ToolUseDescriptor, inp: Record<string, unknown> | null): boolean {
+  if (descriptor.kind !== 'file' || !inp) return false;
+  if (inp.acpKind === 'read') return true;
+  return inp.acpKind === 'edit' && acpEditReplacements(inp).length > 0;
+}
+
+function readInputString(inp: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const value = inp[key];
+    if (typeof value === 'string' && value.trim()) return value;
+  }
+  return '';
+}
+
+/**
+ * Agy (ACP) rows carry agy's own argument names; their row title is the file or command,
+ * so the expanded text is chosen by ACP kind. Other kinds keep the generic JSON view.
+ */
+function formatAcpInlineInput(inp: Record<string, unknown>): string | null {
+  switch (inp.acpKind) {
+    case 'execute': {
+      const command = readInputString(inp, ['CommandLine', 'command', 'cmd']);
+      if (!command) return null;
+      const cwd = readInputString(inp, ['Cwd', 'cwd']);
+      return cwd ? `${command}\ncwd: ${cwd}` : command;
+    }
+    case 'search': {
+      const pattern = readInputString(inp, ['Query', 'query', 'Pattern', 'pattern']);
+      if (!pattern) return null;
+      const path = readInputString(inp, ['SearchPath', 'SearchDirectory', 'Path', 'path']);
+      const includes = Array.isArray(inp.Includes)
+        ? inp.Includes.filter((value): value is string => typeof value === 'string').join(', ')
+        : '';
+      return [`pattern: ${pattern}`, path && `path: ${path}`, includes && `glob: ${includes}`]
+        .filter(Boolean)
+        .join('\n');
+    }
+    case 'fetch':
+      return readInputString(inp, ['Url', 'url', 'Query', 'query']) || null;
+    default:
+      return null;
+  }
+}
+
 function formatInlineInput(toolName: string, inp: Record<string, unknown> | null): string {
   if (!inp) return '';
+  const acpText = formatAcpInlineInput(inp);
+  if (acpText !== null) return acpText;
   const normalizedTool = toolName.replace(/^Run\s+/i, '').trim().toLowerCase();
   if (normalizedTool === 'exit_plan_mode' && typeof inp.plan === 'string' && inp.plan.trim()) {
     return inp.plan.trim();
@@ -702,6 +757,37 @@ function buildDiffPayload(
   if (descriptor.kind !== 'file' || descriptor.action === 'read' || !inp) return null;
 
   const { filePath, toolName } = descriptor;
+  // Agy edit not completed yet (its completed whole-file diff arrives as `changes` → fileChange).
+  if (inp.acpKind === 'edit') {
+    const allEdits = acpEditReplacements(inp);
+    if (allEdits.length === 0) return null;
+    const visibleEdits = allEdits.slice(0, DIFF_MAX_SEGMENTS);
+    return {
+      kind: 'diff',
+      files: [
+        {
+          key: filePath,
+          filePath,
+          diffs: visibleEdits.map((edit, index) => ({
+            key: `edit:${index}`,
+            oldString: edit.oldText,
+            newString: edit.newText,
+            analysis: detailByKey.get(`edit:${index}`),
+          })),
+          ...(allEdits.length > visibleEdits.length
+            ? {
+                copyDiffs: allEdits.map((edit, index) => ({
+                  key: `edit:${index}`,
+                  oldString: edit.oldText,
+                  newString: edit.newText,
+                })),
+                omittedDiffCount: allEdits.length - visibleEdits.length,
+              }
+            : {}),
+        },
+      ],
+    };
+  }
   if (toolName === 'Edit') {
     const o = typeof inp.old_string === 'string' ? inp.old_string : '';
     const n = typeof inp.new_string === 'string' ? inp.new_string : '';
@@ -1021,7 +1107,8 @@ export function AgentActionRow({
     };
   }, [diffSources, initialStats, inp, syncDiff, toolName]);
   const stats = asyncDiff?.truncated ? null : (asyncDiff?.stats ?? initialStats);
-  const isFilePathTool = FILE_PATH_TOOLS.has(toolName);
+  // Agy rows are named after their file or command, so file reads / edits are known by ACP kind.
+  const isFilePathTool = FILE_PATH_TOOLS.has(toolName) || isAcpFileRow(descriptor, inp);
   const filePath = descriptor.kind === 'file' ? descriptor.filePath : '';
   const singleFileChange =
     isFileChange && descriptor.changes.length === 1 ? descriptor.changes[0] : null;
@@ -1094,7 +1181,8 @@ export function AgentActionRow({
       return;
     }
     triggerRef.current = anchor;
-    if ((toolName === 'Read' || toolName === 'read') && filePath) {
+    const isRead = toolName === 'Read' || toolName === 'read' || isAcpFileRead(activeDescriptor, activeInput);
+    if (isRead && filePath) {
       // 模型可能给相对路径(runtime 按会话工作目录解析后 Read 照样成功),而
       // 预览 / 定位 IPC 一律要求绝对路径 —— 先按 workingDir 补齐,镜像 runtime
       // 语义,保证 chip 打开的就是 agent 实际读到的那个文件。

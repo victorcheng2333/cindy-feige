@@ -1,0 +1,320 @@
+{
+ "agy": "1.5.20",
+ "recorded": "2026-12-01",
+ "note": "Recorded with a throwaway workspace; local paths replaced. Only what the prompt produced is kept, plus agy's command list (descriptions shortened).",
+ "messages": [
+  {
+   "at": 2447,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+       {
+        "name": "goal",
+        "description": "Run until the specified goal is completely finished."
+       },
+       {
+        "name": "compact",
+        "description": "Compact the conversation now (summarize history to free up the context window)."
+       },
+       {
+        "name": "schedule",
+        "description": "Run an instruction on a recurring schedule or as a one-time timer."
+       },
+       {
+        "name": "browser",
+        "description": "Invoke a browser agent for web tasks."
+       },
+       {
+        "name": "plan",
+        "description": "Plan carefully before executing a task."
+       },
+       {
+        "name": "grill-me",
+        "description": "Interview me to align on a plan."
+       },
+       {
+        "name": "teamwork",
+        "description": "Invoke a team of agents to autonomously tackle large projects."
+       },
+       {
+        "name": "learn",
+        "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+       },
+       {
+        "name": "boost",
+        "description": "Invoke the Boost multi-agent orchestrator for complex tasks."
+       },
+       {
+        "name": "agy-customizations",
+        "description": "Comprehensive guide and reference for the Antigravity Customization System."
+       },
+       {
+        "name": "antigravity-guide",
+        "description": "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), includ..."
+       },
+       {
+        "name": "run-workflow",
+        "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that..."
+       },
+       {
+        "name": "swarm",
+        "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its..."
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 2441,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 0,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 4381,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "session_info_update",
+      "title": "Run Background Shell Command"
+     }
+    }
+   }
+  },
+  {
+   "at": 6565,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 10823,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 6572,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_10345216899934540165",
+      "name": "run_command",
+      "args": {
+       "CommandLine": "sleep 12; echo bg-finished > done.txt",
+       "WaitMsBeforeAsync": 500,
+       "toolSummary": "Background sleep and file write"
+      },
+      "status": "in_progress",
+      "kind": "execute",
+      "title": "sleep 12; echo bg-finished > done.txt",
+      "rawInput": {
+       "CommandLine": "sleep 12; echo bg-finished > done.txt",
+       "WaitMsBeforeAsync": 500,
+       "toolSummary": "Background sleep and file write"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 11079,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "started"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 11134,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 11037,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 20078,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_10345216899934540165",
+      "name": "run_command",
+      "args": {
+       "CommandLine": "sleep 12; echo bg-finished > done.txt",
+       "WaitMsBeforeAsync": 500,
+       "toolSummary": "Background sleep and file write"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "sleep 12; echo bg-finished > done.txt",
+      "rawInput": {
+       "CommandLine": "sleep 12; echo bg-finished > done.txt",
+       "WaitMsBeforeAsync": 500,
+       "toolSummary": "Background sleep and file write"
+      },
+      "rawOutput": {
+       "output": "Command exited with code 0.\n\nNo output from the command.",
+       "exit_code": 0
+      },
+      "content": [
+       {
+        "type": "content",
+        "content": {
+         "type": "text",
+         "text": "Command exited with code 0.\n\nNo output from the command."
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 23794,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "\n\nThe background command has finished (exit code 0) and created [done.txt]([local path]"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 23915,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "[local path]"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 24059,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "[local path]"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 24201,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "live/bgcmd-YpAd4Z/work/done.txt)."
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 24270,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "fe17cd46-d147-4d73-83a9-fcb03e6abc50",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 11469,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 24277,
+   "message": {
+    "jsonrpc": "2.0",
+    "result": {
+     "stopReason": "end_turn",
+     "usage": {
+      "inputTokens": 15451,
+      "outputTokens": 329,
+      "cachedReadTokens": 17549,
+      "cachedWriteTokens": 0,
+      "thoughtTokens": 180,
+      "totalTokens": 33329
+     }
+    },
+    "id": 6
+   }
+  }
+ ]
+}

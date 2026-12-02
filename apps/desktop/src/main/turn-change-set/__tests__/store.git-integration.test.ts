@@ -1831,6 +1831,81 @@ describe('turn change-set sidecar store', () => {
     expect(await fs.readFile(created, 'utf8')).toBe('brand-new\n');
   });
 
+  // Review P2 (2026-12-01): an Agy turn held in the background can finish checking an edit after
+  // the next message was dispatched. That edit's `oldText` predates the new turn; recording it
+  // made the new turn's Undo also revert the earlier turn's edit.
+  it('ignores a preimage the provider observed before this turn was dispatched', async () => {
+    const target = path.join(workdir, 'held.ts');
+    await fs.writeFile(target, 'v2\n', 'utf8');
+    const observedBeforeDispatch = performance.timeOrigin + performance.now() - 60_000;
+
+    await beginTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-2',
+      provider: 'antigravity',
+      cwd: workdir,
+    });
+    await recordKnownFilePreimage({
+      sessionId: 'session-1',
+      provider: 'antigravity',
+      cwd: workdir,
+      targetPath: 'held.ts',
+      beforeExists: true,
+      beforeText: 'v1\n',
+      observedAtMs: observedBeforeDispatch,
+    });
+    // This turn's own edit of the same file.
+    await captureKnownFileBefore({
+      sessionId: 'session-1',
+      provider: 'antigravity',
+      cwd: workdir,
+      targetPath: 'held.ts',
+    });
+    await fs.writeFile(target, 'v3\n', 'utf8');
+    await finalizeTurnChangeSet('session-1', 'agy-turn-2', 'complete');
+
+    const [summary] = await listTurnChangeSets('session-1');
+    await applyTurnChangeSetAction('session-1', summary!.id, 'undo');
+    expect(await fs.readFile(target, 'utf8')).toBe('v2\n');
+  });
+
+  // Review P2 (2026-12-01): the same late record could land while the dispatch was still waiting
+  // to open its set; it created a set with no anchor, which the dispatch then adopted.
+  it('ignores an earlier turn\'s preimage that lands while the dispatch is still opening its set', async () => {
+    const target = path.join(workdir, 'held.ts');
+    await fs.writeFile(target, 'v2\n', 'utf8');
+    const observedBeforeDispatch = performance.timeOrigin + performance.now() - 1;
+
+    const begin = beginTurnChangeSet({
+      sessionId: 'session-1',
+      anchorClientId: 'user-2',
+      provider: 'antigravity',
+      cwd: workdir,
+    });
+    await recordKnownFilePreimage({
+      sessionId: 'session-1',
+      provider: 'antigravity',
+      cwd: workdir,
+      targetPath: 'held.ts',
+      beforeExists: true,
+      beforeText: 'v1\n',
+      observedAtMs: observedBeforeDispatch,
+    });
+    await begin;
+    await captureKnownFileBefore({
+      sessionId: 'session-1',
+      provider: 'antigravity',
+      cwd: workdir,
+      targetPath: 'held.ts',
+    });
+    await fs.writeFile(target, 'v3\n', 'utf8');
+    await finalizeTurnChangeSet('session-1', 'agy-turn-2', 'complete');
+
+    const [summary] = await listTurnChangeSets('session-1');
+    await applyTurnChangeSetAction('session-1', summary!.id, 'undo');
+    expect(await fs.readFile(target, 'utf8')).toBe('v2\n');
+  });
+
   it('enforces security guards and opaque-tool tracking on ACP recordKnownFilePreimage', async () => {
     const safeFile = path.join(workdir, 'safe.ts');
     const envFile = path.join(workdir, '.env');

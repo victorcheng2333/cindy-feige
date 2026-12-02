@@ -18,10 +18,12 @@
  * handled by `AcpSession`, not here.
  */
 
+import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createTwoFilesPatch } from 'diff';
 import { extractAgySubagentConversationId } from '@cindy/maker-shared/agent-task';
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
+import { collectNativeToolMedia, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 import { readAgyMcpCall } from './mcp-call.js';
 import type { AgentEvent } from '../../types/events.js';
 import {
@@ -50,8 +52,66 @@ interface AcpFileChange {
   diff: string;
 }
 
-/** Larger edits keep the plain row; the diff then stays in the tool result only. */
-const MAX_ROW_DIFF_SOURCE_CHARS = 1_000_000;
+/** agy's `generate_image` result text (agy 1.5.x: "Generated image is saved at %s."). */
+const GENERATED_IMAGE_PREFIX = 'Generated image is saved at ';
+const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp)$/i;
+
+/**
+ * The path in `generate_image`'s result: the line that starts with agy's sentence, found without
+ * a regex (the text is model-controlled and may be large).
+ */
+function generatedImagePath(text: string): string | undefined {
+  let at = text.indexOf(GENERATED_IMAGE_PREFIX);
+  while (at > 0 && text[at - 1] !== '\n') at = text.indexOf(GENERATED_IMAGE_PREFIX, at + 1);
+  if (at === -1) return undefined;
+  const lineEnd = text.indexOf('\n', at);
+  let path = text.slice(at + GENERATED_IMAGE_PREFIX.length, lineEnd === -1 ? undefined : lineEnd).trim();
+  if (path.endsWith('.')) path = path.slice(0, -1);
+  return isAbsolute(path) && IMAGE_FILE.test(path) ? path : undefined;
+}
+
+/**
+ * Images a completed Agy tool produced, kept with its tool step like Codex `view_image`: ACP
+ * image content blocks, and the file agy's own `generate_image` tool saved. Only that tool's
+ * result names a file: text from pages, files, commands or MCP tools that happens to contain the
+ * same sentence never pulls a local file into the task. The host keeps it only if the bytes are
+ * an image.
+ */
+function agyToolMedia(tool: ToolState, renderedText: string): NativeToolMedia[] {
+  const blocks = (tool.content ?? []).map((entry) => {
+    const item = entry !== null && typeof entry === 'object' ? entry as Record<string, unknown> : null;
+    return item?.type === 'content' ? item.content : entry;
+  });
+  const media = collectNativeToolMedia(blocks);
+  if (normalizeAcpToolBaseName(tool) !== 'generate_image' || tool.kind === 'execute') return media;
+  const saved = generatedImagePath(renderedText);
+  if (saved) media.push({ kind: 'image', path: saved });
+  return media;
+}
+
+/**
+ * Larger edits keep the plain row; the diff then stays in the tool result only. The first bound
+ * keeps the synchronous diff in the event path cheap; the second bounds what the row stores
+ * (a rewrite of most of a file makes a patch as large as the file).
+ */
+const MAX_ROW_DIFF_SOURCE_CHARS = 256_000;
+const MAX_ROW_DIFF_CHARS = 128_000;
+/**
+ * A diff of mostly different lines is slow (8,000 changed lines took 11.8 s, in the desktop main
+ * process where Agy runs); every Agy diff gives up early instead.
+ */
+const DIFF_LIMITS = { context: 3, maxEditLength: 4_000, timeout: 100 } as const;
+
+/** Above this the result text skips the diff without even splitting the files into lines. */
+const MAX_RESULT_DIFF_SOURCE_CHARS = 1_000_000;
+
+/** Unified diff of one file, or `undefined` when it is too large to compute quickly. */
+function boundedFilePatch(path: string, oldText: string, newText: string): string | undefined {
+  if (oldText.length + newText.length > MAX_RESULT_DIFF_SOURCE_CHARS) return undefined;
+  // A new or emptied file is a linear diff, however many lines: no edit-length limit for it.
+  const limits = oldText && newText ? DIFF_LIMITS : { context: DIFF_LIMITS.context, timeout: DIFF_LIMITS.timeout };
+  return createTwoFilesPatch(path, path, oldText, newText, undefined, undefined, limits);
+}
 
 /**
  * Agy attaches the whole file before and after to a completed edit (`oldText` is `null` for a new
@@ -60,6 +120,7 @@ const MAX_ROW_DIFF_SOURCE_CHARS = 1_000_000;
 function completedEditChanges(content: readonly unknown[] | undefined): AcpFileChange[] | undefined {
   const changes: AcpFileChange[] = [];
   let size = 0;
+  let patchChars = 0;
   for (const entry of content ?? []) {
     const item = asRecord(entry);
     if (item.type !== 'diff') continue;
@@ -68,11 +129,11 @@ function completedEditChanges(content: readonly unknown[] | undefined): AcpFileC
     const oldText = typeof item.oldText === 'string' ? item.oldText : '';
     size += oldText.length + item.newText.length;
     if (size > MAX_ROW_DIFF_SOURCE_CHARS) return undefined;
-    changes.push({
-      path,
-      kind: { type: item.oldText === null ? 'add' : 'update' },
-      diff: createTwoFilesPatch(path, path, oldText, item.newText, undefined, undefined, { context: 3 }),
-    });
+    const diff = boundedFilePatch(path, oldText, item.newText);
+    if (diff === undefined) return undefined;
+    patchChars += diff.length;
+    if (patchChars > MAX_ROW_DIFF_CHARS) return undefined;
+    changes.push({ path, kind: { type: item.oldText === null ? 'add' : 'update' }, diff });
   }
   return changes.length > 0 ? changes : undefined;
 }
@@ -160,6 +221,14 @@ function contentBlockText(block: AcpRecord): string {
   }
 }
 
+/** Counted without splitting: the text may be many megabytes. */
+function lineCount(text: string): number {
+  if (!text) return 0;
+  let lines = 0;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) lines += 1;
+  return text.endsWith('\n') ? lines : lines + 1;
+}
+
 /** Renders ACP tool call content (text, diffs, terminal refs) as the detail-panel text. */
 export function renderAcpToolContent(content: readonly unknown[] | undefined, rawOutput: unknown): string {
   const parts: string[] = [];
@@ -172,7 +241,8 @@ export function renderAcpToolContent(content: readonly unknown[] | undefined, ra
       const path = asNonEmptyString(item.path) ?? 'file';
       const oldText = typeof item.oldText === 'string' ? item.oldText : '';
       const newText = typeof item.newText === 'string' ? item.newText : '';
-      parts.push(createTwoFilesPatch(path, path, oldText, newText, undefined, undefined, { context: 3 }));
+      parts.push(boundedFilePatch(path, oldText, newText)
+        ?? `${path}: changed (${lineCount(oldText)} lines before, ${lineCount(newText)} after; too large to show as a diff)`);
     } else if (item.type === 'terminal') {
       const terminalId = asNonEmptyString(item.terminalId);
       if (terminalId) parts.push(`[terminal ${terminalId}]`);
@@ -368,12 +438,12 @@ export class AcpUpdateTranslator {
     return events;
   }
 
-  /** True while at least one non-daemon tool call has not yet received a terminal status. */
   /** The tool call merged across all its updates (later updates may omit `kind`, title, input). */
   getToolCall(toolCallId: string): AcpToolCallFields | undefined {
     return this.tools.get(toolCallId);
   }
 
+  /** True while at least one non-daemon tool call has not yet received a terminal status. */
   hasPendingNonDaemonTools(): boolean {
     for (const tool of this.tools.values()) {
       if (!tool.settled && !isDaemonToolInput(tool.rawInput)) return true;
@@ -630,7 +700,11 @@ export class AcpUpdateTranslator {
     const isError = result !== 'done';
     const rendered = renderAcpToolContent(tool.content, tool.rawOutput);
     const fullText = result === 'interrupted' && !rendered ? 'Interrupted before the tool finished.' : rendered;
-    events.push({ type: 'tool_result_full', data: { toolUseId: tool.toolCallId, fullText, isError } });
+    const processMedia = isError ? [] : agyToolMedia(tool, rendered);
+    events.push({
+      type: 'tool_result_full',
+      data: { toolUseId: tool.toolCallId, fullText, isError, ...(processMedia.length > 0 ? { processMedia } : {}) },
+    });
     events.push({ type: 'tool_result', data: { summary: isError ? 'failed' : 'done', toolUseIds: [tool.toolCallId] } });
     if (this.options.emitAgySubagentTasks) {
       const base = normalizeAcpToolBaseName(tool);

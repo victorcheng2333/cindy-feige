@@ -9,6 +9,7 @@
  */
 
 import { diffLines } from 'diff';
+import { acpEditReplacements } from '@cindy/maker-shared/tool-use-descriptor';
 
 export interface DiffStat {
   add: number;
@@ -281,6 +282,19 @@ function readRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
 
+function boundedAcpEditSources(inp: Record<string, unknown>): ToolDiffSources | null {
+  const edits = acpEditReplacements(inp);
+  if (edits.length === 0) return null;
+  return {
+    segments: edits.slice(0, DIFF_MAX_SEGMENTS).map((edit, index) => ({
+      key: `edit:${index}`,
+      oldString: edit.oldText,
+      newString: edit.newText,
+    })),
+    truncated: edits.length > DIFF_MAX_SEGMENTS,
+  };
+}
+
 function boundedPiEditSources(inp: Record<string, unknown>): ToolDiffSources {
   const segments: ToolDiffSegmentInput[] = [];
   let truncated = false;
@@ -316,6 +330,9 @@ export function diffSourcesForToolCall(
 ): ToolDiffSources | null {
   const inp = readRecord(toolInput);
   if (!inp) return null;
+  // Agy edits are named after their file (or plain `edit` without a title), so key on the
+  // ACP kind. A completed edit carries whole-file `changes` instead (see statsForToolCall).
+  if (inp.acpKind === 'edit' && !Array.isArray(inp.changes)) return boundedAcpEditSources(inp);
   if (toolName === 'Edit') {
     return {
       segments: [

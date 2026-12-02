@@ -1,0 +1,273 @@
+{
+ "agy": "1.5.20",
+ "recorded": "2026-12-01",
+ "note": "Recorded with a throwaway workspace; local paths replaced. Only what the prompt produced is kept, plus agy's command list (descriptions shortened).",
+ "messages": [
+  {
+   "at": 2277,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+       {
+        "name": "goal",
+        "description": "Run until the specified goal is completely finished."
+       },
+       {
+        "name": "compact",
+        "description": "Compact the conversation now (summarize history to free up the context window)."
+       },
+       {
+        "name": "schedule",
+        "description": "Run an instruction on a recurring schedule or as a one-time timer."
+       },
+       {
+        "name": "browser",
+        "description": "Invoke a browser agent for web tasks."
+       },
+       {
+        "name": "plan",
+        "description": "Plan carefully before executing a task."
+       },
+       {
+        "name": "grill-me",
+        "description": "Interview me to align on a plan."
+       },
+       {
+        "name": "teamwork",
+        "description": "Invoke a team of agents to autonomously tackle large projects."
+       },
+       {
+        "name": "learn",
+        "description": "Reflect on recent successes or corrections to capture reusable skills or rules."
+       },
+       {
+        "name": "boost",
+        "description": "Invoke the Boost multi-agent orchestrator for complex tasks."
+       },
+       {
+        "name": "agy-customizations",
+        "description": "Comprehensive guide and reference for the Antigravity Customization System."
+       },
+       {
+        "name": "antigravity-guide",
+        "description": "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), includ..."
+       },
+       {
+        "name": "run-workflow",
+        "description": "How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that..."
+       },
+       {
+        "name": "swarm",
+        "description": "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its..."
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "at": 2269,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 0,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 3136,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "session_info_update",
+      "title": "Using Invoke Subagent Tool"
+     }
+    }
+   }
+  },
+  {
+   "at": 6503,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "agent_thought_chunk",
+      "content": {
+       "type": "text",
+       "text": "Task requires delegating a subagent to retrieve a specific number while simultaneously responding with a delegation status. The research agent type fits this delegation pattern for isolating the subtask. Executing the subagent call now.\n\n"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 6623,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 10856,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 6630,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_724428031873902421",
+      "name": "invoke_subagent",
+      "args": {
+       "Prompt": "Reply with the number 4 and nothing else.",
+       "Role": "Number Responder",
+       "TypeName": "self"
+      },
+      "status": "in_progress",
+      "kind": "other",
+      "title": "Run invoke_subagent",
+      "rawInput": {
+       "Prompt": "Reply with the number 4 and nothing else.",
+       "Role": "Number Responder",
+       "TypeName": "self"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 7612,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_724428031873902421",
+      "name": "invoke_subagent",
+      "args": {
+       "Prompt": "Reply with the number 4 and nothing else.",
+       "Role": "Number Responder",
+       "TypeName": "self"
+      },
+      "status": "completed",
+      "kind": "other",
+      "title": "Run invoke_subagent",
+      "rawInput": {
+       "Prompt": "Reply with the number 4 and nothing else.",
+       "Role": "Number Responder",
+       "TypeName": "self"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 12110,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "delegated"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 12170,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 11252,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 17049,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+       "type": "text",
+       "text": "\n\nThe subagent replied: 4"
+      }
+     }
+    }
+   }
+  },
+  {
+   "at": 17116,
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "session/update",
+    "params": {
+     "sessionId": "1bbf914d-e236-4e36-bc3b-c745824e8560",
+     "update": {
+      "sessionUpdate": "usage_update",
+      "used": 11409,
+      "size": 1048576
+     }
+    }
+   }
+  },
+  {
+   "at": 28259,
+   "message": {
+    "jsonrpc": "2.0",
+    "result": {
+     "stopReason": "end_turn",
+     "usage": {
+      "inputTokens": 15484,
+      "outputTokens": 256,
+      "cachedReadTokens": 17777,
+      "cachedWriteTokens": 0,
+      "thoughtTokens": 202,
+      "totalTokens": 33517
+     }
+    },
+    "id": 6
+   }
+  }
+ ]
+}
