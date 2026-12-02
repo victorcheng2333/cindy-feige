@@ -990,7 +990,7 @@ exec/patch 的同轮宿主反馈走 `formatPermissionDenial`，Pi 由桥接扩�
 交回宿主排队；首条消息还在准备附件时，插话排在它后面；回合在插话读附件期间自然结束，或
 agy 以 RPC 错误拒收插话时，这条输入作为下一回合发出，不丢也不重复记录。Agy 在 ACP 会话建立后（含模型发现）报告 `sameTurnSteer` 支持，手机与桌面
 据此显示插话；发现完成前沿用静态能力，按不支持处理。Agy 在另一台电脑运行时，插话由那台的
-Agy 执行（远程执行要求 agy ≥ 1.5.13），本机 Session 不再拿本机未完成或失败的发现结果把插话
+Agy 执行（远程执行要求 agy ≥ 1.5.19），本机 Session 不再拿本机未完成或失败的发现结果把插话
 留在队列（2026-11-22 用户反馈「暂时无法插话，消息仍保留在队列中」，见 `maker.ts`
 `capabilitiesForSession`）。回归见 `acp-session.test.ts`（AcpSession steering by prompt）与
 `maker.agentDevice.test.ts`。
@@ -1197,8 +1197,11 @@ Desktop 的产品共用正文在 `apps/desktop/src/main/maker-host/host-system-p
 和 MCP 网关调用说明。Skill 来源优先级仍仅注入 Claude/Codex；Pi 的精简回答协议仍单独维护。
 
 Agy 补充 `antigravity-system-prompt.md` 由 `antigravity-host.ts` 作为 `localSystemPrompt` 交给
-maker-core，只追加到文件在本机的任务；同账号远程任务的 `cindy-remote` agent 没有自带的终端和
-文件工具，不追加。它说明 agy 终端沙箱的限制，并要求需要这些能力的命令首次就设 `BypassSandbox`。
+maker-core，只追加到文件在本机的任务；同账号远程任务的自带终端和文件工具被钩子关闭，不追加，改为追加
+`remote-workspace.ts` 的 `buildAntigravityRemoteInstructions`（工具都经 `cindy_exec`，见
+[agent-placement.md](agent-placement.md)「Agy 远程运行」）。2026-12-01 远程任务从受限 `cindy-remote` agent
+改为默认 agent，这段说明从 agent 定义正文移到 ACP `systemPrompt` 追加，模型同时会看到 agy 默认 agent 的
+原生提示词；该改动已由本 fork 维护者确认。它说明 agy 终端沙箱的限制，并要求需要这些能力的命令首次就设 `BypassSandbox`。
 依据是 2026-11-21 对 agy 1.5.13 ACP auto 模式的实测：沙箱内断网（本机代理与 DNS 都不可用），
 不能读 `~/.ssh`、`~/.config/gh`、`~/Library/Application Support` 与任务外的项目目录，不能写
 npm／pnpm 缓存；命令先在沙箱失败再申请绕过时，agy 自带的安全模型复核加审批每次多约 20 秒。

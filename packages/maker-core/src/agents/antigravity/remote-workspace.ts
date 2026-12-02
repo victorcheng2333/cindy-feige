@@ -1,18 +1,38 @@
 /**
  * Remote-workspace mode for device-hosted Antigravity tasks (same-account only).
  *
- * When a task's files live on another computer of the same Cindy account, Agy runs on
- * this computer under a temporary restricted `--agent` definition (`cindy-remote`):
- *  - Agy's own file/shell tools are stripped via the agent's `tools` allow-list
- *    (keeping only `search_web`, which runs at the model service and touches no local files).
- *  - All workspace file/shell actions and Cindy tools go through the task's loopback
- *    tunnel MCP servers (`cindy_exec` + the controller's MCP servers).
- *  - Because Agy offers no pre-flight tool-list introspection, the ACP relay fails closed:
- *    versions below 1.5.13 are refused, and any non-MCP tool call outside a short list of
- *    Agy built-ins that touch nothing on this computer immediately rejects and terminates
- *    the Agy process group.
+ * When a task's files live on another computer of the same Cindy account, Agy runs on this
+ * computer and must not touch it: every file and command goes through the task's loopback tunnel
+ * MCP servers (`cindy_exec` + the controller's MCP servers), which run on the task computer.
+ *
+ * Agy runs under its default agent, held in by lifecycle hooks written into a private launch
+ * directory (agy >= 1.5.19; older versions are refused). Since agy 1.5.17 a session under a
+ * custom `--agent` definition uses the Gemini quota four times as fast as one under the default
+ * agent (google-antigravity/antigravity-cli#1890, intended upstream); the official Antigravity
+ * plugin measured the same task at about a third of the quota under the default agent.
+ * How the hooks hold the session in (recorded with the real agy 1.5.20 on 2026-12-01):
+ *  - `.agents/hooks.json` in agy's working directory is loaded for new and resumed sessions.
+ *  - A `PreToolUse` hook that prints `{"decision":"deny"}` stops the tool before it runs; agy
+ *    reports the call `in_progress`, then `failed` with "tool call denied by pre-tool hook". A
+ *    hook that fails also stops the tool, but one that prints nothing lets it run, so the hook
+ *    only prints a fixed file of this launch (`cat`): without the file the tool is stopped.
+ *  - The hook's `matcher` (RE2, whole tool name) names every tool except the task's MCP tools
+ *    (`mcp_<server>_<tool>`) and the agy built-ins in ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS, so a
+ *    tool a later agy adds is stopped as well. When several hooks answer, `deny` wins.
+ *  - A `PreInvocation` hook runs before every model call, in new and resumed sessions, and leaves
+ *    a marker file. Model output without the marker means agy did not load the hooks: the task
+ *    is stopped before the model can act (`AcpSession.verifyFirstModelOutput`).
+ *  - `--gemini_dir` is Cindy's per-task state directory, so the user's global Antigravity MCP
+ *    servers, plugins and custom agents in `~/.gemini` are not loaded.
+ *  - The relay check below stays as the last line: a non-MCP tool that touches this computer
+ *    and is reported `completed` (it ran despite the hooks) stops the task; a permission request
+ *    for one is refused.
+ *
+ * Model instructions for this mode go through ACP's `systemPrompt` append (see
+ * `buildAntigravityRemoteInstructions`), not through agent definitions or rule files.
  */
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DeviceHostedSession } from '../base-agent.js';
 import type { AcpMcpServer, AcpToolCallFields } from '../agy-acp/protocol.js';
@@ -22,14 +42,24 @@ import {
   deviceHostedMcpUrl,
 } from '../shared/device-hosted.js';
 
-export const ANTIGRAVITY_REMOTE_AGENT_NAME = 'cindy-remote';
-export const ANTIGRAVITY_REMOTE_WORKSPACE_MIN_VERSION = [1, 5, 13] as const;
+/** First agy version whose hooks were checked for this mode (default agent, see above). */
+export const ANTIGRAVITY_REMOTE_WORKSPACE_MIN_VERSION = [1, 5, 19] as const;
 
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const MAX_REMOTE_SERVERS = 64;
-const MAX_TRACKED_MCP_CALLS = 2_000;
+const MAX_TRACKED_CALLS = 2_000;
 const LAUNCH_DIR_PREFIX = 'remote-agent-';
 const STALE_LAUNCH_DIR_MS = 24 * 60 * 60 * 1000;
+
+const HOOK_NAME = 'cindy-remote-workspace';
+/** Files in the launch directory's `.agents/`, where agy runs the hooks. */
+const HOOK_DENY_FILE = 'cindy-deny.json';
+const HOOK_MARKER_FILE = 'cindy-hooks-loaded';
+/** Seconds agy gives a hook; one that takes longer stops the tool. */
+const HOOK_TIMEOUT_SECONDS = 10;
+const HOOK_DENY_REASON =
+  "This tool of Antigravity's own is turned off: the project of this task is on another computer. "
+  + `Use the tools of the ${DEVICE_HOSTED_EXEC_MCP_SERVER} MCP server (Bash, Read, Write, Edit) instead.`;
 
 /** ACP tool kinds that indicate local filesystem or shell access when not an MCP call. */
 export const ANTIGRAVITY_LOCAL_TOOL_KINDS: ReadonlySet<string> = new Set([
@@ -38,11 +68,10 @@ export const ANTIGRAVITY_LOCAL_TOOL_KINDS: ReadonlySet<string> = new Set([
 
 /**
  * Agy built-in tools a remote-workspace task may call besides the tunnel MCP servers. None of
- * them reads this computer's files, runs commands here or starts another agent: a subagent,
- * workflow, swarm or browser agent would get Agy's default local tools and its own tool calls
- * never pass through this guard. Every other named tool fails closed, so a tool added by a
- * later Agy release stops the task instead of running on this computer. `exit_plan_mode` and
- * `update_focus` only change session state (Agy 1.5.18 Orchestrator, as in auto-review-policy).
+ * them reads this computer's files, runs commands here or starts another agent (a subagent,
+ * workflow, swarm or browser agent would act on this computer). Every other tool is denied by
+ * the hook. `exit_plan_mode` and `update_focus` only change session state (Agy 1.5.18
+ * Orchestrator, as in auto-review-policy).
  */
 export const ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS: ReadonlySet<string> = new Set([
   'search_web', 'update_steps', 'update_focus', 'exit_plan_mode', 'ask_question', 'schedule',
@@ -75,56 +104,16 @@ export const ANTIGRAVITY_REMOTE_TOOL_BLOCKED_MESSAGE =
   'Antigravity tried to use a local tool on the Agent computer, so the task was stopped. '
   + "This task's files are on another computer; it may only use the tools that computer provides.";
 
-export const ANTIGRAVITY_REMOTE_AGENT_START_ATTEMPTS = 3;
-
-/**
- * Agy 1.5.14 applies `--agent` definitions only after its startup flags arrive from Google.
- * When those requests fail it logs this line and silently runs its default agent, which
- * still has Agy's own file and shell tools.
- */
-const REMOTE_AGENT_FALLBACK_LOG = `Agent "${ANTIGRAVITY_REMOTE_AGENT_NAME}" not found`;
-
-export class AntigravityRemoteAgentUnavailableError extends Error {
-  constructor() {
-    super(
-      'Agy on the Agent computer could not turn on the restricted mode for tasks whose files are on another computer, '
-      + "usually because it could not reach Google's servers. Check that computer's network or Agy proxy, then try again.",
-    );
-    this.name = 'AntigravityRemoteAgentUnavailableError';
-  }
-}
-
-/** Snapshot of `acp.log.<pid>` files already in `stateDir` before launching a new worker. */
-export async function listAntigravityAcpLogs(stateDir: string): Promise<Set<string>> {
-  const names = await readdir(stateDir).catch(() => [] as string[]);
-  return new Set(names.filter(name => /^acp\.log\.\d+$/.test(name)));
-}
-
-/** True when an Agy worker started at or after `launchedAtMs` logged that it fell back to its default agent. */
-export async function antigravityRemoteAgentFellBack(
-  stateDir: string,
-  launchedAtMs: number,
-  priorLogs?: ReadonlySet<string>,
-): Promise<boolean> {
-  const names = await readdir(stateDir).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!/^acp\.log\.\d+$/.test(name)) continue;
-    if (priorLogs?.has(name)) continue;
-    const file = path.join(stateDir, name);
-    if (!priorLogs) {
-      const info = await stat(file).catch(() => null);
-      if (!info || info.mtimeMs < launchedAtMs) continue;
-    }
-    if ((await readFile(file, 'utf8').catch(() => '')).includes(REMOTE_AGENT_FALLBACK_LOG)) return true;
-  }
-  return false;
-}
+export const ANTIGRAVITY_REMOTE_HOOKS_NOT_LOADED_MESSAGE =
+  'Antigravity did not load the tool restrictions Cindy set for this task, so the task was stopped. '
+  + "This task's files are on another computer; without these restrictions it could use tools on the Agent computer. "
+  + 'Try again; if it keeps happening, update agy on that computer.';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** `1.5.13`, `agy 1.6.0-beta.2`, ... at or above the checked version. Unreadable versions fail closed. */
+/** `1.5.19`, `agy 1.6.0-beta.2`, ... at or above the checked version. Unreadable versions fail closed. */
 export function isAntigravityRemoteWorkspaceVersionSupported(version: string | null | undefined): boolean {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(typeof version === 'string' ? version : '');
   if (!match) return false;
@@ -160,28 +149,29 @@ export function buildAntigravityHostedMcpServers(hosted: DeviceHostedSession): {
 }
 
 /**
- * Restricted Agy agent definition for remote-workspace mode.
- * `tools` is an allow-list of Agy's own tools (`search_web` touches no local machine);
- * `mcpServers` names the tunnel servers only — URLs and tokens stay in `session/new`.
+ * How agy names a server's tools (`mcp_<server>_<tool>`): other characters become `_`; agy 1.5.20
+ * keeps hyphens, older spellings turned them into `_` as well.
  */
-export function buildAntigravityRemoteAgentDefinition(
+function mcpToolPrefixes(server: string): string[] {
+  const underscored = `mcp_${server.replace(/[^A-Za-z0-9_]/g, '_')}_`;
+  const hyphenated = `mcp_${server.replace(/[^A-Za-z0-9_-]/g, '_')}_`;
+  return underscored === hyphenated ? [underscored] : [underscored, hyphenated];
+}
+
+/**
+ * Instructions appended to agy's own system prompt in remote-workspace mode. They replace the
+ * local-task sandbox notes, which describe tools this mode turns off.
+ */
+export function buildAntigravityRemoteInstructions(
   hosted: DeviceHostedSession,
   serverNames: readonly string[],
   localWorkingDir: string,
 ): string {
   const others = serverNames.filter(name => name !== DEVICE_HOSTED_EXEC_MCP_SERVER);
   return [
-    '---',
-    `name: ${ANTIGRAVITY_REMOTE_AGENT_NAME}`,
-    'description: Works on a project that is on another computer, through the tools Cindy provides.',
-    'tools:',
-    '  - search_web',
-    'mcpServers:',
-    ...serverNames.map(name => `  - name: ${name}`),
-    '---',
     'You are a coding agent running inside Cindy. The project you are working on is on another computer, not on this one.',
     '',
-    `You have no file or shell tools of your own in this task. Everything that reads or changes files, or runs commands, goes through the MCP server \`${DEVICE_HOSTED_EXEC_MCP_SERVER}\` (Bash: { command }, BashOutput: { bash_id }, KillShell: { shell_id }, Read: { file_path }, Write: { file_path, content }, Edit: { file_path, old_string, new_string }, NotebookEdit: { notebook_path, new_source }). Those tools run on the computer the project is on.`,
+    `Your own file and shell tools are turned off in this task: calls to them are refused. Everything that reads or changes files, or runs commands, goes through the MCP server \`${DEVICE_HOSTED_EXEC_MCP_SERVER}\` (Bash: { command }, BashOutput: { bash_id }, KillShell: { shell_id }, Read: { file_path }, Write: { file_path, content }, Edit: { file_path, old_string, new_string }, NotebookEdit: { notebook_path, new_source }). Those tools run on the computer the project is on.`,
     ...(others.length
       ? [`The other MCP servers of this task (${others.map(name => `\`${name}\``).join(', ')}) are Cindy's own tools on that computer. List a server's tools before you use them.`]
       : []),
@@ -189,9 +179,88 @@ export function buildAntigravityRemoteAgentDefinition(
     deviceHostedEnvironmentNote(hosted, localWorkingDir),
     '',
     '- Search files with Bash (rg, find, ls). Read a file before you edit it, and make the smallest change that does the job.',
+    '- Subagents, workflows and the browser agent are turned off in this task; do the work yourself with the MCP tools.',
     '- Never say you read, changed or ran something unless the tool call for it succeeded. If a tool is refused or missing, say so instead of guessing.',
-    '',
   ].join('\n');
+}
+
+const escapeLiteral = (ch: string) => (/[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch);
+const escapeInClass = (ch: string) => (/[\\\]^[-]/.test(ch) ? `\\${ch}` : ch);
+
+interface TrieNode {
+  children: Map<string, TrieNode>;
+  end: boolean;
+  open: boolean;
+}
+
+/**
+ * A regular expression (RE2, the syntax agy uses) matching every whole string except the exact
+ * `names` and those starting with one of `prefixes`. RE2 has no lookahead, so it walks a trie of
+ * the allowed strings: wherever a string leaves the trie it is matched; below a prefix nothing is.
+ * (Ported from the official Antigravity plugin.)
+ */
+function everythingExcept(names: Iterable<string>, prefixes: Iterable<string>): string {
+  const node = (): TrieNode => ({ children: new Map(), end: false, open: false });
+  const root = node();
+  const add = (word: string, open: boolean) => {
+    let at = root;
+    for (const ch of word) {
+      if (at.open) return;
+      let next = at.children.get(ch);
+      if (!next) {
+        next = node();
+        at.children.set(ch, next);
+      }
+      at = next;
+    }
+    if (open) {
+      at.open = true;
+      at.children.clear();
+    } else {
+      at.end = true;
+    }
+  };
+  for (const prefix of prefixes) add(prefix, true);
+  for (const name of names) add(name, false);
+  const build = (at: TrieNode): string => {
+    const keys = [...at.children.keys()];
+    const branches = [keys.length ? `[^${keys.map(escapeInClass).join('')}].*` : '.+'];
+    for (const [ch, child] of at.children) {
+      if (!child.open) branches.push(`${escapeLiteral(ch)}${build(child)}`);
+    }
+    if (!at.end) branches.push('');
+    return `(?:${branches.join('|')})`;
+  };
+  return `(?s)^${build(root)}$`;
+}
+
+/** The tools the `PreToolUse` hook denies: all but the task's MCP tools and agy's harmless built-ins. */
+export function buildAntigravityRemoteHookMatcher(serverNames: readonly string[]): string {
+  return everythingExcept(ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS, serverNames.flatMap(mcpToolPrefixes));
+}
+
+/**
+ * The hook commands. agy runs them with `sh -c` (macOS, Linux) or `cmd /c` (Windows) in `.agents/`;
+ * a missing deny file fails the command, which also stops the tool.
+ */
+function hookCommands(platform: NodeJS.Platform): { preInvocation: string; preToolUse: string } {
+  return platform === 'win32'
+    ? { preInvocation: `type nul > ${HOOK_MARKER_FILE}`, preToolUse: `type ${HOOK_DENY_FILE}` }
+    : { preInvocation: `: > ${HOOK_MARKER_FILE}`, preToolUse: `cat ${HOOK_DENY_FILE}` };
+}
+
+/** `.agents/hooks.json` of a remote-workspace launch. */
+export function buildAntigravityRemoteHooks(serverNames: readonly string[], platform: NodeJS.Platform = process.platform): Record<string, unknown> {
+  const commands = hookCommands(platform);
+  return {
+    [HOOK_NAME]: {
+      PreInvocation: [{ type: 'command', command: commands.preInvocation, timeout: HOOK_TIMEOUT_SECONDS }],
+      PreToolUse: [{
+        matcher: buildAntigravityRemoteHookMatcher(serverNames),
+        hooks: [{ type: 'command', command: commands.preToolUse, timeout: HOOK_TIMEOUT_SECONDS }],
+      }],
+    },
+  };
 }
 
 async function pruneStaleLaunchDirs(stateDir: string, now = Date.now()): Promise<void> {
@@ -209,30 +278,44 @@ async function pruneStaleLaunchDirs(stateDir: string, now = Date.now()): Promise
   );
 }
 
+export interface AntigravityRemoteWorkspaceDir {
+  /** Agy's working directory for this launch; it holds only `.agents/` with the hooks. */
+  dir: string;
+  /** Whether agy has run the `PreInvocation` hook of this launch (it loaded the hooks). */
+  hooksLoaded(): boolean;
+  cleanup(): Promise<void>;
+}
+
 /**
- * Prepare an isolated launch directory containing only `.agents/agents/cindy-remote.md`.
- * Passing this directory as `cwd` keeps the remote-agent definition completely separate
- * from both the Agent computer's files and the controller's synced shadow files.
+ * Prepare an isolated launch directory containing only the hooks of this launch. Passing it as
+ * agy's `cwd` keeps them separate from both the Agent computer's files and the controller's
+ * synced shadow files; each launch gets a fresh directory, so the marker is this launch's own.
  */
 export async function prepareAntigravityRemoteWorkspaceDir(
   stateDir: string,
-  hosted: DeviceHostedSession,
   serverNames: readonly string[],
-  localWorkingDir: string,
-): Promise<{ dir: string; cleanup(): Promise<void> }> {
+  platform: NodeJS.Platform = process.platform,
+): Promise<AntigravityRemoteWorkspaceDir> {
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   await pruneStaleLaunchDirs(stateDir);
   const dir = await mkdtemp(path.join(stateDir, LAUNCH_DIR_PREFIX));
-  const agentsDir = path.join(dir, '.agents', 'agents');
+  const agentsDir = path.join(dir, '.agents');
   await mkdir(agentsDir, { recursive: true, mode: 0o700 });
   await writeFile(
-    path.join(agentsDir, `${ANTIGRAVITY_REMOTE_AGENT_NAME}.md`),
-    buildAntigravityRemoteAgentDefinition(hosted, serverNames, localWorkingDir),
+    path.join(agentsDir, HOOK_DENY_FILE),
+    `${JSON.stringify({ decision: 'deny', reason: HOOK_DENY_REASON })}\n`,
     { encoding: 'utf8', mode: 0o600 },
   );
+  await writeFile(
+    path.join(agentsDir, 'hooks.json'),
+    `${JSON.stringify(buildAntigravityRemoteHooks(serverNames, platform), null, 2)}\n`,
+    { encoding: 'utf8', mode: 0o600 },
+  );
+  const marker = path.join(agentsDir, HOOK_MARKER_FILE);
   let cleaned = false;
   return {
     dir,
+    hooksLoaded: () => existsSync(marker),
     async cleanup() {
       if (cleaned) return;
       cleaned = true;
@@ -255,13 +338,13 @@ function unwrapMcpArguments(input: Record<string, unknown>): Record<string, unkn
   return {};
 }
 
-/** `mcp_cindy_exec_Bash` -> `{ server: 'cindy_exec', tool: 'Bash' }` for a session server. */
+/** `mcp_cindy_exec_Bash` -> `{ server: 'cindy_exec', tool: 'Bash' }` for a session server (longest name wins). */
 function matchDirectMcpTool(name: string | undefined, serverNames: readonly string[]): { server: string; tool: string } | null {
   if (!name || !name.startsWith('mcp_')) return null;
   let found: { server: string; tool: string } | null = null;
   for (const server of serverNames) {
-    const prefix = `mcp_${server.replace(/[^A-Za-z0-9_]/g, '_')}_`;
-    if (name.startsWith(prefix) && name.length > prefix.length && (!found || server.length > found.server.length)) {
+    const prefix = mcpToolPrefixes(server).find(candidate => name.startsWith(candidate) && name.length > candidate.length);
+    if (prefix && (!found || server.length > found.server.length)) {
       found = { server, tool: name.slice(prefix.length) };
     }
   }
@@ -271,21 +354,34 @@ function matchDirectMcpTool(name: string | undefined, serverNames: readonly stri
 export type AntigravityRemoteToolVerdict =
   | { action: 'pass' }
   | { action: 'rewrite'; toolCall: AcpToolCallFields; autoApproveOnce?: boolean }
+  | { action: 'reject' }
   | { action: 'block'; reason: string; tool: string };
 
 /**
  * Inspect ACP tool updates and permission requests for a remote-workspace session:
- *  - Recognises MCP calls to the session's tunnel servers in both forms Agy 1.5.13 emits
- *    (`call_mcp_tool` with nested `{ ServerName, ToolName, Arguments }` in new sessions,
- *    and `mcp_<server>_<tool>` in resumed sessions), rewrites them to Cindy's tool names
- *    (`Bash`, `Read`, ..., or `mcp__<server>__<tool>`), and hands permission gating off to
+ *  - Recognises MCP calls to the session's tunnel servers (`mcp_<server>_<tool>`, and the nested
+ *    `call_mcp_tool` `{ ServerName, ToolName, Arguments }` form), rewrites them to Cindy's tool
+ *    names (`Bash`, `Read`, ..., or `mcp__<server>__<tool>`), and hands permission gating off to
  *    the task computer's MCP approval layer (`autoApproveOnce: true`).
- *  - Fails closed (`block`) on any non-MCP tool call with a local kind, and on any named
- *    tool outside `ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS` (including unknown future tools).
+ *  - Any other tool that touches this computer (a local kind, or a name outside
+ *    ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS) is denied by the hook before it runs; agy reports it
+ *    `in_progress`, then `failed`, and those updates pass so the user sees the refused call. One
+ *    reported `completed` ran despite the hooks and stops the task (`block`); a permission request
+ *    for one is refused (`reject`).
  */
 export function createAntigravityRemoteWorkspaceGuard(serverNames: readonly string[]) {
   const allowedServers = new Set(serverNames);
   const seenMcpCalls = new Map<string, { title: string; kind: string }>();
+  /** Calls that must never complete, with the tool they named. */
+  const refusedCalls = new Map<string, string>();
+
+  const remember = <T>(map: Map<string, T>, id: string, value: T) => {
+    if (map.size >= MAX_TRACKED_CALLS && !map.has(id)) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+    map.set(id, value);
+  };
 
   function inspect(toolCall: AcpToolCallFields, source: 'update' | 'permission'): AntigravityRemoteToolVerdict {
     const id = toolCall.toolCallId;
@@ -304,13 +400,7 @@ export function createAntigravityRemoteWorkspaceGuard(serverNames: readonly stri
         title: isExec ? matched.tool : `mcp__${matched.server}__${matched.tool}`,
         kind: isExec ? (EXEC_TOOL_KINDS[matched.tool] ?? 'other') : 'other',
       };
-      if (id) {
-        if (seenMcpCalls.size >= MAX_TRACKED_MCP_CALLS && !seenMcpCalls.has(id)) {
-          const oldest = seenMcpCalls.keys().next().value;
-          if (oldest !== undefined) seenMcpCalls.delete(oldest);
-        }
-        seenMcpCalls.set(id, known);
-      }
+      if (id) remember(seenMcpCalls, id, known);
     }
     if (known) {
       const next: AcpToolCallFields = {
@@ -335,19 +425,23 @@ export function createAntigravityRemoteWorkspaceGuard(serverNames: readonly stri
     }
 
     const kind = toolCall.kind ?? '';
-    const block = (tool: string): AntigravityRemoteToolVerdict => ({
-      action: 'block', reason: ANTIGRAVITY_REMOTE_TOOL_BLOCKED_MESSAGE, tool,
-    });
-    if (ANTIGRAVITY_LOCAL_TOOL_KINDS.has(kind)) return block(toolName || kind);
     const name = toolName?.toLowerCase();
-    // `call_mcp_tool` updates whose arguments have not arrived yet carry no server to check.
-    // A permission request carries its arguments, and passing it would let Agy's own
-    // approval allow a server outside this task (Full access allows every request).
-    if (name === 'call_mcp_tool' && source === 'update' && !(isRecord(raw) && 'ServerName' in raw)) {
-      return { action: 'pass' };
+    let refused: string | undefined;
+    if (ANTIGRAVITY_LOCAL_TOOL_KINDS.has(kind)) {
+      refused = toolName || kind;
+    } else if (name === 'call_mcp_tool' && source === 'update' && !(isRecord(raw) && 'ServerName' in raw)) {
+      // `call_mcp_tool` updates whose arguments have not arrived yet carry no server to check.
+    } else if (name && !ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS.has(name)) {
+      refused = toolName!;
     }
-    if (name && !ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS.has(name)) return block(toolName!);
-    // Status-only updates of an already admitted call carry neither name nor kind.
+    if (refused === undefined && id) refused = refusedCalls.get(id);
+    if (refused === undefined) return { action: 'pass' };
+    if (id) remember(refusedCalls, id, refused);
+    // The hook should have stopped it; a request to approve it means agy is about to run it.
+    if (source === 'permission') return { action: 'reject' };
+    if (toolCall.status === 'completed') {
+      return { action: 'block', reason: ANTIGRAVITY_REMOTE_TOOL_BLOCKED_MESSAGE, tool: refused };
+    }
     return { action: 'pass' };
   }
 

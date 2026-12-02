@@ -50,17 +50,15 @@ import {
 } from './native-state.js';
 import { createAntigravitySubagentRunsReader } from './subagent-runs.js';
 import {
-  ANTIGRAVITY_REMOTE_AGENT_NAME,
-  ANTIGRAVITY_REMOTE_AGENT_START_ATTEMPTS,
+  ANTIGRAVITY_REMOTE_HOOKS_NOT_LOADED_MESSAGE,
   ANTIGRAVITY_REMOTE_WORKSPACE_MIN_VERSION,
-  AntigravityRemoteAgentUnavailableError,
-  antigravityRemoteAgentFellBack,
   buildAntigravityHostedMcpServers,
+  buildAntigravityRemoteInstructions,
   createAntigravityRemoteWorkspaceGuard,
   isAntigravityRemoteWorkspaceVersionSupported,
-  listAntigravityAcpLogs,
   prepareAntigravityRemoteWorkspaceDir,
 } from './remote-workspace.js';
+import { warmMcpServers, type McpWarmup } from './mcp-warmup.js';
 import { loadMemoryContext } from '../../memory/context.js';
 import { resolveMemoryScopeKey } from '../../memory/scope-resolver.js';
 
@@ -321,22 +319,9 @@ export class AntigravityAgent extends BaseAgent {
   }
 
   async startSession(opts: StartSessionOptions): Promise<AgentSessionHandle> {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await this.startSessionOnce(opts);
-      } catch (error) {
-        // Only a confirmed exit (AgentStartupStoppedError) makes a fresh start safe.
-        const fellBack = error instanceof AgentStartupStoppedError
-          && error.cause instanceof AntigravityRemoteAgentUnavailableError;
-        if (!fellBack || attempt >= ANTIGRAVITY_REMOTE_AGENT_START_ATTEMPTS) throw error;
-        this.agyDeps.logger.warn('Agy started without the restricted remote agent; restarting it', { attempt });
-      }
-    }
-  }
-
-  private async startSessionOnce(opts: StartSessionOptions): Promise<AgentSessionHandle> {
     let bridge: Awaited<ReturnType<AntigravityAgentDeps['prepareAcp']>> | undefined;
     let remoteWorkspace: Awaited<ReturnType<typeof prepareAntigravityRemoteWorkspaceDir>> | undefined;
+    let warmup: McpWarmup | undefined;
     let endpoint: ReturnType<typeof startAgyAcpProcess> | undefined;
     let releaseStoppedResources: Promise<void> | undefined;
     let mode: PermissionMode = opts.permissionMode === 'plan' ? 'default' : opts.permissionMode ?? 'auto';
@@ -360,6 +345,12 @@ export class AntigravityAgent extends BaseAgent {
         }
       }
       const cwd = await realpath(opts.workingDir);
+      const hostedMcp = hosted ? buildAntigravityHostedMcpServers(hosted) : undefined;
+      // Device-hosted: start the tunnel MCP handshakes now, while the rest of the start runs, so
+      // agy finds them done inside its five-second MCP preload (mcp-warmup.ts).
+      if (hostedMcp) {
+        warmup = warmMcpServers(hostedMcp.servers, { log: text => this.agyDeps.logger.info(`antigravity: ${text}`) });
+      }
       const manager = this.agyDeps.makerMemory;
       const memoryEnabled = hosted
         ? opts.makerMemoryEnabled === true
@@ -378,7 +369,9 @@ export class AntigravityAgent extends BaseAgent {
       const hostedRoster = hosted ? deviceHostedGhostRoster(hosted, opts.ghostRosterSnapshot, () => '') : '';
       const systemPromptAppend = [
         this.agyDeps.runtimeConfig.systemPrompt,
-        hosted ? undefined : this.agyDeps.localSystemPrompt,
+        hosted && hostedMcp
+          ? buildAntigravityRemoteInstructions(hosted, hostedMcp.serverNames, cwd)
+          : this.agyDeps.localSystemPrompt,
         memory?.rules,
         memory?.index,
         hostedRoster,
@@ -476,13 +469,11 @@ export class AntigravityAgent extends BaseAgent {
       const agyEnv = this.agyDeps.getEnv();
       const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
       await seedAgyStateDir(stateDir, nativeHomeDir ? { homeDir: nativeHomeDir } : undefined);
-      const hostedMcp = hosted ? buildAntigravityHostedMcpServers(hosted) : undefined;
-      if (hosted && hostedMcp) {
-        remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hosted, hostedMcp.serverNames, cwd);
+      if (hostedMcp) {
+        remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hostedMcp.serverNames);
       }
       const launchCwd = remoteWorkspace ? remoteWorkspace.dir : cwd;
       const remoteGuard = hostedMcp ? createAntigravityRemoteWorkspaceGuard(hostedMcp.serverNames) : undefined;
-      const priorAcpLogs = hosted ? await listAntigravityAcpLogs(stateDir) : undefined;
       let readOnlySandboxDirs: string[] | undefined;
       if (!hosted && extraDirs.length > 0) {
         const canonicalizeDir = async (dir: string) => realpath(dir).catch(() => path.resolve(dir));
@@ -493,18 +484,20 @@ export class AntigravityAgent extends BaseAgent {
       }
       const useG1Credits = this.agyDeps.getSettings?.().useG1Credits === true;
       const logCursor = await markAgyLogs(stateDir);
-      const launchedAt = Date.now();
       endpoint = startAgyAcpProcess(
         this.deps.binaryPath,
         launchCwd,
         stateDir,
         agyEnv,
-        hosted ? { agent: ANTIGRAVITY_REMOTE_AGENT_NAME, useG1Credits } : { readOnlyDirs: readOnlySandboxDirs, useG1Credits },
+        hosted ? { useG1Credits } : { readOnlyDirs: readOnlySandboxDirs, useG1Credits },
       );
       const subagentReader = createAntigravitySubagentRunsReader(stateDir);
       const cleanupWorkspace = remoteWorkspace;
+      // agy talks to the tunnel servers through the warm-up relay for the whole session.
+      const liveWarmup = warmup;
       releaseStoppedResources = endpoint.whenStopped.then(async () => {
         subagentReader.clearCache();
+        await liveWarmup?.close();
         await cleanupWorkspace?.cleanup();
         taskBridge.dispose();
       }).catch(() => {
@@ -516,6 +509,17 @@ export class AntigravityAgent extends BaseAgent {
         cwd: launchCwd,
         clientInfo: agyClientInfo(this.agyDeps.clientVersion),
         mcpServers: hostedMcp ? hostedMcp.servers : taskBridge.servers,
+        ...(liveWarmup ? {
+          resolveMcpServers: async (accepted) => {
+            const warmed = new Map((await liveWarmup.ready).map(server => [server.name, server]));
+            return accepted.map(server => warmed.get(server.name) ?? server);
+          },
+        } : {}),
+        // Model output before agy ran this launch's PreInvocation hook means the hooks that keep
+        // it off this computer were not loaded (remote-workspace.ts).
+        ...(cleanupWorkspace ? {
+          verifyFirstModelOutput: () => (cleanupWorkspace.hooksLoaded() ? undefined : ANTIGRAVITY_REMOTE_HOOKS_NOT_LOADED_MESSAGE),
+        } : {}),
         resumeSessionId,
         logger: this.agyDeps.logger,
         requestTimeoutMs: AGY_HANDSHAKE_TIMEOUT_MS,
@@ -576,7 +580,6 @@ export class AntigravityAgent extends BaseAgent {
       sessionRef = session;
       const liveEndpoint = endpoint;
       if (session.droppedMcpServers.length > 0) throw new Error('Agy did not advertise support for the Cindy MCP bridge. Update Agy and try again.');
-      if (hosted && await antigravityRemoteAgentFellBack(stateDir, launchedAt, priorAcpLogs)) throw new AntigravityRemoteAgentUnavailableError();
       if (!session.model) throw new Error('Agy did not return a model catalog. Check Agy sign-in and the configured proxy.');
       // Let post-handshake `available_commands_update` (for `/compact`) and `usage_update`
       // settle so immediate cold-session `/compact` does not race ahead of discovery.
@@ -689,6 +692,7 @@ export class AntigravityAgent extends BaseAgent {
         }
         await releaseStoppedResources;
       } else {
+        await warmup?.close();
         await remoteWorkspace?.cleanup();
         bridge?.dispose();
       }

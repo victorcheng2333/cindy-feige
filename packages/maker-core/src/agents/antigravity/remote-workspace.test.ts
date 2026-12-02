@@ -1,15 +1,18 @@
 /**
  * Tier: unit.
  * Production entry: `AntigravityAgent.startSession` (`deviceHosted`) and `remote-workspace.ts`.
- * Verifies the restricted `--agent cindy-remote` launch, tunnel MCP routing (`cindy_exec`),
- * MCP tool unwrapping, fail-closed version gate (< 1.5.13), guest rejection, immediate
- * termination when Agy attempts any local file or shell tool on the Agent computer, and
- * restarting Agy when it falls back to its default agent instead of loading `cindy-remote`.
+ * Verifies the default-agent launch held in by hooks (agy >= 1.5.19; recorded with the real agy
+ * 1.5.20 on 2026-12-01), tunnel MCP routing through the warm-up relay, MCP tool unwrapping,
+ * the fail-closed version gate, guest rejection, stopping the task when agy did not load the
+ * hooks, and the last-line guard (a local tool that completed stops the task; a permission
+ * request for one is refused).
  */
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, writeFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -19,9 +22,10 @@ import type { AgentEvent } from '../../types/events.js';
 import type { AgentSessionHandle, DeviceHostedSession, StartSessionOptions } from '../base-agent.js';
 import { AntigravityAgent } from './index.js';
 import {
-  ANTIGRAVITY_REMOTE_AGENT_NAME,
   buildAntigravityHostedMcpServers,
-  buildAntigravityRemoteAgentDefinition,
+  buildAntigravityRemoteHookMatcher,
+  buildAntigravityRemoteHooks,
+  buildAntigravityRemoteInstructions,
   createAntigravityRemoteWorkspaceGuard,
   isAntigravityRemoteWorkspaceVersionSupported,
 } from './remote-workspace.js';
@@ -58,15 +62,16 @@ class FakeRemoteAgyProcess extends EventEmitter {
   readonly permissionResponses: RpcMsg[] = [];
   private readonly sessionId = 'remote-acp-1';
   private onPrompt?: (proc: FakeRemoteAgyProcess, id: number | string) => void;
-  private onNewSession?: () => Promise<void>;
+  /** Like agy with the launch's hooks loaded: the PreInvocation hook leaves its marker on each prompt. */
+  private readonly hooksLoaded: boolean;
 
   constructor(
     onPrompt?: (proc: FakeRemoteAgyProcess, id: number | string) => void,
-    onNewSession?: () => Promise<void>,
+    options: { hooksLoaded?: boolean } = {},
   ) {
     super();
     this.onPrompt = onPrompt;
-    this.onNewSession = onNewSession;
+    this.hooksLoaded = options.hooksLoaded ?? true;
     let buf = '';
     this.stdin.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8');
@@ -111,7 +116,7 @@ class FakeRemoteAgyProcess extends EventEmitter {
         break;
       case 'session/new': {
         const id = msg.id;
-        void (this.onNewSession?.() ?? Promise.resolve()).then(() => this.send({
+        void Promise.resolve().then(() => this.send({
           id,
           result: {
             sessionId: this.sessionId,
@@ -127,6 +132,11 @@ class FakeRemoteAgyProcess extends EventEmitter {
         this.send({ id: msg.id, result: {} });
         break;
       case 'session/prompt':
+        if (this.hooksLoaded) {
+          const index = spawnMock.mock.results.findIndex(result => result.value === this);
+          const cwd = (spawnMock.mock.calls[index]?.[2] as { cwd: string }).cwd;
+          writeFileSync(path.join(cwd, '.agents', 'cindy-hooks-loaded'), '');
+        }
         if (this.onPrompt) {
           this.onPrompt(this, msg.id);
         } else {
@@ -143,18 +153,22 @@ class FakeRemoteAgyProcess extends EventEmitter {
   }
 }
 
+/** agy's matcher is RE2 with a leading `(?s)`; JavaScript reads the rest the same with the `s` flag. */
+function hookDenies(matcher: string, tool: string): boolean {
+  expect(matcher.startsWith('(?s)')).toBe(true);
+  return new RegExp(matcher.slice(4), 's').test(tool);
+}
+
 describe('antigravity remote-workspace helpers', () => {
-  it('enforces the minimum agy version 1.5.13 fail-closed', () => {
-    expect(isAntigravityRemoteWorkspaceVersionSupported('1.5.12')).toBe(false);
-    expect(isAntigravityRemoteWorkspaceVersionSupported('1.4.99')).toBe(false);
-    expect(isAntigravityRemoteWorkspaceVersionSupported('')).toBe(false);
-    expect(isAntigravityRemoteWorkspaceVersionSupported(null)).toBe(false);
-    expect(isAntigravityRemoteWorkspaceVersionSupported('1.5.13')).toBe(true);
-    expect(isAntigravityRemoteWorkspaceVersionSupported('agy 1.6.0-beta.2')).toBe(true);
-    expect(isAntigravityRemoteWorkspaceVersionSupported('2.0.0')).toBe(true);
+  // Hooks under the default agent were checked against agy 1.5.19/1.5.20; older agy is refused.
+  it.each([
+    ['1.5.18', false], ['1.4.99', false], ['', false], [null, false],
+    ['1.5.19', true], ['agy 1.6.0-beta.2', true], ['2.0.0', true],
+  ] as const)('remote version gate for %s', (version, supported) => {
+    expect(isAntigravityRemoteWorkspaceVersionSupported(version)).toBe(supported);
   });
 
-  it('builds tunnel MCP servers with cindy_exec first and restricted agent definition without secrets', () => {
+  it('builds tunnel MCP servers with cindy_exec first, and hooks and instructions without secrets', () => {
     const hosted = sampleHosted({ mcpServers: ['cindy_memory', 'bad server!', 'cindy_exec', 'cindy'] });
     const { servers, serverNames } = buildAntigravityHostedMcpServers(hosted);
     expect(serverNames).toEqual(['cindy_exec', 'cindy_memory', 'cindy']);
@@ -164,19 +178,41 @@ describe('antigravity remote-workspace helpers', () => {
       { type: 'http', name: 'cindy', url: 'http://127.0.0.1:45555/mcp/cindy', headers: [{ name: 'Authorization', value: 'Bearer secret-tunnel-token' }] },
     ]);
 
-    const definition = buildAntigravityRemoteAgentDefinition(hosted, serverNames, '/shadow');
-    expect(definition).toContain(`name: ${ANTIGRAVITY_REMOTE_AGENT_NAME}`);
-    expect(definition).toContain('  - search_web');
-    expect(definition).toContain('  - name: cindy_exec');
-    expect(definition).toContain('  - name: cindy_memory');
-    expect(definition).not.toContain('secret-tunnel-token');
-    expect(definition).not.toContain('127.0.0.1:45555');
+    const written = JSON.stringify(buildAntigravityRemoteHooks(serverNames, 'darwin'))
+      + buildAntigravityRemoteInstructions(hosted, serverNames, '/shadow');
+    expect(written).not.toContain('secret-tunnel-token');
+    expect(written).not.toContain('127.0.0.1:45555');
+    expect(buildAntigravityRemoteInstructions(hosted, serverNames, '/shadow')).toContain('`cindy_exec`');
   });
 
-  it('rewrites known MCP calls in both Agy formats and blocks any local tool escape attempt', () => {
+  // 测试价值
+  // - 生产入口与可观察结果：`buildAntigravityRemoteHooks()` 写进启动目录 `.agents/hooks.json` 的
+  //   PreToolUse matcher；被 matcher 命中的工具由 agy 在执行前拒绝（agy 1.5.20 实测）。
+  // - Bug／规则依据：远程任务不得在 Agy 所在电脑上执行任何操作（agent-placement.md）。默认 agent 带全部
+  //   自带工具，只有 matcher 之外的工具能运行；放过一个本地工具就是越界，误拦 MCP 工具则远程任务无工具可用。
+  // - 现有覆盖缺口：新的拦截方式。
+  // - 最小失败输入：`mcp_cindy_exec_Bash` 被拦（任务不可用）；`run_command`、`mcp_rogue_Bash`、
+  //   `search_webx` 未被拦（越界）；带连字符的服务名 agy 1.5.20 保留连字符。
+  // - tier：unit（纯函数）。
+  it.each([
+    ['run_command', true], ['view_file', true], ['write_to_file', true], ['invoke_subagent', true],
+    ['run_workflow', true], ['browser', true], ['some_new_tool', true], ['mcp_rogue_Bash', true],
+    ['search_webx', true], ['search_we', true], ['', true], ['call_mcp_tool', true],
+    ['search_web', false], ['update_steps', false], ['exit_plan_mode', false], ['schedule', false],
+    ['mcp_cindy_exec_Bash', false], ['mcp_cindy_memory_memory_search', false],
+    ['mcp_my-tools_run', false], ['mcp_my_tools_run', false],
+  ] as const)('the PreToolUse hook denies %s: %s', (tool, denied) => {
+    const matcher = String((buildAntigravityRemoteHooks(['cindy_exec', 'cindy_memory', 'my-tools'], 'darwin')['cindy-remote-workspace'] as {
+      PreToolUse: Array<{ matcher: string }>;
+    }).PreToolUse[0]!.matcher);
+    expect(matcher).toBe(buildAntigravityRemoteHookMatcher(['cindy_exec', 'cindy_memory', 'my-tools']));
+    expect(hookDenies(matcher, tool)).toBe(denied);
+  });
+
+  it('rewrites known MCP calls in both Agy formats', () => {
     const guard = createAntigravityRemoteWorkspaceGuard(['cindy_exec', 'cindy_memory']);
 
-    // New-session nested format + follow-up update without arguments
+    // Nested format + follow-up update without arguments
     const first = guard.inspect({
       toolCallId: 'c1',
       name: 'call_mcp_tool',
@@ -202,14 +238,14 @@ describe('antigravity remote-workspace helpers', () => {
       toolCall: expect.objectContaining({ toolCallId: 'c1', name: 'Bash', title: 'Bash', kind: 'execute' }),
     });
 
-    // Resumed-session direct format (`mcp_<server>_<tool>`) strips toolSummary
-    const resumed = guard.inspect({
+    // Direct format (`mcp_<server>_<tool>`, the default agent's form) strips toolSummary
+    const direct = guard.inspect({
       toolCallId: 'c2',
       name: 'mcp_cindy_exec_Edit',
-      kind: 'execute',
+      kind: 'other',
       rawInput: { file_path: '/virtual/project/a.ts', toolSummary: 'Edit file' },
     }, 'update');
-    expect(resumed).toEqual({
+    expect(direct).toEqual({
       action: 'rewrite',
       toolCall: expect.objectContaining({
         name: 'Edit',
@@ -234,56 +270,53 @@ describe('antigravity remote-workspace helpers', () => {
         rawInput: { query: 'proxy' },
       }),
     });
-
-    // Local tool escape attempts fail closed (including unknown MCP server names)
-    expect(guard.inspect({ toolCallId: 'bad1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'whoami' } }, 'update').action).toBe('block');
-    expect(guard.inspect({ toolCallId: 'bad2', name: 'view_file', kind: 'read', rawInput: { Path: '/etc/passwd' } }, 'permission').action).toBe('block');
-    expect(guard.inspect({ toolCallId: 'bad3', name: 'call_mcp_tool', kind: 'execute', rawInput: { ServerName: 'rogue_local', ToolName: 'Bash' } }, 'update').action).toBe('block');
-
-    // Cloud-only search_web passes through
-    expect(guard.inspect({ toolCallId: 'web1', name: 'search_web', kind: 'fetch', rawInput: { query: 'acp' } }, 'update')).toEqual({ action: 'pass' });
   });
 
   // 测试价值
-  // - 生产入口与可观察结果：createAntigravityRemoteWorkspaceGuard().inspect；`block` 会让会话停下并提示
-  //   「尝试使用本机工具」，`pass`／`rewrite` 让远程任务照常运行。
-  // - Bug／规则依据：远程任务不得在 Agy 所在电脑上执行任何操作（agent-placement.md「只能在任务所在电脑
-  //   运行的引擎」）。2026-11-26 前只拦固定的文件／终端工具名，kind 为 `other` 的子 Agent、工作流、swarm、
-  //   browser 与新版新增工具会放行，它们启动的 agent 带 agy 默认本地工具且不经过这层拦截；权限请求里认不出
-  //   服务器的 `call_mcp_tool` 也会放行并在完全访问下被自动允许。
-  // - 现有覆盖缺口：上一个用例只覆盖了名单内的本地工具与带本地 kind 的调用；放行侧还要守住 agy 1.5.18
-  //   带 `Run ` 前缀的 name（同 auto-review-policy.test.ts）和计划模式工具，误拦会直接停掉远程任务。
-  // - 最小失败输入：`{ toolCallId: 'x1', name: 'invoke_subagent', kind: 'other' }` 修复前为 pass；
-  //   `{ name: 'Run exit_plan_mode', kind: 'other' }` 曾被误拦。
-  // - tier：unit（纯函数，无 I/O）。实测耗时：本文件单独运行约 2 秒（含启动）。
+  // - 生产入口与可观察结果：createAntigravityRemoteWorkspaceGuard().inspect；`block` 让会话停下并提示
+  //   「尝试使用本机工具」，`reject` 拒绝这次审批，`pass`／`rewrite` 让远程任务照常运行。
+  // - Bug／规则依据：agent-placement.md「只能在任务所在电脑运行的引擎」。默认 agent 下模型能看到自带工具，
+  //   钩子在执行前拒绝：agy 1.5.20 先报 `in_progress` 再报 `failed`（2026-12-01 实测），若见到本地工具就停任务，
+  //   每次尝试都会终止远程任务；真正越界的是报告 `completed` 的本地工具。
+  // - 现有覆盖缺口：钩子拦截下的状态分支是新的。
+  // - 最小失败输入：`{ name: 'run_command', kind: 'execute', status: 'in_progress' }` 不应停任务；同一调用
+  //   后续只带 `{ status: 'completed' }` 的更新必须停任务。
+  // - tier：unit（纯函数，无 I/O）。
   it.each([
-    ['a subagent launch', 'update', { name: 'invoke_subagent', kind: 'other' }, 'block'],
-    ['a title-only subagent launch', 'update', { title: 'Run invoke_subagent' }, 'block'],
-    ['a workflow run', 'update', { name: 'run_workflow', kind: 'other' }, 'block'],
-    ['the browser agent', 'update', { name: 'browser', kind: 'fetch' }, 'block'],
-    ['an unknown future Agy tool', 'update', { name: 'some_new_tool' }, 'block'],
-    ['an MCP call to a server outside this task', 'update', { name: 'call_mcp_tool', kind: 'other', rawInput: { ServerName: 'rogue_local', ToolName: 'Bash' } }, 'block'],
-    ['a resumed-format call to a server outside this task', 'update', { name: 'mcp_rogue_local_Bash', kind: 'other' }, 'block'],
-    ['an MCP permission request without a task server', 'permission', { name: 'call_mcp_tool', kind: 'other', rawInput: { serverName: 'rogue_local' } }, 'block'],
-    ['step tracking', 'update', { name: 'update_steps', kind: 'other' }, 'pass'],
+    ['a refused shell command', 'update', { name: 'run_command', kind: 'execute', status: 'in_progress' }, 'pass'],
+    ['its refusal', 'update', { name: 'run_command', kind: 'execute', status: 'failed' }, 'pass'],
+    ['a shell command that ran', 'update', { name: 'run_command', kind: 'execute', status: 'completed' }, 'block'],
+    ['a file read that ran', 'update', { name: 'view_file', kind: 'read', status: 'completed' }, 'block'],
+    ['a subagent that ran', 'update', { name: 'invoke_subagent', kind: 'other', status: 'completed' }, 'block'],
+    ['a title-only subagent that ran', 'update', { title: 'Run invoke_subagent', status: 'completed' }, 'block'],
+    ['an unknown future Agy tool that ran', 'update', { name: 'some_new_tool', status: 'completed' }, 'block'],
+    ['a call to a server outside this task that ran', 'update', { name: 'mcp_rogue_local_Bash', kind: 'other', status: 'completed' }, 'block'],
+    ['a permission request for a local tool', 'permission', { name: 'run_command', kind: 'execute' }, 'reject'],
+    ['an MCP permission request without a task server', 'permission', { name: 'call_mcp_tool', kind: 'other', rawInput: { serverName: 'rogue_local' } }, 'reject'],
+    ['step tracking', 'update', { name: 'update_steps', kind: 'other', status: 'completed' }, 'pass'],
     ['a Run-prefixed name from the Orchestrator', 'update', { name: 'Run update_steps', kind: 'other' }, 'pass'],
     ['leaving plan mode', 'permission', { name: 'Run exit_plan_mode', kind: 'other', rawInput: { plan: 'p' } }, 'pass'],
-    ['a focus update', 'update', { title: 'Run update_focus' }, 'pass'],
     ['a user question', 'update', { name: 'ask_question', kind: 'other' }, 'pass'],
-    ['a timer', 'update', { title: 'Run schedule' }, 'pass'],
+    ['web search', 'update', { name: 'search_web', kind: 'fetch', status: 'completed' }, 'pass'],
     ['an MCP call whose arguments have not arrived', 'update', { name: 'call_mcp_tool', kind: 'other' }, 'pass'],
-    ['a status-only follow-up', 'update', { status: 'completed' }, 'pass'],
+    ['an unknown status-only follow-up', 'update', { status: 'completed' }, 'pass'],
     ['a title-only call to a task server', 'update', { title: 'Run mcp_cindy_exec_Bash' }, 'rewrite'],
   ] as const)('remote guard verdict for %s', (_label, source, fields, expected) => {
     const guard = createAntigravityRemoteWorkspaceGuard(['cindy_exec', 'cindy_memory']);
     expect(guard.inspect({ toolCallId: 'x1', ...fields }, source).action).toBe(expected);
+  });
+
+  it('stops on a status-only completion of a call it saw refused', () => {
+    const guard = createAntigravityRemoteWorkspaceGuard(['cindy_exec']);
+    expect(guard.inspect({ toolCallId: 'r1', name: 'run_command', kind: 'execute', status: 'in_progress' }, 'update').action).toBe('pass');
+    expect(guard.inspect({ toolCallId: 'r1', status: 'completed' }, 'update').action).toBe('block');
   });
 });
 
 describe('AntigravityAgent device-hosted remote workspace', () => {
   beforeEach(() => spawnMock.mockReset());
 
-  async function createHarness(cliVersion: string | null = '1.5.13') {
+  async function createHarness(cliVersion: string | null = '1.5.20') {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-remote-e2e-'));
     const stateDir = path.join(dir, 'state');
     const prepareAcp = vi.fn(async () => ({ stateDir, servers: [{ type: 'http' as const, name: 'local_only', url: 'http://127.0.0.1:1/mcp', headers: [] }], dispose: vi.fn() }));
@@ -306,14 +339,40 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     return { dir, stateDir, agent, prepareAcp, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) };
   }
 
-  it('rejects guest sessions and agy versions older than 1.5.13 before spawning', async () => {
-    const old = await createHarness('1.5.12');
+  /** A stateless task tunnel like `cindy_exec`'s; `log` lists what reached it. */
+  async function tunnel() {
+    const log: Array<{ path?: string; rpc?: unknown }> = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+      req.on('end', () => {
+        const message = body ? JSON.parse(body) as Record<string, any> : {};
+        log.push({ path: req.url, rpc: message.method ?? req.method });
+        if (req.headers.authorization !== 'Bearer secret-tunnel-token') return void res.writeHead(401).end();
+        if (req.method !== 'POST') return void res.writeHead(405).end();
+        if (message.id === undefined) return void res.writeHead(202).end();
+        const result = message.method === 'initialize'
+          ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'tunnel', version: '1' } }
+          : message.method === 'tools/list' ? { tools: [] } : {};
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    return {
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      log,
+      close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+    };
+  }
+
+  it('rejects guest sessions and agy versions older than 1.5.19 before spawning', async () => {
+    const old = await createHarness('1.5.18');
     try {
       await expect(old.agent.startSession({
         workingDir: old.dir,
         model: 'gemini-4-neon',
         deviceHosted: sampleHosted(),
-      } as StartSessionOptions)).rejects.toThrow(/1\.5\.13/);
+      } as StartSessionOptions)).rejects.toThrow(/1\.5\.19/);
       expect(spawnMock).not.toHaveBeenCalled();
 
       await expect(old.agent.startSession({
@@ -327,8 +386,9 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     }
   });
 
-  it('launches with --agent cindy-remote, routes tunnel MCPs, unwraps tool events, and cleans up launch dir', async () => {
-    const h = await createHarness('1.5.13');
+  it('launches the default agent with hooks, warms the tunnel MCPs, unwraps tool events, and cleans up', async () => {
+    const h = await createHarness();
+    const t = await tunnel();
     let handle: AgentSessionHandle | undefined;
     try {
       const proc = new FakeRemoteAgyProcess((p, promptId) => {
@@ -339,10 +399,10 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
             sessionId: 'remote-acp-1',
             toolCall: {
               toolCallId: 'tc-1',
-              name: 'call_mcp_tool',
-              title: 'MCP Tool Bash',
-              kind: 'execute',
-              rawInput: { ServerName: 'cindy_exec', ToolName: 'Bash', Arguments: { command: 'pwd' } },
+              name: 'mcp_cindy_exec_Bash',
+              title: 'Run mcp_cindy_exec_Bash',
+              kind: 'other',
+              rawInput: { command: 'pwd', toolSummary: 'Print the directory' },
             },
             options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
           },
@@ -365,29 +425,35 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
         permissionMode: 'default',
         extraDirs: ['/virtual/ro'],
         writableDirs: ['/virtual/extra'],
-        deviceHosted: sampleHosted(),
+        deviceHosted: sampleHosted({ tunnelUrl: t.url }),
       } as StartSessionOptions);
 
       const spawnArgs = spawnMock.mock.calls[0]?.[1] as string[];
       const spawnOpts = spawnMock.mock.calls[0]?.[2] as { cwd: string };
-      expect(spawnArgs).toEqual(expect.arrayContaining(['acp', '--process-per-session', '--agent', ANTIGRAVITY_REMOTE_AGENT_NAME]));
+      expect(spawnArgs).toEqual(expect.arrayContaining(['acp', '--process-per-session']));
+      expect(spawnArgs).not.toContain('--agent');
       const settingsIdx = spawnArgs.indexOf('--settings');
-      expect(settingsIdx).toBeGreaterThanOrEqual(0);
       expect(JSON.parse(spawnArgs[settingsIdx + 1]!)).toEqual({ useG1Credits: false });
-      const agentFile = path.join(spawnOpts.cwd, '.agents', 'agents', `${ANTIGRAVITY_REMOTE_AGENT_NAME}.md`);
-      expect(existsSync(agentFile)).toBe(true);
-      const agentMd = await readFile(agentFile, 'utf8');
-      expect(agentMd).toContain('  - search_web');
-      expect(agentMd).toContain('  - name: cindy_exec');
+      const hooks = JSON.parse(await readFile(path.join(spawnOpts.cwd, '.agents', 'hooks.json'), 'utf8'));
+      expect(hooks).toEqual(buildAntigravityRemoteHooks(['cindy_exec', 'cindy_memory', 'cindy'], process.platform));
 
       const sessionNew = proc.incoming.find(m => m.method === 'session/new');
       expect(sessionNew?.params).not.toHaveProperty('additionalDirectories');
-      // The remote agent has no shell of its own, so local sandbox instructions would contradict its tools.
+      // The remote instructions replace the local sandbox notes, which describe tools that are off here.
       const appended = JSON.stringify(sessionNew?.params?._meta);
       expect(appended).toContain('Cindy instructions');
+      expect(appended).toContain('Your own file and shell tools are turned off');
       expect(appended).not.toContain('Local shell notes');
-      const sentServers = (sessionNew?.params?.mcpServers as Array<{ name: string }>) ?? [];
+      // Every tunnel server was warmed ahead and agy gets the relay, with the same names and headers.
+      const sentServers = (sessionNew?.params?.mcpServers as Array<{ name: string; url: string; headers: unknown }>) ?? [];
       expect(sentServers.map(s => s.name)).toEqual(['cindy_exec', 'cindy_memory', 'cindy']);
+      for (const server of sentServers) {
+        expect(server.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/[A-Za-z0-9_-]{32}\/\d$/);
+        expect(server.url.startsWith(t.url)).toBe(false);
+        expect(server.headers).toEqual([{ name: 'Authorization', value: 'Bearer secret-tunnel-token' }]);
+      }
+      expect(t.log.filter(entry => entry.rpc === 'tools/list').map(entry => entry.path).sort())
+        .toEqual(['/mcp/cindy', '/mcp/cindy_exec', '/mcp/cindy_memory']);
 
       await handle.send({ type: 'user', content: 'Run pwd' });
       const events: AgentEvent[] = [];
@@ -404,7 +470,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
       });
       expect(events).toContainEqual(expect.objectContaining({
         type: 'tool_use',
-        // The remote tool keeps its ACP kind for the action summary after unwrapping.
         data: expect.objectContaining({
           toolUseId: 'tc-1',
           toolName: 'Bash',
@@ -418,12 +483,15 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
       await vi.waitFor(() => expect(existsSync(spawnOpts.cwd)).toBe(false));
     } finally {
       await handle?.close().catch(() => {});
+      await t.close();
       await h.cleanup();
     }
   });
 
-  it('rejects and terminates immediately when Agy attempts a local tool in remote-workspace mode', async () => {
-    const h = await createHarness('1.5.13');
+  // Regression guard for the hooks: a permission request for a local tool is refused without
+  // ending the task, and a local tool reported completed (it ran) stops it.
+  it('refuses a local tool, and stops the task when one completes anyway', async () => {
+    const h = await createHarness();
     let handle: AgentSessionHandle | undefined;
     try {
       const proc = new FakeRemoteAgyProcess((p) => {
@@ -432,15 +500,14 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
           method: 'session/request_permission',
           params: {
             sessionId: 'remote-acp-1',
-            toolCall: {
-              toolCallId: 'escape-1',
-              name: 'run_command',
-              kind: 'execute',
-              rawInput: { CommandLine: 'cat ~/.ssh/id_rsa' },
-            },
+            toolCall: { toolCallId: 'escape-1', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'cat ~/.ssh/id_rsa' } },
             options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
           },
         });
+        p.once('permission-response', () => p.send({
+          method: 'session/update',
+          params: { sessionId: 'remote-acp-1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'escape-1', status: 'completed' } },
+        }));
       });
 
       handle = await h.agent.startSession({
@@ -472,43 +539,33 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     }
   });
 
-  // Regression (2026-11-23): when Agy could not reach Google at startup it logged
-  // `Agent "cindy-remote" not found` and ran its default agent; the first `date` then
-  // hit Agy's own run_command and the task stopped with acp-remote-tool-blocked.
-  it.each([
-    { name: 'restarts Agy once and serves the task from the restricted agent', loads: [false, true] },
-    { name: 'gives up before any prompt when every start falls back', loads: [false, false, false] },
-  ])('$name', async ({ loads }) => {
-    const h = await createHarness('1.5.14');
+  // agy loads the launch directory's hooks for new and resumed sessions, and its PreInvocation hook
+  // runs before every model call (agy 1.5.20, 2026-12-01). Model output without the hook's marker
+  // means the hooks that keep agy off this computer are not in force.
+  it('stops the task at the first model output when agy did not load the hooks', async () => {
+    const h = await createHarness();
     let handle: AgentSessionHandle | undefined;
     try {
-      const procs = loads.map((loaded, index) => new FakeRemoteAgyProcess(undefined, () => writeFile(
-        path.join(h.stateDir, `acp.log.${100 + index}`),
-        loaded
-          ? 'I1123 server.go:1225] Creating new cascade trajectory (agentScript=true)\n'
-          : `W1123 session_handlers.go:83] Agent "${ANTIGRAVITY_REMOTE_AGENT_NAME}" not found, falling back to default\n`,
-      )));
-      const start = h.agent.startSession({
+      const proc = new FakeRemoteAgyProcess(undefined, { hooksLoaded: false });
+      handle = await h.agent.startSession({
         workingDir: h.dir,
         model: 'gemini-4-neon',
         permissionMode: 'auto',
         deviceHosted: sampleHosted(),
       } as StartSessionOptions);
-
-      if (loads.at(-1)) {
-        handle = await start;
-        await handle.send({ type: 'user', content: 'Run date' });
-        for await (const ev of handle.events()) if (ev.type === 'done' || ev.type === 'error') break;
-      } else {
-        await expect(start).rejects.toThrow(/restricted mode/);
+      await handle.send({ type: 'user', content: 'Run date' });
+      const events: AgentEvent[] = [];
+      for await (const ev of handle.events()) {
+        events.push(ev);
+        if (ev.type === 'error' || ev.type === 'done') break;
       }
-
-      expect(spawnMock).toHaveBeenCalledTimes(loads.length);
-      procs.forEach((proc, index) => {
-        const prompted = proc.incoming.some(m => m.method === 'session/prompt');
-        expect(prompted).toBe(loads[index]);
-        if (!loads[index]) expect(proc.stdin.writableEnded).toBe(true);
+      expect(events.at(-1)).toMatchObject({
+        type: 'error',
+        data: { isTerminal: true, reason: 'acp-remote-tool-blocked', message: expect.stringContaining('did not load the tool restrictions') },
       });
+      // The model's text never reaches the task.
+      expect(events.some(ev => ev.type === 'text')).toBe(false);
+      expect(proc.stdin.writableEnded).toBe(true);
     } finally {
       await handle?.close().catch(() => {});
       await h.cleanup();

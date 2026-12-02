@@ -253,7 +253,7 @@ function capabilitiesForSession(
 ): Capabilities {
   if (agentDeviceId) {
     // Agy 只在 ACP 握手后才报告插话；本机 agy 未登录或模型发现失败时，base 是静态默认(不支持)。
-    // 插话由运行 Agent 的那台电脑执行(远程执行要求 agy ≥ 1.5.13，其 ACP 会话都支持插话)，
+    // 插话由运行 Agent 的那台电脑执行(远程执行要求 agy ≥ 1.5.19，其 ACP 会话都支持插话)，
     // 不能拿本机的发现结果把插话留在队列里。那台拒收时宿主照常转为下一回合。
     if (agentKind === 'antigravity' && !base.sameTurnSteer.supported) {
       return { ...base, sameTurnSteer: { supported: true } };

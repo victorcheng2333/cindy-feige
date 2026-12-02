@@ -88,6 +88,10 @@ export const AGY_POST_COMPACTION_NOTICE = [
 ].join('\n');
 
 const DEFAULT_CANCEL_GRACE_MS = 15_000;
+/** `session/update` kinds that are the model's own output: a turn is under way. */
+const MODEL_OUTPUT_UPDATES: ReadonlySet<string> = new Set([
+  'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan',
+]);
 /** Longest the inactivity watchdog waits on subagents without other progress, if no hold ceiling is set. */
 const DEFAULT_INACTIVITY_DEFER_MAX_MS = 30 * 60_000;
 const SESSION_CLOSE_TIMEOUT_MS = 2_000;
@@ -377,7 +381,21 @@ export interface OpenAcpSessionOptions {
   ) =>
     | { action: 'pass' }
     | { action: 'rewrite'; toolCall: AcpToolCallFields; autoApproveOnce?: boolean }
+    /** Refuse this permission request; on a tool update it is handled like `pass`. */
+    | { action: 'reject' }
     | { action: 'block'; reason: string };
+  /**
+   * Checked once, at the first model output of this session (text, thought, tool call or plan),
+   * before that output is handled. A returned reason stops the session like a tool violation.
+   * Device-hosted Agy uses it to confirm agy loaded the hooks that keep it off the Agent
+   * computer's files before the model can act.
+   */
+  verifyFirstModelOutput?: () => string | undefined;
+  /**
+   * Resolves the MCP servers handed to the agent right before `session/new` / resume (after
+   * `initialize`), e.g. once their handshakes were warmed. Names must stay the same.
+   */
+  resolveMcpServers?: (servers: readonly AcpMcpServer[]) => Promise<readonly AcpMcpServer[]>;
   /**
    * Allow native `/compact` via `session/prompt` when the agent advertises a `compact`
    * command in `available_commands_update`.
@@ -500,8 +518,9 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
     if (directories.length && !init.agentCapabilities.sessionCapabilities.additionalDirectories) {
       throw new Error('This agent cannot open additional directories. Update it or remove the extra folders from the task.');
     }
+    const sessionServers = opts.resolveMcpServers ? await opts.resolveMcpServers(accepted) : accepted;
     const parameters = {
-      cwd: opts.cwd, mcpServers: accepted,
+      cwd: opts.cwd, mcpServers: sessionServers,
       ...(directories.length ? { additionalDirectories: directories } : {}),
       ...(metadata ? { _meta: metadata } : {}),
     };
@@ -737,6 +756,8 @@ export class AcpSession {
   private readonly onEnded: (() => void) | undefined;
   private readonly reviewPermission: OpenAcpSessionOptions['reviewPermission'];
   private readonly interceptToolCall: OpenAcpSessionOptions['interceptToolCall'];
+  /** Cleared once the first model output passed (or failed) the check. */
+  private verifyFirstModelOutput: OpenAcpSessionOptions['verifyFirstModelOutput'];
   /** Names of the MCP servers handed to the agent, to recognise `mcp_<server>_<tool>` calls. */
   private readonly mcpServerNames: readonly string[];
   private readonly turnChanges: AgyTurnChangeTracker | undefined;
@@ -844,6 +865,7 @@ export class AcpSession {
     this.onEnded = init.options.onEnded;
     this.reviewPermission = init.options.reviewPermission;
     this.interceptToolCall = init.options.interceptToolCall;
+    this.verifyFirstModelOutput = init.options.verifyFirstModelOutput;
     this.mcpServerNames = (init.options.mcpServers ?? []).map(server => server.name);
     this.legacyBackgroundInference = init.options.endTurnCoversBackgroundWork?.(init.init) !== true;
     this.turnChanges = init.options.turnChangeCapture && init.options.captureSessionId
@@ -1328,6 +1350,8 @@ export class AcpSession {
   handleNotification(method: string, params: AcpRecord): void {
     if (method !== 'session/update' || params.sessionId !== this.nativeId) return;
     const update = asRecord(params.update);
+    if (this.verifyFirstModelOutput && typeof update.sessionUpdate === 'string'
+      && MODEL_OUTPUT_UPDATES.has(update.sessionUpdate) && this.blockedByFirstOutputCheck()) return;
     switch (update.sessionUpdate) {
       case 'config_option_update':
         if (Array.isArray(update.configOptions)) this.replaceConfigOptions(update.configOptions, true);
@@ -2812,6 +2836,7 @@ export class AcpSession {
     const rememberedAllow = firstOfKind(options, ['allow_always']);
     const plainAllow = allowOnce ?? rememberedAllow;
     const reject = firstOfKind(options, ['reject_once']);
+    if (this.blockedByFirstOutputCheck(true)) return reject ? selected(reject) : { outcome: 'cancelled' };
     if (this.interceptToolCall) {
       const verdict = this.interceptToolCall(toolCall, 'permission');
       if (verdict.action === 'block') {
@@ -2820,6 +2845,7 @@ export class AcpSession {
         setTimeout(() => this.terminateForToolViolation(verdict.reason), 0);
         return reject ? selected(reject) : { outcome: 'cancelled' };
       }
+      if (verdict.action === 'reject') return reject ? selected(reject) : { outcome: 'cancelled' };
       if (verdict.action === 'rewrite') {
         toolCall = verdict.toolCall;
         if (verdict.autoApproveOnce && allowOnce) {
@@ -3194,6 +3220,21 @@ export class AcpSession {
     if (this.closing) return this.closing;
     this.closing = Promise.resolve().then(action).finally(() => { this.closing = null; });
     return this.closing;
+  }
+
+  /**
+   * Runs `verifyFirstModelOutput` once; true when it stopped the session. `deferStop` lets a
+   * JSON-RPC answer that is being written finish before the endpoint is torn down.
+   */
+  private blockedByFirstOutputCheck(deferStop = false): boolean {
+    const verify = this.verifyFirstModelOutput;
+    if (!verify) return false;
+    this.verifyFirstModelOutput = undefined;
+    const reason = verify();
+    if (!reason) return false;
+    if (deferStop) setTimeout(() => this.terminateForToolViolation(reason), 0);
+    else this.terminateForToolViolation(reason);
+    return true;
   }
 
   private terminateForToolViolation(reason: string): void {

@@ -330,7 +330,8 @@ const sharedGitCredentials = new GitCredentialHistory();
 
 /**
  * agy 1.5.14 的自定义 agent 把约 10 KB 以上的 MCP 结果换成 Agent 电脑上的文件路径，远程 Agy 读不到那份文件，
- * 所以 cindy_exec 给 Agy 的单个结果留在这以下。
+ * 所以 cindy_exec 给 Agy 的单个结果留在这以下。2026-12-01 远程 Agy 改用默认 agent 后用 agy 1.5.20 复测：
+ * 7 KB、9 KB 的结果都直接返回，上限保持不变。
  */
 const AGY_REMOTE_MAX_RESULT_BYTES = 8 * 1024;
 

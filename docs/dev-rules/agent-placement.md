@@ -23,26 +23,52 @@
 ## 只能在任务所在电脑运行的引擎
 
 若接入只能依赖任务所在电脑的 CLI、订阅和进程组运行的引擎，名单和判断只有一个正本：`packages/maker-shared/src/agentPlacement.ts`
-（`TASK_COMPUTER_ONLY_AGENT_KINDS`、`runsOnTaskComputerOnly`、`canHandOffToTaskComputerOnlyEngine`）。当前 Cursor 引擎已于 2026-11-26 彻底移除；Agy 已支持在同账号自己的其他电脑上经受限 `--agent` 与隧道 `cindy_exec` 远程运行，但不开放给供应商分享的受邀者或供应商组。
+（`TASK_COMPUTER_ONLY_AGENT_KINDS`、`runsOnTaskComputerOnly`、`canHandOffToTaskComputerOnlyEngine`）。当前 Cursor 引擎已于 2026-11-26 彻底移除；Agy 已支持在同账号自己的其他电脑上经钩子限制与隧道 `cindy_exec` 远程运行，但不开放给供应商分享的受邀者或供应商组。
 
-Agy 远程运行时，受限 `cindy-remote` 是否生效只能从 agy 自己的 worker 日志判断：agy 1.5.14
-启动时连不上 Google、拿不到功能开关，就记一行 `Agent "cindy-remote" not found` 并改用带全部本地
-工具的默认 agent，ACP 回包与正常时一样。`AntigravityAgent.startSession` 在发出首条消息前读日志，
-确认进程已退出后重启，最多 3 次，仍失败就报告那台电脑连不上 Google；进程退出未确认时不重启。
-本地工具拦截（`acp-remote-tool-blocked`）保留为最后一道防线。依据是 2026-11-23 M3 上 7 次远程
-启动有 2 次回落，首条命令即被拦停；回归见 `remote-workspace.test.ts`。
+### Agy 远程运行：默认 agent + 钩子（2026-12-01 起）
 
-拦截按允许名单判断（`ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS`）：除本任务隧道 MCP 外，只放行
-`search_web`、`update_steps`、`update_focus`、`exit_plan_mode`、`ask_question`、`schedule` 这几个不碰本机
-的 agy 自带工具；其他带名字的工具（含 `invoke_subagent`、`run_workflow`、`swarm`、`browser` 和新版 agy
-新增的工具）、调用本任务以外 MCP 服务器的请求以及本地类 `kind` 一律拦停。工具名取 `name`，缺省时取
-`Run <工具名>` 形式的标题，两者都先去掉 agy 1.5.18 会加的 `Run ` 前缀。子 Agent、工作流和浏览器 agent
-会拿到 agy 默认的本地工具，且它们自己的工具调用不经过这层拦截，所以不能只拦文件／终端工具。
+远程任务要求 Agent 所在电脑的 agy ≥ 1.5.19，更旧的版本直接拒绝并提示升级（本 fork 不保留旧版兼容）。
+原因是 agy 1.5.17 起自定义 `--agent` 的会话按约 4 倍速度消耗 Gemini 额度（上游 issue #1890，属设计行为；
+官方 Antigravity 插件实测同一任务在默认 agent 下约用三分之一额度），所以不再用受限的 `cindy-remote`
+agent，改为默认 agent，在每次启动的私有目录 `.agents/hooks.json` 里用钩子把它关在任务边界内
+（`packages/maker-core/src/agents/antigravity/remote-workspace.ts`）。2026-12-01 用真实 agy 1.5.20 实测：
 
-仍会放行的两种帧：参数还没到的 `call_mcp_tool` 进度更新（权限请求不放行，它本应带着参数，放行会让
-完全访问下的 agy 自动允许本任务以外的服务器），以及既没有工具名、也没有 `Run <工具名>` 标题的状态更新。
-依据是 2026-11-26 核对本机 agy 历史记录：远程任务只用过 `call_mcp_tool`；新增 agy 自带工具前，先确认它
-不读写本机、不执行命令、不启动其他 agent。回归见 `remote-workspace.test.ts`。
+- `PreToolUse` 钩子输出 `{"decision":"deny"}` 时，工具在执行前被拒；ACP 先报 `in_progress`、约 45 毫秒后
+  报 `failed`（“tool call denied by pre-tool hook”），新会话和恢复的会话都生效。钩子命令只 `cat` 本次启动
+  写下的固定文件，文件不在时命令失败，工具同样被拒；不输出任何内容的钩子会放行，所以不能用空输出。
+- matcher 是 RE2 全名匹配，命中「除本任务隧道 MCP 工具（`mcp_<server>_<tool>`，agy 1.5.20 保留服务名里的
+  连字符）和允许名单之外的一切」，因此 agy 以后新增的工具默认被拒。允许名单
+  （`ANTIGRAVITY_REMOTE_ALLOWED_NATIVE_TOOLS`）只有 `search_web`、`update_steps`、`update_focus`、
+  `exit_plan_mode`、`ask_question`、`schedule` 这几个不碰本机的 agy 自带工具；子 Agent、工作流、swarm、
+  browser 都被拒（它们会带 agy 默认的本地工具，且自身的工具调用不经过 ACP 上报）。
+- 钩子是否加载用 `PreInvocation` 钩子确认：它在每次调用模型前运行，新会话和恢复的会话都会触发，留下
+  标记文件；`SessionStart` 只在新会话触发，`UserPromptSubmit` 在 ACP 下不触发，都不能用。模型的第一条
+  输出（或第一次审批请求）出现时没有标记，任务立即停止（`AcpSession.verifyFirstModelOutput`）。
+- `--gemini_dir` 是 Cindy 每个任务自己的状态目录，用户 `~/.gemini` 里的全局 MCP、插件和自定义 agent 不会
+  加载，不需要像插件那样另建私有 Gemini 目录。
+- 给模型的远程说明经 ACP `systemPrompt` 追加（`buildAntigravityRemoteInstructions`），替代本机任务的
+  终端沙箱说明。
+
+最后一道防线保留在 ACP 中继（`createAntigravityRemoteWorkspaceGuard`）：被钩子拒绝的本地工具只显示为失败、
+不停任务（默认 agent 下模型能看到自带工具，偶尔会尝试）；本地工具或允许名单外的工具报告 `completed`
+（说明它真的执行了）时停止任务（`acp-remote-tool-blocked`）；对它们的审批请求一律拒绝。
+回归见 `remote-workspace.test.ts`。
+
+故障半径三问（钩子未加载即停）：① 证据是本次启动的 `PreInvocation` 标记在模型输出时不存在；② 只停这一个
+远程任务的本次运行，下一次发送重新启动并重新写钩子；③ `remote-workspace.test.ts`「stops the task at the
+first model output when agy did not load the hooks」覆盖，去掉检查时该用例失败。
+
+### Agy 远程运行：MCP 提前握手
+
+agy 只给会话的 MCP 服务 5 秒建立连接，超时的服务不交给模型。2026-12-01 实测 agy 1.5.20 建会话时先做自己的
+准备，再串行完成每个服务的握手（server/discover、initialize、notifications/initialized、两次 GET、tools/list），
+每次往返延迟 0.7 秒时建会话多出约 5–6 秒；远程任务的每次往返都要跨设备，链路慢时 `cindy_exec` 会缺席。
+因此 `AntigravityAgent.startSession` 一确定隧道服务就开始替 agy 握手（`mcp-warmup.ts`，移植自官方插件），
+`session/new`／恢复会话等握手完成（最多 20 秒）后才发出，agy 连的是本机中转：握手请求由中转直接用缓存答复，
+其余请求（含 tools/call）原样转发到同一个 MCP 会话。参数与 agy 不一致、凭证不同或预热失败时一律退回 agy 直连
+原地址；agy 未接手的预热会话在任务结束时关闭。中转只监听 127.0.0.1、路径带随机段，只预热本机回环地址上的服务。
+配合输入时预热，慢链路下既不丢工具，用户也基本感觉不到等待。回归见 `mcp-warmup.test.ts` 与
+`remote-workspace.test.ts`。
 
 Desktop 新建页里 Agy 的权限按 Agent 运行位置分两份记：在任务所在电脑运行用 `permissionMode`（默认
 Auto），借用另一台电脑时用 `remotePermissionMode`（默认完全访问），各自保留用户的显式选择；读取走
