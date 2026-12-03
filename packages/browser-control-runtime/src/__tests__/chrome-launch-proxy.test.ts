@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { managedChromeDisableFeaturesArg } from '../chrome-feature-switch.js';
 import { hasExplicitChromeProxyRoutingArg } from '../_generated/extension/src/browser/browser-proxy-mode.js';
 import { buildOpenClawChromeLaunchArgs } from '../_generated/extension/src/browser/chrome.js';
 import {
@@ -66,6 +67,24 @@ describe('managed Chrome proxy launch arguments', () => {
     expect(args).toContain('--remote-debugging-port=18800');
     expect(args).not.toContain('--no-startup-window');
     expect(args).not.toContain('--headless=new');
+  });
+
+  // Chromium honours only the last --disable-features switch (checked on
+  // Chrome 158) and host extraArgs land after the vendored one, so a host that
+  // disables one more feature must not switch the launch defaults back on.
+  // Production entry: managedChromeDisableFeaturesArg through the real launch
+  // argv. No other case covers feature switches, and a vendor sync that adds or
+  // drops a default would otherwise go unnoticed. Minimal input: one host
+  // feature. Unit tier.
+  it('keeps the launch defaults disabled when a host disables one more feature', () => {
+    const prefix = '--disable-features=';
+    const lists = launchArgs([managedChromeDisableFeaturesArg(['HostFeature'])])
+      .filter((arg) => arg.startsWith(prefix))
+      .map((arg) => arg.slice(prefix.length).split(','));
+    expect(lists.length).toBeGreaterThan(1);
+    // Equality, not containment: a default the vendor drops must not stay
+    // disabled only because the host list still names it.
+    expect(new Set(lists.at(-1))).toEqual(new Set([...lists.slice(0, -1).flat(), 'HostFeature']));
   });
 
   it('preserves the last-used managed Chrome profile when suppressing deferred activation', () => {

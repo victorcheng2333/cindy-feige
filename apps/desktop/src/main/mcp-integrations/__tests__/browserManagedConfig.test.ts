@@ -1,6 +1,8 @@
 import nodePath from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+import { managedChromeDisableFeaturesArg } from '@cindy/browser-control-runtime';
+
 import { buildManagedConfig, managedBrowserGuardIdentity } from '../browser-managed-config.js';
 
 /** Netscape PAC `isInNet` over already-resolved IPv4, for the Node PAC harness. */
@@ -53,6 +55,31 @@ describe('managed browser runtime config', () => {
         .toContain('--allow-browser-signin=false');
       expect(buildManagedConfig({ proxyServer }).browser?.extraArgs)
         .not.toContain('--allow-browser-signin=false');
+    },
+  );
+
+  // Chrome 158 on macOS drops every cookie copied from the everyday profile
+  // unless KeychainKeyProviderUserDataDirProtection is off for the copy, so the
+  // agent browser came up signed out of every site. Production entry:
+  // buildManagedConfig -> extraArgs, which the runtime appends to Chrome's argv.
+  // No existing case looks at feature switches; minimal failing input is
+  // { useRealProfile: true }. Unit tier: config composition only; the cookie
+  // behaviour was checked against a real Chrome 158.0.8127.91.
+  it.each([undefined, 'http://proxy.example.test:8080'])(
+    'keeps copied cookies readable on Chrome 158+ with proxy=%s',
+    (proxyServer) => {
+      const featureSwitches = (useRealProfile: boolean): string[] =>
+        (buildManagedConfig({ useRealProfile, proxyServer }).browser?.extraArgs ?? [])
+          .filter((arg) => arg.startsWith('--disable-features='));
+      // Chromium honours only the last --disable-features switch, so the one
+      // switch here must also carry the runtime's launch defaults; a bare
+      // feature name would turn Translate and MediaRouter back on.
+      expect(featureSwitches(true)).toEqual([
+        managedChromeDisableFeaturesArg(['KeychainKeyProviderUserDataDirProtection']),
+      ]);
+      // The isolated profile keeps Chrome's own key: logins it saved on
+      // Chrome 158 are written with it and would be dropped by the same switch.
+      expect(featureSwitches(false)).toEqual([]);
     },
   );
 

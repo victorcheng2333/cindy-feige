@@ -25,6 +25,7 @@ export {
   type BrowserProxyRoute,
   type LookupFn,
 } from './proxy.js';
+export { managedChromeDisableFeaturesArg } from './chrome-feature-switch.js';
 export { createUnavailableBrowserRuntime } from './unavailable.js';
 export {
   createBrowserControlRuntime,

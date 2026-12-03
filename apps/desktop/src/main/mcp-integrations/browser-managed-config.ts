@@ -1,6 +1,7 @@
 import nodePath from 'node:path';
 
 import {
+  managedChromeDisableFeaturesArg,
   parseBrowserProxyServer,
   type BrowserRuntimeConfig,
 } from '@cindy/browser-control-runtime';
@@ -59,6 +60,25 @@ const MANAGED_DRIVER = 'openclaw' as const;
  * cdpPort or cdpUrl". 18800 is the vendored default CDP port-range start.
  */
 export const MANAGED_CDP_PORT = 18800;
+
+/**
+ * Chrome 158 on macOS encrypts cookies with a second key (`v11`) whenever the
+ * user-data-dir is not Chrome's own, and drops every value written with the
+ * everyday key (`v10`) while loading the store. The login copy is exactly such
+ * a database, so with this feature on the browser comes up signed out of every
+ * site. Off, the copy reads and writes `v10` like its source.
+ *
+ * Only the copy gets it. Chrome reads one key or the other, never both: once
+ * the isolated profile has run on Chrome 158 its logins are stored as `v11`,
+ * and turning the feature off would drop those. The copy's site cookies are
+ * replaced from the source on every launch, so there the only loss is extension
+ * cookies written as `v11` since Chrome 158, once. Older Chrome and other
+ * platforms ignore the unknown feature name.
+ *
+ * This is a Chrome kill switch and can be removed upstream; the copy then
+ * fails again in the same way (cookie rows gone right after launch).
+ */
+const COPIED_LOGIN_COOKIE_KEY_FEATURE = 'KeychainKeyProviderUserDataDirProtection';
 
 /** Loopback CDP URL + on-disk profile used by the request-gate coordinator. */
 export function managedBrowserGuardIdentity(input: {
@@ -244,7 +264,12 @@ export function buildManagedConfig(options: ManagedBrowserConfigOptions = {}): B
         '--restore-last-session',
         // Website cookies are copied without Chrome OAuth identity. Disable
         // DICE before startup so it cannot turn that mismatch into a logout.
-        ...(useRealProfile ? ['--allow-browser-signin=false'] : []),
+        ...(useRealProfile
+          ? [
+              '--allow-browser-signin=false',
+              managedChromeDisableFeaturesArg([COPIED_LOGIN_COOKIE_KEY_FEATURE]),
+            ]
+          : []),
         ...(proxyServer ? buildProxyLaunchArgs(proxyServer, route.allowedHostnames) : []),
       ],
       // Two different contracts, so two different policies:
