@@ -10,6 +10,9 @@ const GUARDED_TOOLTIP_ROOTS = [
   'components/sidebar',
   'components/title-bar',
   'features/cc-agent/sidebar',
+  // Organization plugin publishing (#12495, MagicLizi review): new surfaces start guarded.
+  'features/plugin/audience',
+  'features/plugin/team',
   'features/right-sidebar',
 ] as const;
 const WINDOWS_SYSTEM_CONTROL_PATH = 'components/title-bar/WindowControls.tsx';
@@ -275,15 +278,22 @@ describe('icon-only button tooltip coverage', () => {
     expect(sidebarButton).not.toContain('title={label}');
   });
 
-  it('gives the title-bar sidebar toggle and navigation controls visible tips', () => {
-    const source = rendererSource('components/layout/ChromeActions.tsx');
-    expect(source).toContain('<Tip text={sidebarToggleLabel} side="bottom">');
-    expect(source).toContain('aria-label={sidebarToggleLabel}');
-    expect(source).toContain('<ChromeIconButton');
-    expect(source).toContain("aria-label={t('titleBar.goBack')}");
-    expect(source).toContain("aria-label={t('titleBar.goForward')}");
-    expect(source).toContain("'titleBar.noBackHistory'");
-    expect(source).toContain("'titleBar.noForwardHistory'");
+  it('gives the left title-bar sidebar toggle and app menu visible tips', () => {
+    const chromeActions = rendererSource('components/layout/ChromeActions.tsx');
+    const menuButton = rendererSource('components/title-bar/MenuButton.tsx');
+
+    expect(chromeActions).toContain("import { Tip } from '@/components/ui/tooltip';");
+    expect(chromeActions).toContain("'contentHeader.expandSidebar'");
+    expect(chromeActions).toContain("'contentHeader.collapseSidebar'");
+    expect(chromeActions).toContain('<Tip text={sidebarToggleLabel} shortcut={sidebarToggleShortcut} side="bottom">');
+    expect(chromeActions).toContain('aria-label={sidebarToggleLabel}');
+    expect(menuButton).toContain("import { Tip } from '@/components/ui/tooltip';");
+    expect(menuButton).toContain("text={t('titleBar.menu')}");
+    expect(menuButton).toContain('const [menuOpen, setMenuOpen] = useState(false)');
+    expect(menuButton).toContain('<DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>');
+    expect(menuButton).toContain(
+      '<Tip text={t(\'titleBar.menu\')} side="bottom" controlledOpen={menuOpen ? false : undefined}>',
+    );
   });
 
   it('keeps Windows system window controls accessible without visible tips', () => {
@@ -347,7 +357,7 @@ describe('icon-only button tooltip coverage', () => {
     expect(rail).toContain('text={t(`ccAgent.sidebar.railNav.${key}`)}');
     expect(sessionHeader).toContain("text={t('ccAgent.sessionHeader.moreActions')}");
     expect(tabBar).toContain("text={t('rightSidebar.tabs.addAria')}");
-    expect(tabBar).toContain('<Tip text={closeAriaLabel}>');
+    expect(tabBar).toContain('<Tip text={closeAriaLabel} shortcut={closeShortcut}>');
   });
 
   it('keeps modal tips visible and row details separate from inline action tips', () => {

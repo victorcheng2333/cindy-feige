@@ -108,6 +108,7 @@ import * as imageCacheStore from '../../imageCacheStore.desktop';
 import { removeSessionRefsIfDeleted as removeDeletedSessionMediaRefs } from '../../cindy-media/ledger';
 import { imAttachmentsRoot, removeImSessionAttachmentDirs } from '../../im/shared/inboundFileStaging';
 import { touchRecentWorkdir } from './recentWorkdirs';
+import { drizzleForWrite } from '../client/drizzleProxy.js';
 import { createLogger } from '../../logger';
 import { DESKTOP_VISIBLE_SESSION_SOURCES } from '../../../shared/sessionSource.js';
 import { assertSessionContextWindowBudgetPatch } from '../sessionContextWindowBudgetPatch.js';
@@ -1881,6 +1882,7 @@ export async function updateSessionInDb(
     beforeUpdate: () => Promise<void>;
     /** Mutable running/IM preconditions must not reject an already committed move. */
     beforeWrite?: () => void | Promise<void>;
+    preSend?: () => void;
   },
 ): Promise<ReturnType<typeof sessionToCamel>> {
   moveGuard?.assertCurrent();
@@ -2000,10 +2002,13 @@ export async function updateSessionInDb(
             await finalizeSharedTaskClosure(dbClient, prepared);
           }
         } else {
-          await writeSessionPatch(db, sid, setObj, p.status, () => {
-            moveGuard?.assertCurrent();
-            if (!isOwnerScopeCurrent(ownerScope)) throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
-          });
+          await writeSessionPatch(
+            drizzleForWrite(dbClient, moveGuard?.preSend), sid, setObj, p.status,
+            () => {
+              moveGuard?.assertCurrent();
+              if (!isOwnerScopeCurrent(ownerScope)) throwIpcError('PRECONDITION_FAILED', 'Session owner changed');
+            },
+          );
         }
         cleanupSessionRuntimeForTerminalStatus(sid, p.status);
         if (terminal) {
@@ -2068,7 +2073,9 @@ export async function updateSessionInDb(
       row,
       dbClient,
       ownerScope,
-      touchRecentWorkdir: (...args) => touchRecentWorkdir(...args),
+      touchRecentWorkdir: (raw, at, platform, client) => moveGuard?.preSend
+        ? touchRecentWorkdir(raw, at, platform, client, moveGuard.preSend)
+        : touchRecentWorkdir(raw, at, platform, client),
       broadcastRecentWorkdirsChanged,
     });
     // status 广播必须用**广播时刻的持久化真值**,不能带请求值 p.status,也不能用
@@ -2489,6 +2496,7 @@ export async function renameSessionTitlesInDb(
   changes: RenameSessionMetaChange[],
   dryRun: boolean,
   beforeMutation?: () => Promise<void>,
+  preSend?: () => void,
 ): Promise<RenameSessionMetaItem[]> {
   if (changes.length === 0) return [];
   const ownerScope = captureOwnerScope();
@@ -2535,14 +2543,25 @@ export async function renameSessionTitlesInDb(
   if (dryRun) return preview;
 
   await beforeMutation?.();
-  if (titleOwner && titleOwner !== readCurrentDbClientSnapshot()) {
-    throwIpcError('PRECONDITION_FAILED', 'Account changed before renaming tasks');
-  }
+  const assertTitleOwner = () => {
+    if (titleOwner && titleOwner !== readCurrentDbClientSnapshot()) {
+      throwIpcError('PRECONDITION_FAILED', 'Account changed before renaming tasks');
+    }
+  };
+  assertTitleOwner();
   // 批量改名(MCP 工具)同样是"人给的名字",自动起名不得再覆盖;与上面两条出口
   // 一样先记号后写库,不给并发的智能标题留窗口。
-  for (const change of changes) noteUserTitleWritten(change.sessionId, titleOwner);
-  const applied = await dbClient
-    .tx('sessions.renameTitles', { changes })
+  const markTitles = () => {
+    for (const change of changes) noteUserTitleWritten(change.sessionId, titleOwner);
+  };
+  if (!preSend) markTitles();
+  const applied = await (preSend
+    ? dbClient.tx('sessions.renameTitles', { changes }, undefined, () => {
+        preSend();
+        assertTitleOwner();
+        markTitles();
+      })
+    : dbClient.tx('sessions.renameTitles', { changes }))
     .catch((err) => {
       const code = (err as { code?: string }).code;
       const message = err instanceof Error ? err.message : String(err);

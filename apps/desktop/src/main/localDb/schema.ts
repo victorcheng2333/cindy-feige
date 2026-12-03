@@ -1034,7 +1034,7 @@ export const subagentRuns = sqliteTable(
     sessionId: text('session_id')
       .notNull()
       .references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
-    provider: text('provider', { enum: ['claude-code', 'codex', 'pi', 'antigravity'] }).notNull(),
+    provider: text('provider', { enum: ['claude-code', 'codex', 'pi', 'acp', 'antigravity'] }).notNull(),
     logicalAgentId: text('logical_agent_id').notNull(),
     parentToolUseId: text('parent_tool_use_id'),
     /** JSON string[] containing task/tool aliases observed for this logical child. */
@@ -1088,6 +1088,18 @@ export const subagentRuns = sqliteTable(
   }),
 );
 
+/** Ordered public events owned by one visible generation of one child run. */
+export const subagentTranscriptEntries = sqliteTable('subagent_transcript_entries', {
+  sequence: integer('sequence').primaryKey({ autoIncrement: true }),
+  runId: text('run_id').notNull().references(() => subagentRuns.id, { onDelete: 'cascade' }),
+  eventId: text('event_id').notNull(),
+  revision: integer('revision').notNull(),
+  entry: text('entry').notNull(),
+}, t => [
+  uniqueIndex('subagent_transcript_event_idx').on(t.runId, t.eventId),
+  index('subagent_transcript_page_idx').on(t.runId, t.revision),
+]);
+
 /**
  * Indexed identity projection for Subagent observations.
  *
@@ -1104,7 +1116,7 @@ export const subagentRunAliases = sqliteTable(
     sessionId: text('session_id')
       .notNull()
       .references((): AnySQLiteColumn => sessions.id, { onDelete: 'cascade' }),
-    provider: text('provider', { enum: ['claude-code', 'codex', 'pi', 'antigravity'] }).notNull(),
+    provider: text('provider', { enum: ['claude-code', 'codex', 'pi', 'acp', 'antigravity'] }).notNull(),
     alias: text('alias').notNull(),
     runId: text('run_id')
       .notNull()

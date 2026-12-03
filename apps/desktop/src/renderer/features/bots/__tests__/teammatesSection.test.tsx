@@ -532,19 +532,22 @@ describe('teammate host labels', () => {
 describe('TeammatesSection header', () => {
   const header = () => screen.getByRole('button', { name: 'bots.title' });
 
-  // Unit: the opt-in restores read avatars without changing fold or expanded style.
-  // Existing attention-only tests lack this override; one read and one unread bot
-  // distinguish all-avatars from the default, including remount and disabling it again.
-  it.each(['list', 'icons'] as const)('toggles collapsed avatars independently of %s mode and remembers the choice', async mode => {
+  // Unit: collapsed avatars only belong to list mode. In list mode the opt-in restores
+  // read avatars without changing fold or expanded style; in icons mode the option is
+  // hidden and collapsing only keeps attention chats even if the list-mode toggle is stored on.
+  it('toggles collapsed avatars in list mode, remembers the choice, and hides/ignores it in icons mode', async () => {
     mocks.profiles = [bot({ id: 'idle', name: 'Idle' }), bot({ id: 'unread', name: 'Unread' })];
     mocks.unread = { unread: 1 };
-    writeTeammatesViewMode('fixture-owner', mode);
+    writeTeammatesViewMode('fixture-owner', 'list');
     writeTeammatesSectionCollapsed('fixture-owner', true);
     await renderSidebar();
     expect(screen.queryByRole('button', { name: 'Idle' })).toBeNull();
     expect(screen.queryByText('Idle')).toBeNull();
-    const toggleAvatars = (checked: boolean) => {
+    const openViewMenu = () => {
       fireEvent.keyDown(screen.getByRole('button', { name: 'ccAgent.sidebar.viewStyle' }), { key: 'Enter' });
+    };
+    const toggleAvatars = (checked: boolean) => {
+      openViewMenu();
       const option = screen.getByRole('menuitemcheckbox', { name: 'bots.list.showCollapsedTeammateAvatars' });
       expect(option.getAttribute('aria-checked')).toBe(String(checked));
       fireEvent.click(option);
@@ -553,98 +556,47 @@ describe('TeammatesSection header', () => {
     expect(header().getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('button', { name: 'Idle' })).toBeTruthy();
     expect(readCollapsedTeammateAvatars('fixture-owner')).toBe(true);
-    expect(readTeammatesViewMode('fixture-owner')).toBe(mode);
+    expect(readTeammatesViewMode('fixture-owner')).toBe('list');
     cleanup();
     await renderSidebar();
     expect(screen.getByRole('button', { name: 'Idle' })).toBeTruthy();
     fireEvent.click(header());
     expect(header().getAttribute('aria-expanded')).toBe('true');
-    expect(mode === 'list' ? screen.getByText('Idle') : screen.getByRole('button', { name: 'Idle' })).toBeTruthy();
-    vi.useFakeTimers();
+    expect(screen.getByText('Idle')).toBeTruthy();
     fireEvent.click(header());
-    act(() => vi.advanceTimersByTime(200));
-    vi.useRealTimers();
+
+    // Switching to icons mode hides the collapsed-avatars option and collapses read avatars normally.
+    openViewMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'bots.list.viewIcons' }));
+    expect(readTeammatesViewMode('fixture-owner')).toBe('icons');
+    expect(header().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('button', { name: 'Idle' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Unread ·/ })).toBeTruthy();
+    openViewMenu();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'bots.list.showCollapsedTeammateAvatars' })).toBeNull();
+    // Switching back to list mode restores the saved collapsed-avatars option and behavior.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'ccAgent.sidebar.viewStyleListWide' }));
+    expect(screen.getByRole('button', { name: 'Idle' })).toBeTruthy();
+
     toggleAvatars(true);
     expect(header().getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('button', { name: 'Idle' })).toBeNull();
     expect(screen.queryByText('Idle')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Unread/ })).toBeNull();
-    expect(screen.queryByText('Unread')).toBeNull();
+    expect(screen.getByText('Unread')).toBeTruthy();
     expect(readCollapsedTeammateAvatars('fixture-owner')).toBe(false);
   });
 
-  // #6444: six rows used to shrink to five before SectionCollapse could animate.
-  // Existing tests cover the collapsed end state, not the closing interval. Unit tier:
-  // render the real section with six entries and advance fake time (no real wait).
-  it('keeps the full list mounted until the section collapse finishes', () => {
-    vi.useFakeTimers();
-    mocks.profiles = Array.from({ length: 6 }, (_, index) => bot({
-      id: `mate-${index}`, name: `Mate ${index}`, lastMessagePreview: 'Ready',
-    }));
-    render(<TeammatesSection />);
-    fireEvent.click(screen.getByRole('button', { name: 'ccAgent.sidebar.showAllSessions:{"count":6}' }));
-    expect(screen.getAllByText('Ready')).toHaveLength(6);
-    fireEvent.click(header());
-    expect(screen.getAllByText('Ready')).toHaveLength(6);
-    act(() => vi.advanceTimersByTime(200));
-    expect(screen.queryByText('Ready')).toBeNull();
-    fireEvent.click(header());
-    expect(screen.getAllByText('Ready')).toHaveLength(5);
-  });
-
-  // Owner request: collapsing the section must hide avatars as well as full rows.
-  // The old tests explicitly required an avatar strip. Minimal failure: one bot,
-  // then collapse. Unit tier exercises the real section, saved state and reopening.
-  it('hides all teammate content when collapsed and remembers the choice per account', () => {
-    vi.useFakeTimers();
-    mocks.profiles = [bot({ id: 'bot-1', name: 'PR steward', lastMessagePreview: 'Two checks are still red' })];
-    mocks.unread = { 'bot-1': 1 };
-    mocks.params = { botId: 'bot-1' };
-    render(<TeammatesSection />);
-    expect(header().getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText('Two checks are still red')).toBeTruthy();
-    expect(readTeammatesSectionCollapsed('fixture-owner')).toBe(false);
-
-    fireEvent.click(header());
-    act(() => vi.advanceTimersByTime(200));
-    expect(header().getAttribute('aria-expanded')).toBe('false');
-    expect(readTeammatesSectionCollapsed('fixture-owner')).toBe(true);
-    expect(screen.queryByText('Two checks are still red')).toBeNull();
-    expect(screen.queryByRole('button', { name: /PR steward/ })).toBeNull();
-    expect(screen.queryByText('🧭')).toBeNull();
-    expect(mocks.navigate).not.toHaveBeenCalled();
-
-    cleanup();
-    render(<TeammatesSection />);
-    expect(header().getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByText('Two checks are still red')).toBeNull();
-    expect(screen.queryByRole('button', { name: /PR steward/ })).toBeNull();
-    expect(screen.queryByText('🧭')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'bots.list.sectionExpand' }));
-    expect(header().getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText('Two checks are still red')).toBeTruthy();
-    expect(screen.getByText('🧭')).toBeTruthy();
-    expect(readTeammatesSectionCollapsed('fixture-owner')).toBe(false);
-    expect(window.localStorage.getItem('sidebar.teammatesSection.v1.owner.fixture-owner')).toBe('expanded');
-  });
-
-  // Fork collapse contract: all chats disappear, including unread and pending feedback
-  // and remain hidden after their status changes (real component, unit tier).
-  it('collapses fully while hiding unread and pending feedback across remounts', async () => {
+  // New collapse contract: ordinary chats disappear, unread and pending feedback survive
+  // beyond the five-row preview, then disappear when resolved (real component, unit tier).
+  it('collapses fully while retaining unread and pending feedback across remounts', async () => {
     mocks.profiles = [bot({ id: 'idle', name: 'Idle' }), bot({ id: 'unread', name: 'Unread' }), bot({ id: 'waiting', name: 'Waiting' })];
     mocks.unread = { unread: 1 };
     mocks.islandActivity = new Map([['waiting-chat', { sessionId: 'waiting-chat', phase: 'needs-interaction' }]]);
     const view = await renderSidebar();
-    vi.useFakeTimers();
     fireEvent.click(header());
-    act(() => vi.advanceTimersByTime(200));
-    vi.useRealTimers();
     expect(screen.queryByText('Idle')).toBeNull();
-    await waitFor(() => {
-      expect(screen.queryByText('Unread')).toBeNull();
-      expect(screen.queryByText('Waiting')).toBeNull();
-    });
+    expect(screen.getByText('Unread')).toBeTruthy();
+    expect(screen.getByText('Waiting')).toBeTruthy();
     expect(readTeammatesSectionCollapsed('fixture-owner')).toBe(true);
     mocks.unread = {};
     mocks.islandActivity = new Map();
@@ -660,47 +612,41 @@ describe('TeammatesSection header', () => {
   // Regression: reading the open chat must not remove its navigation target.
   // Existing collapse coverage only checks unselected chats. Unit: clear unread
   // while selected, then switch route; exercise both production presentations.
-  it.each(['list', 'icons'] as const)('keeps collapsed content hidden across read acknowledgements and navigation in %s mode', async (mode) => {
+  it.each(['list', 'icons'] as const)('keeps the read chat until navigation leaves it in %s mode', async (mode) => {
     mocks.profiles = [bot({ id: 'reader', name: 'Reader' }), bot({ id: 'other', name: 'Other' })];
     mocks.unread = { reader: 1 };
     mocks.params = { botId: 'reader' };
     writeTeammatesViewMode('fixture-owner', mode);
     const view = await renderSidebar();
-    const toggleAndSettle = () => {
-      vi.useFakeTimers();
-      fireEvent.click(header());
-      act(() => vi.advanceTimersByTime(200));
-      vi.useRealTimers();
-    };
-    toggleAndSettle();
+    fireEvent.click(header());
     const reader = () => mode === 'icons'
       ? screen.queryByRole('button', { name: /^Reader(?: ·|$)/ })
       : screen.queryByText('Reader');
-    expect(reader()).toBeNull();
+    expect(reader()).not.toBeNull();
     mocks.unread = {};
     view.rerender(<TeammatesSection />);
-    expect(reader()).toBeNull();
+    expect(reader()).not.toBeNull();
     // Explicitly expand and collapse while still selected: the read row must hide.
     fireEvent.click(header());
-    toggleAndSettle();
-    expect(reader()).toBeNull();
-    // A new unread event does not override the saved collapsed state.
+    fireEvent.click(header());
+    await waitFor(() => expect(reader()).toBeNull());
+    // A new unread event restores the row and its read-until-leaving protection.
     mocks.unread = { reader: 1 };
     view.rerender(<TeammatesSection />);
-    expect(reader()).toBeNull();
+    expect(reader()).not.toBeNull();
     mocks.unread = {};
     view.rerender(<TeammatesSection />);
-    expect(reader()).toBeNull();
+    expect(reader()).not.toBeNull();
     mocks.params = { botId: 'other' };
     view.rerender(<TeammatesSection />);
     expect(reader()).toBeNull();
-    // A pending chat does not override the saved collapsed state.
+    // Leaving a still-pending chat must not hide its request for feedback.
     mocks.params = { botId: 'reader' };
     mocks.islandActivity = new Map([['reader-chat', { sessionId: 'reader-chat', phase: 'needs-interaction' }]]);
     view.rerender(<TeammatesSection />);
     mocks.params = { botId: 'other' };
     view.rerender(<TeammatesSection />);
-    expect(reader()).toBeNull();
+    expect(reader()).not.toBeNull();
   });
 
   it.each([false, true])('folds avatar overflow into +N and opens the full list (collapsed avatars: %s)', async collapsedAvatars => {

@@ -92,7 +92,8 @@ function startAntigravityLiveWorkWatch(
  * 对本机 Antigravity 会话，若任务表为空且提供 hasLiveBackgroundWork()，则异步探测其进程组
  * 中是否仍有后台命令存活，并按有界轮询直到命令退出或前台新 turn 接管。
  * 只覆盖 Agent 进程在本机的任务:SSH 远程工作区与在其他电脑上运行 Agent 的任务,终态可能掉在
- * 断连窗口里,本地没有自愈路径,会一直亮着。
+ * 断连窗口里,本地没有自愈路径,会一直亮着。在其他电脑上运行 Agent 的任务,它经 cindy_exec 在本机
+ * 起的后台命令由执行器直接上报(noteExecutorBackgroundCommandWork),不走这里。
  */
 export function syncBackgroundCommandWork(session: BackgroundCommandWorkSession): void {
   if (session.remoteHostId || session.agentDeviceId) return;

@@ -45,7 +45,6 @@ function harness() {
       controller.request('phone', { op: 'start', displayId: '1' }) as Promise<RemoteDesktopLease>,
   };
 }
-
 // Unit: the new listener operation must use the same owner/controller/auth gates
 // as desktop requests; revocation while starting must close the listener.
 it.each(['systemSharingProbe', 'systemSharingNetworkProbe'] as const)('guards %s and cleans up after authorization changes', async (op) => {
@@ -61,6 +60,17 @@ it.each(['systemSharingProbe', 'systemSharingNetworkProbe'] as const)('guards %s
   expect(stop).toHaveBeenCalledWith('phone', '1'.repeat(32));
   await expect(h.controller.request('phone', { op, action: 'begin', id: '2'.repeat(32) })).rejects.toThrow('DESKTOP_DISABLED');
   expect(h.deps[op]).toHaveBeenCalledOnce();
+});
+
+// Unit: bind TURN lookup to the lease owner, never an offer field.
+it('uses only the authorized lease owner for the video ICE context', async () => {
+  const h = harness();
+  const { lease } = await h.start();
+  const offer = { op: 'offer', lease, attemptId: 'attempt', sdp: 'offer', iceRegion: 'east', peerDeviceId: 'untrusted' };
+  await expect(h.controller.request('other', offer)).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+  expect(h.deps.offer).not.toHaveBeenCalled();
+  await expect(h.controller.request('phone', offer)).resolves.toEqual({ sdp: 'answer' });
+  expect(h.deps.offer).toHaveBeenCalledWith(expect.any(Object), 'offer', undefined, undefined, 'attempt', { peerDeviceId: 'phone', region: 'east' });
 });
 it('records bounded received heartbeats and the unchanged expiration deadline without lease secrets', async () => {
   diagnosticLog.mockClear();

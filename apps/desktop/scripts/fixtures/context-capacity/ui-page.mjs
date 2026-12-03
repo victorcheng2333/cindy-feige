@@ -16,6 +16,7 @@ export default {
     'plugin-missing': { about: 'Engine provides neither account nor context data', data: { usage: 'missing' } },
     default: { about: 'One ring opens usage, manual compaction and window choices' },
     antigravity: { about: 'Agy ring opens usage details and manual compaction without window choices', data: { antigravity: true } },
+    'claude-400k': { about: 'Claude 1M model defaults to 400K with 400K / 700K / 1M choices', data: { claude: true } },
     high: { about: 'Context nearly full', data: { high: true } },
     codex: { about: 'Native Codex details above window choices', data: { codex: true } },
     narrow: {
@@ -76,7 +77,7 @@ export default {
       return;
     }
     const ring = page.locator('[data-context-window-budget-chip]');
-    assert.equal(await ring.textContent(), ui.data.high ? '92%' : ui.data.antigravity ? '31%' : '12%');
+    assert.equal(await ring.textContent(), ui.data.claude ? '40%' : ui.data.high ? '92%' : ui.data.antigravity ? '31%' : '12%');
     assert.equal(await page.getByRole('radiogroup').count(), 0);
     await ui.capture('entry', { locator: page.locator('[data-testid="context-footer"]') });
     // Hover must allow moving into the same card to reach its options.
@@ -104,6 +105,15 @@ export default {
       if (ui.case === 'narrow') assert.equal(await rows.first().isDisabled(), true);
     }
     await ui.capture('expanded', { locator: card });
+    if (ui.data.claude) {
+      const rows = page.getByRole('radio');
+      assert.match(await rows.nth(0).innerText(), /400K/);
+      assert.match(await rows.nth(1).innerText(), /700K/);
+      assert.match(await rows.nth(2).innerText(), /1M/);
+      await rows.nth(2).click();
+      await page.waitForFunction(() => document.querySelectorAll('[role="radio"]')[2]?.getAttribute('aria-checked') === 'true');
+      await ui.capture('selected-1m', { locator: card });
+    }
     const box = await card.boundingBox();
     const height = await page.evaluate(() => window.innerHeight);
     assert.ok(box && box.y >= -1 && box.y + box.height <= height + 1,

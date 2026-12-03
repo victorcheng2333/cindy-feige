@@ -23,6 +23,7 @@ import { SubagentToolCard } from './SubagentToolCard';
 import { Badge } from '@/components/ui/badge';
 
 interface ConversationStreamProps {
+  agentKind?: 'cc' | 'pi' | 'codex' | 'acp' | 'antigravity';
   items: readonly SubagentConversationItem[];
   workdir: string;
   /**
@@ -35,7 +36,6 @@ interface ConversationStreamProps {
   allowPrivilegedLinks: boolean;
   /** Assistant item allowed to mount the hover action bar (the settled tail). */
   actionBarItemId?: string | null;
-  agentKind?: 'pi' | 'antigravity';
 }
 
 function thinkingPreview(content: string): string {
@@ -95,10 +95,10 @@ function isoTime(occurredAt: number): string | undefined {
 
 export function ConversationStream({
   items,
+  agentKind = 'pi',
   workdir,
   allowPrivilegedLinks,
   actionBarItemId = null,
-  agentKind = 'pi',
 }: ConversationStreamProps) {
   const { t } = useTranslation();
   const pluginUi = usePluginUiMessageCandidates();

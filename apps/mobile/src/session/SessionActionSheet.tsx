@@ -11,6 +11,7 @@ import {
   Folder,
   Link2,
   Pencil,
+  Sparkles,
   Pin,
   PinOff,
   Trash2,
@@ -45,6 +46,7 @@ const ACTION_ICONS: Record<SessionSwipeAction, LucideIcon> = {
   delete: Trash2,
   pin: Pin,
   rename: Pencil,
+  aiRename: Sparkles,
   restore: ArchiveRestore,
   unpin: PinOff,
 };
@@ -57,6 +59,7 @@ export interface SessionCopyLinkAction {
 export function SessionActionSheet({
   session,
   inboxMode = false,
+  allowAiRename,
   onAction,
   copyLink,
   onMove,
@@ -70,6 +73,7 @@ export function SessionActionSheet({
 }: {
   session?: RemoteSession | null;
   inboxMode?: boolean;
+  allowAiRename?: boolean;
   /** 点菜单项:父级负责关 sheet 并串后续(删除 Alert / 重命名弹窗 / 直接执行)。 */
   onAction(action: SessionSwipeAction): void;
   copyLink?: SessionCopyLinkAction;
@@ -91,7 +95,7 @@ export function SessionActionSheet({
   const { colors } = useTheme();
   const { t } = useTranslation();
   const nativeSheet = Platform.OS === "android";
-  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined);
+  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined, allowAiRename);
 
   return (
     <SessionActionSheetFrame
