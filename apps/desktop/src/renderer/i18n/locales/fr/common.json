@@ -1242,6 +1242,7 @@
     "reconnecting": "Reconnexion…",
     "connectionTimeout": "Délai de connexion dépassé. Vérifiez votre réseau et que l'ordinateur est en ligne, puis reconnectez-vous.",
     "connectionBusy": "Un autre appareil est connecté à ce bureau à distance. Quittez le bureau à distance sur cet appareil, puis réessayez de vous connecter.",
+    "viewLoop": "Cet ordinateur affiche déjà celui-ci, directement ou via un autre ordinateur. Vous y reconnecter imbriquerait les écrans les uns dans les autres à l’infini. Fermez l’un des bureaux à distance, puis connectez-vous.",
     "takeoverConnection": "Prendre la main",
     "connectionBusyTakeover": "Un autre appareil est connecté à ce bureau. Prendre la main déconnectera cet appareil.",
     "remoteDisabled": "Sur l'ordinateur distant, ouvrez Paramètres de Cindy → Contrôle à distance et activez le contrôle à distance.",

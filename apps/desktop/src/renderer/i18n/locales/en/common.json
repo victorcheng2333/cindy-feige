@@ -1225,6 +1225,7 @@
     "reconnecting": "Reconnecting…",
     "connectionTimeout": "Connection timed out. Check your network and that the computer is online, then reconnect.",
     "connectionBusy": "Another device is connected to this remote desktop. Exit remote desktop on that device, then try connecting again.",
+    "viewLoop": "That computer is already viewing this one, directly or through another computer. Connecting back would nest the screens inside each other endlessly. Close one of the remote desktops, then connect.",
     "takeoverConnection": "Take over connection",
     "connectionBusyTakeover": "Another device is connected to this desktop. Taking over will disconnect that device.",
     "remoteDisabled": "On the remote computer, open Cindy Settings → Remote Connection and enable remote control.",

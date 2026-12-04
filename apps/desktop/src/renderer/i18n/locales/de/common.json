@@ -1225,6 +1225,7 @@
     "reconnecting": "Verbindung wird wiederhergestellt…",
     "connectionTimeout": "Zeitüberschreitung bei der Verbindung. Prüfe dein Netzwerk und ob der Computer online ist, und verbinde dich erneut.",
     "connectionBusy": "Ein anderes Gerät ist mit diesem Remotedesktop verbunden. Beende den Remotedesktop auf diesem Gerät und versuche erneut, dich zu verbinden.",
+    "viewLoop": "Dieser Computer zeigt diesen bereits an, direkt oder über einen anderen Computer. Eine Verbindung zurück würde die Bildschirme endlos ineinander verschachteln. Schließe einen der Remotedesktops und verbinde dich dann.",
     "takeoverConnection": "Verbindung übernehmen",
     "connectionBusyTakeover": "Ein anderes Gerät ist mit diesem Desktop verbunden. Durch die Übernahme wird das Gerät getrennt.",
     "remoteDisabled": "Öffne auf dem entfernten Computer die Cindy-Einstellungen → Fernsteuerung und aktiviere die Fernsteuerung.",

@@ -58,6 +58,7 @@ import { readViewerResolution, writeViewerResolution } from './resolutionMemory.
 import { resolveDesktopInputBinary } from '../remote-desktop/inputHost.js';
 import { ClipboardCounter } from '../remote-desktop/clipboardCounter.js';
 import { transferDesktopClipboardContent } from '../remote-desktop/clipboard.js';
+import { desktopViewLoop } from '../remote-desktop/viewLoop.js';
 import {
   openWithSystemScreenSharing,
   readSystemScreenSharingSettings,
@@ -151,7 +152,12 @@ export class RemoteDesktopViewerWindows {
   constructor(
     private readonly isOpenSender: (sender: WebContents) => boolean,
     private readonly isRelayHost: (sender: WebContents) => boolean = isOpenSender,
-  ) {}
+  ) {
+    desktopViewLoop.provideViewers({
+      watching: (deviceId) => [...this.entries].some((e) => e.connection.watchesDesktopOf(deviceId)),
+      selfDeviceId: getSelfDeviceId,
+    });
+  }
   prewarm(): void {
     // Remote desktop needs a Cindy account, so local and signed-out profiles
     // never keep a spare shell. A persisted cloud intent still prewarms while
@@ -199,6 +205,8 @@ export class RemoteDesktopViewerWindows {
       process.platform !== 'darwin' ||
       target.handoff !== undefined ||
       viewing ||
+      // System Screen Sharing cannot refuse a loop; Cindy's viewer explains it.
+      desktopViewLoop.loops(target.deviceId) ||
       !readSystemScreenSharingSettings().enabled
     )
       return this.open(sender, target);
@@ -333,6 +341,8 @@ export class RemoteDesktopViewerWindows {
       },
       request: requestRemote,
       credentials,
+      viewLoop: (deviceId) => desktopViewLoop.loops(deviceId),
+      viewedBy: () => desktopViewLoop.watchedBy(),
     });
     const entry: Entry = { window: null, connection, controller: null!, inputCaptured: false };
     entry.controller = new ResourceUsageWindowController({

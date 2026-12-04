@@ -1225,6 +1225,7 @@
     "reconnecting": "Menyambung ulang…",
     "connectionTimeout": "Koneksi timeout. Periksa jaringan dan pastikan komputer online, lalu sambungkan lagi.",
     "connectionBusy": "Perangkat lain sudah tersambung ke desktop jarak jauh ini. Keluar dari desktop jarak jauh di perangkat itu, lalu coba sambungkan lagi.",
+    "viewLoop": "Komputer itu sudah melihat komputer ini, secara langsung atau melalui komputer lain. Menyambung balik akan membuat layar saling bersarang tanpa akhir. Tutup salah satu desktop jarak jauh, lalu sambungkan.",
     "takeoverConnection": "Ambil alih koneksi",
     "connectionBusyTakeover": "Perangkat lain sudah tersambung ke desktop ini. Mengambil alih akan memutuskan perangkat itu.",
     "remoteDisabled": "Di komputer jarak jauh, buka Pengaturan Cindy → Koneksi jarak jauh dan aktifkan kontrol jarak jauh.",

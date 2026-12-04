@@ -1213,6 +1213,7 @@
     "reconnecting": "方重连…",
     "connectionTimeout": "连接逾时。请察网络及机是否在线，而后重连。",
     "connectionBusy": "已有他设备连此远程桌面。请先于彼设备退出远程桌面，再试连之。",
+    "viewLoop": "彼机正直接或经他机远观本机，若复连之，则画面层层相套而无尽。请先闭其一远程桌面，再连之。",
     "takeoverConnection": "接掌连接",
     "connectionBusyTakeover": "已有他设备连此远程桌面。接管之后，前一设备将断。",
     "remoteDisabled": "请于远方之机的 Cindy 规制 → 远程控制 中启用远程控制。",

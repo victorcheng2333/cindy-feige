@@ -1242,6 +1242,7 @@
     "reconnecting": "Reconectando…",
     "connectionTimeout": "O tempo de conexão esgotou. Verifique sua rede e se o computador está online e reconecte.",
     "connectionBusy": "Outro dispositivo está conectado a esta área de trabalho remota. Saia da área de trabalho remota nesse dispositivo e tente conectar novamente.",
+    "viewLoop": "Esse computador já está visualizando este, diretamente ou por meio de outro computador. Conectar de volta aninharia as telas uma dentro da outra sem fim. Feche uma das áreas de trabalho remotas e depois conecte.",
     "takeoverConnection": "Assumir conexão",
     "connectionBusyTakeover": "Outro dispositivo está conectado a esta área de trabalho. Assumir a conexão desconectará esse dispositivo.",
     "remoteDisabled": "No computador remoto, abra Configurações do Cindy → Controle remoto e ative o controle remoto.",

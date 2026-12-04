@@ -1213,6 +1213,7 @@
     "reconnecting": "正在重新连接…",
     "connectionTimeout": "连接超时。请检查网络和电脑是否在线，然后重新连接。",
     "connectionBusy": "已有其他设备连接此远程桌面。请先在那台设备上退出远程桌面，再尝试连接。",
+    "viewLoop": "这台电脑正在直接或经其他电脑远程查看本机，再连回去会让画面无限嵌套。请先关掉其中一个远程桌面，再连接。",
     "takeoverConnection": "接管连接",
     "connectionBusyTakeover": "已有其他设备连接此远程桌面。接管连接后，上一台设备会断开。",
     "remoteDisabled": "请在远程电脑的 Cindy「设置 → 远程连接」中开启远程控制。",

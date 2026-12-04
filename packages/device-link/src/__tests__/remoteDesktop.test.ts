@@ -319,6 +319,27 @@ it.each([{ op: "start", displayId: "1" }, { op: "heartbeat", lease: "a" }])(
       expect(() => parseRemoteDesktopRequest({ ...request, idleTimeoutMinutes })).toThrow("INVALID_REQUEST");
   },
 );
+// Protocol: `viewedBy` (docs/dev-rules/protocol-compatibility/remote-desktop-view-loop.md).
+// Hosts must keep it through parsing or a loop of viewers goes undetected (#11506);
+// a malformed list is refused rather than trusted.
+it.each([{ op: "start", displayId: "1" }, { op: "heartbeat", lease: "a" }])(
+  "carries the bounded viewer chain on $op", (request) => {
+    const token = "a".repeat(32);
+    expect(parseRemoteDesktopRequest({ ...request, viewedBy: [token, token] })).toEqual({
+      ...request,
+      viewedBy: [token],
+    });
+    expect(parseRemoteDesktopRequest({ ...request, viewedBy: [] })).toEqual({ ...request, viewedBy: [] });
+    for (const viewedBy of [
+      token,
+      ["A".repeat(32)],
+      ["a".repeat(31)],
+      [42],
+      Array.from({ length: 17 }, (_, i) => i.toString(16).padStart(32, "0")),
+    ])
+      expect(() => parseRemoteDesktopRequest({ ...request, viewedBy })).toThrow("INVALID_REQUEST");
+  },
+);
 
 describe("remote desktop live screens", () => {
   it("parses a listed screen on start and refuses one combined with a window view", () => {

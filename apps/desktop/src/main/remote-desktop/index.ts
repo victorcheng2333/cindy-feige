@@ -54,6 +54,7 @@ import { denyAppDesktopCapture } from './capturePermissions';
 import { readDeviceLinkSettings, writeDeviceLinkSetting } from '../device-link/settings-store.desktop';
 import { throwIpcError } from '../utils/ipcValidate';
 import { RemoteDesktopController, type DesktopControllerDeps, type DesktopOfferIceContext } from './controller';
+import { desktopViewLoop } from './viewLoop';
 import { getInputHandoffService } from '../input-handoff/service';
 import { ClipboardCounter } from './clipboardCounter';
 import { onQuit } from '../lifecycle';
@@ -1248,6 +1249,8 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       !settings.revokedControllers.includes(peer)
     );
   },
+  viewing: (peer) => desktopViewLoop.watching(peer),
+  viewToken: () => desktopViewLoop.selfToken(),
   capabilities: async () => {
     windowsAvailable = (await readWindowsDesktopSupport()) === 'ready';
     const settings = readDeviceLinkSettings();
@@ -1654,6 +1657,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     syncControlledOverlay();
   },
 });
+desktopViewLoop.provideHost({ watchedBy: () => remoteDesktop.viewedByChain() });
 
 export function registerRemoteDesktopIpc(
   isVoiceInputOwner?: Parameters<typeof denyAppDesktopCapture>[1],

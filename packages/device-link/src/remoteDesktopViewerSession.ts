@@ -493,6 +493,8 @@ export function remoteDesktopFailureKey(code: string): string | null {
   if (/ACCESS_REVOKED/.test(code)) return "accessRevoked";
   if (/REMOTE_DISABLED/.test(code)) return "remoteDisabled";
   if (/DESKTOP_BUSY/.test(code)) return "connectionBusy";
+  // The computers would show each other inside each other: never retried.
+  if (/DESKTOP_VIEW_LOOP/.test(code)) return "viewLoop";
   // A device screen whose device was shut down or removed: retrying cannot help.
   if (/DESKTOP_SCREEN_NOT_(RUNNING|FOUND)/.test(code))
     return "screenNotRunning";

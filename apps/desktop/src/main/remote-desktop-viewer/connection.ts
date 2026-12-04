@@ -75,6 +75,10 @@ export class RemoteViewerConnection {
       ): Promise<RemoteViewerPreferences>;
       /** Hands a request to the viewer window's media data channel; false when it cannot. */
       channel?(generation: number, id: string, request: RemoteDesktopRequest): boolean;
+      /** Watching `deviceId`'s desktop would show this desktop inside itself. */
+      viewLoop?(deviceId: string): boolean;
+      /** View tokens of the computers watching this desktop, sent on as `viewedBy`. */
+      viewedBy?(): string[];
       resolution?(device: string, display: string): RememberedViewerResolution | null;
       saveResolution?(
         device: string,
@@ -104,6 +108,17 @@ export class RemoteViewerConnection {
       generation: this.generation,
       resume: this.attempted,
     };
+  }
+  /** Watching, or starting to watch, that computer's whole desktop (not one window or device screen). */
+  watchesDesktopOf(deviceId: string): boolean {
+    const target = this.target;
+    return (
+      this.active &&
+      target?.deviceId === deviceId &&
+      target.handoff === undefined &&
+      !target.screen &&
+      (this.lease !== null || this.starting !== null)
+    );
   }
   setActive(active: boolean): void {
     if (this.owner !== this.deps.owner()) {
@@ -248,6 +263,14 @@ export class RemoteViewerConnection {
           if ('lease' in request && request.lease !== this.lease)
             throw new Error('DESKTOP_LEASE_EXPIRED');
           if (isStart) this.attempted = true;
+          const desktopView =
+            (request.op === 'start' || request.op === 'heartbeat') &&
+            !target.screen &&
+            target.handoff === undefined;
+          // That computer already watches this one (directly or through others):
+          // its picture would hold this viewer, which holds its picture, endlessly.
+          if (desktopView && this.deps.viewLoop?.(target.deviceId))
+            throw new Error('DESKTOP_VIEW_LOOP');
           // Parsing normalizes offer settings to `quality`; older hosts still
           // require the legacy `bitrate`, so restore the wire shape before sending.
           const outgoing =
@@ -259,6 +282,9 @@ export class RemoteViewerConnection {
                     lockOnExit: this.preferencesValue.lockOnExit,
                     ...(this.caps?.idleLock && !target.handoff
                       ? { idleTimeoutMinutes: this.preferencesValue.idleTimeoutMinutes }
+                      : {}),
+                    ...(desktopView && this.deps.viewedBy
+                      ? { viewedBy: this.deps.viewedBy() }
                       : {}),
                   }
                 : request;

@@ -451,4 +451,6 @@ it("says a device screen is off instead of retrying until it times out", () => {
   // A screen that is only slow or briefly unavailable is still retried.
   expect(remoteDesktopFailureKey("DESKTOP_SCREEN_TIMEOUT")).toBeNull();
   expect(remoteDesktopFailureKey("DESKTOP_SCREEN_UNAVAILABLE")).toBeNull();
+  // A loop of viewers stays a loop on every retry (#11506): say so and stop.
+  expect(remoteDesktopFailureKey("DESKTOP_VIEW_LOOP")).toBe("viewLoop");
 });
