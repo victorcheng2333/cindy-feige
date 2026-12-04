@@ -216,7 +216,7 @@ export function officialPiRouteMatches(
   );
 }
 
-export function anthropicRootForV1Endpoint(baseUrl: string): string | undefined {
+function rootForV1Endpoint(baseUrl: string): string | undefined {
   try {
     const url = new URL(baseUrl);
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') ||
@@ -228,6 +228,8 @@ export function anthropicRootForV1Endpoint(baseUrl: string): string | undefined 
     return undefined;
   }
 }
+
+export { rootForV1Endpoint as anthropicRootForV1Endpoint };
 
 export function buildPiNativeProvidersFromConfigs(
   configs: Array<{
@@ -343,7 +345,7 @@ export function buildPiNativeProvidersFromConfigs(
       const upstream = model.route?.baseUrl ?? rt.baseUrl;
       const api = model.api ?? model.piApi ?? model.route?.wireProtocol ?? rt.wireProtocol;
       return api === 'anthropic-messages' && authMethod !== 'oauth' && !rt.requestPath && !model.route
-        ? anthropicRootForV1Endpoint(upstream) ?? upstream : upstream;
+        ? rootForV1Endpoint(upstream) ?? upstream : upstream;
     });
     const standardModels = rt.models.map((model, index) => {
       if (model.route?.requestPath || rt.requestPath) return undefined;
@@ -507,7 +509,12 @@ export function buildPiNativeProvidersFromConfigs(
         // Bundled/official rows may lend capabilities, but never routing. Only an
         // explicit model route or a proven SDK path relationship may override baseUrl.
         // Google's public /v1beta/openai endpoint is one such relationship.
-        const nativeGoogleBaseUrl =
+        const inheritedOpenAiRoot = modelApi === 'google-generative-ai' &&
+          (runtimeApi === 'openai-completions' || runtimeApi === 'openai-responses') &&
+          authMethod !== 'oauth' && !m.route && !rt.requestPath
+          ? rootForV1Endpoint(rt.baseUrl) : undefined;
+        const nativeGoogleBaseUrl = inheritedOpenAiRoot && inheritedOpenAiRoot !== 'https://generativelanguage.googleapis.com'
+          ? `${inheritedOpenAiRoot}/v1beta` :
           modelApi === 'google-generative-ai' && !m.route?.requestPath && !rt.requestPath
             ? providerBaseUrlForApi(rt.baseUrl, modelApi) : undefined;
         // Anthropic appends /v1/messages. A model without an effective route may
@@ -516,7 +523,7 @@ export function buildPiNativeProvidersFromConfigs(
         const nativeAnthropicBaseUrl =
           modelApi === 'anthropic-messages' &&
           authMethod !== 'oauth' && !rt.requestPath && !matchingModelRoute
-            ? anthropicRootForV1Endpoint(rt.baseUrl) : undefined;
+            ? rootForV1Endpoint(rt.baseUrl) : undefined;
         const modelBaseUrl =
           nativeAnthropicBaseUrl ?? (m.api && matchingModelRoute ? matchingModelRoute.baseUrl :
             m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : nativeGoogleBaseUrl);

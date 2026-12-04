@@ -30,6 +30,7 @@ const log = createLogger('ControlledBanner');
 interface Controller {
   deviceId: string;
   name: string;
+  activity?: 'viewing' | 'executing';
 }
 
 /**

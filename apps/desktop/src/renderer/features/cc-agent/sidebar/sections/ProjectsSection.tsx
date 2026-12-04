@@ -211,8 +211,6 @@ export interface ProjectsSectionProps {
   inboxLocalUrgentSessionIds?: ReadonlySet<string>;
   inboxPriorityContext?: MainListPriorityContext;
   onInboxAction?: TaskInboxProps['onAction'];
-  inboxCelebrationScope?: string;
-  inboxSearchActive?: boolean;
   inboxHealthAlerts?: readonly EnvironmentHealthAlert[];
   onInboxHealthAlertAction?: (action: EnvironmentHealthAction, alert: EnvironmentHealthAlert) => void;
   onDismissInboxHealthAlert?: (fingerprint: string) => void;
@@ -316,8 +314,6 @@ export function ProjectsSection({
   inboxLocalUrgentSessionIds,
   inboxPriorityContext,
   onInboxAction,
-  inboxCelebrationScope,
-  inboxSearchActive,
   inboxHealthAlerts,
   onInboxHealthAlertAction,
   onDismissInboxHealthAlert,
@@ -1515,13 +1511,6 @@ export function ProjectsSection({
           now={inboxNow}
           sessions={inboxSessions}
           contentFiltered={sidebarNarrowFilterCount(filter) > 0}
-          searchActive={inboxSearchActive}
-          celebrationScope={JSON.stringify([
-            inboxCelebrationScope ?? '',
-            filter.hideAutomations,
-            filter.hideTaskCreated,
-            filter.creators === 'none',
-          ])}
           isTeammateTask={isInboxTeammateTask}
           healthAlerts={inboxHealthAlerts}
           onHealthAlertAction={onInboxHealthAlertAction}
@@ -1578,6 +1567,7 @@ export function SessionGroupNode({
   parentSectionCollapsed,
   disableSessionCollapse,
   activeSessionId,
+  navigationActiveSessionId,
   runningSessionIds,
   attachedSessionIds,
   notifications,
@@ -1621,6 +1611,7 @@ export function SessionGroupNode({
   parentSectionCollapsed: boolean;
   disableSessionCollapse: boolean;
   activeSessionId?: string;
+  navigationActiveSessionId?: string | null;
   runningSessionIds: ReadonlySet<string>;
   attachedSessionIds: ReadonlySet<string>;
   notifications: ReadonlySet<string>;
@@ -1766,6 +1757,7 @@ export function SessionGroupNode({
           <SessionEntryList
             sessions={sessions}
             activeSessionId={activeSessionId}
+            navigationActiveSessionId={navigationActiveSessionId}
             runningSessionIds={runningSessionIds}
             attachedSessionIds={attachedSessionIds}
             notifications={notifications}

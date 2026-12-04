@@ -9,10 +9,7 @@ vi.mock('@/session/messageActions', () => ({
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-vi.mock('@/session/TaskTags', () => ({
-  TaskMenuHeading: () => null,
-  TaskTagsPanel: () => null,
-}));
+vi.mock('@/session/TaskTags', () => ({ TaskMenuHeading: () => null, TaskTagsPanel: () => null }));
 vi.mock('@/session/ComposerSheet', () => import('@/session/ComposerSheet.ios'));
 vi.mock('@/session/ComposerNativeRow', () => import('@/session/ComposerNativeRow.ios'));
 vi.mock('@/session/ComposerNativeSection', () => import('@/session/ComposerNativeSection.ios'));
@@ -97,7 +94,7 @@ vi.mock('@/session/SessionActionSheetFrame', async () => {
 });
 vi.mock('lucide-react-native', () =>
   Object.fromEntries(
-    ['Archive', 'ArchiveRestore', 'Clock', 'Link2', 'Pencil', 'Pin', 'PinOff', 'Trash2'].map(
+    ['Archive', 'ArchiveRestore', 'Clock', 'Folder', 'GitFork', 'Link2', 'Pencil', 'Pin', 'PinOff', 'Sparkles', 'Trash2'].map(
       (name) => [name, () => null],
     ),
   ),
@@ -368,6 +365,20 @@ describe('SessionOptionsExpoSheet 菜单接线', () => {
     expect(writeClipboardText).toHaveBeenCalledWith('cindy://session/task-1?device=computer-1');
   });
 
+  // Unit: the shared model alone cannot detect an action dropped by either native presenter.
+  it.each([['ios', 'Button'], ['android', 'button']])('%s renders and dispatches the fork row only when available', (os, type) => {
+    platform.os = os;
+    const button = (tree: unknown) => collectByType(tree, type!).find(
+      row => (os === 'ios' ? row.props.testID : row.props['data-testid']) === 'home.sessionActions.fork',
+    );
+    const enabled = renderSheet({ allowFork: true });
+    const fork = button(enabled.tree);
+    expect(fork).toBeDefined();
+    ((os === 'ios' ? fork!.props.onPress : fork!.props.onClick) as () => void)();
+    expect(enabled.props.onAction).toHaveBeenCalledExactlyOnceWith('fork');
+    expect(button(renderSheet({ allowFork: false }).tree)).toBeUndefined();
+    expect(button(renderSheet({ allowFork: true, sharingOnly: true }).tree)).toBeUndefined();
+  });
   it('每个菜单项把自己的 action 透传给 onAction(含删除)', () => {
     const { props, tree } = renderSheet();
     const items = collectByType(tree, 'Button').filter((item) =>
