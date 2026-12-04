@@ -63,6 +63,11 @@ macOS 打包需要 Node 22（`engines` 要求 ≥22.12）。在 Node 26 下 elec
 Electron 时进程会悄无声息地退出，最终报 `packaged Cindy source metadata missing`；遇到
 时先把 Node 22（如 Homebrew 的 `/opt/homebrew/opt/node@22/bin`）放到 `PATH` 最前面重打。
 
+打包时 Forge 进程的 Node 堆上限默认取本机内存的一半（按整 GiB 取，8–16 GiB）；显式设置的
+`NODE_OPTIONS` 堆上限仍优先，入口见 `apps/desktop/scripts/ci/package-lib.mjs` 的
+`packageHeapLimitMiB`。固定 8 GiB 时，Renderer 构建曾报 `JavaScript heap out of memory`，
+随后同样以 `packaged Cindy source metadata missing` 失败；看到该报错先查日志里有没有 OOM。
+
 ### 打包并替换本机安装（macOS）
 
 用户明确要求替换本机安装时，在得到 Developer ID 签名 ZIP 之后执行：

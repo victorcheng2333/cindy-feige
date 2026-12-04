@@ -19,15 +19,32 @@ export const SUPPORTED_PLATFORMS = Object.freeze(['win32', 'darwin', 'linux']);
 export const SUPPORTED_REGIONS = Object.freeze(['cn', 'global', 'dev']);
 const VERSION_BUMP_KINDS = Object.freeze(['major', 'minor', 'patch']);
 
+const PACKAGE_HEAP_MIN_MIB = 8192;
+const PACKAGE_HEAP_MAX_MIB = 16384;
+
+/**
+ * Forge's heap when the build machine sets none: half its memory in whole GiB,
+ * 8–16 GiB. A flat 8 GiB ran the renderer build out of memory once the bundle
+ * grew (2026-12-04, "Ineffective mark-compacts near heap limit"); smaller
+ * machines keep the old 8 GiB. Unknown memory also keeps 8 GiB.
+ */
+export function packageHeapLimitMiB(totalMemoryBytes) {
+  if (!Number.isFinite(totalMemoryBytes) || totalMemoryBytes <= 0) return PACKAGE_HEAP_MIN_MIB;
+  const halfMiB = Math.floor(totalMemoryBytes / 2 / 1024 ** 3) * 1024;
+  return Math.min(PACKAGE_HEAP_MAX_MIB, Math.max(PACKAGE_HEAP_MIN_MIB, halfMiB));
+}
+
 /** Give Forge compilation headroom while keeping an explicit build-machine limit. */
-export function packageNodeOptions(env) {
+export function packageNodeOptions(env, totalMemoryBytes) {
   const existing = env.NODE_OPTIONS?.trim() ?? '';
   // Keep quoted arguments together so a flag-like filename is not an override.
   const args = existing.match(/(?:[^"\s]|"(?:\\.|[^"\\])*")+/g) ?? [];
   const hasLimit = args.some((arg) => /^--max[-_]old[-_]space[-_]size(?:=|$)/.test(arg.replaceAll('"', '')));
   return hasLimit
     ? existing
-    : [existing, '--max-old-space-size=8192'].filter(Boolean).join(' ');
+    : [existing, `--max-old-space-size=${packageHeapLimitMiB(totalMemoryBytes)}`]
+        .filter(Boolean)
+        .join(' ');
 }
 
 export const PLATFORM_ARCHS = Object.freeze({

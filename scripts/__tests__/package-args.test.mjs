@@ -72,6 +72,7 @@ import {
   debianArch,
   pageManualBuildInfo,
   parsePackageArgs,
+  packageHeapLimitMiB,
   packageNodeOptions,
 } from '../../apps/desktop/scripts/ci/package-lib.mjs';
 
@@ -93,6 +94,24 @@ test('package Node options add headroom and preserve explicit limits and unrelat
   }
   const preload = '--require "./preload --max-old-space-size=4096.cjs"';
   assert.equal(packageNodeOptions({ NODE_OPTIONS: preload }), preload + ' --max-old-space-size=8192');
+});
+
+// A flat 8 GiB ran Forge's renderer build out of memory on a 64 GB Mac
+// (2026-12-04). The default follows the machine's memory; explicit limits win.
+test('package heap default is half the machine memory in whole GiB, from 8 to 16 GiB', () => {
+  const GiB = 1024 ** 3;
+  for (const [memory, limit] of [
+    [undefined, 8192],
+    [0, 8192],
+    [8 * GiB, 8192],
+    [16 * GiB, 8192],
+    [24 * GiB, 12288],
+    [25 * GiB, 12288],
+    [64 * GiB, 16384],
+    [128 * GiB, 16384],
+  ]) assert.equal(packageHeapLimitMiB(memory), limit, `memory ${memory}`);
+  assert.equal(packageNodeOptions({}, 64 * GiB), '--max-old-space-size=16384');
+  assert.equal(packageNodeOptions({ NODE_OPTIONS: '--max-old-space-size=8192' }, 64 * GiB), '--max-old-space-size=8192');
 });
 
 test('Desktop package and build launch Node with the expected heap, arguments and exit status', (t) => {
@@ -131,14 +150,19 @@ test('Desktop package and build launch Node with the expected heap, arguments an
       encoding: 'utf8',
     });
   };
+  // The launcher sizes the default from this machine's memory.
+  const defaultMiB = packageHeapLimitMiB(os.totalmem());
   for (const [script, command] of [['package', 'package'], ['build', 'make']]) {
-    for (const [options, limitMiB] of [['--trace-warnings', 8192], ['"--max-old-space-size=4096"', 4096]]) {
+    for (const [options, limitMiB] of [['--trace-warnings', defaultMiB], ['"--max-old-space-size=4096"', 4096]]) {
       const args = ['--arch', 'x64', '--out', 'path with spaces & symbols'];
       const result = run(script, options, args);
       assert.equal(result.status, 0, result.stderr);
       const child = JSON.parse(result.stdout);
       assert.ok(child.heap >= limitMiB * 1024 * 1024 && child.heap < (limitMiB + 1024) * 1024 * 1024);
-      assert.equal(child.options, limitMiB === 8192 ? options + ' --max-old-space-size=8192' : options);
+      assert.equal(
+        child.options,
+        options === '--trace-warnings' ? `${options} --max-old-space-size=${defaultMiB}` : options,
+      );
       assert.deepEqual(child.argv, [command, ...args]);
       assert.equal(fs.realpathSync(child.cwd), fs.realpathSync(desktop));
       assert.equal(child.inherited, 'kept');

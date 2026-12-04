@@ -7,6 +7,7 @@
 
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { totalmem } from 'node:os';
 
 import { packageNodeOptions } from './ci/package-lib.mjs';
 
@@ -19,7 +20,7 @@ const result = spawnSync(
     cwd: process.cwd(),
     env: {
       ...process.env,
-      NODE_OPTIONS: packageNodeOptions(process.env),
+      NODE_OPTIONS: packageNodeOptions(process.env, totalmem()),
     },
     stdio: 'inherit',
   },
