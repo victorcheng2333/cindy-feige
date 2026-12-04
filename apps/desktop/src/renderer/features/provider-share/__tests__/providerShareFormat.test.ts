@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { ProviderShareReceived } from '@cindy/device-link';
 
-import type { ProviderShareOwnedView } from '../../../../shared/providerShare';
+import {
+  isBlockedPluginAntigravityShare,
+  type ProviderShareOwnedView,
+} from '../../../../shared/providerShare';
 import {
   diffReceivedShares,
   formatShareCountdown,
@@ -86,8 +89,21 @@ describe('providerShareFormat', () => {
     expect(providerShareJoinErrorKind('REGION_MISMATCH')).toBe('region');
     expect(providerShareJoinErrorKind('PROVIDER_SHARE_CROSS_REGION_DISABLED')).toBe('region');
     expect(providerShareJoinErrorKind('INVALID_PARAMS')).toBe('invalid');
+    expect(providerShareJoinErrorKind('UNSUPPORTED_CAPABILITY')).toBe('unsupported');
     expect(providerShareJoinErrorKind('DEVICE_LINK_NOT_CONNECTED')).toBe('error');
     expect(providerShareJoinErrorKind(undefined)).toBe('error');
+  });
+
+  // 依据：本 fork 内置 Agy，仅隔离远程插件版 Agy 分享，不能误伤内置供应商与其他插件引擎。
+  // 覆盖缺口：此前无测试校验 isBlockedPluginAntigravityShare 对不同 providerId/label 组合的判定边界。
+  // 最小失败输入与 tier：unit（node），对照内置 `antigravity`、插件版 `acp-plugin:...:agy` 及非 Agy 插件。
+  it('identifies only plugin-shared Antigravity entries for blocking', () => {
+    expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:_root__cindy-antigravity-acp:agy', providerLabel: 'Antigravity' })).toBe(true);
+    expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:agy-acp:agy', providerLabel: 'Agy' })).toBe(true);
+    expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:custom-plugin:custom', providerLabel: 'Agy' })).toBe(true);
+    expect(isBlockedPluginAntigravityShare({ providerId: 'antigravity', providerLabel: 'Antigravity' })).toBe(false);
+    expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:dsh-acp:dsh', providerLabel: 'DeepSeek Harness' })).toBe(false);
+    expect(isBlockedPluginAntigravityShare({ providerId: 'anthropic', providerLabel: 'Claude' })).toBe(false);
   });
 
   it('lists pending requests oldest first and counts them per provider', () => {

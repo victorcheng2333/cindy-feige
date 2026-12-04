@@ -622,6 +622,8 @@
       "regionDescription": "Esta ligação vem do serviço da Cindy noutra região. Os pedidos entre regiões ainda não são suportados.",
       "invalidTitle": "Esta ligação de partilha não é válida",
       "invalidDescription": "Verifique se a ligação foi copiada na íntegra ou peça-a novamente.",
+      "unsupportedTitle": "Esta partilha do plugin Agy não é suportada",
+      "unsupportedDescription": "Esta versão do Cindy já inclui o Agy integrado. Para evitar conflitos, as partilhas remotas do plugin Agy são bloqueadas.",
       "rejectedTitle": "{{name}} recusou o seu pedido",
       "rejectedTitleGeneric": "O seu pedido foi recusado",
       "rejectedDescription": "Esta ligação já não funciona. Para utilizar o fornecedor, peça uma nova ligação.",
@@ -5004,7 +5006,12 @@
         "saveFailed": "Não foi possível guardar a definição do proxy.",
         "aiCreditsLabel": "Usar créditos do Google AI",
         "aiCreditsHint": "Permite ao Agy usar os seus créditos do Google AI quando a quota do plano terminar. Aplica-se após o turno atual.",
-        "aiCreditsSaveFailed": "Não foi possível guardar a definição de créditos AI."
+        "aiCreditsSaveFailed": "Não foi possível guardar a definição de créditos AI.",
+        "executorLabel": "Modelo executor do Orchestrator",
+        "executorHint": "Modelo usado pelos planeadores Agy Orchestrator. Entra em vigor após o turno atual ou no próximo arranque.",
+        "executorHintWithNative": "A seguir o Antigravity ({{nativeValue}}). Entra em vigor após o turno atual ou no próximo arranque.",
+        "executorFollowAntigravity": "Seguir Antigravity",
+        "executorSaveFailed": "Não foi possível guardar o modelo executor do Orchestrator."
       },
       "claudeCleanupPending": "A ligação foi eliminada, mas o Claude Code não concluiu o fim de sessão em algumas pastas de contas independentes. A Cindy tentará novamente no próximo arranque. O histórico de tarefas será mantido."
     },
@@ -16778,6 +16785,8 @@
       "outputTotal": "Saída",
       "observedPeak": "Pico",
       "thinkingShare": "Raciocínio",
+      "ttftLatest": "Primeiro token",
+      "ttftAverage": "Primeiro token médio",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "Intervalo de geração mais recente. Exclui ferramentas e tempos de espera.",
@@ -18154,7 +18163,10 @@
       "autoHelp": "O Codex compacta automaticamente o contexto perto do limiar de compactação.",
       "nearAutoCompact": "Compactação automática em breve",
       "agyAutoHelp": "O Agy compacta o contexto por si próprio quando cerca de metade da janela está em uso, resumindo o conteúdo anterior. É o Agy que decide quando isso acontece e o Cindy não o pode alterar.",
-      "agyAutoDetail": "Observado por volta de {{tokens}} tokens. Cada compactação aparece na conversa como um separador Compactação automática."
+      "agyAutoDetail": "Observado por volta de {{tokens}} tokens. Cada compactação aparece na conversa como um separador Compactação automática.",
+      "cacheHitTitle": "Acerto de cache",
+      "cacheHitAvg": "(sessão {{rate}})",
+      "cacheTokens": "Leitura {{read}} · Escrita {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "Janela de contexto da tarefa",

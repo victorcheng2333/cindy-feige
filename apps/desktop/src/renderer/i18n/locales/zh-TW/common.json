@@ -609,6 +609,8 @@
       "regionDescription": "這個連結來自另一個區域的 Cindy 服務，目前還不能跨區域申請分享。",
       "invalidTitle": "這不是有效的分享連結",
       "invalidDescription": "檢查連結是否完整，或請對方重新傳送。",
+      "unsupportedTitle": "暫不支援接受該插件版 Agy 分享",
+      "unsupportedDescription": "目前 Cindy 已內建 Agy，為避免與本機 Agy 衝突，已攔截遠端插件版 Agy 分享。",
       "rejectedTitle": "{{name}} 沒有同意這次申請",
       "rejectedTitleGeneric": "對方沒有同意這次申請",
       "rejectedDescription": "這條連結已作廢。如需使用，請聯絡對方重新產生連結。",
@@ -4905,7 +4907,12 @@
         "saveFailed": "無法儲存 Proxy 設定。",
         "aiCreditsLabel": "使用 Google AI Credits",
         "aiCreditsHint": "方案配額用盡後允許 Agy 使用 Google AI Credits 繼續執行。目前這一輪結束後生效。",
-        "aiCreditsSaveFailed": "無法儲存 AI Credits 設定。"
+        "aiCreditsSaveFailed": "無法儲存 AI Credits 設定。",
+        "executorLabel": "Orchestrator 執行模型",
+        "executorHint": "Agy 編排器規劃後實際調用的執行模型。於當前回合結束後或下次啟動任務時生效。",
+        "executorHintWithNative": "目前跟隨 Antigravity（{{nativeValue}}）。於當前回合結束後或下次啟動任務時生效。",
+        "executorFollowAntigravity": "跟隨 Antigravity",
+        "executorSaveFailed": "無法儲存 Orchestrator 執行模型設定。"
       },
       "claudeCleanupPending": "連線已刪除，但 Claude Code 尚未完成部分獨立帳號目錄的登出。Cindy 將在下次啟動時重試，任務歷史會保留。"
     },
@@ -16594,6 +16601,8 @@
       "outputTotal": "累計輸出",
       "observedPeak": "峰值",
       "thinkingShare": "推理占比",
+      "ttftLatest": "首字延遲",
+      "ttftAverage": "平均首字",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "最近一段生成速度，不含工具執行與等待。",
@@ -17899,7 +17908,10 @@
       "autoHelp": "Codex 會在接近壓縮門檻時自動整理上下文。",
       "nearAutoCompact": "即將自動壓縮",
       "agyAutoHelp": "Agy 會在上下文視窗用到約一半時自動壓縮，概括較早的內容。壓縮時機由 Agy 決定，Cindy 無法調整。",
-      "agyAutoDetail": "實測約在 {{tokens}} tokens 時觸發。每次壓縮後，對話中會出現「自動壓縮」分隔線。"
+      "agyAutoDetail": "實測約在 {{tokens}} tokens 時觸發。每次壓縮後，對話中會出現「自動壓縮」分隔線。",
+      "cacheHitTitle": "快取命中",
+      "cacheHitAvg": "（累計 {{rate}}）",
+      "cacheTokens": "讀 {{read}} · 寫 {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "任務上下文視窗",

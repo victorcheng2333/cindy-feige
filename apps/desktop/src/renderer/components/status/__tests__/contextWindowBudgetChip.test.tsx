@@ -1527,4 +1527,36 @@ describe('ContextWindowBudgetChip — Greptile 2026-10-24 三条 P2', () => {
       expect(screen.queryAllByRole('radio').every((row) => (row as HTMLButtonElement).disabled)).toBe(true);
     });
   });
+
+  // 测试价值
+  // - 生产入口与可观察结果：ContextCapacityRing 传入 cacheStats；验证详情卡展示最近一轮命中率、会话累计命中率与读写 token。
+  // - Bug／规则依据：Agy / 长会话前缀缓存诊断需要直接在上下文圆环浮层中可见缓存命中率。
+  // - 现有覆盖缺口：contextWindowBudgetChip.test.tsx 原测试未覆盖 cacheStats 展示区块。
+  // - 最小失败输入：ContextCapacityRing 传入 cacheStats={ lastTurnHitRate: 0.85, lastTurnCacheRead: 85000, lastTurnCacheCreate: 5000, sessionHitRate: 0.72 }。
+  // - tier：unit（jsdom）。
+  it('renders prompt cache hit rate breakdown in ContextCapacityRing details when cacheStats are provided', () => {
+    render(
+      <ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={90_000}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+        sdkContextWindow={1_048_576}
+        providers={routeCatalog}
+        cacheStats={{
+          lastTurnHitRate: 0.85,
+          lastTurnCacheRead: 85_000,
+          lastTurnCacheCreate: 5_000,
+          sessionHitRate: 0.72,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button'));
+    const cacheBlock = screen.getByTestId('context-ring-cache-hit');
+    expect(cacheBlock.textContent).toContain('85%');
+    expect(cacheBlock.textContent).toContain('72%');
+    expect(cacheBlock.textContent).toContain('85K');
+    expect(cacheBlock.textContent).toContain('5K');
+  });
 });

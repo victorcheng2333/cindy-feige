@@ -6,6 +6,7 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { useTranslation } from "react-i18next";
 import {
   emptyRateHistory,
+  formatTtft,
   loadCachedRateHistory,
   recordRunningTokenRate,
   saveCachedRateHistory,
@@ -227,6 +228,8 @@ export function RunningTokenRatePopover({
       ? (outputTokens * 1000) / generationDurationMs
       : null;
   const samples = history.samples;
+  // Waits for the first token belong to the turn shown; a new turn starts without them.
+  const ttft = startedAt === null || history.startedAt === startedAt ? history.ttft : undefined;
   const firstTime = samples[0]?.durationMs ?? 0;
   const span = (samples.at(-1)?.durationMs ?? 0) - firstTime;
   const ceiling = Math.max(1, ...samples.map((sample) => sample.rate));
@@ -346,6 +349,21 @@ export function RunningTokenRatePopover({
             </View>
           ))}
         </View>
+        {ttft && (
+          <View style={styles.top}>
+            {[
+              ["ttftLatest", formatTtft(ttft.latestMs)],
+              ["ttftAverage", formatTtft(ttft.averageMs)],
+            ].map(([key, value]) => (
+              <View style={styles.metric} key={key}>
+                <Text style={styles.label}>{t(`session.screen.${key}`)}</Text>
+                <Text style={styles.detail}>{value}</Text>
+              </View>
+            ))}
+            {/* Keeps both rows on the same three columns. */}
+            <View style={styles.metric} />
+          </View>
+        )}
       </ScrollView>
     </View>
   );

@@ -19,6 +19,7 @@ import {
   type PluginEngineView,
 } from '../../shared/pluginEngines';
 import { modelCatalogKey } from '../../shared/controlledModelCatalog';
+import { isAntigravityEngine } from '@cindy/maker-shared/branding';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare';
 import { isOrganizationPluginNamespace, parsePluginStoragePart } from '../../shared/pluginIdentity';
 import { resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
@@ -333,6 +334,7 @@ export function remotePluginEngineChoices(
     (catalogues.get(device.catalogueKey ?? device.deviceId) ?? [])
       .filter((engine) =>
         !!pluginEngineKeyFromProviderId(engine.providerId)
+        && !(isProviderShareAgentDeviceId(device.deviceId) && isAntigravityEngine(engine))
         && isPluginEngineOfferedRemotely(engine)
         && (engine.models.length > 0 || engine.defaultModelAllowed !== false))
       .map((engine) => {

@@ -613,6 +613,8 @@
       "regionDescription": "Dieser Link stammt vom Dienst von Cindy in einer anderen Region. Anfragen über Regionen hinweg werden noch nicht unterstützt.",
       "invalidTitle": "Dies ist kein gültiger Freigabelink",
       "invalidDescription": "Prüfe, ob der vollständige Link kopiert wurde, oder bitte erneut darum.",
+      "unsupportedTitle": "Dieses geteilte Agy-Plugin wird nicht unterstützt",
+      "unsupportedDescription": "Diese Cindy-Version enthält bereits integriertes Agy. Um Konflikte zu vermeiden, werden geteilte Agy-Plugins blockiert.",
       "rejectedTitle": "{{name}} hat deine Anfrage abgelehnt",
       "rejectedTitleGeneric": "Deine Anfrage wurde abgelehnt",
       "rejectedDescription": "Dieser Link funktioniert nicht mehr. Bitte um einen neuen Link, um den Anbieter zu nutzen.",
@@ -4948,7 +4950,12 @@
         "saveFailed": "Proxy-Einstellung konnte nicht gespeichert werden.",
         "aiCreditsLabel": "Google AI Credits verwenden",
         "aiCreditsHint": "Erlaubt Agy, nach Ablauf des Tarifkontingents Google AI Credits zu nutzen. Gilt nach dem aktuellen Durchlauf.",
-        "aiCreditsSaveFailed": "Die AI-Credits-Einstellung konnte nicht gespeichert werden."
+        "aiCreditsSaveFailed": "Die AI-Credits-Einstellung konnte nicht gespeichert werden.",
+        "executorLabel": "Orchestrator-Ausführungsmodell",
+        "executorHint": "Ausführungsmodell für Agy-Orchestrator-Planer. Wird nach der aktuellen Runde oder beim nächsten Start wirksam.",
+        "executorHintWithNative": "Folgt Antigravity ({{nativeValue}}). Wird nach der aktuellen Runde oder beim nächsten Start wirksam.",
+        "executorFollowAntigravity": "Antigravity folgen",
+        "executorSaveFailed": "Die Einstellung für das Orchestrator-Ausführungsmodell konnte nicht gespeichert werden."
       },
       "claudeCleanupPending": "Die Verbindung wurde gelöscht, aber Claude Code konnte die Abmeldung aus einigen separaten Kontoordnern noch nicht abschließen. Cindy versucht es beim nächsten Start erneut. Der Aufgabenverlauf bleibt erhalten."
     },
@@ -16630,6 +16637,8 @@
       "outputTotal": "Ausgabe",
       "observedPeak": "Spitzenwert",
       "thinkingShare": "Denkanteil",
+      "ttftLatest": "Erstes Token",
+      "ttftAverage": "Ø erstes Token",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "Letztes Generierungsintervall. Ohne Tools und Wartezeiten.",
@@ -17981,7 +17990,10 @@
       "autoHelp": "Codex komprimiert den Kontext automatisch, wenn die Komprimierungsschwelle fast erreicht ist.",
       "nearAutoCompact": "Automatische Komprimierung bald",
       "agyAutoHelp": "Agy komprimiert den Kontext selbst, wenn etwa die Hälfte des Kontextfensters belegt ist, und fasst frühere Inhalte zusammen. Den Zeitpunkt bestimmt Agy, Cindy kann ihn nicht ändern.",
-      "agyAutoDetail": "Beobachtet bei etwa {{tokens}} Tokens. Jede Komprimierung erscheint in der Unterhaltung als Trennlinie Automatische Komprimierung."
+      "agyAutoDetail": "Beobachtet bei etwa {{tokens}} Tokens. Jede Komprimierung erscheint in der Unterhaltung als Trennlinie Automatische Komprimierung.",
+      "cacheHitTitle": "Cache-Treffer",
+      "cacheHitAvg": "(gesamt {{rate}})",
+      "cacheTokens": "Gelesen {{read}} · Geschrieben {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "Kontextfenster der Aufgabe",

@@ -1,4 +1,6 @@
 import type { ProviderShareMemberBudget } from './providerShareBudget.js';
+import { isAntigravityProviderId } from '@cindy/maker-shared/branding';
+import { pluginEngineKeyFromProviderId } from './pluginEngines.js';
 /**
  * 供应商分享的 Renderer ↔ Main 契约(只在本机进程之间；服务端契约见
  * docs/provider-sharing-contract.md)。身份只有昵称与头像。
@@ -315,4 +317,18 @@ export function isProviderShareAgentDeviceId(value: string | null | undefined): 
 export function providerShareIdOfAgentDeviceId(value: string | null | undefined): string | null {
   if (typeof value !== 'string' || !value.startsWith(PROVIDER_SHARE_AGENT_DEVICE_PREFIX)) return null;
   return value.slice(PROVIDER_SHARE_AGENT_DEVICE_PREFIX.length) || null;
+}
+
+/**
+ * 本 fork 已启用内置 Agy；屏蔽远程插件共享的 Agy（`acp-plugin:…`），避免与本机内置 Agy 冲突。
+ * 不影响非 Agy 的插件引擎分享或常规供应商分享。
+ */
+export function isBlockedPluginAntigravityShare(
+  share: { providerId?: string | null; providerLabel?: string | null } | null | undefined,
+): boolean {
+  if (!share) return false;
+  const providerId = typeof share.providerId === 'string' ? share.providerId : null;
+  const label = typeof share.providerLabel === 'string' ? share.providerLabel.trim() : '';
+  if (isAntigravityProviderId(providerId, label)) return true;
+  return pluginEngineKeyFromProviderId(providerId) !== null && /^agy$/i.test(label);
 }

@@ -3,6 +3,7 @@ import { isSharedTaskPeer } from '@cindy/device-link';
 import { Button } from '@/components/ui/button';
 import { ChatVideoView } from './ChatVideoView';
 import { ChatImageView } from './ChatImageView';
+import { formatDuration } from './ThinkingCard';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 /**
  * AgentActionRow
@@ -1120,6 +1121,17 @@ export function AgentActionRow({
   const [expanded, setExpanded] = useState(false);
   const triggerRef = useRef<HTMLElement | null>(null);
   const fileChipRef = useRef<HTMLSpanElement | null>(null);
+  const mountedAtRef = useRef<number>(Date.now());
+  const parsedCreatedAt = message.createdAt ? Date.parse(message.createdAt) : NaN;
+  const runningStartedAtMs = Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : mountedAtRef.current;
+  const [runningNowMs, setRunningNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (status !== 'running') return undefined;
+    setRunningNowMs(Date.now());
+    const id = window.setInterval(() => setRunningNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(id);
+  }, [status, message.clientId]);
+  const runningElapsedMs = status === 'running' ? Math.max(0, runningNowMs - runningStartedAtMs) : 0;
   // 文件预览交给会话级宿主(issue #12851):这一行随时会被重建(实时预览区收起 /
   // 「最近 5 条」把旧行挤出 / work group 换 key),预览不能跟着行一起消失。
   // 没有宿主的场景(单独渲染这一行)保留就地渲染的退路。
@@ -1389,6 +1401,14 @@ export function AgentActionRow({
           </span>
         )}
         <span className="flex-1" />
+        {status === 'running' && runningElapsedMs >= 3_000 && (
+          <span
+            data-testid="action-row-elapsed"
+            className="shrink-0 font-mono text-12 tabular-nums text-[var(--msg-tool-card-chevron)]"
+          >
+            {formatDuration(runningElapsedMs, t)}
+          </span>
+        )}
         {stats && (
           <span className="font-mono text-13 font-medium shrink-0 flex gap-1">
             <span className="text-[var(--diff-add-fg)]">+{stats.add}</span>

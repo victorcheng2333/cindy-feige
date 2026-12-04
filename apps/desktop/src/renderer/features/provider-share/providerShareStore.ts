@@ -35,10 +35,11 @@ import { getDataOwnerGeneration, isDataOwnerGenerationCurrent, isDataOwnerPushSt
 import { getProviderShareFavoriteRegions, reconcileProviderShareFavorites } from '@/state/providerShareFavorites';
 import { pluginEngineKeyFromProviderId } from '../../../shared/pluginEngines';
 
-import type {
-  ProviderShareOwnerState,
-  ProviderShareReceivedSnapshot,
-  ProviderShareRequestedEvent,
+import {
+  isBlockedPluginAntigravityShare,
+  type ProviderShareOwnerState,
+  type ProviderShareReceivedSnapshot,
+  type ProviderShareRequestedEvent,
 } from '../../../shared/providerShare';
 import {
   diffReceivedShares,
@@ -363,6 +364,7 @@ function setReceived(
   const previous = receivedSnapshot.received;
   const expiredShareIds = new Set<string>();
   const filtered = next.filter(share => {
+    if (isBlockedPluginAntigravityShare(share)) return false;
     if (retentionLive(share.owner.region)) return true;
     expiredShareIds.add(share.shareId);
     return false;

@@ -7656,6 +7656,20 @@ interface ElectronAPI {
       setAgyProxy: (address: string, ownerId: string | null, generation: number | null) => Promise<string>;
       getAgyUseG1Credits: () => Promise<boolean>;
       setAgyUseG1Credits: (enabled: boolean, ownerId: string | null, generation: number | null) => Promise<boolean>;
+      getAgyOrchestratorExecutor: () => Promise<{
+        override: string;
+        nativeValue: string | number | null;
+        options: Array<{ id: string; label: string }>;
+      }>;
+      setAgyOrchestratorExecutor: (
+        modelId: string,
+        ownerId: string | null,
+        generation: number | null,
+      ) => Promise<{
+        override: string;
+        nativeValue: string | number | null;
+        options: Array<{ id: string; label: string }>;
+      }>;
       getState: (agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity') => Promise<CodexAuthState>;
       triggerLogin: (
         agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity',
@@ -7851,6 +7865,9 @@ interface ElectronAPI {
       getAntigravitySubscription: () => Promise<
         import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead
       >;
+      onAntigravitySubscriptionChanged?: (
+        cb: (payload: import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead) => void,
+      ) => () => void;
     };
 
     /* ── 跨 Agent 工作区互转（双向，5 项独立判断；进度 step 通过 push 流转）── */

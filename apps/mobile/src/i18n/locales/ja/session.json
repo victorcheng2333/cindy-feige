@@ -320,6 +320,8 @@
     "rateHistory": "生成速度の推移",
     "outputTotal": "累計出力",
     "observedPeak": "ピーク",
+    "ttftLatest": "初回トークン",
+    "ttftAverage": "初回トークン平均",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "直近の生成区間の速度。ツール実行と待機は除きます。",
     "networkReconnecting": "再接続中…",

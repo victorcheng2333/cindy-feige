@@ -609,6 +609,8 @@
       "regionDescription": "このリンクは別のリージョンの Cindy サービスのものです。現在、リージョンをまたいだ共有の申請はできません。",
       "invalidTitle": "有効な共有リンクではありません",
       "invalidDescription": "リンク全体がコピーされているか確認するか、もう一度送ってもらってください。",
+      "unsupportedTitle": "プラグイン版 Agy の共有は利用できません",
+      "unsupportedDescription": "この Cindy には Agy が内蔵されているため、競合を防ぐ目的でリモートのプラグイン版 Agy の共有をブロックしています。",
       "rejectedTitle": "{{name}} は申請を承認しませんでした",
       "rejectedTitleGeneric": "申請は承認されませんでした",
       "rejectedDescription": "このリンクは無効になりました。利用するには、新しいリンクを作成してもらってください。",
@@ -4905,7 +4907,12 @@
         "saveFailed": "プロキシ設定を保存できませんでした。",
         "aiCreditsLabel": "Google AI Credits を使用",
         "aiCreditsHint": "プランの上限に達した後、Google AI Credits を使って Agy を継続できるようにします。現在のターン終了後に反映されます。",
-        "aiCreditsSaveFailed": "AI Credits 設定を保存できませんでした。"
+        "aiCreditsSaveFailed": "AI Credits 設定を保存できませんでした。",
+        "executorLabel": "Orchestrator 実行モデル",
+        "executorHint": "Agy オーケストレーターが計画後に使用する実行モデル。現在のターン終了後または次回起動時に反映されます。",
+        "executorHintWithNative": "Antigravity（{{nativeValue}}）に従っています。現在のターン終了後または次回起動時に反映されます。",
+        "executorFollowAntigravity": "Antigravity に従う",
+        "executorSaveFailed": "Orchestrator 実行モデル設定を保存できませんでした。"
       },
       "claudeCleanupPending": "接続は削除されましたが、一部の専用アカウントフォルダーで Claude Code のログアウトが完了していません。Cindy は次回起動時に再試行します。タスク履歴は保持されます。"
     },
@@ -16595,6 +16602,8 @@
       "outputTotal": "累計出力",
       "observedPeak": "ピーク",
       "thinkingShare": "推論の割合",
+      "ttftLatest": "初回トークン",
+      "ttftAverage": "初回トークン平均",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "直近の生成区間の速度。ツール実行と待機は除きます。",
@@ -17899,7 +17908,10 @@
       "autoHelp": "Codex は圧縮のしきい値に近づくとコンテキストを自動で整理します。",
       "nearAutoCompact": "まもなく自動圧縮",
       "agyAutoHelp": "Agy はコンテキストウィンドウの約半分を使うと自動で圧縮し、過去の内容を要約します。タイミングは Agy が決めるため、Cindy では変更できません。",
-      "agyAutoDetail": "実測では約 {{tokens}} トークンで発生します。圧縮されるたびに、会話に「自動圧縮」の区切り線が表示されます。"
+      "agyAutoDetail": "実測では約 {{tokens}} トークンで発生します。圧縮されるたびに、会話に「自動圧縮」の区切り線が表示されます。",
+      "cacheHitTitle": "キャッシュヒット",
+      "cacheHitAvg": "（累計 {{rate}}）",
+      "cacheTokens": "読込 {{read}} · 書込 {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "このタスクのコンテキストウィンドウ",

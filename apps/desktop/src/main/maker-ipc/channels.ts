@@ -385,6 +385,8 @@ export const MAKER_INVOKE = {
   AGY_PROXY_SET: 'maker:agy:proxy-set',
   AGY_USE_G1_CREDITS_GET: 'maker:agy:use-g1-credits-get',
   AGY_USE_G1_CREDITS_SET: 'maker:agy:use-g1-credits-set',
+  AGY_EXECUTOR_GET: 'maker:agy:executor-get',
+  AGY_EXECUTOR_SET: 'maker:agy:executor-set',
   // 网关 API key presence-only 探测(只回 { present: boolean },不回密钥材料)——
   // 供 device-link 控制端(手机 / 远程桌面)判断折扣版是否置灰;判定真相在被控端
   // (key 存被控端 safeStorage)。见 device-link allowlist 的窄口径例外注释。

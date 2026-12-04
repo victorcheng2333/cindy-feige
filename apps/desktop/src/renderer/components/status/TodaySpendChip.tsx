@@ -779,7 +779,7 @@ function findLatestTurnUsageSummary(messages: ChatMessage[]): LatestTurnUsageSum
   return null;
 }
 
-function useLatestTurnUsageSummary(sessionId: string | undefined): LatestTurnUsageSummary | null {
+export function useLatestTurnUsageSummary(sessionId: string | undefined): LatestTurnUsageSummary | null {
   const moneyDisplayPreferences = useMoneyDisplayPreferences();
   const displaySnapshot = useChatDisplaySnapshot(sessionId);
   const displaySummary = React.useMemo(
@@ -2033,7 +2033,7 @@ export function TodaySpendChip({
   }
 
   if (showsAntigravityQuota) {
-    account = buildAntigravityUsageCard(antigravityQuota.snapshot, t, antigravityQuota.waiting);
+    account = buildAntigravityUsageCard(antigravityQuota.snapshot, t, antigravityQuota.waiting, modelId);
   }
 
   if (mixed) {

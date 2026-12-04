@@ -7,9 +7,12 @@ import {
   beginClaudeGeneration,
   finalizeClaudeGeneration,
   newClaudeGenerationState,
+  noteClaudeRequestSent,
+  observeClaudeSpeedEvent,
   pauseClaudeGeneration,
   resetClaudeGenerationTiming,
   resumeClaudeGeneration,
+  settleClaudeSpeedRequest,
 } from './generation-timing.js';
 import { expandRecordedStream, type RecordedStream } from './recorded-stream-fixture.js';
 import { newRuntimeState, translateSdkMessage, type TurnState } from './translator.js';
@@ -69,6 +72,48 @@ describe('claude generation timing', () => {
     expect(state.pendingToolIds.size).toBe(0);
     expect(state.reliable).toBe(true);
     expect(state.durationMs).toBe(400);
+  });
+
+  // 生产入口：noteClaudeRequestSent / resumeClaudeGeneration / observeClaudeSpeedEvent → 测速快照的 ttft，
+  // 状态栏速度浮窗的「首字延迟／平均首字」读它。依据：首字延迟从请求发出算到首个内容块，
+  // 工具执行不算；结果返回后 CLI 才发下一次请求，内部收口没有回执的请求宁缺毋错。unit。
+  it('times each request from its sending to its first block, never across tool time', () => {
+    vi.useFakeTimers();
+    try {
+      const state = newClaudeGenerationState();
+      const block = (at: number, type: string) =>
+        observeClaudeSpeedEvent(state, { type: 'content_block_start', index: 0, content_block: { type, name: 'Bash' } }, at);
+      noteClaudeRequestSent(state, 1_000);
+      beginClaudeGeneration(state, 2_500);
+      block(2_800, 'text');
+      observeClaudeSpeedEvent(state, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Let me check that for you.' } }, 3_000);
+      // A second block of the same response is not a new request.
+      block(3_200, 'tool_use');
+      observeClaudeSpeedEvent(state, { type: 'content_block_stop', index: 0 }, 3_400);
+      pauseClaudeGeneration(state, 'tool-1', 3_400);
+      settleClaudeSpeedRequest(state, 40, { output_tokens: 40 }, 3_500);
+      expect(state.tokenSpeed.snapshot(3_500)?.ttft).toEqual({ latestMs: 1_800, averageMs: 1_800, requests: 1 });
+
+      // The tool ran for seconds; the next request leaves when its result is in.
+      resumeClaudeGeneration(state, 'tool-1', 9_000);
+      block(9_600, 'text');
+      expect(state.tokenSpeed.snapshot(9_700)?.ttft).toEqual({ latestMs: 600, averageMs: 1_200, requests: 2 });
+
+      // A request whose sending was never seen measures nothing rather than a wrong wait.
+      settleClaudeSpeedRequest(state, 80, { output_tokens: 40 }, 10_000);
+      block(12_000, 'text');
+      expect(state.tokenSpeed.snapshot(12_100)?.ttft).toEqual({ latestMs: 600, averageMs: 1_200, requests: 2 });
+
+      // A new turn starts without them.
+      resetClaudeGenerationTiming(state);
+      noteClaudeRequestSent(state, 20_000);
+      block(20_400, 'text');
+      observeClaudeSpeedEvent(state, { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi there, how can I help?' } }, 21_000);
+      expect(state.tokenSpeed.snapshot(21_000)?.ttft).toEqual({ latestMs: 400, averageMs: 400, requests: 1 });
+    } finally {
+      resetClaudeGenerationTiming(newClaudeGenerationState());
+      vi.useRealTimers();
+    }
   });
 });
 

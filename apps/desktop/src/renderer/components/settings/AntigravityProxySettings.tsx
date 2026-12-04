@@ -1,21 +1,31 @@
 import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/lib/toast';
 import { extractIpcError } from '@/utils/ipcError';
 import { providersSettings } from './ProvidersSection.settings-search';
 import { SettingsTextInput } from './SettingsTextInput';
 
+type ExecutorState = {
+  override: string;
+  nativeValue: string | number | null;
+  options: Array<{ id: string; label: string }>;
+};
+
 export function AntigravityProxySettings({ onChanged, ownerId, generation }: { onChanged: () => void; ownerId: string | null; generation: number | null }) {
   const { t } = useTranslation();
   const inputId = useId();
+  const executorId = useId();
   const [saved, setSaved] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<'readFailed' | 'invalid' | 'saveFailed' | 'saved' | null>(null);
   const [useG1Credits, setUseG1Credits] = useState<boolean | null>(null);
   const [creditsBusy, setCreditsBusy] = useState(false);
+  const [executorState, setExecutorState] = useState<ExecutorState | null>(null);
+  const [executorBusy, setExecutorBusy] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -26,6 +36,9 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
     }).catch(() => { if (current) setMessage('readFailed'); });
     void window.electronAPI.maker.auth.getAgyUseG1Credits?.().then(enabled => {
       if (current) setUseG1Credits(enabled === true);
+    }).catch(() => {});
+    void window.electronAPI.maker.auth.getAgyOrchestratorExecutor?.().then(state => {
+      if (current) setExecutorState(state);
     }).catch(() => {});
     return () => { current = false; };
   }, []);
@@ -63,6 +76,40 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
       setCreditsBusy(false);
     }
   }
+
+  async function selectOrchestratorExecutor(next: string) {
+    if (!executorState || executorBusy || generation === null) return;
+    const targetValue = next === '__follow__' ? '' : next;
+    if (targetValue === executorState.override) return;
+    const previous = executorState;
+    setExecutorState({ ...executorState, override: targetValue });
+    setExecutorBusy(true);
+    try {
+      const persisted = await window.electronAPI.maker.auth.setAgyOrchestratorExecutor(
+        targetValue,
+        ownerId,
+        generation,
+      );
+      setExecutorState(persisted);
+      onChanged();
+    } catch {
+      setExecutorState(previous);
+      toast.error(t('settings.providers.agyProxy.executorSaveFailed'));
+    } finally {
+      setExecutorBusy(false);
+    }
+  }
+
+  const executorOptions = [
+    {
+      value: '__follow__',
+      label: t('settings.providers.agyProxy.executorFollowAntigravity'),
+    },
+    ...(executorState?.options ?? []).map(option => ({
+      value: option.id,
+      label: option.label,
+    })),
+  ];
 
   return (
     <div className="flex flex-col gap-3">
@@ -116,6 +163,35 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
           disabled={useG1Credits === null || creditsBusy || generation === null}
           aria-label={t(providersSettings.agyAiCredits.titleKey)}
           onCheckedChange={next => { void toggleUseG1Credits(next); }}
+        />
+      </div>
+      <div
+        id={providersSettings.agyOrchestratorExecutor.targetId}
+        className="flex items-start justify-between gap-3 border-t border-[var(--border-default)] pt-3"
+      >
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <label htmlFor={executorId} className="text-14 font-medium text-[var(--text-primary)]">
+            {t(providersSettings.agyOrchestratorExecutor.titleKey)}
+          </label>
+          <span className="text-12 text-[var(--text-secondary)]">
+            {executorState && !executorState.override && executorState.nativeValue !== null
+              ? t('settings.providers.agyProxy.executorHintWithNative', {
+                  nativeValue: String(executorState.nativeValue),
+                })
+              : t(providersSettings.agyOrchestratorExecutor.descriptionKey)}
+          </span>
+        </div>
+        <Select
+          id={executorId}
+          data-setting-id={providersSettings.agyOrchestratorExecutor.id}
+          label={t(providersSettings.agyOrchestratorExecutor.titleKey)}
+          value={executorState?.override ? executorState.override : '__follow__'}
+          options={executorOptions}
+          size="compact"
+          width="sm"
+          truncateOptions
+          disabled={!executorState || executorBusy || generation === null}
+          onValueChange={next => { void selectOrchestratorExecutor(next); }}
         />
       </div>
     </div>

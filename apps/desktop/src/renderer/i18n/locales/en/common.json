@@ -613,6 +613,8 @@
       "regionDescription": "This link comes from Cindy’s service in another region. Requests across regions aren’t supported yet.",
       "invalidTitle": "This Isn’t a Valid Share Link",
       "invalidDescription": "Check that the whole link was copied, or ask for it again.",
+      "unsupportedTitle": "This Shared Plugin Agy Isn’t Supported",
+      "unsupportedDescription": "This version of Cindy includes built-in Agy. Remote plugin-shared Agy is blocked to prevent conflicts.",
       "rejectedTitle": "{{name}} Declined Your Request",
       "rejectedTitleGeneric": "Your Request Was Declined",
       "rejectedDescription": "This link no longer works. To use the provider, ask for a new link.",
@@ -4948,7 +4950,12 @@
         "saveFailed": "Could not save the proxy setting.",
         "aiCreditsLabel": "Use Google AI Credits",
         "aiCreditsHint": "Allow Agy to use your Google AI Credits after your plan quota runs out. Takes effect after the current turn.",
-        "aiCreditsSaveFailed": "Could not save the AI Credits setting."
+        "aiCreditsSaveFailed": "Could not save the AI Credits setting.",
+        "executorLabel": "Orchestrator executor",
+        "executorHint": "Sub-model used by Agy Orchestrator planners. Takes effect after the current turn or on next task start.",
+        "executorHintWithNative": "Following Antigravity App ({{nativeValue}}). Takes effect after the current turn or on next task start.",
+        "executorFollowAntigravity": "Follow Antigravity",
+        "executorSaveFailed": "Could not save the Orchestrator executor setting."
       },
       "claudeCleanupPending": "The connection was deleted, but Claude Code could not finish signing out of one or more private account folders. Cindy will retry at the next startup. Task history is kept."
     },
@@ -16667,6 +16674,8 @@
       "outputTotal": "Output",
       "observedPeak": "Peak",
       "thinkingShare": "Reasoning",
+      "ttftLatest": "First token",
+      "ttftAverage": "Avg first token",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "Latest generation interval. Excludes tools and waits.",
@@ -17981,7 +17990,10 @@
       "autoHelp": "Codex automatically compacts context near its compaction threshold.",
       "nearAutoCompact": "Auto compact soon",
       "agyAutoHelp": "Agy compacts the context on its own when about half of the window is used, summarizing earlier content. Agy decides when this happens, and Cindy can’t change it.",
-      "agyAutoDetail": "Observed at about {{tokens}} tokens. Each compaction appears in the conversation as an Auto compact divider."
+      "agyAutoDetail": "Observed at about {{tokens}} tokens. Each compaction appears in the conversation as an Auto compact divider.",
+      "cacheHitTitle": "Cache hit",
+      "cacheHitAvg": "(session {{rate}})",
+      "cacheTokens": "Read {{read}} · Write {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "Task context window",

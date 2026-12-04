@@ -1862,6 +1862,23 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     expect(agent.methods()).toContain('session/cancel');
     agent.prompts[3]!.settle.resolve({ stopReason: 'cancelled' });
     await expect(abortedCompact).rejects.toThrow(/cancelled/i);
+
+    // Compaction without a reduced usage_update resets stale pre-compact contextTokens to 0
+    // and omits misleading postTokens on compact_boundary.
+    const beforeStaleCompact = events.length;
+    const staleCompact = session.compact();
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(5));
+    agent.prompts[4]!.settle.resolve({ stopReason: 'end_turn' });
+    await expect(staleCompact).resolves.toEqual({ tokensBefore: 12_500 });
+    const staleEvents = events.slice(beforeStaleCompact);
+    expect(staleEvents).toContainEqual(expect.objectContaining({
+      type: 'status',
+      data: expect.objectContaining({ status: 'Done', isRunning: false, contextTokens: 0, contextWindow: 1_048_576 }),
+    }));
+    expect(staleEvents).toContainEqual(expect.objectContaining({
+      type: 'compact_boundary',
+      data: { trigger: 'manual', preTokens: 12_500 },
+    }));
     await session.close();
   });
 

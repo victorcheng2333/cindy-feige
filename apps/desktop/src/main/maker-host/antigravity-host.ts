@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, rmSync, statSync } from 'node:fs';
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, antigravityEnv, probeAntigravityCatalog, pruneAgyCliLogs, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { getUserDataDir } from '../userDataPath.js';
@@ -21,7 +21,8 @@ import type { AntigravityCliState } from '../../shared/antigravityCli.js';
 import { createOutboundTransport } from './outbound-fetch.js';
 import { createMakerLogger } from './logger-adapter.js';
 import * as activeCatalog from './active-catalog.js';
-import { parseAntigravityQuota, supportsAntigravityQuota, type AntigravityQuotaSnapshot } from './antigravity-quota.js';
+import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigravityQuota, type AntigravityQuotaSnapshot } from './antigravity-quota.js';
+import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { getRipgrepBinaryPath } from './runtime-configs.js';
 
 const exec = promisify(execFile);
@@ -46,6 +47,16 @@ function readConfiguredUseG1Credits(): boolean {
   }
 }
 
+function readConfiguredOrchestratorExecutor(): string | undefined {
+  try {
+    return typeof agySettingsStore.readAntigravityOrchestratorExecutorOverride === 'function'
+      ? agySettingsStore.readAntigravityOrchestratorExecutorOverride()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function configuredEnvironment() {
   const address = readConfiguredProxy();
   return antigravityEnv(address === undefined ? process.env : { ...process.env, CINDY_AGY_PROXY: address }, {
@@ -61,6 +72,12 @@ export function refreshAntigravityProxyRouting(): void {
   discoveryFailures = undefined;
   quota = undefined;
   quotaRead = undefined;
+  if (quotaRefreshTimer) {
+    clearTimeout(quotaRefreshTimer);
+    quotaRefreshTimer = undefined;
+  }
+  clearPersistedAntigravityQuota();
+  notifyAntigravityQuotaChanged({ connected: false, snapshot: null });
   void readAntigravityConnection({ allowSideEffects: true }).catch(() => undefined);
 }
 function binaryPath(): string | undefined {
@@ -69,6 +86,7 @@ function binaryPath(): string | undefined {
   const configured = process.env.CINDY_AGY_BIN?.trim();
   const candidates = configured ? [configured] : [
     path.join(homedir(), '.local/bin/agy'),
+    path.join(homedir(), '.gemini/bin/agy'),
     ...(process.env.PATH ?? '').split(path.delimiter).filter(path.isAbsolute).map(dir => path.join(dir, 'agy')),
   ];
   for (const candidate of candidates) {
@@ -210,6 +228,10 @@ export function resetAntigravityQuotaCacheForTest(): void {
   quota = undefined;
   quotaRead = undefined;
   quotaGeneration = 0;
+  if (quotaRefreshTimer) clearTimeout(quotaRefreshTimer);
+  quotaRefreshTimer = undefined;
+  lastBackgroundQuotaRefreshAt = 0;
+  clearPersistedAntigravityQuota();
 }
 
 export function resetAntigravityCliUpdateCacheForTest(): void {
@@ -342,26 +364,69 @@ export function invalidateAntigravityQuota(): void {
   if (quota) quota = { ...quota, expiresAt: 0 };
 }
 
-/**
- * Cached `agy /usage` snapshot. `force` (an explicit refresh in the quota overview) skips the
- * cache unless the last read is under 30 s old, so repeated clicks do not start more processes.
- */
-export async function readAntigravityQuota(options: { force?: boolean } = {}): Promise<AntigravityQuotaSnapshot | null> {
-  const bin = executable;
-  if (!bin) return null;
-  const scope = quotaScope();
-  const cached = quota?.scope === scope ? quota : undefined;
-  const now = Date.now();
-  if (cached && now < cached.expiresAt && !(options.force && now - cached.readAt >= QUOTA_FORCE_MIN_AGE_MS)) {
-    return cached.snapshot;
+export interface AntigravityQuotaChangePayload {
+  connected: boolean;
+  snapshot: AntigravityQuotaSnapshot | null;
+}
+
+const QUOTA_SWR_MAX_AGE_MS = 24 * 60 * 60_000;
+const QUOTA_REFRESH_DEBOUNCE_MS = 2_000;
+const QUOTA_REFRESH_COOLDOWN_MS = 15_000;
+const quotaListeners = new Set<(payload: AntigravityQuotaChangePayload) => void>();
+let quotaRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let lastBackgroundQuotaRefreshAt = 0;
+
+export function subscribeAntigravityQuotaChanged(
+  listener: (payload: AntigravityQuotaChangePayload) => void,
+): () => void {
+  quotaListeners.add(listener);
+  return () => { quotaListeners.delete(listener); };
+}
+
+function notifyAntigravityQuotaChanged(payload: AntigravityQuotaChangePayload): void {
+  for (const listener of quotaListeners) {
+    try { listener(payload); } catch { /* ignore listener errors */ }
   }
+}
+
+function quotaCachePath(): string {
+  return ownerScopedUserDataPath('antigravity', 'quota-cache.json');
+}
+
+function readPersistedAntigravityQuota(): AntigravityQuotaSnapshot | null {
+  try {
+    const raw = readAtomicFileSync(quotaCachePath());
+    if (!raw) return null;
+    return sanitizeAntigravityQuotaSnapshot(JSON.parse(raw), Date.now(), QUOTA_SWR_MAX_AGE_MS);
+  } catch {
+    return null;
+  }
+}
+
+function persistAntigravityQuota(snapshot: AntigravityQuotaSnapshot): void {
+  try {
+    atomicWriteFileSync(quotaCachePath(), JSON.stringify(snapshot));
+  } catch {
+    /* Non-fatal: disk SWR cache is best-effort. */
+  }
+}
+
+function clearPersistedAntigravityQuota(): void {
+  try {
+    rmSync(quotaCachePath(), { force: true });
+  } catch {
+    /* ignore */
+  }
+}
+
+function startLiveAntigravityQuotaRead(scope: string, bin: string): Promise<AntigravityQuotaSnapshot | null> {
   if (quotaRead?.scope === scope) return quotaRead.promise;
   const token = Symbol();
   const isCurrent = () => quotaRead?.token === token && quotaScope() === scope;
   const startedGeneration = quotaGeneration;
   const dir = ownerScopedUserDataPath('antigravity', 'quota');
   const promise = (async () => {
-    let snapshot: AntigravityQuotaSnapshot | null = null;
+    let nextSnapshot: AntigravityQuotaSnapshot | null = null;
     let supported: boolean | undefined;
     try {
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -379,27 +444,87 @@ export async function readAntigravityQuota(options: { force?: boolean } = {}): P
         ], {
           cwd: dir, env, timeout: 25_000, maxBuffer: 64 * 1024,
         });
-        snapshot = parseAntigravityQuota(stdout, Date.now());
+        nextSnapshot = parseAntigravityQuota(stdout, Date.now());
       }
     } catch { /* Raw CLI output may contain account or proxy diagnostics. */ }
     if (!isCurrent()) return null;
     const readAt = Date.now();
     const previous = quota?.scope === scope ? quota : undefined;
-    const futureResets = snapshot?.windows.flatMap(w => w.resetsAtMs && w.resetsAtMs > readAt ? [w.resetsAtMs] : []) ?? [];
-    const connected = supported !== false && (!!snapshot || !!previous?.connected ||
+    const futureResets = nextSnapshot?.windows.flatMap(w => w.resetsAtMs && w.resetsAtMs > readAt ? [w.resetsAtMs] : []) ?? [];
+    const connected = supported !== false && (!!nextSnapshot || !!previous?.connected ||
       (supported === true && currentModels().length > 0));
     // An older CLI without /usage is not a failure to retry soon.
-    const failures = snapshot || supported === false ? 0 : (previous?.failures ?? 0) + 1;
-    const expiresAt = snapshot
+    const failures = nextSnapshot || supported === false ? 0 : (previous?.failures ?? 0) + 1;
+    const expiresAt = nextSnapshot
       ? Math.min(readAt + QUOTA_FRESH_MS, ...futureResets)
       : readAt + (supported === false ? QUOTA_FRESH_MS : Math.min(QUOTA_RETRY_MS * 2 ** Math.max(0, failures - 1), QUOTA_RETRY_MAX_MS));
     // A turn ended while this read ran: keep the reading, but read again next time.
-    quota = { scope, readAt, expiresAt: startedGeneration === quotaGeneration ? expiresAt : 0, failures, connected, snapshot };
-    return snapshot;
+    quota = {
+      scope,
+      readAt,
+      expiresAt: startedGeneration === quotaGeneration ? expiresAt : 0,
+      failures,
+      connected,
+      snapshot: nextSnapshot,
+    };
+    if (nextSnapshot) {
+      persistAntigravityQuota(nextSnapshot);
+      notifyAntigravityQuotaChanged({ connected: true, snapshot: nextSnapshot });
+    } else if (!connected) {
+      clearPersistedAntigravityQuota();
+      notifyAntigravityQuotaChanged({ connected: false, snapshot: null });
+    }
+    return nextSnapshot;
   })();
   quotaRead = { scope, token, promise };
   void promise.finally(() => { if (quotaRead?.token === token) quotaRead = undefined; });
   return promise;
+}
+
+/**
+ * Cached `agy /usage` snapshot. `force` (an explicit refresh in the quota overview) skips the
+ * cache unless the last read is under 30 s old, so repeated clicks do not start more processes.
+ * A reading persisted by an earlier run is returned at once on the first read of this run while
+ * a live read refreshes it in the background; after that the cache rules above apply.
+ */
+export async function readAntigravityQuota(options: { force?: boolean } = {}): Promise<AntigravityQuotaSnapshot | null> {
+  const bin = executable;
+  if (!bin) return null;
+  const scope = quotaScope();
+  if (quota?.scope !== scope) {
+    const persisted = readPersistedAntigravityQuota();
+    if (persisted) {
+      quota = { scope, readAt: 0, expiresAt: 0, failures: 0, connected: true, snapshot: persisted };
+    }
+  }
+  const cached = quota?.scope === scope ? quota : undefined;
+  const now = Date.now();
+  if (cached && now < cached.expiresAt && !(options.force && now - cached.readAt >= QUOTA_FORCE_MIN_AGE_MS)) {
+    return cached.snapshot;
+  }
+  if (!options.force && cached?.snapshot && cached.connected && cached.readAt === 0) {
+    // SWR: return persisted/stale snapshot immediately while coalescing a live refresh in the background.
+    void startLiveAntigravityQuotaRead(scope, bin).catch(() => undefined);
+    return cached.snapshot;
+  }
+  return startLiveAntigravityQuotaRead(scope, bin);
+}
+
+/** Schedules a debounced background `/usage` refresh after an Agy turn settles. */
+export function scheduleAntigravityQuotaRefresh(): void {
+  const bin = executable;
+  if (!bin || quotaRefreshTimer) return;
+  const delayMs = Math.max(
+    QUOTA_REFRESH_DEBOUNCE_MS,
+    QUOTA_REFRESH_COOLDOWN_MS - (Date.now() - lastBackgroundQuotaRefreshAt),
+  );
+  quotaRefreshTimer = setTimeout(() => {
+    quotaRefreshTimer = undefined;
+    if (!executable) return;
+    lastBackgroundQuotaRefreshAt = Date.now();
+    void readAntigravityQuota({ force: true }).catch(() => undefined);
+  }, delayMs);
+  quotaRefreshTimer.unref?.();
 }
 
 function currentModels() {
@@ -614,6 +739,50 @@ const openReadonlyAgySqlite: OpenReadonlySqlite = (filePath) => {
   });
 };
 
+function formatEffortTitle(effort: string): string {
+  if (effort.toLowerCase() === 'xhigh') return 'XHigh';
+  return effort.charAt(0).toUpperCase() + effort.slice(1).toLowerCase();
+}
+
+export interface AntigravityOrchestratorExecutorState {
+  override: string;
+  nativeValue: string | number | null;
+  options: Array<{ id: string; label: string }>;
+}
+
+/**
+ * Returns Cindy's sparse `orchestratorExecutorModel` override, the native Antigravity App
+ * setting from `~/.gemini/config/config.json`, and discovered non-orchestrator executor options.
+ */
+export async function readAntigravityOrchestratorExecutorState(): Promise<AntigravityOrchestratorExecutorState> {
+  const override = readConfiguredOrchestratorExecutor() ?? '';
+  const nativeConfigPath = path.join(homedir(), '.gemini', 'config', 'config.json');
+  const nativeSettings = await readNativeOrchestratorSettings(nativeConfigPath).catch(() => undefined);
+  const nativeValue = nativeSettings?.orchestratorExecutorModel ?? null;
+
+  const options: Array<{ id: string; label: string }> = [];
+  const seen = new Set<string>();
+  for (const model of currentModels()) {
+    if (isAntigravityOrchestratorModel(model.id, model.displayName)) continue;
+    const efforts = model.efforts ?? [];
+    if (efforts.length > 0) {
+      for (const effort of efforts) {
+        const id = `${model.id}-${effort}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        options.push({ id, label: `${model.displayName} (${formatEffortTitle(effort)})` });
+      }
+    } else if (!seen.has(model.id)) {
+      seen.add(model.id);
+      options.push({ id: model.id, label: model.displayName });
+    }
+  }
+  if (override && !seen.has(override)) {
+    options.unshift({ id: override, label: override });
+  }
+  return { override, nativeValue, options };
+}
+
 export function buildAntigravityAgent(
   logger: AgentDeps['logger'], providers: McpProvider[] = [], makerMemory?: AgentDeps['makerMemory'],
   /** Cindy Auto-review for permission requests Agy escalates while the task is in Auto. */
@@ -649,7 +818,10 @@ export function buildAntigravityAgent(
     localSystemPrompt: antigravitySystemPrompt,
     getDiscoveredCapabilities: currentCapabilities,
     getCliVersion: () => readAntigravityCliVersion(executable),
-    getSettings: () => ({ useG1Credits: readConfiguredUseG1Credits() }),
+    getSettings: () => ({
+      useG1Credits: readConfiguredUseG1Credits(),
+      orchestratorExecutorModel: readConfiguredOrchestratorExecutor(),
+    }),
     async prepareAcp(opts, memory) {
       if (!opts.sessionId) throw new Error('Antigravity requires a saved task.');
       const owner = getActiveAppSession().generation;

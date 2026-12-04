@@ -320,6 +320,8 @@
     "rateHistory": "Verlauf der Generierungsgeschwindigkeit",
     "outputTotal": "Ausgabe",
     "observedPeak": "Spitzenwert",
+    "ttftLatest": "Erstes Token",
+    "ttftAverage": "Ø erstes Token",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "Letztes Generierungsintervall. Ohne Tools und Wartezeiten.",
     "networkReconnecting": "Verbindung wird wiederhergestellt…",

@@ -452,6 +452,33 @@ describe('QuotaHoverCard', () => {
     expect(screen.getByText(`${text}%`).getAttribute('title')).toBe(`剩余 ${text}%`);
   });
 
+  // 测试价值
+  // - 生产入口与可观察结果：buildAntigravityUsageCard(..., activeModelId)；验证当前选中 Claude / Gemini 模型时，
+  //   匹配的额度组自动置顶，不匹配的组保留在其后，未传模型时保持原始顺序。
+  // - Bug／规则依据：Agy 额度按多模型组返回，选中模型对应的额度组必须置顶减少查找成本。
+  // - 现有覆盖缺口：QuotaHoverCard.test.tsx 此前仅测试单组小数精度，未测试多组联动排序。
+  // - 最小失败输入：windows 含 Gemini Models 与 Claude and GPT models，activeModelId='claude-opus-5-5'。
+  // - tier：unit（纯派生 + UsageCard 渲染）。
+  it('prioritizes Agy quota windows matching the active model while keeping non-matching groups', () => {
+    const { t } = useTranslation();
+    const snap = {
+      fetchedAtMs: NOW_MS,
+      windows: [
+        { group: 'Gemini Models', minutes: 300 as const, remaining: 80, resetsAtMs: null },
+        { group: 'Gemini Flash', minutes: 300 as const, remaining: 95, resetsAtMs: null },
+        { group: 'Claude and GPT models', minutes: 300 as const, remaining: 40, resetsAtMs: null },
+      ],
+    };
+    const claudeFirst = buildAntigravityUsageCard(snap, t, false, 'claude-opus-5-5');
+    expect(claudeFirst.windows.map(w => w.key)).toEqual([
+      'Claude and GPT models:300',
+      'Gemini Models:300',
+      'Gemini Flash:300',
+    ]);
+    const flashFirst = buildAntigravityUsageCard(snap, t, false, 'gemini-3.8-flash');
+    expect(flashFirst.windows[0]?.key).toBe('Gemini Flash:300');
+  });
+
   it.each([
     { utilization: 94, remaining: 6, severity: 'crit' },
     { utilization: 100, remaining: 0, severity: 'crit' },

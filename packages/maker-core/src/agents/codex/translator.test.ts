@@ -3108,6 +3108,37 @@ it('counts the streamed answer while it arrives and stops the clock while a comm
   }
 });
 
+// 生产入口：beginCodexGenerationTurn / translateItemNotification / settleCodexSpeedUsage → 测速快照的 ttft，
+// 状态栏速度浮窗的「首字延迟／平均首字」读它。依据：Codex 只在响应结束时给出整段耗时，首字延迟是
+// 这段耗时减去首个条目之后的生成时间；工具执行期间才到的用量不能把执行时间算成等待。unit。
+it('reads each response\'s wait for its first item, leaving tool time out', () => {
+  vi.useFakeTimers();
+  try {
+    const rt = newCodexRuntimeState(), q = createAsyncQueue<AgentEvent>(), ctx = makeCtx(rt);
+    vi.setSystemTime(1_000);
+    beginCodexGenerationTurn(rt, 'turn', 1_000);
+    vi.setSystemTime(2_500);
+    translateItemNotification('started', { threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', id: 'm1', text: '' } }, q, ctx);
+    vi.setSystemTime(3_000);
+    translateAgentMessageDelta({ threadId: 'thread', turnId: 'turn', itemId: 'm1', delta: 'one two three four' }, q, ctx);
+    translateItemNotification('started', { threadId: 'thread', turnId: 'turn', item: { type: 'commandExecution', id: 'c1', command: 'ls' } }, q, ctx);
+    // Usage arrives while the command runs.
+    vi.setSystemTime(6_000);
+    settleCodexSpeedUsage(rt, { outputTokens: 20 });
+    expect(rt.tokenSpeed.snapshot()?.ttft).toEqual({ latestMs: 1_500, averageMs: 1_500, requests: 1 });
+    vi.setSystemTime(9_000);
+    translateItemNotification('completed', { threadId: 'thread', turnId: 'turn', item: { type: 'commandExecution', id: 'c1', command: 'ls', status: 'completed' } }, q, ctx);
+    vi.setSystemTime(9_500);
+    translateItemNotification('started', { threadId: 'thread', turnId: 'turn', item: { type: 'agentMessage', id: 'm2', text: '' } }, q, ctx);
+    vi.setSystemTime(10_500);
+    translateAgentMessageDelta({ threadId: 'thread', turnId: 'turn', itemId: 'm2', delta: 'five six seven eight' }, q, ctx);
+    settleCodexSpeedUsage(rt, { outputTokens: 20 });
+    expect(rt.tokenSpeed.snapshot()?.ttft).toEqual({ latestMs: 500, averageMs: 1_000, requests: 2 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // 生产入口：settleCodexSpeedUsage → 测速器的 snapshot().request 与 trace()（随轮末 usage 落到消息上）。
 // 规则依据：每次模型请求的推理 token 要能在速度图上逐次看到；「上报 0」是事实（没推理就回答），
 // 不能与未上报混为一谈；长轮次的轨迹必须限长，否则每条消息的用量明细随请求数无限增长。unit。

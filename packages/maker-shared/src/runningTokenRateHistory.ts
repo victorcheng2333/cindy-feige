@@ -52,6 +52,8 @@ export interface RateHistory {
    */
   turnThinkingTokens?: number;
   turnThinkingOutputTokens?: number;
+  /** Host speed mode: this turn's wait for the first token. Old hosts never report it. */
+  ttft?: TimeToFirstToken;
 }
 
 export function emptyRateHistory(startedAt: number | null): RateHistory {
@@ -237,6 +239,32 @@ export interface TokenSpeedSnapshot {
   request?: TokenSpeedRequestMark;
   /** Bounded host-owned turn history, restores requests missed while this view was absent. */
   trace?: GenerationTrace;
+  /** This turn's wait for the first token of each request; old hosts omit it. */
+  ttft?: TimeToFirstToken;
+}
+
+/** How long requests waited for their first token: the newest one and this turn's average. */
+export interface TimeToFirstToken {
+  latestMs: number;
+  averageMs: number;
+  /** Requests the average covers. */
+  requests: number;
+}
+
+/** A wait for the first token as people read it: `850 ms`, `1.8 s`, `12 s`. */
+export function formatTtft(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  if (Math.round(ms) < 1_000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1_000;
+  return seconds < 9.95 ? `${seconds.toFixed(1)} s` : `${Math.round(seconds)} s`;
+}
+
+function readTimeToFirstToken(value: unknown): TimeToFirstToken | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const ttft = value as Partial<TimeToFirstToken>;
+  const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  if (!finite(ttft.latestMs) || !finite(ttft.averageMs) || !finite(ttft.requests) || ttft.requests < 1) return undefined;
+  return { latestMs: ttft.latestMs, averageMs: ttft.averageMs, requests: Math.floor(ttft.requests) };
 }
 
 /** One finished model request, placed on the same axis as `elapsedMs`. */
@@ -285,6 +313,7 @@ export function readTokenSpeedSnapshot(value: unknown): TokenSpeedSnapshot | und
     ...(finite(speed.totalOutputTokens) && speed.totalOutputTokens >= speed.tokens
       ? { totalOutputTokens: speed.totalOutputTokens } : {}),
     ...(finite(speed.peak) ? { peak: speed.peak } : {}),
+    ...(readTimeToFirstToken(speed.ttft) ? { ttft: readTimeToFirstToken(speed.ttft) } : {}),
     ...(readRequestMark(speed.request) ? { request: readRequestMark(speed.request) } : {}) };
 }
 
@@ -349,8 +378,12 @@ export function recordTokenSpeed(
   const sampleTime = sampleAt !== undefined && sameTurn && reading?.measuredAt === history.hostMeasuredAt
     ? Math.min(sampleAt, history.latestSampleAt ?? sampleAt)
     : sampleAt;
+  // The host reports it for the whole turn once a request measured it; a new turn starts without.
+  const ttft = speed.ttft ?? (sameTurn ? history.ttft : undefined);
+  const { ttft: _previousTtft, ...withoutTtft } = history;
   const next: RateHistory = {
-    ...history,
+    ...withoutTtft,
+    ...(ttft ? { ttft } : {}),
     ...(newMark ? {
       marks: [
         ...previousMarks.slice(-(MAX_RATE_MARKS - 1)),

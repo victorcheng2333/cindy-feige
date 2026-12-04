@@ -609,6 +609,8 @@
       "regionDescription": "此链接出自他区之 Cindy 服务，今尚不能跨区申请分享。",
       "invalidTitle": "此非有效之分享链接",
       "invalidDescription": "请察链接是否完整，或请彼重遣。",
+      "unsupportedTitle": "暂不支持接受此法器版 Agy 分享",
+      "unsupportedDescription": "今 Cindy 已内置 Agy，恐与本机 Agy 相冲，故已拦阻远程法器版 Agy 分享。",
       "rejectedTitle": "{{name}} 未许此请",
       "rejectedTitleGeneric": "彼未许此请",
       "rejectedDescription": "此链接已废。如需使用，请联系彼重生链接。",
@@ -4905,7 +4907,12 @@
         "saveFailed": "未能存 Proxy 之设。",
         "aiCreditsLabel": "启用 Google AI Credits",
         "aiCreditsHint": "常额既罄，准 Agy 借 Google AI Credits 续行。本回合毕乃效。",
-        "aiCreditsSaveFailed": "AI Credits 之设未能存。"
+        "aiCreditsSaveFailed": "AI Credits 之设未能存。",
+        "executorLabel": "Orchestrator 执行模型",
+        "executorHint": "Agy 编排器规划后所遣执行之模型。俟此轮毕或下回启事乃效。",
+        "executorHintWithNative": "今随 Antigravity（{{nativeValue}}）。俟此轮毕或下回启事乃效。",
+        "executorFollowAntigravity": "随 Antigravity",
+        "executorSaveFailed": "未能存 Orchestrator 执行模型之设。"
       },
       "claudeCleanupPending": "连接已删，然 Claude Code 尚未尽退独立账号目录。Cindy 将于下次启动再试，任务历史仍存。"
     },
@@ -16586,6 +16593,8 @@
       "outputTotal": "累出",
       "observedPeak": "至高",
       "thinkingShare": "思占所出",
+      "ttftLatest": "首字之候",
+      "ttftAverage": "首字均候",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "近一段生成之速，不计器具运行与等候。",
@@ -17899,7 +17908,10 @@
       "autoHelp": "Codex 将于近压缩门槛时自理上下文。",
       "nearAutoCompact": "将自压缩",
       "agyAutoHelp": "Agy 于上下文用及约半时自行压缩，概括较早之内容。其时由 Agy 定之，Cindy 不能易。",
-      "agyAutoDetail": "实测约于 {{tokens}} tokens 时发。每压缩一次，对话中即现「自压缩」之界线。"
+      "agyAutoDetail": "实测约于 {{tokens}} tokens 时发。每压缩一次，对话中即现「自压缩」之界线。",
+      "cacheHitTitle": "缓存命中",
+      "cacheHitAvg": "（累计 {{rate}}）",
+      "cacheTokens": "读 {{read}} · 写 {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "差事上下文窗口",

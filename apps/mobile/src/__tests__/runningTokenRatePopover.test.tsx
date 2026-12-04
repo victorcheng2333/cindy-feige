@@ -547,6 +547,14 @@ it("shows recent throughput only in the pinned card while live speed is unavaila
   expect(card()!.textContent).toContain("50");
   await renderStatus(true);
   expect(card()!.textContent).toContain("50");
+  // Waits for the first token appear once the host measured them; old hosts leave no placeholder.
+  expect(card()!.textContent).not.toContain("ttftLatest");
+  await act(async () => root.render(createElement(ActivityStatus, {
+    ...base, visible: true, sideTaskRunning: false, reconnectAttempt: null, tokenUsage: 100,
+    tokenSpeed: { ...speed, ttft: { latestMs: 640, averageMs: 1_820, requests: 3 } },
+  })));
+  expect(card()!.textContent).toContain("640 ms");
+  expect(card()!.textContent).toContain("1.8 s");
 });
 
 it("uses paired generation samples, keeps the last reading past a minute, and isolates a different task", async () => {

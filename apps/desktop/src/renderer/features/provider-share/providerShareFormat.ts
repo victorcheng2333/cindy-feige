@@ -163,7 +163,7 @@ export function pendingResharesFromOwned(
 }
 
 /** 受邀者打开链接时，错误码对应的弹窗状态。 */
-export type ProviderShareJoinErrorKind = 'used' | 'self' | 'member' | 'region' | 'invalid' | 'error';
+export type ProviderShareJoinErrorKind = 'used' | 'self' | 'member' | 'region' | 'invalid' | 'unsupported' | 'error';
 
 export function providerShareJoinErrorKind(code: string | null | undefined): ProviderShareJoinErrorKind {
   switch (code) {
@@ -180,6 +180,8 @@ export function providerShareJoinErrorKind(code: string | null | undefined): Pro
       return 'region';
     case 'INVALID_PARAMS':
       return 'invalid';
+    case 'UNSUPPORTED_CAPABILITY':
+      return 'unsupported';
     default:
       return 'error';
   }

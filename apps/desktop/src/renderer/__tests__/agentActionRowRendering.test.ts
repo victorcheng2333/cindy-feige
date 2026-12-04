@@ -849,3 +849,40 @@ it('renders legacy Run update_steps with updated verb, tool name, and formatted 
   expect(document.body.textContent).toContain('[x] Plan work');
   expect(document.body.textContent).toContain('[~] Edit file');
 });
+
+// 测试价值
+// - 生产入口与可观察结果：AgentActionRow 在 status='running' 时的真实计时器渲染；
+//   验证 <3s 不展示耗时（避免短命令闪噪），>=3s 展示实时读秒，status 切为 done 后立刻隐藏。
+// - Bug／规则依据：运行中慢工具/子代理需要实时耗时可观测性（本次借鉴 Anti-Claude 方案）。
+// - 现有覆盖缺口：原测试未覆盖 status='running' 时的计时器渲染与阈值边界。
+// - 最小失败输入：status='running' 且 createdAt 推进 2s vs 4s，随后重渲染 status='done'。
+// - tier：unit（jsdom + vi.useFakeTimers）。
+it('shows live elapsed timer only after 3s while running and hides on completion', () => {
+  vi.useFakeTimers();
+  try {
+    const start = new Date('2026-11-27T05:00:00.000Z');
+    vi.setSystemTime(start);
+    const toolMsg = { ...mkTool('slow-bash', 'Bash', { command: 'sleep 10' }), createdAt: start.toISOString() };
+    const { rerender } = render(createElement(AgentActionRow, {
+      pluginUi: EMPTY_PLUGIN_UI_MESSAGE_CANDIDATES,
+      message: toolMsg,
+      status: 'running',
+    }));
+
+    expect(screen.queryByTestId('action-row-elapsed')).toBeNull();
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.queryByTestId('action-row-elapsed')).toBeNull();
+
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId('action-row-elapsed')).toBeTruthy();
+
+    rerender(createElement(AgentActionRow, {
+      pluginUi: EMPTY_PLUGIN_UI_MESSAGE_CANDIDATES,
+      message: toolMsg,
+      status: 'done',
+    }));
+    expect(screen.queryByTestId('action-row-elapsed')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

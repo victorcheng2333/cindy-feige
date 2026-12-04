@@ -1,4 +1,8 @@
-import { antigravityQuotaAvailable, readAntigravityQuota } from '../maker-host/antigravity-host.js';
+import {
+  antigravityQuotaAvailable,
+  readAntigravityQuota,
+  subscribeAntigravityQuotaChanged,
+} from '../maker-host/antigravity-host.js';
 import { claudeCliLoginRevision } from '../maker-host/claude-native-cli-status.js';
 import { claudeAccountPrincipal } from '../maker-host/claude-account-auth.js';
 import { noteManagedClaudeRateLimit } from '../usage/claudeManagedAccountUsage.js';
@@ -15,7 +19,11 @@ import type { MobileCodexRateLimitsResult } from '@cindy/maker-shared/device-lin
 import type { XaiSubscriptionUsageSnapshot } from '../../shared/xaiSubscriptionUsage.js';
 import { createHash } from 'node:crypto';
 import { readSubscriptionAccountUsage, triggerSubscriptionAccountUsage, syncSubscriptionAccountUsage, setSubscriptionAccountUsageBroadcaster } from '../usage/subscriptionAccountUsage.js';
-import { broadcastSubscriptionAccountUsage, clearXaiRateLimitSnapshot } from '../usageBroadcaster.js';
+import {
+  broadcastAntigravitySubscriptionUsage,
+  broadcastSubscriptionAccountUsage,
+  clearXaiRateLimitSnapshot,
+} from '../usageBroadcaster.js';
 import { subscriptionAccountKind } from '../maker-host/subscription-account-auth.js';
 import { setClaudeRateLimitInfoListener, type Maker } from '@cindy/maker-core';
 import { createLogger } from '../logger.js';
@@ -507,7 +515,16 @@ export function registerMakerUsageIpc(maker: Maker): void {
     checkEnabled();
   };
   powerMonitor.on('resume', onResume);
-  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); powerMonitor.removeListener('resume', onResume); });
+  const unobserveAntigravityQuota = subscribeAntigravityQuotaChanged(({ connected, snapshot }) => {
+    if (isAppSessionBoundaryPending()) return;
+    broadcastAntigravitySubscriptionUsage({
+      providerId: 'antigravity',
+      connected,
+      status: connected && snapshot ? 'ready' : 'unavailable',
+      snapshot: connected ? snapshot : null,
+    });
+  });
+  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); powerMonitor.removeListener('resume', onResume); });
   checkEnabled();
 
   const usageTaskDeltaCache = createUsageTaskDeltaCache();

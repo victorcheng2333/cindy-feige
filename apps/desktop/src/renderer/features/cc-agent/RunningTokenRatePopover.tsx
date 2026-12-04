@@ -16,7 +16,7 @@ import {
   type RateHistory,
   type TokenSpeedSnapshot,
 } from './lib/runningTokenRateHistory';
-import { formatThinkingShare } from '@cindy/maker-shared/usage-format';
+import { formatThinkingShare, formatTtft } from '@cindy/maker-shared/usage-format';
 
 export function useRunningTokenRateHistory(input: {
   /** 会话身份：用于进程内缓存速度历史，切任务再切回不清零（重启应用清零）。 */
@@ -66,7 +66,7 @@ export function useRunningTokenRateHistory(input: {
   // only the status bar treats a reading as live, and only for a minute after it was taken.
   const current = startedAt === null || history.startedAt === startedAt
     ? history
-    : { ...history, startedAt, baseline: null, latestRate: null };
+    : { ...history, startedAt, baseline: null, latestRate: null, ttft: undefined };
   const latestRateFresh = current.latestRate !== null && history.latestSampleAt !== undefined &&
     Math.max(now, Date.now()) - history.latestSampleAt < RATE_SAMPLE_FRESH_MS;
   return { ...current, latestRateFresh };
@@ -142,10 +142,9 @@ export function RunningTokenRatePopover({
           className="col-start-2 row-start-1 self-center justify-self-center"
         />
         <dl
-          className={`col-span-2 col-start-1 row-start-2 grid gap-2 text-12 tabular-nums [&>div]:flex-col [&>div]:items-start [&>div]:gap-1 ${
-            // Four figures in the width three had: columns take what their text needs, and labels wrap at spaces.
-            thinkingShare === null ? 'grid-cols-3' : 'grid-cols-[repeat(4,minmax(0,auto))] justify-between'
-          }`}
+          // Two rows of three: speed and output, then the waits for the first token and the reasoning
+          // share, each shown once the host measured it.
+          className="col-span-2 col-start-1 row-start-2 grid grid-cols-3 gap-x-2 gap-y-3 text-12 tabular-nums [&>div]:flex-col [&>div]:items-start [&>div]:gap-1"
         >
           <div className="flex items-center gap-2">
             <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.averageRate')}</dt>
@@ -171,6 +170,18 @@ export function RunningTokenRatePopover({
                 : '—'}
             </dd>
           </div>
+          {history.ttft && (
+            <>
+              <div className="flex items-center gap-2">
+                <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.ttftLatest')}</dt>
+                <dd className="font-medium">{formatTtft(history.ttft.latestMs)}</dd>
+              </div>
+              <div className="flex items-center gap-2">
+                <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.ttftAverage')}</dt>
+                <dd className="font-medium">{formatTtft(history.ttft.averageMs)}</dd>
+              </div>
+            </>
+          )}
           {thinkingShare !== null && (
             <div className="flex items-center gap-2">
               <dt className="text-[var(--text-secondary)]">{t('chat.runningStatus.thinkingShare')}</dt>

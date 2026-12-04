@@ -72,6 +72,30 @@ it('shows the observed peak as soon as one exists, without waiting for a chart s
   expect(peak()?.textContent).toBe('120 tok/s');
 });
 
+// 生产入口：useRunningTokenRateHistory + RunningTokenRatePopover，用户在速度浮窗里看到「首字延迟／平均首字」。
+// 依据：主机测到后才显示（旧主机、尚未测到时不留「—」占位）；新一轮开始、主机读数到来前不沿用上一轮的值。
+// 缺口：主机测速路径的既有用例都不带 ttft。最小输入：上一轮带 ttft 的历史、startedAt 换成下一轮。unit（jsdom）。
+it('shows this turn\'s waits for the first token once measured, and never the last turn\'s', () => {
+  clearRateHistoryCache();
+  const ttft = { latestMs: 640, averageMs: 1_820, requests: 3 };
+  const speed = { rate: 50, average: 50, tokens: 100, elapsedMs: 2_000, streaming: true, ttft };
+  function Probe({ startedAt, withSpeed }: { startedAt: number; withSpeed: boolean }) {
+    const history = useRunningTokenRateHistory({ sessionKey: 'ttft', startedAt, outputTokens: 100,
+      generationDurationMs: 2_000, generationReliable: true, ...(withSpeed ? { tokenSpeed: speed } : {}) });
+    return <RunningTokenRatePopover elapsedText="2s" rate="50" rateText="50 tok/s" averageRate="50"
+      outputTokens={100} history={history} />;
+  }
+  const value = (label: string) => screen.queryByText(label)?.nextElementSibling?.textContent;
+  const view = render(<Probe startedAt={1} withSpeed={false} />);
+  fireEvent.click(screen.getByRole('button'));
+  expect(value('chat.runningStatus.ttftLatest')).toBeUndefined();
+  view.rerender(<Probe startedAt={1} withSpeed />);
+  expect([value('chat.runningStatus.ttftLatest'), value('chat.runningStatus.ttftAverage')]).toEqual(['640 ms', '1.8 s']);
+  view.rerender(<Probe startedAt={2} withSpeed={false} />);
+  expect(value('chat.runningStatus.ttftLatest')).toBeUndefined();
+  clearRateHistoryCache();
+});
+
 it('keeps pinned history while its trigger falls back to tokens or elapsed-only', () => {
   const props = {
     elapsedText: '10s',

@@ -290,6 +290,15 @@ export function UnifiedModelRow({
       <SlidersHorizontal size={14} />
     </button>
   );
+  const isAgyOrchestrator =
+    (entry.providerId === 'antigravity' || config.agent === 'antigravity') &&
+    (/\borchestrator\b/i.test(wireModelId) || /\borchestrator\b/i.test(displayName));
+  const orchBadge = isAgyOrchestrator ? (
+    <Badge size="xs" data-orch-badge>
+      Orch
+    </Badge>
+  ) : null;
+
   const paymentRequiredBadge =
     paymentRequired && paymentRequiredLabel ? (
       <Badge size="xs" data-payment-required-badge icon={<Lock size={10} />}>
@@ -439,6 +448,7 @@ export function UnifiedModelRow({
         >
           {displayName}
         </span>
+        {orchBadge}
         {!narrowLayout && price}
         {narrowLayout ? (
           <>

@@ -3,10 +3,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  normalizeAntigravityOrchestratorExecutor,
   normalizeAntigravityProxy,
+  readAntigravityOrchestratorExecutorOverride,
   readAntigravityProxy,
   readAntigravityUseG1Credits,
   readAntigravityUseG1CreditsOverride,
+  writeAntigravityOrchestratorExecutorOverride,
   writeAntigravityProxy,
   writeAntigravityUseG1Credits,
 } from '../antigravity-proxy-settings-store';
@@ -91,5 +94,31 @@ describe('Antigravity owner-scoped state', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  // 测试价值
+  // - 生产入口与可观察结果：writeAntigravityOrchestratorExecutorOverride / writeAntigravityUseG1Credits；
+  //   验证两个设置项共享 settings.json 时互不覆盖，清空其中一项保留另一项，全部清空时删除文件。
+  // - Bug／规则依据：configuration-and-overrides.md §2 稀疏 override 契约。
+  // - 现有覆盖缺口：原测试仅覆盖单键 useG1Credits。
+  // - 最小失败输入：先设 useG1Credits=true 再写 orchestratorExecutorModel，若覆写整文件会丢掉前者。
+  // - tier：unit（临时目录隔离存储）。
+  it('coexists orchestratorExecutorModel and useG1Credits as sparse overrides in settings.json', () => {
+    expect(readAntigravityOrchestratorExecutorOverride()).toBeUndefined();
+    expect(normalizeAntigravityOrchestratorExecutor(' bad id ')).toBeUndefined();
+    expect(normalizeAntigravityOrchestratorExecutor('  ')).toBe('');
+
+    writeAntigravityUseG1Credits(true);
+    writeAntigravityOrchestratorExecutorOverride('gemini-4-hydrogen-medium');
+    expect(readAntigravityUseG1CreditsOverride()).toBe(true);
+    expect(readAntigravityOrchestratorExecutorOverride()).toBe('gemini-4-hydrogen-medium');
+
+    writeAntigravityUseG1Credits(false);
+    expect(readAntigravityOrchestratorExecutorOverride()).toBe('gemini-4-hydrogen-medium');
+    expect(existsSync(path.join(mock.root, 'a', 'antigravity', 'settings.json'))).toBe(true);
+
+    writeAntigravityOrchestratorExecutorOverride('');
+    expect(readAntigravityOrchestratorExecutorOverride()).toBeUndefined();
+    expect(existsSync(path.join(mock.root, 'a', 'antigravity', 'settings.json'))).toBe(false);
   });
 });

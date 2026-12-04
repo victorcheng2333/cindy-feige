@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseAntigravityQuota, supportsAntigravityQuota } from '../antigravity-quota.js';
+import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigravityQuota } from '../antigravity-quota.js';
 
 it('only probes quota on supported CLI versions, including newer majors', () => {
   expect(supportsAntigravityQuota('1.5.11')).toBe(false);
@@ -45,4 +45,10 @@ it('preserves independent five-hour and weekly model-group readings', () => {
     { name: 'gemini_3_pro', buckets }, { name: 'Pro: Thinking', buckets }, { name: "Today's", buckets },
   ] } } }), 12);
   expect(punctuated?.windows.map(window => window.group)).toEqual(['gemini_3_pro', 'Pro: Thinking', "Today's"]);
+
+  // SWR disk cache validation rejects stale/malformed payloads and accepts bounded valid snapshots.
+  const valid = { fetchedAtMs: 1_000, windows: [{ group: 'Gemini', minutes: 300 as const, remaining: 88.5, resetsAtMs: null }] };
+  expect(sanitizeAntigravityQuotaSnapshot(valid, 2_000, 60_000)).toEqual(valid);
+  expect(sanitizeAntigravityQuotaSnapshot(valid, 70_000, 60_000)).toBeNull();
+  expect(sanitizeAntigravityQuotaSnapshot({ fetchedAtMs: 1_000, windows: [{ group: 'Gemini', minutes: 999, remaining: 50, resetsAtMs: null }] }, 2_000)).toBeNull();
 });

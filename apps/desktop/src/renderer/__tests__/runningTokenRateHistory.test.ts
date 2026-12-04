@@ -7,7 +7,7 @@ import {
   recordTokenSpeed,
   saveCachedRateHistory,
 } from '@/features/cc-agent/lib/runningTokenRateHistory';
-import { binThinkingMarks, formatThinkingShare, readTokenSpeedSnapshot, receiveTokenSpeedSnapshot, thinkingStrokeLength, traceHasChart } from '@cindy/maker-shared/usage-format';
+import { binThinkingMarks, formatThinkingShare, formatTtft, readTokenSpeedSnapshot, receiveTokenSpeedSnapshot, thinkingStrokeLength, traceHasChart } from '@cindy/maker-shared/usage-format';
 
 const input = { startedAt: 1, outputTokens: 0, generationDurationMs: 0, generationReliable: true };
 const begin = () => recordRunningTokenRate(emptyRateHistory(null), input);
@@ -509,6 +509,29 @@ describe('finished requests on the speed chart', () => {
       { startedAt: 2, speed: speed(1100, { index: 1, atMs: 1000, thinkingTokens: 300, outputTokens: 400 }) });
     expect(history.samples.map((sample) => sample.durationMs)).toEqual([1100]);
     expect(history.marks).toEqual([{ durationMs: 1000, thinkingTokens: 300, requests: 1 }]);
+  });
+
+  // 生产入口：readTokenSpeedSnapshot / recordTokenSpeed / formatTtft，速度浮窗的「首字延迟／平均首字」读
+  // RateHistory.ttft。依据：新增的可选字段，旧主机不带；坏值只丢这一项、不丢速度；和推理占比一样只属于本轮。unit。
+  it('carries this turn\'s wait for the first token from the wire, and starts the next turn without it', () => {
+    const base = { rate: 1, average: 1, tokens: 1, elapsedMs: 1, streaming: true };
+    const ttft = { latestMs: 640, averageMs: 1_180, requests: 3 };
+    expect(readTokenSpeedSnapshot({ ...base, ttft })?.ttft).toEqual(ttft);
+    for (const bad of [{ ...ttft, requests: 0 }, { ...ttft, latestMs: -1 }, { latestMs: 640 }, 'fast']) {
+      expect(readTokenSpeedSnapshot({ ...base, ttft: bad })).toEqual(base);
+    }
+    let history = recordTokenSpeed(emptyRateHistory(null), { startedAt: 1, speed: speed(1500, undefined) });
+    expect(history.ttft).toBeUndefined();
+    history = recordTokenSpeed(history, { startedAt: 1, speed: { ...speed(2000), ttft } });
+    expect(history.ttft).toEqual(ttft);
+    // A same-turn status without it keeps the turn's figure; the next turn has none until it measures one.
+    expect(recordTokenSpeed(history, { startedAt: 1, speed: speed(2500) }).ttft).toEqual(ttft);
+    expect(recordTokenSpeed(history, { startedAt: 2, speed: speed(500) }).ttft).toBeUndefined();
+  });
+
+  it('reads a wait for the first token in the unit people expect', () => {
+    expect([0, 850, 999.6, 1_000, 1_840, 9_940, 9_960, 12_400].map(formatTtft))
+      .toEqual(['0 ms', '850 ms', '1.0 s', '1.0 s', '1.8 s', '9.9 s', '10 s', '12 s']);
   });
 
   it('reads a request mark from the wire and drops a malformed one without dropping the speed', () => {

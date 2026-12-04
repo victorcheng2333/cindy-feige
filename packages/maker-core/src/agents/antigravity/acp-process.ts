@@ -43,7 +43,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function sanitizeOrchestratorSettingValue(value: unknown): OrchestratorSettingValue | undefined {
+export function sanitizeOrchestratorSettingValue(value: unknown): OrchestratorSettingValue | undefined {
   if (typeof value === 'string') {
     const trimmed = value.trim();
     return VALID_MODEL_SETTING_STRING.test(trimmed) ? trimmed : undefined;
@@ -71,7 +71,7 @@ async function readJsonObjectFile(filePath: string): Promise<{ exists: boolean; 
   }
 }
 
-async function readNativeOrchestratorSettings(
+export async function readNativeOrchestratorSettings(
   sourceConfigPath: string,
 ): Promise<Partial<Record<OrchestratorSettingKey, OrchestratorSettingValue>>> {
   const { data } = await readJsonObjectFile(sourceConfigPath);
@@ -85,12 +85,23 @@ async function readNativeOrchestratorSettings(
 }
 
 /**
- * Syncs only `userSettings.orchestratorModel` and `userSettings.orchestratorExecutorModel`
- * from the user's native `~/.gemini/config/config.json` into Cindy's isolated per-task
- * `<stateDir>/config/config.json`. Permissions, sandbox, plugins and sidecars stay isolated.
+ * Syncs `userSettings.orchestratorModel` and `userSettings.orchestratorExecutorModel`
+ * from the user's native `~/.gemini/config/config.json` (plus any explicit Cindy
+ * `orchestratorExecutorOverride`) into Cindy's isolated per-task `<stateDir>/config/config.json`.
+ * Permissions, sandbox, plugins and sidecars stay isolated.
  */
-async function syncOrchestratorSettings(stateDir: string, sourceConfigPath: string): Promise<void> {
-  const desired = await readNativeOrchestratorSettings(sourceConfigPath);
+async function syncOrchestratorSettings(
+  stateDir: string,
+  sourceConfigPath?: string,
+  orchestratorExecutorOverride?: string,
+): Promise<void> {
+  const desired = sourceConfigPath ? await readNativeOrchestratorSettings(sourceConfigPath) : {};
+  const sanitizedOverride = typeof orchestratorExecutorOverride === 'string'
+    ? sanitizeOrchestratorSettingValue(orchestratorExecutorOverride)
+    : undefined;
+  if (typeof sanitizedOverride === 'string') {
+    desired.orchestratorExecutorModel = sanitizedOverride;
+  }
   const targetConfigPath = path.join(stateDir, 'config', 'config.json');
   const existing = await readJsonObjectFile(targetConfigPath);
 
@@ -139,6 +150,8 @@ export interface SeedAgyStateDirOptions {
   homeDir?: string;
   /** Explicit override for the native Antigravity `config.json` path (primarily for tests). */
   userConfigPath?: string;
+  /** Explicit Cindy override for `userSettings.orchestratorExecutorModel`. */
+  orchestratorExecutorOverride?: string;
 }
 
 /**
@@ -146,9 +159,9 @@ export interface SeedAgyStateDirOptions {
  * call (it otherwise logs `missing project file` each time). Seed the same record agy
  * writes in its own data directory; never overwrite one agy already keeps.
  *
- * When `homeDir` (or `userConfigPath`) is provided, also syncs the user's native
- * Antigravity App `orchestratorModel` / `orchestratorExecutorModel` selections into
- * `<stateDir>/config/config.json` while keeping all other settings isolated.
+ * When `homeDir` (or `userConfigPath`) or `orchestratorExecutorOverride` is provided,
+ * also syncs `orchestratorModel` / `orchestratorExecutorModel` into `<stateDir>/config/config.json`
+ * while keeping all other settings isolated.
  */
 export async function seedAgyStateDir(stateDir: string, options?: SeedAgyStateDirOptions): Promise<void> {
   // Called before the task's agy starts, so no pruned log is still being written.
@@ -162,8 +175,8 @@ export async function seedAgyStateDir(stateDir: string, options?: SeedAgyStateDi
 
   const sourceConfigPath = options?.userConfigPath
     ?? (options?.homeDir?.trim() ? path.join(options.homeDir.trim(), '.gemini', 'config', 'config.json') : undefined);
-  if (sourceConfigPath) {
-    await syncOrchestratorSettings(stateDir, sourceConfigPath).catch(() => {});
+  if (sourceConfigPath || options?.orchestratorExecutorOverride) {
+    await syncOrchestratorSettings(stateDir, sourceConfigPath, options?.orchestratorExecutorOverride).catch(() => {});
   }
 }
 

@@ -320,6 +320,8 @@
     "rateHistory": "生成速度历史",
     "outputTotal": "累计输出",
     "observedPeak": "峰值",
+    "ttftLatest": "首字延迟",
+    "ttftAverage": "平均首字",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "最近一段生成速度，不含工具执行与等待。",
     "networkReconnecting": "正在重新连接…",

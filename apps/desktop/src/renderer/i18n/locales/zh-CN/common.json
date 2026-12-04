@@ -609,6 +609,8 @@
       "regionDescription": "这个链接来自另一个区域的 Cindy 服务，目前还不能跨区域申请分享。",
       "invalidTitle": "这不是有效的分享链接",
       "invalidDescription": "检查链接是否完整，或请对方重新发送。",
+      "unsupportedTitle": "暂不支持接受该插件版 Agy 分享",
+      "unsupportedDescription": "当前 Cindy 已内置 Agy，为避免与本机 Agy 冲突，已拦截远程插件版 Agy 分享。",
       "rejectedTitle": "{{name}} 没有同意这次申请",
       "rejectedTitleGeneric": "对方没有同意这次申请",
       "rejectedDescription": "这条链接已作废。如需使用，请联系对方重新生成链接。",
@@ -4905,7 +4907,12 @@
         "saveFailed": "无法保存 Proxy 设置。",
         "aiCreditsLabel": "使用 Google AI Credits",
         "aiCreditsHint": "套餐配额用尽后允许 Agy 使用 Google AI Credits 继续运行。当前轮结束后生效。",
-        "aiCreditsSaveFailed": "无法保存 AI Credits 设置。"
+        "aiCreditsSaveFailed": "无法保存 AI Credits 设置。",
+        "executorLabel": "Orchestrator 执行模型",
+        "executorHint": "Agy 编排器规划后实际调用的执行模型。当前轮结束后或下次启动任务生效。",
+        "executorHintWithNative": "当前跟随 Antigravity（{{nativeValue}}）。当前轮结束后或下次启动任务生效。",
+        "executorFollowAntigravity": "跟随 Antigravity",
+        "executorSaveFailed": "无法保存 Orchestrator 执行模型设置。"
       },
       "claudeCleanupPending": "连接已删除，但 Claude Code 尚未完成部分独立账号目录的退出。Cindy 将在下次启动时重试，任务历史会保留。"
     },
@@ -16595,6 +16602,8 @@
       "outputTotal": "累计输出",
       "observedPeak": "峰值",
       "thinkingShare": "推理占比",
+      "ttftLatest": "首字延迟",
+      "ttftAverage": "平均首字",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "最近一段生成速度，不含工具执行与等待。",
@@ -17899,7 +17908,10 @@
       "autoHelp": "Codex 会在接近压缩阈值时自动压缩上下文。",
       "nearAutoCompact": "即将自动压缩",
       "agyAutoHelp": "Agy 会在上下文窗口用到约一半时自动压缩，概括较早的内容。压缩时机由 Agy 决定，Cindy 无法调整。",
-      "agyAutoDetail": "实测约在 {{tokens}} tokens 时触发。每次压缩后，对话中会出现「自动压缩」分隔线。"
+      "agyAutoDetail": "实测约在 {{tokens}} tokens 时触发。每次压缩后，对话中会出现「自动压缩」分隔线。",
+      "cacheHitTitle": "缓存命中",
+      "cacheHitAvg": "（累计 {{rate}}）",
+      "cacheTokens": "读 {{read}} · 写 {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "任务上下文窗口",

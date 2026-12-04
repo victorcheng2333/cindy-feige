@@ -47,3 +47,44 @@ export function parseAntigravityQuota(stdout: string, fetchedAtMs: number): Anti
   }
   return windows.size ? { windows: [...windows.values()], fetchedAtMs } : null;
 }
+
+/** Validates a persisted quota cache snapshot against the same structural bounds as live `/usage`. */
+export function sanitizeAntigravityQuotaSnapshot(
+  raw: unknown,
+  nowMs: number,
+  maxAgeMs = 24 * 60 * 60_000,
+): AntigravityQuotaSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const candidate = raw as { fetchedAtMs?: unknown; windows?: unknown };
+  const fetchedAtMs = candidate.fetchedAtMs;
+  if (
+    typeof fetchedAtMs !== 'number'
+    || !Number.isFinite(fetchedAtMs)
+    || fetchedAtMs <= 0
+    || nowMs - fetchedAtMs > maxAgeMs
+  ) {
+    return null;
+  }
+  if (!Array.isArray(candidate.windows) || candidate.windows.length === 0 || candidate.windows.length > 32) {
+    return null;
+  }
+  const windows: AntigravityQuotaWindow[] = [];
+  for (const row of candidate.windows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+    const item = row as Record<string, unknown>;
+    const group = typeof item.group === 'string' ? item.group.trim() : '';
+    if (!/^[^\p{C}]{1,80}$/u.test(group) || !/[\p{L}\p{N}]/u.test(group)) return null;
+    if (item.minutes !== 300 && item.minutes !== 10080) return null;
+    if (typeof item.remaining !== 'number' || !Number.isFinite(item.remaining) || item.remaining < 0 || item.remaining > 100) {
+      return null;
+    }
+    const resetsAtMs = item.resetsAtMs === null
+      ? null
+      : typeof item.resetsAtMs === 'number' && Number.isFinite(item.resetsAtMs) && item.resetsAtMs > 0
+        ? item.resetsAtMs
+        : undefined;
+    if (resetsAtMs === undefined) return null;
+    windows.push({ group, minutes: item.minutes, remaining: item.remaining, resetsAtMs });
+  }
+  return windows.length ? { windows, fetchedAtMs } : null;
+}

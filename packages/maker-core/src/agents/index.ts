@@ -208,7 +208,15 @@ export {
 export type { PiCacheCompatibility } from './pi/cache-compatibility.js';
 
 export { antigravityEnv } from './antigravity/environment.js';
-export { buildAgySettingsJson, classifyAgyProcessExit, pruneAgyCliLogs, runAntigravityAccountCommand, sweepOrphanedAgyProcesses } from './antigravity/acp-process.js';
+export {
+  buildAgySettingsJson,
+  classifyAgyProcessExit,
+  pruneAgyCliLogs,
+  readNativeOrchestratorSettings,
+  runAntigravityAccountCommand,
+  sweepOrphanedAgyProcesses,
+} from './antigravity/acp-process.js';
+export { isAntigravityOrchestratorModel, sortAntigravityCatalogModels } from './antigravity/models.js';
 export type { AcpAntigravityTier, AcpAvailableCommand } from './agy-acp/protocol.js';
 export {
   AGY_INVALID_THINKING_SIGNATURE_REASON,

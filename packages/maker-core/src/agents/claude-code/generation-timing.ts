@@ -172,7 +172,17 @@ export function resumeClaudeGeneration(
   if (state.pendingToolIds.size === 0) {
     state.startedAt = resumedAt;
     startHeartbeat(state);
+    // The last tool result is in: the CLI sends the next request now.
+    state.tokenSpeed.requestSent(resumedAt);
   }
+}
+
+/**
+ * The user's message went to the CLI: its first request is on its way. The CLI's own
+ * preparation (hooks, a cold start) is part of the wait the user sees.
+ */
+export function noteClaudeRequestSent(state: ClaudeGenerationState, sentAt = Date.now()): void {
+  state.tokenSpeed.requestSent(sentAt);
 }
 
 export function finalizeClaudeGeneration(

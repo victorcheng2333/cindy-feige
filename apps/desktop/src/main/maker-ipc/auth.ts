@@ -12,11 +12,17 @@ import { cloudManagementProviderRegistry } from '../host-settings/managementCall
 
 import type { Maker } from '@cindy/maker-core';
 import { BrowserWindow } from 'electron';
-import { refreshAntigravityProxyRouting } from '../maker-host/antigravity-host.js';
 import {
+  readAntigravityOrchestratorExecutorState,
+  refreshAntigravityProxyRouting,
+} from '../maker-host/antigravity-host.js';
+import {
+  normalizeAntigravityOrchestratorExecutor,
   normalizeAntigravityProxy,
+  readAntigravityOrchestratorExecutorOverride,
   readAntigravityProxy,
   readAntigravityUseG1Credits,
+  writeAntigravityOrchestratorExecutorOverride,
   writeAntigravityProxy,
   writeAntigravityUseG1Credits,
 } from '../maker-host/antigravity-proxy-settings-store.js';
@@ -97,6 +103,27 @@ export function registerMakerAuthIpc(maker: Maker): void {
     refreshAntigravityProxyRouting();
     await recycleAgyRuntimes();
     return value;
+  });
+  registry.handle(MAKER_INVOKE.AGY_EXECUTOR_GET, async event => {
+    assertProxySettingsAccess(event);
+    return readAntigravityOrchestratorExecutorState();
+  });
+  registry.handle(MAKER_INVOKE.AGY_EXECUTOR_SET, async (event, value: unknown, ownerId: unknown, generation: unknown) => {
+    assertProxySettingsAccess(event);
+    const owner = getActiveAppSession();
+    if (owner.dataOwnerId !== ownerId || owner.generation !== generation) {
+      throwIpcError('PRECONDITION_FAILED', 'The signed-in account changed. Reopen settings and try again.');
+    }
+    const normalized = normalizeAntigravityOrchestratorExecutor(value);
+    if (normalized === undefined) {
+      throwIpcError('INVALID_PARAMS', 'Invalid Orchestrator Executor model ID.');
+    }
+    const previous = readAntigravityOrchestratorExecutorOverride() ?? '';
+    writeAntigravityOrchestratorExecutorOverride(normalized);
+    if (previous !== normalized) {
+      await recycleAgyRuntimes();
+    }
+    return readAntigravityOrchestratorExecutorState();
   });
 
   registerMakerAuthHandlers(

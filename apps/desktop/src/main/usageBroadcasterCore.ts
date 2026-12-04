@@ -76,6 +76,8 @@ export const USAGE_CODEX_ACCOUNT_AUTH_READY = 'usage:codex-account-auth-ready';
 export const USAGE_CLAUDE_SUBSCRIPTION_CHANGED = 'usage:claude-subscription-changed';
 /** IPC channel: main → renderer 推 SuperGrok 账号周用量快照。 */
 export const USAGE_XAI_SUBSCRIPTION_CHANGED = 'usage:xai-subscription-changed';
+/** IPC channel: main → renderer 推 Antigravity (Agy) 订阅额度快照。 */
+export const USAGE_ANTIGRAVITY_SUBSCRIPTION_CHANGED = 'usage:antigravity-subscription-changed';
 
 export interface TodaySpendPayload {
   /** 本地时区 YYYY-MM-DD。 */
@@ -1159,7 +1161,7 @@ export async function readXaiSubscriptionUsageSnapshot(): Promise<XaiSubscriptio
 // ── 内部广播 ─────────────────────────────────────────────────────────────────
 
 /** What changed, for in-process observers such as the macOS menu bar. */
-export type UsageChangeKind = 'spend' | 'tokens' | 'codex' | 'claude' | 'xai' | 'subscription';
+export type UsageChangeKind = 'spend' | 'tokens' | 'codex' | 'claude' | 'xai' | 'subscription' | 'antigravity';
 
 const usageChangeObservers = new Set<(kind: UsageChangeKind) => void>();
 
@@ -1244,4 +1246,13 @@ function broadcastXaiSubscriptionUsage(payload: XaiSubscriptionUsageSnapshot | n
   }
   // device-link:控制端远程 xai 形态会话 chip 镜像被控端周用量(账号级,低频)。
   tapWindowBroadcast(USAGE_XAI_SUBSCRIPTION_CHANGED, payload);
+}
+
+export function broadcastAntigravitySubscriptionUsage(payload: unknown): void {
+  notifyUsageObservers('antigravity');
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!isTrustedAppRendererWindow(win)) continue;
+    win.webContents.send(USAGE_ANTIGRAVITY_SUBSCRIPTION_CHANGED, payload);
+  }
+  tapWindowBroadcast(USAGE_ANTIGRAVITY_SUBSCRIPTION_CHANGED, payload);
 }

@@ -253,13 +253,49 @@ export function buildZhipuUsageCard(
   };
 }
 
+/** Matches an Agy `/usage` quota group label against the currently selected Agy model ID. */
+export function matchAntigravityQuotaGroup(groupName: string, modelId?: string | null): boolean {
+  const model = (modelId ?? '').trim().toLowerCase();
+  const group = groupName.trim().toLowerCase();
+  if (!model || !group) return false;
+  if (model.includes('claude')) return group.includes('claude');
+  if (model.includes('gpt') || model.includes('oss')) return group.includes('gpt') || group.includes('openai');
+  if (model.includes('flash')) return group.includes('flash') || group.includes('gemini');
+  if (model.includes('gemini') || model.includes('orchestrator')) {
+    return group.includes('gemini') || group.includes('pro');
+  }
+  return false;
+}
+
 /** Agy returns remaining percentages for each model group and period independently. */
 export function buildAntigravityUsageCard(
   snapshot: AntigravityQuotaSnapshot | null,
   t: TFunction,
   waiting: boolean,
+  activeModelId?: string | null,
 ): UsageCardAccount {
-  const windows: UsageCardWindow[] = (snapshot?.windows ?? []).map(row => ({
+  const rawRows = snapshot?.windows ?? [];
+  const prioritizedRows = (() => {
+    if (!activeModelId || rawRows.length <= 1) return rawRows;
+    const isFlashModel = activeModelId.toLowerCase().includes('flash');
+    const hasFlashGroup = rawRows.some(row => row.group.toLowerCase().includes('flash'));
+    const hasNonFlashGeminiGroup = rawRows.some(
+      row => !row.group.toLowerCase().includes('flash') && matchAntigravityQuotaGroup(row.group, activeModelId),
+    );
+    const matches = rawRows.map(row => {
+      if (!matchAntigravityQuotaGroup(row.group, activeModelId)) return false;
+      const isFlashGroup = row.group.toLowerCase().includes('flash');
+      if (isFlashModel && hasFlashGroup && !isFlashGroup) return false;
+      if (!isFlashModel && isFlashGroup && hasNonFlashGeminiGroup) return false;
+      return true;
+    });
+    if (!matches.some(Boolean)) return rawRows;
+    return [
+      ...rawRows.filter((_, index) => matches[index]),
+      ...rawRows.filter((_, index) => !matches[index]),
+    ];
+  })();
+  const windows: UsageCardWindow[] = prioritizedRows.map(row => ({
     key: `${row.group}:${row.minutes}`,
     title: `${row.group} · ${quotaWindowLabel(row.minutes, t)}`,
     showRemaining: true,

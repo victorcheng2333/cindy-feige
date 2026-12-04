@@ -320,6 +320,8 @@
     "rateHistory": "Generation speed history",
     "outputTotal": "Output",
     "observedPeak": "Peak",
+    "ttftLatest": "First token",
+    "ttftAverage": "Avg first token",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "Latest generation interval. Excludes tools and waits.",
     "networkReconnecting": "Reconnecting…",

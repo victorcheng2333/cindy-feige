@@ -21,6 +21,9 @@ const state = vi.hoisted(() => ({
   clients: [] as Array<{ opts: Record<string, unknown>; started: boolean; stopped: boolean; onFrame?: (frame: Envelope) => void }>,
   localReceivedError: false,
   localHasGroupShare: false,
+  localExtraShares: [] as Array<Record<string, unknown>>,
+  localPreview: null as Record<string, unknown> | null,
+  localSendRequestCalls: 0,
   localReceivedReads: 0,
   localReceivedGate: null as Promise<void> | null,
   endpointsGate: null as Promise<void> | null,
@@ -79,7 +82,16 @@ vi.mock('../providerShareApi.js', () => ({
       return [
         { ...share, shareId: 'share-local', memberId: 'member-local', owner: { ...share.owner, region: state.realm } },
         ...(state.localHasGroupShare ? [{ ...share, owner: { ...share.owner, region: 'cn' } }] : []),
+        ...state.localExtraShares,
       ];
+    },
+    preview: async () => {
+      if (!state.localPreview) throw Object.assign(new Error('not found'), { code: 'NOT_FOUND' });
+      return state.localPreview;
+    },
+    sendRequest: async () => {
+      state.localSendRequestCalls += 1;
+      return { requestId: 'req-local', status: 'pending', pairingCode: '1234', expiresAt: new Date(Date.now() + 60_000).toISOString() };
     },
   },
   fetchIdentityCard: async (purpose: string, nonce: string) => {
@@ -192,6 +204,9 @@ beforeEach(() => {
   state.clients = [];
   state.localReceivedError = false;
   state.localHasGroupShare = false;
+  state.localExtraShares = [];
+  state.localPreview = null;
+  state.localSendRequestCalls = 0;
   state.localReceivedReads = 0;
   state.localReceivedGate = null;
   state.endpointsGate = null;
@@ -1745,6 +1760,97 @@ describe('cross-region identity request owner boundary', () => {
       expect(error).toMatchObject({ code: 'PRECONDITION_FAILED' });
       expect(error).not.toHaveProperty('statusCode');
     }
+  });
+
+  // 依据：本 fork 内置 Agy，接受或同步远程插件版 Agy 分享会引发冲突；需在受邀端拦截加入并隔离已有分享。
+  // 覆盖缺口：此前无测试覆盖插件版 Agy 分享在 preview/sendRequest/received 刷新及跨区同步中的隔离。
+  // 最小失败输入与 tier：unit（node），传入 `acp-plugin:_root__cindy-antigravity-acp:agy` 链接与列表条目，验证被拒绝/隐藏且普通插件与内置分享不受影响。
+  it('blocks plugin-shared Antigravity previews and join requests while allowing non-Agy plugin shares', async () => {
+    await startGuestAfterEmptyDiscovery({ changed: vi.fn(), settled: vi.fn() }, { userDataDir: dir });
+    const localLink = { invitation: TOKEN, server: LOCAL };
+    state.localPreview = {
+      shareId: 'share-agy',
+      providerId: 'acp-plugin:_root__cindy-antigravity-acp:agy',
+      providerLabel: 'Antigravity',
+      owner: { displayName: 'Peer', avatarUrl: null, region: 'cn' },
+      deviceName: 'Peer Mac',
+      state: 'unused',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+
+    await expect(previewProviderShare(localLink)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(sendProviderShareRequest(localLink)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(state.localSendRequestCalls).toBe(0);
+
+    state.responses.set('/preview', {
+      shareId: 'share-agy-x',
+      providerId: 'acp-plugin:agy-acp:agy',
+      providerLabel: 'Agy',
+      owner: { displayName: 'Peer', avatarUrl: null, region: 'global' },
+      deviceName: 'Global Mac',
+      state: 'unused',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    state.responses.set('/requests', { requestId: 'r-blocked', status: 'pending', pairingCode: '1111', expiresAt: new Date().toISOString(), requestToken: TOKEN });
+    const crossLink = { invitation: TOKEN, server: PEER };
+    await expect(previewProviderShare(crossLink)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(sendProviderShareRequest(crossLink)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(state.calls.some(call => call.path.endsWith('/requests'))).toBe(false);
+
+    state.localPreview = {
+      shareId: 'share-dsh',
+      providerId: 'acp-plugin:dsh-acp:dsh',
+      providerLabel: 'DeepSeek Harness',
+      owner: { displayName: 'Peer', avatarUrl: null, region: 'cn' },
+      deviceName: 'Peer Mac',
+      state: 'unused',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    const allowedPreview = await previewProviderShare(localLink);
+    expect(allowedPreview.providerId).toBe('acp-plugin:dsh-acp:dsh');
+  });
+
+  it('isolates already-accepted local and cross-region plugin-shared Antigravity shares from received snapshots', async () => {
+    const blockedLocal = {
+      ...share,
+      shareId: 'share-agy-local',
+      memberId: 'member-agy-local',
+      providerId: 'acp-plugin:_root__cindy-antigravity-acp:agy',
+      providerLabel: 'Antigravity',
+      owner: { ...share.owner, region: 'cn' },
+    };
+    const allowedLocalPlugin = {
+      ...share,
+      shareId: 'share-dsh-local',
+      memberId: 'member-dsh-local',
+      providerId: 'acp-plugin:dsh-acp:dsh',
+      providerLabel: 'DeepSeek Harness',
+      owner: { ...share.owner, region: 'cn' },
+    };
+    const blockedCross = {
+      ...share,
+      shareId: 'share-agy-cross',
+      memberId: 'member-agy-cross',
+      providerId: 'acp-plugin:agy-acp:agy',
+      providerLabel: 'Agy',
+      owner: { ...share.owner, region: 'global' },
+    };
+    state.localExtraShares = [blockedLocal, allowedLocalPlugin];
+    state.responses.set('/session', {
+      credential: CREDENTIAL,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      shares: [share, blockedCross],
+    });
+
+    startProviderShareGuest({ changed: vi.fn(), settled: vi.fn() }, { userDataDir: dir });
+    await refreshProviderShareCrossRegion('global');
+    await refreshReceivedShares('test-isolation');
+
+    const snapshot = getReceivedSharesSnapshot();
+    expect(snapshot.received.map(item => item.shareId)).toEqual(['share-local', 'share-dsh-local', 'share-x']);
+    expect(findReceivedShare('share-agy-local')).toBeNull();
+    expect(findReceivedShare('share-agy-cross')).toBeNull();
+    expect(findReceivedShare('share-dsh-local')?.providerId).toBe('acp-plugin:dsh-acp:dsh');
   });
 
 });

@@ -757,7 +757,11 @@ describe('plugin engines in the new-task picker', () => {
       ]],
       // Share with all models filtered out by permissions: must not synthesize a default model or appear selectable.
       ['share:empty', [
-        { ...engine('agy-acp:agy', 'Antigravity'), models: [], defaultModelAllowed: false, remoteUse: { supported: true, shareSupported: true, enabled: true } },
+        { ...engine('dsh-acp:dsh', 'DeepSeek Harness'), models: [], defaultModelAllowed: false, remoteUse: { supported: true, shareSupported: true, enabled: true } },
+      ]],
+      // Remote plugin-shared Agy is isolated in this fork even when healthy and offered.
+      ['share:agy-blocked', [
+        { ...engine('_root__cindy-antigravity-acp:agy', 'Antigravity'), remoteUse: { supported: true, shareSupported: true, enabled: true } },
       ]],
       // Not answered yet: offers nothing for now.
       ['computer-c', null],
@@ -766,6 +770,7 @@ describe('plugin engines in the new-task picker', () => {
       { deviceId: 'computer-b', name: 'Studio Mac' },
       { deviceId: 'share:s1', name: '来自 Magi 的分享' },
       { deviceId: 'share:empty', name: '来自 Lizi 的分享' },
+      { deviceId: 'share:agy-blocked', name: '来自 Agy 的分享' },
       { deviceId: 'computer-c', name: null },
     ];
 

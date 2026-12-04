@@ -123,6 +123,7 @@ describe('ProviderShareApplyDialog', () => {
     ['REGION_MISMATCH', 'region'],
     ['PROVIDER_SHARE_CROSS_REGION_DISABLED', 'region'],
     ['INVALID_PARAMS', 'invalid'],
+    ['UNSUPPORTED_CAPABILITY', 'unsupported'],
     ['DEVICE_LINK_NOT_CONNECTED', 'error'],
   ])('maps %s to the %s state', async (code, expected) => {
     state.command.mockRejectedValue(ipcError(code));

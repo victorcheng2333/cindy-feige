@@ -622,6 +622,8 @@
       "regionDescription": "Ce lien provient du service Cindy d'une autre région. Les demandes entre régions ne sont pas encore prises en charge.",
       "invalidTitle": "Ce lien de partage n'est pas valide",
       "invalidDescription": "Vérifiez que le lien a été copié en entier, ou demandez-le à nouveau.",
+      "unsupportedTitle": "Ce partage du plugin Agy n’est pas pris en charge",
+      "unsupportedDescription": "Cette version de Cindy intègre déjà Agy. Les partages distants du plugin Agy sont bloqués pour éviter tout conflit.",
       "rejectedTitle": "{{name}} a refusé votre demande",
       "rejectedTitleGeneric": "Votre demande a été refusée",
       "rejectedDescription": "Ce lien ne fonctionne plus. Pour utiliser le fournisseur, demandez un nouveau lien.",
@@ -5004,7 +5006,12 @@
         "saveFailed": "Impossible d’enregistrer le réglage du proxy.",
         "aiCreditsLabel": "Utiliser les crédits Google AI",
         "aiCreditsHint": "Autorise Agy à utiliser vos crédits Google AI une fois votre quota épuisé. Prend effet après le tour en cours.",
-        "aiCreditsSaveFailed": "Impossible d’enregistrer le paramètre des crédits AI."
+        "aiCreditsSaveFailed": "Impossible d’enregistrer le paramètre des crédits AI.",
+        "executorLabel": "Modèle exécuteur Orchestrator",
+        "executorHint": "Modèle utilisé par les planificateurs Agy Orchestrator. Prend effet après le tour en cours ou au prochain démarrage.",
+        "executorHintWithNative": "Suit Antigravity ({{nativeValue}}). Prend effet après le tour en cours ou au prochain démarrage.",
+        "executorFollowAntigravity": "Suivre Antigravity",
+        "executorSaveFailed": "Impossible d’enregistrer le modèle exécuteur Orchestrator."
       },
       "claudeCleanupPending": "La connexion a été supprimée, mais Claude Code n’a pas terminé la déconnexion de certains dossiers de comptes indépendants. Cindy réessaiera au prochain démarrage. L’historique des tâches est conservé."
     },
@@ -16778,6 +16785,8 @@
       "outputTotal": "Sortie",
       "observedPeak": "Pic",
       "thinkingShare": "Raisonnement",
+      "ttftLatest": "Premier jeton",
+      "ttftAverage": "Premier jeton moy.",
       "tokenRate": "{{rate}} tok/s",
       "tokenRateUnit": "tok/s",
       "tokenRateDescription": "Dernier intervalle de génération. Hors outils et attentes.",
@@ -18154,7 +18163,10 @@
       "autoHelp": "Codex compacte automatiquement le contexte à l'approche de son seuil de compaction.",
       "nearAutoCompact": "Compaction automatique imminente",
       "agyAutoHelp": "Agy compacte le contexte de lui-même quand environ la moitié de la fenêtre est utilisée, en résumant le contenu précédent. C’est Agy qui choisit le moment et Cindy ne peut pas le modifier.",
-      "agyAutoDetail": "Observé vers {{tokens}} tokens. Chaque compaction apparaît dans la conversation sous la forme d’un séparateur Compaction automatique."
+      "agyAutoDetail": "Observé vers {{tokens}} tokens. Chaque compaction apparaît dans la conversation sous la forme d’un séparateur Compaction automatique.",
+      "cacheHitTitle": "Succès du cache",
+      "cacheHitAvg": "(session {{rate}})",
+      "cacheTokens": "Lecture {{read}} · Écriture {{write}}"
     },
     "contextWindowBudget": {
       "menuTitle": "Fenêtre de contexte de la tâche",

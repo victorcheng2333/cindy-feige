@@ -320,6 +320,8 @@
     "rateHistory": "Historial de velocidad de generación",
     "outputTotal": "Salida",
     "observedPeak": "Máxima",
+    "ttftLatest": "Primer token",
+    "ttftAverage": "Primer token medio",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "Último intervalo de generación. Excluye herramientas y esperas.",
     "networkReconnecting": "Reconectando…",

@@ -57,6 +57,8 @@ const MIN_BURST_SPAN_MS = 100;
 const BACKLOG_MS = 300;
 /** Shorter pauses are consecutive blocks of one response, not a new request. */
 const NEW_REQUEST_PAUSE_MS = 500;
+/** A longer wait is a stalled or suspended request, not a time to first token. */
+const MAX_TTFT_MS = 10 * 60_000;
 /** No provider generates faster; a reading above it is a flushed burst. */
 const MAX_VALID_TPS = 10_000;
 /** Below one second a rate is a handful of tokens over a few hundred ms. */
@@ -276,6 +278,17 @@ export class CalibratedTokenSpeedMeter {
   private traceMarkEnds: number[] = [];
   /** Output of the requests that reported a reasoning split: what the turn's reasoning is a share of. */
   private reportedOutputTokens = 0;
+  /**
+   * Time to first token of the current request: when the harness sent it (if it
+   * knows), when its first block arrived, and whether its wait is already counted.
+   */
+  private requestSentAt: number | null = null;
+  private requestFirstBlockAt: number | null = null;
+  private requestTtftCounted = false;
+  /** This turn's measured waits for the first token. */
+  private ttftLatestMs = 0;
+  private ttftTotalMs = 0;
+  private ttftRequests = 0;
 
   constructor(options: TokenSpeedMeterOptions = {}) {
     this.estimate = options.estimate ?? estimateStreamTokens;
@@ -329,6 +342,12 @@ export class CalibratedTokenSpeedMeter {
     this.traceMarkStarts = [];
     this.traceMarkEnds = [];
     this.reportedOutputTokens = 0;
+    this.requestSentAt = null;
+    this.requestFirstBlockAt = null;
+    this.requestTtftCounted = false;
+    this.ttftLatestMs = 0;
+    this.ttftTotalMs = 0;
+    this.ttftRequests = 0;
     this.clearLive();
   }
 
@@ -348,9 +367,25 @@ export class CalibratedTokenSpeedMeter {
     this.invalid = true;
   }
 
+  /**
+   * The harness sent a model request now. Its first block then measures the wait
+   * for the first token. Harnesses that only learn a request's wall time when it
+   * ends pass it to `settle` instead.
+   */
+  requestSent(now = Date.now()): void {
+    if (this.stopped) return;
+    this.requestSentAt = now;
+    this.requestFirstBlockAt = null;
+    this.requestTtftCounted = false;
+  }
+
   /** A content block started: the model is generating, whether or not anything streams yet. */
   start(now = Date.now(), kind: SpeedDeltaKind = 'visible'): void {
     if (this.stopped) return;
+    if (this.requestFirstBlockAt === null) {
+      this.requestFirstBlockAt = now;
+      if (this.requestSentAt !== null) this.countTtft(now - this.requestSentAt);
+    }
     this.streamed = true;
     if (!this.started) {
       this.started = true;
@@ -414,6 +449,12 @@ export class CalibratedTokenSpeedMeter {
       this.pausedAt = now;
       this.lastTick = now;
     }
+    // Timed from its sending: the wall time less the generation clock since its first block
+    // (both leave tool time out), when the request streamed at all.
+    if (this.requestFirstBlockAt !== null && requestWallMs !== undefined && Number.isFinite(requestWallMs)) {
+      this.countTtft(requestWallMs - (this.clockMs - this.clockAtSettle));
+    }
+    this.endRequestTtft();
     if (!Number.isFinite(turnOutputTokens)) return undefined;
     const requestTokens = turnOutputTokens - this.settledTokens;
     if (requestTokens < 0) return undefined;
@@ -633,6 +674,7 @@ export class CalibratedTokenSpeedMeter {
    * own first byte.
    */
   discardRequest(now = Date.now()): void {
+    this.endRequestTtft();
     if (!this.started || this.stopped) return;
     this.pause(now);
     this.clockAtSettle = this.clockMs;
@@ -688,7 +730,30 @@ export class CalibratedTokenSpeedMeter {
       streaming,
       ...(peak > 0 ? { peak } : {}),
       ...(this.lastRequest ? { request: this.lastRequest, trace: this.trace() } : {}),
+      ...(this.ttftRequests > 0 ? {
+        ttft: {
+          latestMs: Math.round(this.ttftLatestMs),
+          averageMs: Math.round(this.ttftTotalMs / this.ttftRequests),
+          requests: this.ttftRequests,
+        },
+      } : {}),
     };
+  }
+
+  /** Counts one request's wait for its first token, once. */
+  private countTtft(ms: number): void {
+    if (this.requestTtftCounted || !Number.isFinite(ms) || ms < 0 || ms > MAX_TTFT_MS) return;
+    this.requestTtftCounted = true;
+    this.ttftLatestMs = ms;
+    this.ttftTotalMs += ms;
+    this.ttftRequests += 1;
+  }
+
+  /** The current request is over: the next block belongs to the next one. */
+  private endRequestTtft(): void {
+    this.requestSentAt = null;
+    this.requestFirstBlockAt = null;
+    this.requestTtftCounted = false;
   }
 
   /**

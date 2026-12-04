@@ -196,7 +196,7 @@ import { findClaudeSessionJsonl } from './claude-projects-fs.js';
 import { normalizeClaudeSessionJsonlToolIds } from './jsonl-tool-id-normalize.js';
 import { isClaudeResumeSessionNotFound } from './invalid-resume.js';
 import { translateSdkMessage, newRuntimeState, type TurnState, type RuntimeState } from './translator.js';
-import { resetClaudeGenerationTiming } from './generation-timing.js';
+import { noteClaudeRequestSent, resetClaudeGenerationTiming } from './generation-timing.js';
 import { classifyBackgroundCommand, type BackgroundCommandKind } from './background-command-kind.js';
 import type { Effort, PermissionMode } from '../../types/common.js';
 import { clampEffortToSupported } from '@cindy/model-providers/effort-resolution';
@@ -7668,6 +7668,8 @@ export class ClaudeCodeAgent extends BaseAgent {
             throw new Error('Claude input queue is closed');
           }
           userInputAccepted = true;
+          // 首字延迟从消息交给 CLI 的这一刻算起 (内容转换已完成)。
+          noteClaudeRequestSent(runtimeState.generation);
           rollbackUnacceptedFork = undefined;
           if (unacceptedForks.delete(q) && sdkSessionId) {
             if (nativeRuntime) rememberNativeHistory?.(sdkSessionId, nativeRuntime);

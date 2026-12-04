@@ -35,7 +35,7 @@ export type ProviderShareApplyView =
   | { kind: 'ask'; preview: Preview }
   | { kind: 'wait'; preview: Preview | null; request: ProviderShareRequestState }
   | { kind: 'done' | 'rejected' | 'expired'; preview: Preview | null }
-  | { kind: 'used' | 'self' | 'member' | 'region' | 'invalid'; preview: Preview | null }
+  | { kind: 'used' | 'self' | 'member' | 'region' | 'invalid' | 'unsupported'; preview: Preview | null }
   | { kind: 'error'; preview: Preview | null; message: string; retry: 'preview' | 'send' };
 
 // 正在由某个打开的申请弹窗跟踪的申请：结果直接显示在弹窗里，全局宿主不再弹 toast。
@@ -297,6 +297,7 @@ export function ProviderShareApplyDialog({
     case 'member':
     case 'region':
     case 'invalid':
+    case 'unsupported':
       body = (
         <>
           <StateCenter

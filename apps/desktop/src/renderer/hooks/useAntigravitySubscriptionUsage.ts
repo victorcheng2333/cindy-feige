@@ -26,6 +26,13 @@ const local = createSubscriptionUsageCache<QuotaRead>(() => ({
       return { snapshot: null };
     }
   },
+  subscribe: listener => {
+    const onChanged = window.electronAPI?.maker?.usage?.onAntigravitySubscriptionChanged;
+    if (!onChanged) return () => {};
+    return onChanged(value => {
+      listener({ snapshot: decodeQuota(value) });
+    });
+  },
 }));
 const remote = createRemoteDeviceUsageMirror<QuotaRead>({
   invokeChannel: 'maker:usage:antigravity-subscription',

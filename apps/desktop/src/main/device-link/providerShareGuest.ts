@@ -22,7 +22,12 @@ import {
 } from '@cindy/device-link';
 
 import { getActiveDataOwnerPushStamp, isAppSessionBoundaryPending } from '../appSessionState.js';
-import type { ProviderShareFavoriteRecovery, ProviderShareReceivedSnapshot, ProviderShareRegionBudget } from '../../shared/providerShare.js';
+import {
+  isBlockedPluginAntigravityShare,
+  type ProviderShareFavoriteRecovery,
+  type ProviderShareReceivedSnapshot,
+  type ProviderShareRegionBudget,
+} from '../../shared/providerShare.js';
 import { getActiveAuthRealm, getAuthState } from '../authManager.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
 import { createLogger } from '../logger.js';
@@ -141,6 +146,22 @@ let receivedFingerprint = '';
  */
 let notifiedFingerprint = '';
 let receivedChangeSequence = 0;
+let loggedBlockedShareFingerprint = '';
+
+function assertAllowedProviderSharePreview(
+  preview: ProviderShareLinkPreview | null | undefined,
+  stage: 'preview' | 'send-request',
+): void {
+  if (!preview || !isBlockedPluginAntigravityShare(preview)) return;
+  log.warn(`blocked plugin-shared Antigravity ${stage}`, {
+    shareId: preview.shareId,
+    providerId: preview.providerId,
+  });
+  throwIpcError(
+    'UNSUPPORTED_CAPABILITY',
+    'Plugin-shared Antigravity is disabled in this build to avoid conflicts with built-in Agy',
+  );
+}
 
 export function providerShareReceivedChangeSequence(): number {
   return receivedChangeSequence;
@@ -193,7 +214,9 @@ function requireRuntime(): Runtime {
 }
 
 function allReceived(rt: Runtime | null): ProviderShareReceived[] {
-  return rt ? [...rt.received, ...getCrossRegionReceived()] : [];
+  return rt
+    ? [...rt.received, ...getCrossRegionReceived()].filter((share) => !isBlockedPluginAntigravityShare(share))
+    : [];
 }
 
 /** 已收到的分享变化的旁听者(见 onProviderShareReceivedChanged)。 */
@@ -210,8 +233,16 @@ function membershipConfirmedRegions(rt: Runtime): Region[] {
 }
 
 function unavailableShareIds(rt: Runtime): Set<string> {
-  return new Set([...rt.unavailable, ...getUnavailableCrossRegionShareIds(),
-    ...(rt.listUnavailable ? rt.received.map(share => share.shareId) : [])]);
+  const blockedCrossIds = new Set(
+    getCrossRegionReceived().filter(isBlockedPluginAntigravityShare).map((share) => share.shareId),
+  );
+  const result = new Set([
+    ...rt.unavailable,
+    ...getUnavailableCrossRegionShareIds(),
+    ...(rt.listUnavailable ? rt.received.map((share) => share.shareId) : []),
+  ]);
+  for (const id of blockedCrossIds) result.delete(id);
+  return result;
 }
 
 let metadataPermissionFingerprint = '';
@@ -504,7 +535,7 @@ export function startProviderShareGuest(events: ProviderShareGuestEvents, option
 }
 
 export function stopProviderShareGuest(): void {
-  receivedRevision++; receivedFingerprint = ''; notifiedFingerprint = '';
+  receivedRevision++; receivedFingerprint = ''; notifiedFingerprint = ''; loggedBlockedShareFingerprint = '';
   stopProviderShareCrossRegion();
   const rt = runtime;
   if (!rt) return;
@@ -528,14 +559,31 @@ export function refreshReceivedShares(reason: string): Promise<void> {
         const requestedMono = performance.now();
         const requestedRegion = getActiveAuthRealm();
         try {
-          const received = await providerShareApi.listReceived();
+          const rawReceived = await providerShareApi.listReceived();
           // A late success belongs to the previous account/region and cannot install
           // a fresh display window. The readiness timestamp keeps its old meaning.
           if (!current(rt) || getActiveAuthRealm() !== requestedRegion) return;
           if (rt.received !== before) continue;
-          rt.authorityIncomplete = received.authorityIncomplete === true;
+          const blockedIds = new Set(
+            rawReceived.filter(isBlockedPluginAntigravityShare).map(share => share.shareId),
+          );
+          const received = blockedIds.size > 0
+            ? rawReceived.filter(share => !blockedIds.has(share.shareId))
+            : rawReceived;
+          const blockedFingerprint = [...blockedIds].sort().join(',');
+          if (blockedFingerprint !== loggedBlockedShareFingerprint) {
+            loggedBlockedShareFingerprint = blockedFingerprint;
+            if (blockedIds.size > 0) {
+              log.warn('isolated blocked plugin-shared Antigravity shares from received list', {
+                count: blockedIds.size,
+              });
+            }
+          }
+          rt.authorityIncomplete = rawReceived.authorityIncomplete === true;
           const receivedIds = received.map(share => share.shareId);
-          const unavailable = new Set(received.unavailableShareIds);
+          const unavailable = new Set(
+            (rawReceived.unavailableShareIds ?? []).filter(id => !blockedIds.has(id)),
+          );
           if (rt.authorityIncomplete) {
             // A failed source can omit its rows from a partial response. Do not
             // let renderer retention make those rows selectable again.
@@ -705,7 +753,14 @@ export async function previewProviderShare(link: string | ProviderShareInvitatio
   const rt = requireRuntime();
   const { intent, region, v2 } = await resolveProviderShareLink(link);
   if (!current(rt)) throwIpcError('DEVICE_LINK_NOT_CONNECTED', 'Account changed');
-  return v2 ? v2.api.preview(v2.invitation) : region ? crossRegionPreview(region, intent.invitation) : providerShareApi.preview(intent.invitation);
+  const preview = await (v2
+    ? v2.api.preview(v2.invitation)
+    : region
+      ? crossRegionPreview(region, intent.invitation)
+      : providerShareApi.preview(intent.invitation));
+  if (!current(rt)) throwIpcError('DEVICE_LINK_NOT_CONNECTED', 'Account changed');
+  assertAllowedProviderSharePreview(preview, 'preview');
+  return preview;
 }
 
 function pollRequest(rt: Runtime, requestId: string): void {
@@ -757,6 +812,7 @@ export async function sendProviderShareRequest(link: string | ProviderShareInvit
   if (region) {
     preview = await crossRegionPreview(region, invitation).catch(() => null);
     if (!current(rt)) throwIpcError('DEVICE_LINK_NOT_CONNECTED', 'Account changed');
+    assertAllowedProviderSharePreview(preview, 'send-request');
     const sent = await crossRegionSendRequest(region, invitation);
     state = sent.state;
     cross = { region, requestToken: sent.requestToken };
@@ -764,6 +820,7 @@ export async function sendProviderShareRequest(link: string | ProviderShareInvit
     const api = v2?.api ?? providerShareApi;
     preview = await api.preview(invitation).catch(() => null);
     if (!current(rt)) throwIpcError('DEVICE_LINK_NOT_CONNECTED', 'Account changed');
+    assertAllowedProviderSharePreview(preview, 'send-request');
     const card = v2?.identityCard ?? await fetchIdentityCard('share-request', sha256Hex(invitation));
     if (!current(rt)) throwIpcError('DEVICE_LINK_NOT_CONNECTED', 'Account changed');
     state = await api.sendRequest(invitation, card);

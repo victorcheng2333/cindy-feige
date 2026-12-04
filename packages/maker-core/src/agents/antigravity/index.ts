@@ -111,8 +111,8 @@ export interface AntigravityAgentDeps extends AgentDeps {
   clientVersion?: string;
   /** Called after each Agy turn ends (done or terminal error), e.g. to mark cached quota stale. */
   onTurnSettled?: () => void;
-  /** Optional host-injected Agy launch settings (e.g. `useG1Credits` AI Credits overflow). */
-  getSettings?(): { useG1Credits?: boolean };
+  /** Optional host-injected Agy launch settings (e.g. `useG1Credits` AI Credits overflow, `orchestratorExecutorModel` override). */
+  getSettings?(): { useG1Credits?: boolean; orchestratorExecutorModel?: string };
   /** Optional host-injected read-only SQLite opener for native trajectory inspection. */
   openReadonlySqlite?: OpenReadonlySqlite;
   /** Skills available in this task (shared ~/.agents/skills, project .agents/skills, managed/plugin Skills). */
@@ -472,9 +472,13 @@ export class AntigravityAgent extends BaseAgent {
             () => this.readSessionSkills(cwd, this.agyDeps.logger),
             (message) => this.agyDeps.logger.warn('antigravity: Skill invocation left unexpanded', { message }),
           );
+      const agySettings = this.agyDeps.getSettings?.();
       const agyEnv = this.agyDeps.getEnv();
       const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
-      await seedAgyStateDir(stateDir, nativeHomeDir ? { homeDir: nativeHomeDir } : undefined);
+      await seedAgyStateDir(stateDir, {
+        ...(nativeHomeDir ? { homeDir: nativeHomeDir } : {}),
+        ...(agySettings?.orchestratorExecutorModel ? { orchestratorExecutorOverride: agySettings.orchestratorExecutorModel } : {}),
+      });
       if (hostedMcp) {
         remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hostedMcp.serverNames);
       }
@@ -488,7 +492,7 @@ export class AntigravityAgent extends BaseAgent {
         const resolvedExtra = await Promise.all(extraDirs.map(canonicalizeDir));
         readOnlySandboxDirs = resolvedExtra.filter(dir => !writableRootSet.has(dir));
       }
-      const useG1Credits = this.agyDeps.getSettings?.().useG1Credits === true;
+      const useG1Credits = agySettings?.useG1Credits === true;
       const logCursor = await markAgyLogs(stateDir);
       endpoint = startAgyAcpProcess(
         this.deps.binaryPath,

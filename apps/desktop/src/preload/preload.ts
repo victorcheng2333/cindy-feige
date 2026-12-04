@@ -994,6 +994,7 @@ const fanOutMakerUsageXaiProviderRateLimit = createIpcFanOut(
 const fanOutMakerUsageXaiRateLimit = createIpcFanOut('usage:xai-rate-limit-changed'); // xAI bridge 限流快照
 const fanOutMakerUsageClaudeSubscription = createIpcFanOut('usage:claude-subscription-changed'); // Claude 订阅余量
 const fanOutMakerUsageXaiSubscription = createIpcFanOut('usage:xai-subscription-changed'); // SuperGrok 周用量
+const fanOutMakerUsageAntigravitySubscription = createIpcFanOut('usage:antigravity-subscription-changed'); // Agy 订阅额度
 // 跨 Agent 工作区互转 — 转换进度 push (per step)
 const fanOutCrossAgentStep = createIpcFanOut('maker:cross-agent:step');
 // Scheduler (Phase 4) — 4 个 SchedulerEvent 类型 ('fired'|'completed'|'failed'|'changed')
@@ -9139,6 +9140,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       setAgyProxy: (address: string, ownerId: string | null, generation: number | null): Promise<string> => ipcRenderer.invoke('maker:agy:proxy-set', address, ownerId, generation),
       getAgyUseG1Credits: (): Promise<boolean> => ipcRenderer.invoke('maker:agy:use-g1-credits-get'),
       setAgyUseG1Credits: (enabled: boolean, ownerId: string | null, generation: number | null): Promise<boolean> => ipcRenderer.invoke('maker:agy:use-g1-credits-set', enabled, ownerId, generation),
+      getAgyOrchestratorExecutor: (): Promise<{ override: string; nativeValue: string | number | null; options: Array<{ id: string; label: string }> }> =>
+        ipcRenderer.invoke('maker:agy:executor-get'),
+      setAgyOrchestratorExecutor: (modelId: string, ownerId: string | null, generation: number | null): Promise<{ override: string; nativeValue: string | number | null; options: Array<{ id: string; label: string }> }> =>
+        ipcRenderer.invoke('maker:agy:executor-set', modelId, ownerId, generation),
       getState: (agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity'): Promise<unknown> =>
         ipcRenderer.invoke('maker:auth:get-state', agentKind),
       triggerLogin: (
@@ -9216,6 +9221,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('maker:usage:xai-subscription', providerId),
       getAntigravitySubscription: (): Promise<import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead> =>
         ipcRenderer.invoke('maker:usage:antigravity-subscription'),
+      onAntigravitySubscriptionChanged: (
+        cb: (payload: import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead) => void,
+      ) => fanOutMakerUsageAntigravitySubscription(cb as (payload: unknown) => void),
       /** Cindy AI /models 下发的 XD 原生报价。 */
       getModelPricing: (): Promise<unknown | null> =>
         ipcRenderer.invoke('maker:usage:model-pricing-v2'),

@@ -5,7 +5,13 @@ import { useCodexContextWindow } from '@/hooks/useCodexContextWindow';
 import { getModelsForVendor } from '@/lib/modelDefinitions';
 import { antigravityAutoCompactTokens, resolveDisplayContextWindow } from '@/lib/contextWindow';
 import { ContextWindowBudgetChip } from './ContextWindowBudgetChip';
+import type { SessionCacheStats } from './sessionCacheMetrics';
 import appI18n from 'i18next';
+
+function formatCachePercent(rate: number): string {
+  const pct = Math.min(100, Math.max(0, rate * 100));
+  return Math.abs(pct - Math.round(pct)) < 0.05 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(/\.0$/, '')}%`;
+}
 
 /** Format a token count with K/M suffix: 200000 → "200K", 1000000 → "1M". */
 export function formatTokenCount(n: number): string {
@@ -49,6 +55,7 @@ export function ContextCapacityRing({
   onCompact,
   providers,
   disabled,
+  cacheStats,
 }: {
   isRunning?: boolean;
   visible?: boolean;
@@ -69,6 +76,7 @@ export function ContextCapacityRing({
   onCompact?: () => void;
   providers?: ComponentProps<typeof ContextWindowBudgetChip>['providers'];
   disabled?: boolean;
+  cacheStats?: SessionCacheStats | null;
 }) {
   const { t } = useTranslation();
   const [contextInspection, setContextInspection] = useState(0);
@@ -239,6 +247,38 @@ export function ContextCapacityRing({
                 })}
               </p>
             </details>
+          )}
+        </div>
+      )}
+      {cacheStats && (cacheStats.lastTurnHitRate !== null || cacheStats.sessionHitRate !== null) && (
+        <div
+          data-testid="context-ring-cache-hit"
+          className="border-t border-[var(--border-default)] pt-3 text-12"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium text-[var(--text-primary)]">
+              {t('ccAgent.contextRingPanel.cacheHitTitle')}
+            </span>
+            <span className="tabular-nums font-medium text-[var(--text-primary)]">
+              {cacheStats.lastTurnHitRate !== null ? formatCachePercent(cacheStats.lastTurnHitRate) : '—'}
+              {cacheStats.sessionHitRate !== null &&
+                (cacheStats.lastTurnHitRate === null ||
+                  formatCachePercent(cacheStats.sessionHitRate) !== formatCachePercent(cacheStats.lastTurnHitRate)) && (
+                  <span className="ml-1.5 font-normal text-[var(--text-secondary)]">
+                    {t('ccAgent.contextRingPanel.cacheHitAvg', {
+                      rate: formatCachePercent(cacheStats.sessionHitRate),
+                    })}
+                  </span>
+                )}
+            </span>
+          </div>
+          {(cacheStats.lastTurnCacheRead > 0 || cacheStats.lastTurnCacheCreate > 0) && (
+            <p className="mt-1 text-11 tabular-nums text-[var(--text-secondary)]">
+              {t('ccAgent.contextRingPanel.cacheTokens', {
+                read: formatTokenCount(cacheStats.lastTurnCacheRead),
+                write: formatTokenCount(cacheStats.lastTurnCacheCreate),
+              })}
+            </p>
           )}
         </div>
       )}

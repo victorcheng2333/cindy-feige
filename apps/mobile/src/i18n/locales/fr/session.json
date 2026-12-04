@@ -320,6 +320,8 @@
     "rateHistory": "Historique de la vitesse de génération",
     "outputTotal": "Sortie",
     "observedPeak": "Pic",
+    "ttftLatest": "Premier jeton",
+    "ttftAverage": "Premier jeton moy.",
     "tokenRateUnit": "tok/s",
     "tokenRateDescription": "Dernier intervalle de génération. Hors outils et attentes.",
     "networkReconnecting": "Reconnexion…",

@@ -689,6 +689,8 @@ interface AcpSessionInit {
 interface ActiveCompaction {
   aborted: boolean;
   text: string;
+  tokensBefore: number | undefined;
+  sawReducedUsage: boolean;
   cancelTimer: ReturnType<typeof setTimeout> | null;
   cancelReject: ((error: Error) => void) | null;
 }
@@ -1125,6 +1127,8 @@ export class AcpSession {
     const state: ActiveCompaction = {
       aborted: false,
       text: '',
+      tokensBefore,
+      sawReducedUsage: false,
       cancelTimer: null,
       cancelReject: null,
     };
@@ -1169,7 +1173,15 @@ export class AcpSession {
       // The manual compaction wrote its own CHECKPOINT; account for it so the next scan
       // does not report it a second time as an automatic one.
       await this.scanNativeCompactions('account');
-      const estimatedTokensAfter = this.usage.contextTokens > 0 ? this.usage.contextTokens : undefined;
+      // If `/compact` did not report a smaller `usage_update` (e.g. summarization emitted the
+      // pre-compact input size or omitted usage), clear stale pre-compact `contextTokens` so the
+      // ring does not stay stuck near 90%+ until the next user message.
+      if (!state.sawReducedUsage && this.usage.contextTokens > 0) {
+        this.usage = { ...this.usage, contextTokens: 0 };
+      }
+      const estimatedTokensAfter = state.sawReducedUsage && this.usage.contextTokens > 0
+        ? this.usage.contextTokens
+        : undefined;
       if (this.usage.contextTokens > 0 || this.usage.contextWindow > 0) {
         this.queue.push({
           type: 'status',
@@ -2730,6 +2742,10 @@ export class AcpSession {
     const size = typeof update.size === 'number' && update.size >= 0 ? update.size : null;
     if (used === null || size === null) return;
     this.sawUsageUpdate = true;
+    const compact = this.compacting;
+    if (compact && compact.tokensBefore !== undefined && used < compact.tokensBefore) {
+      compact.sawReducedUsage = true;
+    }
     const cost = asRecord(update.cost);
     this.usage = {
       ...this.usage,

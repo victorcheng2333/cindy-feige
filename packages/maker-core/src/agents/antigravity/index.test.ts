@@ -1014,6 +1014,25 @@ describe('Agy settings, crash diagnostics, and catalog discovery metadata', () =
 
       await writeFile(nativeConfig, '{not valid json');
       await expect(seedAgyStateDir(freshState, { homeDir: fakeHome })).resolves.toBeUndefined();
+
+      // Explicit Cindy orchestratorExecutorOverride takes precedence over native config and works without native config.
+      const overrideState = path.join(root, 'override-state');
+      await writeFile(nativeConfig, JSON.stringify({
+        userSettings: {
+          orchestratorModel: 'MODEL_PLACEHOLDER_M532',
+          orchestratorExecutorModel: 'MODEL_PLACEHOLDER_M540',
+        },
+      }));
+      await seedAgyStateDir(overrideState, {
+        homeDir: fakeHome,
+        orchestratorExecutorOverride: 'gemini-4-hydrogen-medium',
+      });
+      expect(JSON.parse(await readFile(path.join(overrideState, 'config', 'config.json'), 'utf8'))).toEqual({
+        userSettings: {
+          orchestratorModel: 'MODEL_PLACEHOLDER_M532',
+          orchestratorExecutorModel: 'gemini-4-hydrogen-medium',
+        },
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

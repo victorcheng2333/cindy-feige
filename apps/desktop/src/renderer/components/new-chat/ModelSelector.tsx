@@ -3944,6 +3944,12 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                     <span className="min-w-0 truncate text-14 font-medium leading-5 text-[var(--model-item-text)]" title={disabledReason ?? displayName}>
                       {displayName}
                     </span>
+                    {(providerId === 'antigravity' || browseVendor === 'antigravity') &&
+                      (/\borchestrator\b/i.test(model.id) || /\borchestrator\b/i.test(displayName)) && (
+                        <Badge size="xs" data-orch-badge>
+                          Orch
+                        </Badge>
+                      )}
                     {rowEffort && (
                       <span
                         aria-label={effortLabelFor(model, rowEffort)}

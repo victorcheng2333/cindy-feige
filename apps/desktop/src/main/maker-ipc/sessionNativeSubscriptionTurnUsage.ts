@@ -3,6 +3,7 @@ import type { AgentEvent, Session } from '@cindy/maker-core';
 import { buildTurnUsageDetails } from '../../shared/turnUsageDetails.js';
 import { estimateAntigravitySubscriptionValue } from '../usage/antigravitySubscriptionValue.js';
 import { getActiveCatalog } from '../maker-host/active-catalog.js';
+import { scheduleAntigravityQuotaRefresh } from '../maker-host/antigravity-host.js';
 import { recordSessionTurnTokens } from '../sessionSpendBroadcaster.js';
 import { recordSchedulerTurnCost, recordTurnUsageOnMessage } from '../turnCostBroadcaster.js';
 import { nativeSubscriptionUsageModelKey } from '../usage/usageHistory.js';
@@ -108,4 +109,7 @@ export async function recordSessionNativeSubscriptionTurnUsage(
     await recordTurnUsageOnMessage({ sessionId: session.id, clientId, turnUsageDetails: details });
   }
   void rebroadcastTodaySpend();
+  if (typeof scheduleAntigravityQuotaRefresh === 'function') {
+    scheduleAntigravityQuotaRefresh();
+  }
 }

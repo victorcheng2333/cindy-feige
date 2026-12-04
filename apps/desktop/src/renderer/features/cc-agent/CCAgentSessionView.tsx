@@ -262,6 +262,7 @@ import { useSilentEncryptedRetry } from '@/hooks/useSilentEncryptedRetry';
 import { PluginEngineUsageChip } from '@/components/status/PluginEngineUsageChip';
 import { TodaySpendChip } from '@/components/status/TodaySpendChip';
 import { ContextCapacityRing, formatTokenCount, getModelContextWindow } from '@/components/status/ContextCapacityRing';
+import { useSessionCacheStats } from '@/components/status/sessionCacheMetrics';
 import { TopRightChipStack, TopRightChipStackProvider } from '@/components/chat/TopRightChipStack';
 import { DiffPanelContainer } from '@/components/diff-panel/DiffPanelShell';
 import { ChatDisplaySnapshotProvider } from '@/components/chat/ChatDisplaySnapshotContext';
@@ -2134,6 +2135,7 @@ function CCAgentSessionContent({
   // 能力、登录检查与发送只看切到内置引擎的意图，与没有插件引擎时一致。
   const agentSwitchIntent = builtinAgentSwitchIntent(storedAgentSwitchIntent);
   const pluginEngineSwitchIntent = pluginEngineAgentSwitchIntent(storedAgentSwitchIntent);
+  const sessionCacheStats = useSessionCacheStats(sessionId);
   const isScrolledUpInHistory = useIsSessionScrolledUpInHistory(sessionId);
   useBotIslandVisibleSession(
     viewVisible && session?.id === sessionId && historyLoaded && !isScrolledUpInHistory
@@ -7917,6 +7919,7 @@ function CCAgentSessionContent({
                       )}
                       deviceId={remoteDeviceId}
                       hideLocalPricing={Boolean(taskLocation || session?.remoteHostId)}
+                      cacheStats={sessionCacheStats}
                       onCompact={
                         // 按 agent 能力分流(#1927/#1933 review):claude-code 走 inputCoordinator,
                         // 其余声明 manualCompact.supported(Pi / Codex)走 compact-session 通道;

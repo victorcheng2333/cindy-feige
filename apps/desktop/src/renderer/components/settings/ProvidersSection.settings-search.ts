@@ -124,6 +124,16 @@ export const providersSettings = defineSettings({
     sectionKey: 'settings.tabs.providers',
     aliases: ['AI Credits', 'Google AI Credits', 'useG1Credits', 'Agy 积分', '额度溢出'],
   },
+  agyOrchestratorExecutor: {
+    id: 'providers.agyOrchestratorExecutor',
+    tab: 'providers',
+    targetId: 'settings-provider-agy-executor',
+    fallbackTargetId: 'settings-panel-providers',
+    titleKey: 'settings.providers.agyProxy.executorLabel',
+    descriptionKey: 'settings.providers.agyProxy.executorHint',
+    sectionKey: 'settings.tabs.providers',
+    aliases: ['Orchestrator', 'Executor', 'orchestratorExecutorModel', '执行模型', '编排器'],
+  },
   pluginProviders: {
     id: 'providers.pluginProviders',
     tab: 'providers',
