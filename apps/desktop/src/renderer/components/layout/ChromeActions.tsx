@@ -1,5 +1,5 @@
 /**
- * ChromeActions — 浮动 chrome 按钮簇（折叠/展开 Sidebar + 后退/前进）
+ * ChromeActions — 浮动 chrome 按钮簇（折叠/展开 Sidebar + 菜单）
  * ---------------------------------------------------------------------------
  * 为什么是浮层：按钮簇浮在 Sidebar 顶行 / ContentHeader 之上,不随侧栏
  * 折叠/展开/peek 重建或被裁切,是唯一一份常驻实例。
@@ -12,7 +12,8 @@
  *   触发钮(折叠按钮)因此有稳定的触发区域。唯一的位移是 mac 进出全屏
  *   （78 ↔ 8）,保留 base 档(200ms)过渡与红绿灯出现/消失同步。
  *
- * 顺序：折叠按钮在左（紧贴红绿灯）,后退、前进在其右。
+ * 顺序：折叠按钮在左（紧贴红绿灯,对齐 Codex）,菜单（三横杠）在其右,
+ * 再往右是任务浏览历史的「后退 / 前进」（见 SessionHistoryButtons）。
  *
  * 尺寸：按钮 h-7 w-7(28px)+ 图标 15 + rounded-full —— 与折叠态标题行的
  * 「…」按钮(SessionContentHeader,h-7 w-7 / Ellipsis 15)尺寸一致,
@@ -35,10 +36,12 @@
 import { ArrowLeft, ArrowRight, PanelLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { MenuButton } from '@/components/title-bar/MenuButton';
 import { ChromeIconButton } from '@/components/title-bar/ChromeIconButton';
 import { Tip } from '@/components/ui/tooltip';
 import { useMacFullscreen } from '@/hooks/useMacFullscreen';
-import type { AppNavigationHistory } from '@/hooks/useAppNavigationHistory';
+import { useAppShortcutDisplay } from '@/hooks/useAppShortcut';
+import type { SessionBrowseNavigation } from '@/features/cc-agent/useSessionBrowseHistory';
 import { cn } from '@/lib/utils';
 
 import type { SidebarPeekTriggerProps } from '@/hooks/useSidebarPeek';
@@ -47,10 +50,14 @@ import { CHROME_ACTIONS_GEOMETRY } from './chromeActionsGeometry';
 interface ChromeActionsProps {
   isSidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  navigation: AppNavigationHistory;
+  /**
+   * 任务浏览栈。由常驻壳层 MainLayout 持有：设置页会整个卸载本按钮簇，
+   * 快捷键监听不能跟着按钮一起消失。
+   */
+  browseHistory: SessionBrowseNavigation;
   /**
    * 完全隐藏态 hover peek 的触发钮 props(useSidebarPeek)——只挂在折叠按钮上,
-   * 导航按钮不参与 peek。
+   * MenuButton 的 hover 有自己的语义(打开菜单),不参与 peek。
    */
   peekTriggerProps?: SidebarPeekTriggerProps;
 }
@@ -58,7 +65,7 @@ interface ChromeActionsProps {
 export function ChromeActions({
   isSidebarCollapsed,
   onToggleSidebar,
-  navigation,
+  browseHistory,
   peekTriggerProps,
 }: ChromeActionsProps) {
   const { t } = useTranslation();
@@ -72,6 +79,7 @@ export function ChromeActions({
   const sidebarToggleLabel = t(
     isSidebarCollapsed ? 'contentHeader.expandSidebar' : 'contentHeader.collapseSidebar',
   );
+  const sidebarToggleShortcut = useAppShortcutDisplay('toggle-sidebar');
 
   return (
     <div
@@ -86,7 +94,7 @@ export function ChromeActions({
         } as React.CSSProperties
       }
     >
-      <Tip text={sidebarToggleLabel} side="bottom">
+      <Tip text={sidebarToggleLabel} shortcut={sidebarToggleShortcut} side="bottom">
         <button
           {...peekTriggerProps}
           className={cn(
@@ -95,35 +103,67 @@ export function ChromeActions({
             'text-titlebar-icon',
             'transition-colors',
             'hover:bg-titlebar-button-hover',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
           )}
           onClick={onToggleSidebar}
           aria-label={sidebarToggleLabel}
           aria-expanded={!isSidebarCollapsed}
         >
-          <PanelLeft size={15} aria-hidden="true" />
+          <PanelLeft size={15} />
         </button>
       </Tip>
-      <ChromeIconButton
-        aria-label={t('titleBar.goBack')}
-        tooltip={t(navigation.canGoBack ? 'titleBar.goBack' : 'titleBar.noBackHistory')}
-        tooltipSide="bottom"
-        disabled={!navigation.canGoBack}
-        onClick={navigation.goBack}
-        className="enabled:hover:bg-titlebar-button-hover disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-      >
-        <ArrowLeft size={15} aria-hidden="true" />
-      </ChromeIconButton>
-      <ChromeIconButton
-        aria-label={t('titleBar.goForward')}
-        tooltip={t(navigation.canGoForward ? 'titleBar.goForward' : 'titleBar.noForwardHistory')}
-        tooltipSide="bottom"
-        disabled={!navigation.canGoForward}
-        onClick={navigation.goForward}
-        className="enabled:hover:bg-titlebar-button-hover disabled:pointer-events-none disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-      >
-        <ArrowRight size={15} aria-hidden="true" />
-      </ChromeIconButton>
+      <MenuButton
+        onExitFullscreen={
+          isMac && isFullscreen ? () => window.electronAPI?.windowExitFullscreen() : undefined
+        }
+      />
+      {/* 任务浏览历史：与浏览器同惯例，左键后退、右键前进；到边界置灰并把
+          tooltip 换成「为什么不可用」。尺寸与相邻的菜单/折叠按钮同为 28px，
+          圆角走 ChromeIconButton 默认的控件 pill（DESIGN §5）。 */}
+      <SessionHistoryButtons {...browseHistory} />
     </div>
+  );
+}
+
+/**
+ * 任务浏览历史的两个导航钮。拆成单独导出仅为测试可直接渲染真实按钮,生产
+ * 只由 ChromeActions 挂一次。
+ */
+export function SessionHistoryButtons({
+  canBack,
+  canForward,
+  goBack,
+  goForward,
+}: SessionBrowseNavigation): React.ReactElement {
+  const { t } = useTranslation();
+  const backShortcut = useAppShortcutDisplay('session-history-back');
+  const forwardShortcut = useAppShortcutDisplay('session-history-forward');
+
+  return (
+    <>
+      <ChromeIconButton
+        className="disabled:opacity-40"
+        disabled={!canBack}
+        onClick={goBack}
+        tooltip={t('titleBar.historyBack')}
+        tooltipShortcut={backShortcut}
+        disabledTooltip={t('titleBar.historyBackUnavailable')}
+        tooltipSide="bottom"
+        aria-label={t('titleBar.historyBack')}
+      >
+        <ArrowLeft size={15} />
+      </ChromeIconButton>
+      <ChromeIconButton
+        className="disabled:opacity-40"
+        disabled={!canForward}
+        onClick={goForward}
+        tooltip={t('titleBar.historyForward')}
+        tooltipShortcut={forwardShortcut}
+        disabledTooltip={t('titleBar.historyForwardUnavailable')}
+        tooltipSide="bottom"
+        aria-label={t('titleBar.historyForward')}
+      >
+        <ArrowRight size={15} />
+      </ChromeIconButton>
+    </>
   );
 }

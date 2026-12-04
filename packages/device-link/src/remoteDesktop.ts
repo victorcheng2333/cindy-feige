@@ -8,6 +8,7 @@ import {
   parseDesktopIceCandidates,
   type RemoteDesktopIceRequest,
 } from "./remoteDesktopIce";
+import { isDesktopIceRegion } from "./remoteDesktopIceConfig";
 /** Additive, same-account business channel. Never broadcast screen data or input. */
 export const REMOTE_DESKTOP_CHANNEL = "device-link:remote-desktop:v1";
 export const REMOTE_DESKTOP_LEASE_MS = 12_000;
@@ -25,6 +26,16 @@ export function isRemoteDesktopIdleMinutes(value: unknown): value is number {
 export const REMOTE_DESKTOP_MAX_FRAME_BYTES = 180_000;
 
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS = 16_384;
+
+/**
+ * `viewedBy` on start / heartbeat: opaque tokens of the computers that are,
+ * directly or through a chain of viewers, watching the requesting computer's
+ * whole desktop. A host that finds its own token there would show itself
+ * inside itself (an endless mirror), so it refuses with `DESKTOP_VIEW_LOOP`.
+ * Optional and additive: older hosts ignore it, older viewers omit it.
+ */
+export const REMOTE_DESKTOP_VIEWED_BY_MAX = 16;
+export const REMOTE_DESKTOP_VIEW_TOKEN = /^[a-f0-9]{32}$/;
 
 export type DesktopInput =
   | { kind: "move"; x: number; y: number }
@@ -273,6 +284,8 @@ export interface RemoteDesktopCapabilities {
   exitProtection?: 'privacy-screen' | 'lock';
   videoSettings?: boolean;
   trickleIce?: boolean;
+  /** Accepts a locally selected TURN region on the existing media offer. */
+  iceRegion?: boolean;
   systemAudio?: boolean;
   displayModes?: boolean;
   /** System mode changes can keep the lease and restore on disconnect. */
@@ -503,12 +516,16 @@ export type RemoteDesktopRequest =
       handoff?: string;
       /** A listed plugin screen; only to hosts advertising `liveScreens`. */
       screen?: { plugin: string; id: string; pluginIdentity?: string };
+      /** See REMOTE_DESKTOP_VIEWED_BY_MAX. */
+      viewedBy?: string[];
     }
   | {
       op: "heartbeat";
       lease: string;
       lockOnExit?: boolean;
       idleTimeoutMinutes?: number;
+      /** Refreshes the start's `viewedBy` as the chain above the viewer changes. */
+      viewedBy?: string[];
     }
   | { op: "stop"; lease: string; lockScreen?: boolean }
   /**
@@ -528,6 +545,7 @@ export type RemoteDesktopRequest =
       lease: string;
       sdp: string;
       attemptId?: string;
+      iceRegion?: string;
       cursorOverlay?: boolean;
       settings?: RemoteDesktopVideoSettings;
     }
@@ -582,6 +600,19 @@ export function parseRemoteDesktopRequest(
     if (v.control !== undefined && typeof v.control !== "boolean")
       throw new Error("INVALID_REQUEST");
     return v.control === true ? { control: true as const } : {};
+  };
+  const viewedBy = () => {
+    if (v.viewedBy === undefined) return {};
+    if (
+      !Array.isArray(v.viewedBy) ||
+      v.viewedBy.length > REMOTE_DESKTOP_VIEWED_BY_MAX ||
+      !v.viewedBy.every(
+        (token) =>
+          typeof token === "string" && REMOTE_DESKTOP_VIEW_TOKEN.test(token),
+      )
+    )
+      throw new Error("INVALID_REQUEST");
+    return { viewedBy: [...new Set(v.viewedBy as string[])] };
   };
   if (v.op === "capabilities" || v.op === "screens") return { op: v.op };
   if (v.op === "systemSharingProbe" || v.op === "systemSharingNetworkProbe") {
@@ -643,6 +674,7 @@ export function parseRemoteDesktopRequest(
       ...control(),
       ...lockOnExit(),
       ...idleTimeout(),
+      ...viewedBy(),
     };
   }
   if (typeof v.lease !== "string" || v.lease.length > 128 || !v.lease)
@@ -692,12 +724,16 @@ export function parseRemoteDesktopRequest(
   if (v.op === "ice") {
     if (!isDesktopAttemptId(v.attemptId) || !isDesktopIceCursor(v.after))
       throw new Error("INVALID_REQUEST");
+    const candidates = parseDesktopIceCandidates(v.candidates);
+    if (v.retire !== undefined && (v.retire !== true || v.after !== 0 || candidates.length))
+      throw new Error("INVALID_REQUEST");
     return {
       op: "ice",
       lease,
       attemptId: v.attemptId,
       after: v.after,
-      candidates: parseDesktopIceCandidates(v.candidates),
+      candidates,
+      ...(v.retire === true ? { retire: true } : {}),
     };
   }
   if (v.op === "clipboardContent")
@@ -732,7 +768,13 @@ export function parseRemoteDesktopRequest(
     };
   }
   if (v.op === "heartbeat")
-    return { op: v.op, lease, ...lockOnExit(), ...idleTimeout() };
+    return {
+      op: v.op,
+      lease,
+      ...lockOnExit(),
+      ...idleTimeout(),
+      ...viewedBy(),
+    };
   if (v.op === "screenShape") {
     if (v.known === undefined) return { op: v.op, lease };
     const known = v.known as { width?: unknown; height?: unknown } | null;
@@ -808,9 +850,12 @@ export function parseRemoteDesktopRequest(
       throw new Error("INVALID_REQUEST");
     if (v.attemptId !== undefined && !isDesktopAttemptId(v.attemptId))
       throw new Error("INVALID_REQUEST");
+    if (v.iceRegion !== undefined && (!v.attemptId || !isDesktopIceRegion(v.iceRegion)))
+      throw new Error("INVALID_REQUEST");
     const overlay = {
       ...(v.cursorOverlay === true ? { cursorOverlay: true } : {}),
       ...(v.attemptId === undefined ? {} : { attemptId: v.attemptId }),
+      ...(v.iceRegion === undefined ? {} : { iceRegion: v.iceRegion }),
     };
     if (v.settings === undefined)
       return { op: v.op, lease, sdp: v.sdp, ...overlay };

@@ -49,7 +49,9 @@ import { captureOpenAiGroupApiResponse, settleOpenAiGroupAccountHealth } from '.
 import { PROVIDER_GROUP_FAILURE_COOLDOWN_MS } from '../provider-group/cooling.js';
 import { classifyTurnOverload } from '../goal-host/usageLimit.js';
 import { readProviderAccountLimitCode } from '@cindy/maker-shared/error-redaction';
+import type { ClaudeSubscriptionUsageSnapshot } from '@cindy/maker-shared/subscription-usage';
 import type { OpenAiGroupProbeResult } from '../../shared/openAiAccountGroup.js';
+import { providerGroupUsageState } from '../provider-group/usage.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 
 interface SubscriptionRouteOptions {
@@ -68,6 +70,21 @@ interface SubscriptionAccountRouting extends Pick<AuthAdapter, 'getState'> {
    * Read-only; undefined when the task is not on a routed account source.
    */
   routedAccount?(sessionId: string, providerId: string): Promise<string | undefined>;
+  /** Synchronous read of the legacy (unpooled) Claude subscription quota snapshot to prevent Extra Usage burn. */
+  peekClaudeSubscriptionUsage?(): ClaudeSubscriptionUsageSnapshot | null;
+}
+
+function assertLegacyClaudeQuotaAvailable(
+  auth: SubscriptionAccountRouting | undefined,
+  model: string | undefined,
+): void {
+  const snapshot = auth?.peekClaudeSubscriptionUsage?.();
+  if (!snapshot) return;
+  const usage = providerGroupUsageState(snapshot, model, Date.now());
+  if (!usage.limited) return;
+  const reset = usage.resetAtMs;
+  throw new Error('[SUBSCRIPTION_ACCOUNT_LIMITED] The task subscription account is waiting for its usage window to reset'
+    + (reset && Number.isFinite(reset) && reset > Date.now() ? `\nresetAtMs=${reset}` : ''));
 }
 
 /**
@@ -269,6 +286,7 @@ function wrapHandle(
   poolTurn?: { current?: { delivered: boolean; rejection?: OpenAiGroupProbeResult } },
 ): AgentSessionHandle {
   let cleanupPending = false;
+  let turnFailed = false;
   let observe: ReturnType<typeof captureOpenAiGroupApiResponse>;
   const modelForEngine = (id: string) => lease.apiConnectionId && agent ? apiKeyEngineModel(id, agent) : id;
   return new Proxy(handle, {
@@ -278,6 +296,7 @@ function wrapHandle(
           if (cleanupPending) throw new Error('Subscription account runtime is closing');
           if (lease.verifyLinkedLogin) await lease.verifyLinkedLogin();
           lease.assertDispatchable();
+          turnFailed = false;
           if (poolTurn) poolTurn.current = { delivered: false };
           if (lease.apiConnectionId && (agent === 'codex' || agent === 'pi'))
             observe = captureOpenAiGroupApiResponse(lease.apiConnectionId, agent);
@@ -285,6 +304,7 @@ function wrapHandle(
           try {
             return await target.send(...args);
           } catch (error) {
+            turnFailed = true;
             lease.observeFailure(error, model, 'run');
             if (!cleanupPending) lease.running(false);
             throw error;
@@ -334,6 +354,7 @@ function wrapHandle(
             if (event.type === 'account_usage' && !isCodexUsageReceipt && lease.account)
               observeSubscriptionAccountUsage(lease.account, event.data);
             if (event.type === 'error' && isTerminalTurnEvent(event)) {
+              if (event.turnScope !== 'background') turnFailed = true;
               lease.observeFailure(event.data, model, 'run');
               if (observe && event.turnScope !== 'background') {
                 const error = event.data as { message?: string; errorStatus?: number; codexErrorInfo?: string };
@@ -359,6 +380,14 @@ function wrapHandle(
               }
               if (lease.apiConnectionId && agent && event.turnScope !== 'background')
                 await settleOpenAiGroupAccountHealth(lease.apiConnectionId, agent);
+            }
+            if (event.type === 'done' && event.turnScope !== 'background') {
+              const data = event.data as { status?: unknown; cancelled?: unknown; interrupted?: unknown; isError?: unknown; subtype?: unknown } | undefined;
+              if (!turnFailed && !data?.cancelled && !data?.interrupted && !data?.isError && data?.subtype !== 'error'
+                && (agent !== 'pi' || data?.status === 'completed')) {
+                lease.observeSuccess?.(model);
+              }
+              turnFailed = false;
             }
             if (event.type === 'session_id') await lease.bind([`native:${target.id}`]);
             if (turn && isTerminalTurnEvent(event) && poolTurn) poolTurn.current = undefined;
@@ -405,6 +434,7 @@ function guardAccountSwitch(
 ): AgentSessionHandle {
   const owner = activeOwnerScopeKey();
   let providerId = initial.providerId;
+  let currentModel = initial.model;
   const crossesPool = async (model: string, target?: { providerId?: string | null }) => {
     const next = target?.providerId !== undefined ? target.providerId : providerId;
     if (next === providerId) return false;
@@ -429,7 +459,10 @@ function guardAccountSwitch(
             const pool = readPool(legacyDefaultProvider);
             const account = pool?.accounts.find(a => a.id === 'default');
             if (pool && (pool.disconnected || !account || account.paused))
-              throw new Error('The task subscription account is disabled; retry to switch accounts');
+              throw new Error('[SUBSCRIPTION_ACCOUNT_UNAVAILABLE] The task subscription account is disabled; retry to switch accounts');
+            if (legacyDefaultProvider === 'anthropic' && agent.kind === 'claude-code') {
+              assertLegacyClaudeQuotaAvailable(auth, currentModel);
+            }
           }
           return target.send(...args);
         };
@@ -459,6 +492,7 @@ function guardAccountSwitch(
           const nextDefault = next && isSubscriptionProvider(next) && (!readPool(next) || next === legacyDefaultProvider)
             ? next : undefined;
           const result = await target.setModel!(args[0], toEngine(args[1]), ...(args.slice(2) as []));
+          currentModel = args[0];
           // A different provider is handed to the engine unchanged (toEngine maps only the current
           // one), so the engine now runs on it. Keeping the start route here sent every later call
           // naming the new provider back to the old one: after a smart-route fallback from ai-kimi to
@@ -521,6 +555,13 @@ export function withSubscriptionAccounts<T extends BaseAgent>(agent: T, auth?: S
             const provider = await providerFor(target, options, auth, true);
             assertOwnerCurrent(owner);
             const legacyDefaultProvider = provider && isSubscriptionProvider(provider) && !readPool(provider) ? provider : undefined;
+            if (legacyDefaultProvider === 'anthropic' && target.kind === 'claude-code') {
+              try {
+                assertLegacyClaudeQuotaAvailable(auth, options.model);
+              } catch (error) {
+                throw new AgentStartupStoppedError(error);
+              }
+            }
             return guardAccountSwitch(await target.startSession(options), target, options, auth, undefined, legacyDefaultProvider);
           };
           const keys = [

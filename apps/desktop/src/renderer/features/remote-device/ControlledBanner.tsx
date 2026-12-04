@@ -30,6 +30,7 @@ const log = createLogger('ControlledBanner');
 interface Controller {
   deviceId: string;
   name: string;
+  activity?: 'viewing' | 'executing';
 }
 
 /**
@@ -76,7 +77,7 @@ function ensureControllerSubscription() {
 /**
  * 状态由本模块的单例订阅维护，显隐变化不会建立额外 IPC 监听。
  */
-function useControlledBy(): Controller[] {
+export function useControlledBy(): Controller[] {
   const [controllers, setControllers] = useState<Controller[]>(cachedControllers);
   useEffect(() => {
     ensureControllerSubscription();

@@ -34,7 +34,7 @@ import {
   getDeviceLinkStatus,
   getUnresponsiveDeviceIds,
 } from '../device-link/index.js';
-import { loadDesktopIceServers } from '../remote-desktop/iceConfig.js';
+import { loadDesktopVideoIceConfig } from '../remote-desktop/iceConfig.js';
 import {
   assertTrustedAppRendererEvent,
   isTrustedTopLevelCindyRendererEvent,
@@ -52,12 +52,13 @@ import { RemoteViewerConnection } from './connection.js';
 import { EmbeddedLiveScreens } from './embedded.js';
 import type { PluginLiveScreenViews } from './pluginViews.js';
 import { LIVE_SCREEN_RELAY } from '../../shared/liveScreenView.js';
-import { ViewerCredentials } from './credentials.js';
+import { disposeIdleViewerCredentials, ViewerCredentials } from './credentials.js';
 import { readViewerPreferences, writeViewerPreferences } from './preferences.js';
 import { readViewerResolution, writeViewerResolution } from './resolutionMemory.js';
 import { resolveDesktopInputBinary } from '../remote-desktop/inputHost.js';
 import { ClipboardCounter } from '../remote-desktop/clipboardCounter.js';
 import { transferDesktopClipboardContent } from '../remote-desktop/clipboard.js';
+import { desktopViewLoop } from '../remote-desktop/viewLoop.js';
 import {
   openWithSystemScreenSharing,
   readSystemScreenSharingSettings,
@@ -145,13 +146,18 @@ export class RemoteDesktopViewerWindows {
     available: () => getAppCapabilities().canUseDeviceLink && !isAppSessionBoundaryPending(),
     selfDeviceId: getSelfDeviceId,
     request: requestRemote,
-    ice: loadDesktopIceServers,
+    ice: loadDesktopVideoIceConfig,
   });
   private locale: SupportedLocale | null = null;
   constructor(
     private readonly isOpenSender: (sender: WebContents) => boolean,
     private readonly isRelayHost: (sender: WebContents) => boolean = isOpenSender,
-  ) {}
+  ) {
+    desktopViewLoop.provideViewers({
+      watching: (deviceId) => [...this.entries].some((e) => e.connection.watchesDesktopOf(deviceId)),
+      selfDeviceId: getSelfDeviceId,
+    });
+  }
   prewarm(): void {
     // Remote desktop needs a Cindy account, so local and signed-out profiles
     // never keep a spare shell. A persisted cloud intent still prewarms while
@@ -199,6 +205,8 @@ export class RemoteDesktopViewerWindows {
       process.platform !== 'darwin' ||
       target.handoff !== undefined ||
       viewing ||
+      // System Screen Sharing cannot refuse a loop; Cindy's viewer explains it.
+      desktopViewLoop.loops(target.deviceId) ||
       !readSystemScreenSharingSettings().enabled
     )
       return this.open(sender, target);
@@ -269,6 +277,7 @@ export class RemoteDesktopViewerWindows {
       e.controller.dispose();
     }
     this.entries.clear();
+    disposeIdleViewerCredentials();
   }
   private setInputCaptured(entry: Entry, captured: boolean): void {
     entry.inputCaptured = captured;
@@ -332,6 +341,8 @@ export class RemoteDesktopViewerWindows {
       },
       request: requestRemote,
       credentials,
+      viewLoop: (deviceId) => desktopViewLoop.loops(deviceId),
+      viewedBy: () => desktopViewLoop.watchedBy(),
     });
     const entry: Entry = { window: null, connection, controller: null!, inputCaptured: false };
     entry.controller = new ResourceUsageWindowController({
@@ -628,12 +639,13 @@ export class RemoteDesktopViewerWindows {
     });
     ipcMain.handle(REMOTE_VIEWER.ICE, async (event, generation, attempt) => {
       const entry = this.entry(event);
+      let peerDeviceId: string;
       try {
-        entry.connection.beginMedia(generation, attempt);
+        peerDeviceId = entry.connection.beginMedia(generation, attempt);
       } catch {
         throwIpcError('PRECONDITION_FAILED', 'DESKTOP_VIDEO_STOPPED');
       }
-      const result = await loadDesktopIceServers();
+      const result = await loadDesktopVideoIceConfig(peerDeviceId);
       try {
         entry.connection.checkMedia(generation, attempt);
       } catch {

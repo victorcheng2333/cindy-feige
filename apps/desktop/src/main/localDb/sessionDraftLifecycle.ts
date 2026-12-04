@@ -4,6 +4,7 @@ import { sessions } from './schema.js';
 import { ensureOpenedProjectGit } from './sessionOpening.js';
 import { claimOwnedProvisionalSession, forgetProvisionalSession, provisionalManagedDir,
   deleteUnsentSessionRow, removeEmptyDialogueDir } from './provisionalSessions.js';
+import { invalidateSessionGetFlight } from './ipc/sessionGetSingleFlight.js';
 import { createLogger } from '../logger.js';
 const log = createLogger('local-db-sessions');
 export interface SessionDraftPorts {
@@ -35,6 +36,7 @@ export async function commitProvisionalSession(sessionId: string, ports: Session
   // old account (claim parks it) instead of becoming an ordinary task there.
   if (claimOwnedProvisionalSession(sessionId) !== 'owned') return false;
   forgetProvisionalSession(sessionId);
+  invalidateSessionGetFlight(sessionId);
   ports.emitSessionCreated(sessionId);
   ports.notifyPluginSessionCreated({ sessionId, ...(row.workingDir ? { workdir: row.workingDir } : {}) });
   log.info('provisional session committed', { sessionId });
@@ -52,10 +54,12 @@ export async function discardProvisionalSessionRow(sessionId: string, ports: Ses
   if (!deleted) {
     // Already sent (or gone): it is an ordinary task now.
     forgetProvisionalSession(sessionId);
+  invalidateSessionGetFlight(sessionId);
     return false;
   }
   removeEmptyDialogueDir(sessionId, managedDir);
   forgetProvisionalSession(sessionId);
+  invalidateSessionGetFlight(sessionId);
   // Other local windows re-read their lists; the row is gone, so it drops out. No status
   // patch: the same id may be opened again when the user types again.
   ports.emitSessionListChangedLocally(sessionId);

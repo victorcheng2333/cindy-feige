@@ -1378,7 +1378,7 @@ export type DbTxArgsByName = {
   'pluginUsage.execute': PluginUsageTransaction;
   'sessionImport.execute': SessionImportTransactionArgs;
   'chatCache.execute': ChatCacheTransaction;
-  'taskTags.execute': TaskTagRequest & { newId?: string; callerSessionId?: string };
+  'taskTags.execute': TaskTagRequest & { newId?: string; toolCaller?: { sessionId?: string } };
   'projectAliases.replaceIdentity': ProjectAliasesReplaceIdentityArgs;
   'toolResults.compactSession': CompactSessionToolResultsArgs;
   'session.agentSwitchFallback': SessionAgentSwitchFallbackArgs;
@@ -1563,7 +1563,7 @@ export type SessionImportTransactionArgs =
         status: 'active' | 'archived';
         tokensUsed: number;
         userSendAt: number;
-        agentKind: 'cc' | 'codex' | 'pi' | 'antigravity';
+        agentKind: 'cc' | 'codex' | 'pi' | 'acp' | 'antigravity';
         createdAt: number;
         updatedAt: number;
       };

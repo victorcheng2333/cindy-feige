@@ -41,7 +41,7 @@ export interface SessionTaskItem {
   /** 标题链取不到任何来源时为 ''(UI 层负责 i18n 兜底)。 */
   title: string;
   status: AgentTaskStatus;
-  provider: 'claude-code' | 'codex' | 'pi' | 'antigravity';
+  provider: AgentTaskUpdate['provider'];
   update?: AgentTaskUpdate;
   toolCallClientId?: string;
   toolUseId?: string;
@@ -388,9 +388,11 @@ export function listSessionTasks(input: {
       update?.provider
       ?? (toolName.startsWith('collab:')
         ? 'codex'
-        : isAgySubagentToolName(toolName)
-          ? 'antigravity'
-          : 'claude-code');
+        : toolName === 'acp:subagent'
+          ? 'acp'
+          : isAgySubagentToolName(toolName)
+            ? 'antigravity'
+            : 'claude-code');
 
     const taskId = update?.taskId ?? derivedTaskId;
     const resultPreview = kind === 'workflow' ? clipResultText(resultContent) : undefined;

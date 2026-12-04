@@ -40,7 +40,7 @@ import { useMacFullscreen } from '@/hooks/useMacFullscreen';
 import { RightSidebarDetach } from '@/components/layout/RightSidebarDetach';
 import { RightSidebarMaximize } from '@/components/layout/RightSidebarMaximize';
 import { RightSidebarToggle } from '@/components/layout/RightSidebarToggle';
-import { CHROME_ACTIONS_GEOMETRY, railChromeActionsWidth } from '@/components/layout/chromeActionsGeometry';
+import { CHROME_ACTIONS_GEOMETRY } from '@/components/layout/chromeActionsGeometry';
 import { TabBar, TabStrip, TabTitleLabel, type PopoutWindowOption } from './TabBar';
 import { EmptyState } from './EmptyState';
 import { getTabKind, hydrateTabState } from './registry';
@@ -140,6 +140,7 @@ interface RightSidebarShellProps {
   subagentsAvailable?: boolean;
   /** RightSidebar aside 当前是否真实展开。折叠时 keep-alive body 仍挂载但不可见。 */
   shellVisible?: boolean;
+  showCreationShortcuts?: boolean;
   isMac: boolean;
   /**
    * 主窗口 Mac 内嵌形态专用:true 时 Shell 顶部渲染 46px 合并顶栏(#650 起随全局 chrome 行高 50→46)(TabStrip +
@@ -207,6 +208,7 @@ export function RightSidebarShell({
   deviceLinkDeviceId,
   subagentsAvailable,
   shellVisible = true,
+  showCreationShortcuts,
   isMac,
   unifiedTopbar = false,
   onCloseSidebar,
@@ -243,8 +245,8 @@ export function RightSidebarShell({
   // rail 邻位时浮动 ChromeActions 从工具面板左缘开始。命中洞保持 absolute
   // 对齐窗口坐标；另加正常流中的 spacer，把 TabStrip 推到按钮簇之后。
   const railChromeActionsSpacerWidth =
-    unifiedTopbar && railChromeActionsHitHole
-      ? railChromeActionsWidth(isMac, isFullscreen)
+    unifiedTopbar && !isFullscreen && railChromeActionsHitHole
+      ? CHROME_ACTIONS_GEOMETRY.clusterWidth
       : 0;
   const { t } = useTranslation();
   const installedGhosts = useInstalledGhosts();
@@ -663,6 +665,8 @@ export function RightSidebarShell({
   const creationMenu = useTabCreationMenu({
     sessionId, subagentsAvailable: subagentsEnabled, onSelect: handleAdd,
     reviewAvailable: tabAvailability.reviewAvailable,
+    showCreationShortcuts: showCreationShortcuts && isPrimaryGroup,
+    existingTabs: bucket.tabs,
     sideChatPlacement: soloMode
       ? { onOptimisticAdd: (tabId) => { setHostedActiveTabId(tabId); onTabCreated?.(tabId); } }
       : isPrimaryGroup ? undefined : { groupId },
@@ -896,14 +900,14 @@ export function RightSidebarShell({
           style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
         >
           {topbarLeading}
-          {railChromeActionsHitHole && (
+          {!isFullscreen && railChromeActionsHitHole && (
             <div
               aria-hidden
               data-testid="right-sidebar-rail-chrome-actions-hit-hole"
               className="absolute left-0 top-0 h-full"
               style={
                 {
-                  width: railChromeActionsSpacerWidth,
+                  width: CHROME_ACTIONS_GEOMETRY.clusterWidth,
                   WebkitAppRegion: 'no-drag',
                 } as React.CSSProperties
               }

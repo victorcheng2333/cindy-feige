@@ -8,13 +8,13 @@
  * may add opaque `providerRunIds` without changing the product model.
  */
 
-export type SubagentProvider = 'claude-code' | 'codex' | 'pi' | 'antigravity';
+export type SubagentProvider = 'claude-code' | 'codex' | 'pi' | 'acp' | 'antigravity';
 
 /** Providers surfaced in the right-sidebar Subagents workspace panel. */
-export const SUBAGENT_SIDEBAR_PROVIDERS = ['pi', 'antigravity'] as const satisfies readonly SubagentProvider[];
+export const SUBAGENT_SIDEBAR_PROVIDERS = ['pi', 'acp', 'antigravity'] as const satisfies readonly SubagentProvider[];
 
-export function isSubagentSidebarProvider(provider: unknown): provider is 'pi' | 'antigravity' {
-  return provider === 'pi' || provider === 'antigravity';
+export function isSubagentSidebarProvider(provider: unknown): provider is 'pi' | 'acp' | 'antigravity' {
+  return provider === 'pi' || provider === 'acp' || provider === 'antigravity';
 }
 
 export type SubagentRunStatus = 'running' | 'completed' | 'failed' | 'stopped';
@@ -47,6 +47,8 @@ export interface SubagentActivityEntry {
  * without changing the sidebar or database shape.
  */
 export interface SubagentCapabilities {
+  /** ACP may expose recorded conversation even while foreground activity is unknown. */
+  reportedActivity?: import('./agentTask.js').ReportedSubagentActivity;
   viewActivity: boolean;
   viewReturnedResult: boolean;
   viewFullTranscript: boolean;
@@ -80,7 +82,7 @@ export interface SubagentChildRun {
   role: string;
   title?: string;
   task?: string;
-  status: SubagentRunStatus | 'queued';
+  status: SubagentRunStatus | 'queued' | 'unknown';
   model?: string;
   reasoningEffort?: string;
   usage?: SubagentRunUsage;
@@ -118,7 +120,7 @@ export interface SubagentRun {
   endedAt?: number;
 }
 
-export type SubagentTranscriptRole = 'parent' | 'subagent' | 'tool' | 'system' | 'thinking';
+export type SubagentTranscriptRole = 'parent' | 'subagent' | 'peer' | 'tool' | 'system' | 'thinking';
 
 /** Lifecycle half of a `role: 'tool'` entry, used to pair one tool card. */
 export type SubagentToolPhase = 'start' | 'end';
@@ -172,6 +174,8 @@ export interface SubagentTranscriptEntry {
 }
 
 export interface SubagentRunDetail extends SubagentRun {
+  /** A changed revision invalidates previously loaded pages, including in-place edits. */
+  transcriptRevision?: string;
   activity: SubagentActivityEntry[];
   /** PI durable batches expose their independently addressable children. */
   children?: SubagentChildRun[];

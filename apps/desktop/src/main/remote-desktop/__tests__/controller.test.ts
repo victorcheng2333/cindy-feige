@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { RemoteDesktopController, type DesktopControllerDeps } from '../controller';
+import { remoteDesktopViewToken } from '../viewLoop';
 import { enumerateDesktopSources } from '../captureSource';
 import type { RemoteDesktopIceReply, RemoteDesktopLease } from '@cindy/device-link';
 import { createHash } from 'node:crypto';
@@ -46,6 +47,58 @@ function harness() {
   };
 }
 
+/**
+ * View loops (makecindy/cindy#11506): A views B, then B views A (or a longer
+ * ring) and every picture holds the viewer of the other, endlessly, until both
+ * encoders give out. Entry: RemoteDesktopController.request as the host.
+ * Before the fix a start from the computer this host watches, or from a chain
+ * that already contains this host, got a lease. Unit tier, in-process fakes.
+ */
+describe('remote desktop view loops', () => {
+  const token = remoteDesktopViewToken;
+  function host(self: string, watching: string[] = []) {
+    const h = harness();
+    h.deps.viewing = (peer) => watching.includes(peer);
+    h.deps.viewToken = () => token(self);
+    return h;
+  }
+  it.each([
+    ['the requester is the computer this host watches', ['b'], undefined],
+    ['the requester is watched, through others, by this host', [], [token('a'), token('c')]],
+  ])('refuses a whole-desktop start when %s', async (_case, watching, viewedBy) => {
+    const h = host('c', watching);
+    await expect(
+      h.controller.request('b', { op: 'start', displayId: '1', ...(viewedBy ? { viewedBy } : {}) }),
+    ).rejects.toThrow('DESKTOP_VIEW_LOOP');
+    expect(h.controller.state).toBeNull();
+    // Unrelated viewers, phones and older viewers without a chain still connect.
+    await expect(h.controller.request('phone', { op: 'start', displayId: '1' })).resolves.toMatchObject({
+      controlling: false,
+    });
+  });
+  it('ends a lease when a later link closes the ring, and passes its own chain on', async () => {
+    diagnosticLog.mockClear();
+    const h = host('c');
+    const { lease } = (await h.controller.request('b', {
+      op: 'start',
+      displayId: '1',
+      viewedBy: [token('a')],
+    })) as RemoteDesktopLease;
+    // This computer's own viewers report everyone above it: b, then what b reported.
+    expect(h.controller.viewedByChain()).toEqual([token('b'), token('a')]);
+    // An older viewer's heartbeat without a chain keeps what the start said.
+    await h.controller.request('b', { op: 'heartbeat', lease });
+    expect(h.controller.state?.peer).toBe('b');
+    // c starts watching a, so a now reports c above it, and b passes that on.
+    await expect(
+      h.controller.request('b', { op: 'heartbeat', lease, viewedBy: [token('a'), token('c')] }),
+    ).rejects.toThrow('DESKTOP_VIEW_LOOP');
+    expect(h.controller.state).toBeNull();
+    expect(h.controller.viewedByChain()).toEqual([]);
+    expect(diagnosticLog.mock.calls.at(-1)?.[1].reason).toBe('view-loop');
+  });
+});
+
 // Unit: the new listener operation must use the same owner/controller/auth gates
 // as desktop requests; revocation while starting must close the listener.
 it.each(['systemSharingProbe', 'systemSharingNetworkProbe'] as const)('guards %s and cleans up after authorization changes', async (op) => {
@@ -61,6 +114,17 @@ it.each(['systemSharingProbe', 'systemSharingNetworkProbe'] as const)('guards %s
   expect(stop).toHaveBeenCalledWith('phone', '1'.repeat(32));
   await expect(h.controller.request('phone', { op, action: 'begin', id: '2'.repeat(32) })).rejects.toThrow('DESKTOP_DISABLED');
   expect(h.deps[op]).toHaveBeenCalledOnce();
+});
+
+// Unit: bind TURN lookup to the lease owner, never an offer field.
+it('uses only the authorized lease owner for the video ICE context', async () => {
+  const h = harness();
+  const { lease } = await h.start();
+  const offer = { op: 'offer', lease, attemptId: 'attempt', sdp: 'offer', iceRegion: 'east', peerDeviceId: 'untrusted' };
+  await expect(h.controller.request('other', offer)).rejects.toThrow('DESKTOP_LEASE_EXPIRED');
+  expect(h.deps.offer).not.toHaveBeenCalled();
+  await expect(h.controller.request('phone', offer)).resolves.toEqual({ sdp: 'answer' });
+  expect(h.deps.offer).toHaveBeenCalledWith(expect.any(Object), 'offer', undefined, undefined, 'attempt', { peerDeviceId: 'phone', region: 'east' });
 });
 it('records bounded received heartbeats and the unchanged expiration deadline without lease secrets', async () => {
   diagnosticLog.mockClear();

@@ -13,6 +13,26 @@ import { withProviderAppAttribution } from './provider-app-attribution.js';
 
 export const PI_PROVIDER_HEADER = 'x-cindy-pi-provider-id';
 
+/** StepFun's Messages API uses adaptive thinking plus output_config.effort. */
+function usesStepFunAdaptiveThinking(
+  baseUrl: string,
+  modelId: string,
+  api: string | undefined,
+): boolean {
+  if (api !== 'anthropic-messages' || modelId !== 'step-5') return false;
+  try {
+    const endpoint = new URL(baseUrl);
+    if (endpoint.origin !== 'https://api.stepfun.com') return false;
+    // Pi strips the /v1 suffix before appending /v1/messages. Accept both the
+    // configured endpoint and the normalized base used by the Anthropic SDK.
+    return new Set(['', '/v1', '/step_plan', '/step_plan/v1']).has(
+      endpoint.pathname.replace(/\/+$/, ''),
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface PiBundledModelInfo {
   id: string;
   api: PiNativeApi;
@@ -196,7 +216,7 @@ export function officialPiRouteMatches(
   );
 }
 
-export function anthropicRootForV1Endpoint(baseUrl: string): string | undefined {
+function rootForV1Endpoint(baseUrl: string): string | undefined {
   try {
     const url = new URL(baseUrl);
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') ||
@@ -208,6 +228,8 @@ export function anthropicRootForV1Endpoint(baseUrl: string): string | undefined 
     return undefined;
   }
 }
+
+export { rootForV1Endpoint as anthropicRootForV1Endpoint };
 
 export function buildPiNativeProvidersFromConfigs(
   configs: Array<{
@@ -323,7 +345,7 @@ export function buildPiNativeProvidersFromConfigs(
       const upstream = model.route?.baseUrl ?? rt.baseUrl;
       const api = model.api ?? model.piApi ?? model.route?.wireProtocol ?? rt.wireProtocol;
       return api === 'anthropic-messages' && authMethod !== 'oauth' && !rt.requestPath && !model.route
-        ? anthropicRootForV1Endpoint(upstream) ?? upstream : upstream;
+        ? rootForV1Endpoint(upstream) ?? upstream : upstream;
     });
     const standardModels = rt.models.map((model, index) => {
       if (model.route?.requestPath || rt.requestPath) return undefined;
@@ -487,7 +509,12 @@ export function buildPiNativeProvidersFromConfigs(
         // Bundled/official rows may lend capabilities, but never routing. Only an
         // explicit model route or a proven SDK path relationship may override baseUrl.
         // Google's public /v1beta/openai endpoint is one such relationship.
-        const nativeGoogleBaseUrl =
+        const inheritedOpenAiRoot = modelApi === 'google-generative-ai' &&
+          (runtimeApi === 'openai-completions' || runtimeApi === 'openai-responses') &&
+          authMethod !== 'oauth' && !m.route && !rt.requestPath
+          ? rootForV1Endpoint(rt.baseUrl) : undefined;
+        const nativeGoogleBaseUrl = inheritedOpenAiRoot && inheritedOpenAiRoot !== 'https://generativelanguage.googleapis.com'
+          ? `${inheritedOpenAiRoot}/v1beta` :
           modelApi === 'google-generative-ai' && !m.route?.requestPath && !rt.requestPath
             ? providerBaseUrlForApi(rt.baseUrl, modelApi) : undefined;
         // Anthropic appends /v1/messages. A model without an effective route may
@@ -496,7 +523,7 @@ export function buildPiNativeProvidersFromConfigs(
         const nativeAnthropicBaseUrl =
           modelApi === 'anthropic-messages' &&
           authMethod !== 'oauth' && !rt.requestPath && !matchingModelRoute
-            ? anthropicRootForV1Endpoint(rt.baseUrl) : undefined;
+            ? rootForV1Endpoint(rt.baseUrl) : undefined;
         const modelBaseUrl =
           nativeAnthropicBaseUrl ?? (m.api && matchingModelRoute ? matchingModelRoute.baseUrl :
             m.route && explicitRouteApi === modelApi ? explicitRoute?.baseUrl : nativeGoogleBaseUrl);
@@ -580,6 +607,28 @@ export function buildPiNativeProvidersFromConfigs(
             ? { samplingParams: structuredClone(bundledModel.samplingParams) }
             : {}),
         };
+        // StepFun's Messages API does not consume Anthropic's
+        // thinking.budget_tokens. Pi's adaptive compat emits
+        // thinking.type=adaptive plus output_config.effort instead.
+        if (
+          !explicitRoute?.requestPath &&
+          !rt.requestPath &&
+          usesStepFunAdaptiveThinking(
+            modelBaseUrl ?? rt.baseUrl,
+            m.selectedInterface?.wireModelId ?? m.id,
+            modelApi,
+          )
+        ) {
+          spec.compat = { ...spec.compat, forceAdaptiveThinking: true };
+          // StepFun declares low/medium/high/max, not Pi's minimal/xhigh aliases.
+          if (spec.thinkingLevelMap) {
+            spec.thinkingLevelMap = {
+              ...spec.thinkingLevelMap,
+              minimal: spec.thinkingLevelMap.minimal ? 'low' : null,
+              xhigh: spec.thinkingLevelMap.xhigh ? 'max' : null,
+            };
+          }
+        }
         // Google's Chat endpoint rejects even store:false (#10200). Dynamic
         // models may have no bundled compat; apply this to the final endpoint,
         // without changing the selected API, other compat, or custom proxies.

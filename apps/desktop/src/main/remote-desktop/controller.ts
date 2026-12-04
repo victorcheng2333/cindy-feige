@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createLogger } from '../logger';
 import { DesktopHeartbeatHistory } from '../../shared/remoteDesktopDiagnostics';
 import type { ViewerDisplayHandle } from './viewerDisplay';
+import { remoteDesktopViewChain } from './viewLoop';
 import {
   parseRemoteDesktopRequest,
   REMOTE_DESKTOP_LEASE_MS,
@@ -49,7 +50,8 @@ export type DesktopStopReason =
   | 'display-changed'
   | 'display-failed'
   | 'input-failed'
-  | 'screen-ended';
+  | 'screen-ended'
+  | 'view-loop';
 /** Ends caused by losing contact, after which a privacy-screen cover still allows resume. */
 const RESUMABLE_AFTER_COVER: ReadonlySet<DesktopStopReason> = new Set([
   'heartbeat-expired',
@@ -137,6 +139,11 @@ const HANDOFF_WINDOW_OPS = new Set([
   'frame',
 ]);
 
+export interface DesktopOfferIceContext {
+  peerDeviceId: string;
+  region?: string;
+}
+
 export interface DesktopControllerDeps {
   /** Optional host setup before allocating the first lease or temporary output. */
   prepare?(current: () => boolean): Promise<void>;
@@ -148,6 +155,10 @@ export interface DesktopControllerDeps {
   ): Promise<RemoteDesktopWindow[] | null>;
   stopWindowActions?(): Promise<void>;
   authorized(peer: string): boolean;
+  /** This computer watches, or is starting to watch, the peer's whole desktop. */
+  viewing?(peer: string): boolean;
+  /** This computer's view token (see viewLoop.ts); null while it has no device id. */
+  viewToken?(): string | null;
   /**
    * Trusted host authentication provider, never a controller-supplied flag.
    * A nonempty ID identifies one verified credential session. Return null on
@@ -244,6 +255,7 @@ export interface DesktopControllerDeps {
     settings?: RemoteDesktopVideoSettings,
     cursorOverlay?: boolean,
     attemptId?: string,
+    ice?: DesktopOfferIceContext,
   ): Promise<string>;
   ice?(request: RemoteDesktopIceRequest): Promise<RemoteDesktopIceReply>;
   editableAt?(displayId: string, x: number, y: number): Promise<boolean>;
@@ -327,6 +339,8 @@ export class RemoteDesktopController {
         lockOnExit?: boolean;
         privacyLockOnExit?: boolean;
         handoff?: DesktopHandoffWindow;
+        /** View tokens the viewer reported as watching it (whole-desktop leases only). */
+        viewedBy?: string[];
       })
     | null = null;
   private idleStopped = new Set<string>();
@@ -402,6 +416,22 @@ export class RemoteDesktopController {
   }
   get displayId(): string | null {
     return this.active?.display.id ?? null;
+  }
+  /**
+   * Tokens of the computers watching this whole desktop, directly or through
+   * others; sent on as `viewedBy` by this computer's own viewers.
+   */
+  viewedByChain(): string[] {
+    this.tick();
+    const active = this.active;
+    if (!active || active.handoff || active.screen) return [];
+    return remoteDesktopViewChain(active.peer, active.viewedBy ?? []);
+  }
+  /** Showing the peer this desktop would close a loop of viewers. */
+  private viewLoop(peer: string, viewedBy: readonly string[] | undefined): boolean {
+    if (this.deps.viewing?.(peer)) return true;
+    const self = this.deps.viewToken?.();
+    return !!self && !!viewedBy?.includes(self);
   }
   /** Expected mirror events must not end the lease while its new geometry is prepared. */
   get changingDisplay(): boolean {
@@ -1106,6 +1136,9 @@ export class RemoteDesktopController {
       throw new Error(this.idleStopped.has(peer) ? 'DESKTOP_IDLE_TIMEOUT' : 'DESKTOP_STOPPED');
     if (request.handoff !== undefined && !this.deps.handoffWindow)
       throw new Error('DESKTOP_HANDOFF_UNAVAILABLE');
+    // A whole-desktop picture would contain the viewer showing it. A window view never does.
+    if (request.handoff === undefined && this.viewLoop(peer, request.viewedBy))
+      throw new Error('DESKTOP_VIEW_LOOP');
     // A window view resumes only as the same request's view; a display view only as itself.
     const resumesActive =
       request.resume &&
@@ -1164,6 +1197,9 @@ export class RemoteDesktopController {
         throw new Error('DESKTOP_SCREEN_PERMISSION_REQUIRED');
       if (request.resume && this.userStopped.has(peer) && !this.resumeOverCover(peer))
         throw new Error(this.idleStopped.has(peer) ? 'DESKTOP_IDLE_TIMEOUT' : 'DESKTOP_STOPPED');
+      // This computer may have started watching the peer while the lease was prepared.
+      if (request.handoff === undefined && this.viewLoop(peer, request.viewedBy))
+        throw new Error('DESKTOP_VIEW_LOOP');
       if (request.takeover && this.active) {
         this.userStopped.set(this.active.peer, this.active.lease);
         void this.stop(this.active.peer, false, 'takeover');
@@ -1220,7 +1256,7 @@ export class RemoteDesktopController {
         authenticationSession,
         // Ending a look at one window never locks the whole computer.
         lockOnExit: handoff ? undefined : request.lockOnExit,
-        ...(handoff ? { handoff } : {}),
+        ...(handoff ? { handoff } : { viewedBy: request.viewedBy ?? [] }),
       };
       this.deps.changed();
       return lease;
@@ -1570,6 +1606,15 @@ export class RemoteDesktopController {
         }
         if (request.lockOnExit !== undefined && !active.handoff && !active.screen)
           active.lockOnExit = request.lockOnExit;
+        if (!active.handoff && !active.screen) {
+          // The chain above the viewer changes while it watches; a loop closed
+          // by a later link ends here, on the next renewal.
+          if (request.viewedBy) active.viewedBy = request.viewedBy;
+          if (this.viewLoop(peer, active.viewedBy)) {
+            void this.stop(peer, undefined, 'view-loop');
+            throw new Error('DESKTOP_VIEW_LOOP');
+          }
+        }
         active.expires = this.now() + REMOTE_DESKTOP_LEASE_MS;
         active.diagnostics.heartbeats.add({ receivedAt: this.now(), result: 'request-accepted' });
         {
@@ -1775,6 +1820,7 @@ export class RemoteDesktopController {
           request.settings,
           request.cursorOverlay,
           request.attemptId,
+          { peerDeviceId: active.peer, region: request.iceRegion },
         );
         this.require(peer, request.lease);
         return { sdp };

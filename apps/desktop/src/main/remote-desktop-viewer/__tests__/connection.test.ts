@@ -1155,3 +1155,47 @@ it.each([true, false])('negotiates idle protection only for capable hosts: %s', 
   expect(request.mock.calls.at(-1)?.[1].idleTimeoutMinutes).toBe(supported ? 1 : undefined);
   connection.deactivate();
 });
+
+/**
+ * View loops (makecindy/cindy#11506), the viewer's half. Entry:
+ * RemoteViewerConnection.request. Before the fix a computer being watched by
+ * another would still ask that one for its desktop (an endless mirror), and its
+ * host could not see who watched the requester. Unit tier, in-process fakes.
+ */
+it('refuses to watch a computer that already watches this one, and tells hosts who does', async () => {
+  const chain = ['b'.repeat(32)];
+  let loops = false;
+  const request = vi.fn(async (_target: string, message: RemoteDesktopRequest): Promise<unknown> =>
+    message.op === 'start' ? { lease: 'lease-a', controlling: false } : { controlling: false },
+  );
+  const connection = new RemoteViewerConnection({
+    owner: () => 'owner',
+    request,
+    readClipboard: () => '',
+    writeClipboard: () => {},
+    viewLoop: (deviceId) => loops && deviceId === 'computer-a',
+    viewedBy: () => chain,
+  });
+  connection.bind({ deviceId: 'computer-a', name: 'Computer' });
+  connection.setActive(true);
+  const generation = connection.generation;
+  expect(connection.watchesDesktopOf('computer-a')).toBe(false);
+  await connection.request(generation, { op: 'start', displayId: '1' });
+  expect(request.mock.calls.at(-1)?.[1]).toMatchObject({ op: 'start', viewedBy: chain });
+  expect(connection.watchesDesktopOf('computer-a')).toBe(true);
+  expect(connection.watchesDesktopOf('computer-b')).toBe(false);
+  // The ring closes elsewhere: the next renewal ends this side without asking the host.
+  loops = true;
+  request.mockClear();
+  expect(await connection.request(generation, { op: 'heartbeat', lease: 'lease-a' })).toEqual({
+    ok: false,
+    code: 'DESKTOP_VIEW_LOOP',
+  });
+  expect(await connection.request(generation, { op: 'start', displayId: '1' })).toEqual({
+    ok: false,
+    code: 'DESKTOP_VIEW_LOOP',
+  });
+  expect(request.mock.calls.filter(([, m]) => m.op === 'heartbeat' || m.op === 'start')).toEqual([]);
+  connection.setActive(false);
+  expect(connection.watchesDesktopOf('computer-a')).toBe(false);
+});

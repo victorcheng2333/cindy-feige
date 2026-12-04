@@ -110,5 +110,27 @@ const pinStore = createOverrideSettingsFile<{ sourceId: string | null }>({
   scopeKey: activeOwnerScopeKey,
   log, label: 'menubar source', logLoadedValue: false,
 });
-/** New-computer setup: values the user changed here (docs/product-rules/new-device-setup-migration.md). */
-export const menubarPortableSettings = portableOverrideSettings(store);
+
+const REMOTE_MENUBAR_SOURCE_PREFIX = 'remote:';
+
+function stripRemoteMenubarIds(values: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...values };
+  for (const key of ['order', 'hidden', 'shown'] as const) {
+    if (!Array.isArray(out[key])) continue;
+    const raw = out[key] as unknown[];
+    const filtered = raw.filter(
+      (id): id is string => typeof id === 'string' && !id.startsWith(REMOTE_MENUBAR_SOURCE_PREFIX),
+    );
+    if (filtered.length === 0 && raw.length > 0) {
+      delete out[key];
+    } else {
+      out[key] = filtered;
+    }
+  }
+  return out;
+}
+
+/** New-computer setup: values the user changed here, minus device-bound `remote:` source ids (docs/product-rules/new-device-setup-migration.md). */
+export const menubarPortableSettings = portableOverrideSettings(store, {
+  filter: stripRemoteMenubarIds,
+});

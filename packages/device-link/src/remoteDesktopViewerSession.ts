@@ -380,6 +380,7 @@ export function handoffWindowCapabilities(
     ...(caps.automaticReconnect ? { automaticReconnect: true } : {}),
     ...(caps.videoSettings ? { videoSettings: true } : {}),
     ...(caps.trickleIce ? { trickleIce: true } : {}),
+    ...(caps.iceRegion === true && caps.trickleIce === true ? { iceRegion: true } : {}),
     ...(caps.channelRequests ? { channelRequests: true } : {}),
     ...(caps.autoControl ? { autoControl: true } : {}),
     ...(caps.backgroundViewing ? { backgroundViewing: true } : {}),
@@ -407,6 +408,7 @@ export function liveScreenCapabilities(
     ...(caps.connectionTakeover ? { connectionTakeover: true } : {}),
     ...(caps.videoSettings ? { videoSettings: true } : {}),
     ...(caps.trickleIce ? { trickleIce: true } : {}),
+    ...(caps.iceRegion === true && caps.trickleIce === true ? { iceRegion: true } : {}),
     ...(caps.channelRequests ? { channelRequests: true } : {}),
     ...(caps.autoControl ? { autoControl: true } : {}),
     ...(caps.backgroundViewing ? { backgroundViewing: true } : {}),
@@ -491,6 +493,8 @@ export function remoteDesktopFailureKey(code: string): string | null {
   if (/ACCESS_REVOKED/.test(code)) return "accessRevoked";
   if (/REMOTE_DISABLED/.test(code)) return "remoteDisabled";
   if (/DESKTOP_BUSY/.test(code)) return "connectionBusy";
+  // The computers would show each other inside each other: never retried.
+  if (/DESKTOP_VIEW_LOOP/.test(code)) return "viewLoop";
   // A device screen whose device was shut down or removed: retrying cannot help.
   if (/DESKTOP_SCREEN_NOT_(RUNNING|FOUND)/.test(code))
     return "screenNotRunning";
