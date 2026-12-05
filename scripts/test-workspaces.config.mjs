@@ -396,6 +396,7 @@ export default {
       },
     },
     requiredUnitWorkspace('remote-mac-usage', 'apps/remote-mac-usage'),
+    requiredUnitWorkspace('@cindy/remote-daemon', 'apps/remote-daemon'),
     noCollectableWorkspace('@cindy/host', 'apps/host',
       'Uses node:test and runs in the dedicated Host regressions CI job on macOS, Windows and Linux (pnpm --dir apps/host test).'),
     {

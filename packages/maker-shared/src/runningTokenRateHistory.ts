@@ -1,4 +1,4 @@
-import { normalizeGenerationTrace, type GenerationTrace } from './generationTrace.js';
+import { normalizeGenerationTrace, traceThinkingTokens, type GenerationTrace } from './generationTrace.js';
 
 interface RateCounters {
   durationMs: number;
@@ -381,6 +381,7 @@ export function recordTokenSpeed(
   // The host reports it for the whole turn once a request measured it; a new turn starts without.
   const ttft = speed.ttft ?? (sameTurn ? history.ttft : undefined);
   const { ttft: _previousTtft, ...withoutTtft } = history;
+  const traceThinking = speed.trace ? traceThinkingTokens(speed.trace) : null;
   const next: RateHistory = {
     ...withoutTtft,
     ...(ttft ? { ttft } : {}),
@@ -412,9 +413,10 @@ export function recordTokenSpeed(
       ].slice(-MAX_RATE_MARKS),
       markStartedAt: startedAt,
       markIndex: speed.trace.requests,
-      turnThinkingTokens: speed.trace.reportedOutputTokens > 0
-        ? speed.trace.marks.reduce((sum, mark) => sum + Math.max(0, mark[1]), 0) : undefined,
-      turnThinkingOutputTokens: speed.trace.reportedOutputTokens || undefined,
+      turnThinkingTokens: traceThinking !== null && speed.trace.reportedOutputTokens > 0
+        ? traceThinking : undefined,
+      turnThinkingOutputTokens: traceThinking !== null && speed.trace.reportedOutputTokens > 0
+        ? speed.trace.reportedOutputTokens : undefined,
     } : {}),
     startedAt,
     baseline: null,

@@ -206,6 +206,17 @@
     "working": "Working…",
     "worked": "Worked for {{duration}}",
     "workDetails": "Work details",
+    "rhythm": {
+      "steps_one": "{{count}} step",
+      "steps_other": "{{count}} steps",
+      "kind": {
+        "thinking": "Thinking",
+        "looking": "Looking",
+        "acting": "Acting",
+        "editing": "Editing",
+        "failed": "Failed"
+      }
+    },
     "phases_one": "{{count}} stage",
     "phases_other": "{{count}} stages",
     "phaseKind": {

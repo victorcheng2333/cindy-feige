@@ -88,11 +88,7 @@ export function projectUsageWidgetSnapshotForMoneyDisplay(
 
   const nextDaily = snapshot.usage.daily.map((day) => ({
     ...day,
-    money: [
-      convertValue(day.money[0]),
-      convertValue(day.money[1]),
-      convertValue(day.money[2]),
-    ] as [number, number, number],
+    money: day.money.map(convertValue) as typeof day.money,
     paid: convertValue(day.paid),
     ...(day.acpEstimate !== undefined ? { acpEstimate: convertValue(day.acpEstimate) } : {}),
     ...(day.models ? { models: day.models.map(convertValue) } : {}),

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
 import { createElement, useCallback, useEffect } from 'react';
+import { useStableCallback } from '@/hooks/useStableCallback';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isCindyMakeSource } from '@cindy/maker-shared/cindy-make-feature';
@@ -80,9 +81,10 @@ function attentionSidebar(options?: {
   const clearNotification = vi.fn();
   const markAutomationSessionRunsRead = vi.fn();
   const bindings = {
-    useCallback, useEffect, window, isOrdinaryViewedSessionSource,
+    useCallback, useStableCallback, useEffect, window, isOrdinaryViewedSessionSource,
     activeSessionRemoteReceiptKey: undefined, activeRemoteAttentionRev: 0,
     isSessionScrolledUpInHistory: options?.isSessionScrolledUpInHistory ?? (() => false),
+    scheduleSessionIndex: new Map(), remoteScheduleIndex: new Map(),
     markAutomationSessionRunsRead, clearSystemSessionAttention: clearAttention,
     hasSessionSelectionModifier: () => false,
     resolveSidebarSessionClickAction: ({ id }: { id: string }) => ({ kind: 'navigate', anchorId: id, clearSelection: false }),
@@ -146,6 +148,7 @@ function dispatcher(local: NotificationSession[], remote: NotificationSession[] 
     useMemo: (factory: () => unknown) => factory(),
     useRef: (current: unknown) => ({ current }),
     useCallback: (callback: unknown) => callback,
+    useStableCallback: (callback: unknown) => callback,
     sessionsHook: { sessions: local.filter(session => session.status !== 'archived') },
     allSessionsForAttention: local.filter(session => !isCindyMakeSource(session.source)),
     allSessionsForNotification: local,

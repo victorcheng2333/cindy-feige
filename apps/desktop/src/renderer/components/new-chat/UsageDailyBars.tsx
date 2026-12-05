@@ -1,4 +1,5 @@
 import { useMoneyDisplayPreferences } from '@/lib/moneyDisplayPreferences';
+import { formatModelShort } from '@/lib/usageFormat';
 /**
  * UsageDailyBars — 近 30 天每日花费柱状图, 每根柱子按当日各模型消耗堆叠分段。
  *
@@ -128,7 +129,7 @@ export function UsageDailyBars({
     const segsByDay = new Map<string, Map<number, DaySegment>>();
     for (const row of modelDaily) {
       if (row.money.amount <= 0 && row.tokens <= 0) continue;
-      const rank = usageRankOf(colorOrder, usageModelKey(row.agentKind, row.model));
+      const rank = usageRankOf(colorOrder, usageModelKey(row.agentKind, row.model, row.providerId));
       let daySegs = segsByDay.get(row.day);
       if (!daySegs) {
         daySegs = new Map();
@@ -140,11 +141,11 @@ export function UsageDailyBars({
         seg.apiAmount += amountIn(row.apiMoney);
         seg.subscriptionEstimateAmount += amountIn(row.subscriptionEstimateMoney);
         seg.tokens += row.tokens;
-        if (rank < colorOrder.length) seg.label = row.model;
+        if (rank < colorOrder.length) seg.label = row.modelLabel ?? formatModelShort(row.model);
       } else {
         daySegs.set(rank, {
           rank,
-          label: rank < colorOrder.length ? row.model : t('usageDashboard.othersLegend'),
+          label: rank < colorOrder.length ? (row.modelLabel ?? formatModelShort(row.model)) : t('usageDashboard.othersLegend'),
           amount: amountIn(row.money),
           apiAmount: amountIn(row.apiMoney),
           subscriptionEstimateAmount: amountIn(row.subscriptionEstimateMoney),

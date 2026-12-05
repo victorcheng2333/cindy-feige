@@ -1,4 +1,5 @@
 import { readFailedImageDelivery, readToolProcessMedia, readToolProcessText } from '@cindy/maker-shared/tool-process-media';
+import type { WorkStepState } from '@cindy/maker-shared/work-activity-projection';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import { Button } from '@/components/ui/button';
 import { ChatVideoView } from './ChatVideoView';
@@ -15,8 +16,8 @@ import { FileTypeIcon } from '@/components/ui/file-type-icon';
  * expanded Tool Block, e.g. node `UXwq7` "Item Edited 1"):
  *   - Row chrome: cornerRadius 6, padding [4,8], gap 6, hover lifts to
  *     `--msg-code-inline-bg`.
- *   - Status icon (issue #450): 固定 16px 首槽位,running = LoaderCircle
- *     spin / done = Check,同色 `--msg-tool-card-chevron`。
+ *   - Standalone rows use a 16px status slot (issue #450). Work groups supply
+ *     their own timeline node and keep the disclosure next to the description.
  *   - Verb label: Inter 14 / weight normal / `--msg-tool-card-chevron`,
  *     capitalized ("Edited", "Ran"),i18n 化;command 行有模型 description
  *     时隐藏(description 独立成句,见 extractDisplayParam)。
@@ -104,7 +105,7 @@ import { useInstalledGhosts } from '@/cindy-brain/useInstalledGhosts';
 import { useChatSessionFile } from './ChatSessionFileContext';
 import { renderPluginUiBody, type PluginUiMessageCandidates } from '@/cindy-brain/PluginUiContributions';
 import { isRemoteFileOrigin } from '@/lib/sessionFileOrigin';
-import { ToolActivityButton, ToolActivityDetails } from './ToolActivityRow';
+import { ToolActivityButton, ToolActivityDetails, WorkStepSheen } from './ToolActivityRow';
 import { ImageGalleryContext, ImageGalleryScopeContext } from './ImageGalleryContext';
 import { AttachmentCollectionContext } from './AttachmentCollectionContext';
 import { ImageLightbox } from './ImageLightbox';
@@ -899,6 +900,9 @@ export interface AgentActionRowProps {
    * isSessionStreaming 计算后传入;缺省按已完成渲染(历史消息路径)。
    */
   status?: 'running' | 'done';
+  timelineState?: WorkStepState;
+  /** The run is at this step: the beam crosses its text (`WorkStepSheen`). */
+  timelineLive?: boolean;
   /** Number of contiguous non-error polling calls collapsed into this row (rendered when > 1). */
   repeatCount?: number;
   /**
@@ -945,6 +949,8 @@ export function AgentActionRow({
   showRawCommand = false,
   intentOverride,
   status = 'done',
+  timelineState,
+  timelineLive = false,
   repeatCount,
   descriptorOverride,
   onActivateOverride,
@@ -1130,7 +1136,7 @@ export function AgentActionRow({
   }, [status, message.clientId]);
   const runningElapsedMs = status === 'running' ? Math.max(0, runningNowMs - runningStartedAtMs) : 0;
   // 文件预览交给会话级宿主(issue #12851):这一行随时会被重建(实时预览区收起 /
-  // 「最近 5 条」把旧行挤出 / work group 换 key),预览不能跟着行一起消失。
+  // 「最近 3 条」把旧行挤出 / work group 换 key),预览不能跟着行一起消失。
   // 没有宿主的场景(单独渲染这一行)保留就地渲染的退路。
   const previewHost = useFilePreviewLightbox();
   const images = useContext(ImageGalleryContext);
@@ -1260,29 +1266,30 @@ export function AgentActionRow({
   //   details.
   // v6: chip 本体不再 hover tooltip — 文件名已在 chip 上显示，点击又能开
   //   lightbox 看完整内容，重复 tooltip 是噪音。
-  const displayCell = (() => {
+  // `copy` renders the live step's beam copy: identical boxes whose letters come from CSS
+  // (`data-sheen-text`), so the text is not duplicated in the DOM, find-in-page or tests.
+  const renderDisplayCell = (copy: boolean) => {
+    const text = (value: string) => copy ? { 'data-sheen-text': value } : { children: value };
     // 意识召唤行:「名字」· 工具名。不放头像——16px 下什么都看不清只添噪,
     // 身份视觉(头像/印记)由结果位的意识卡片头部承担(2026-07-12 Lizi 定案)。
     if (ghostInfo) {
       return (
-        <span className="truncate text-14 font-medium text-[var(--msg-tool-card-chevron)]">
-          「{ghostInfo.name}」· {ghostInfo.tool}
-        </span>
+        <span className="work-step-label truncate text-14 font-medium text-[var(--msg-tool-card-chevron)]"
+          {...text(`「${ghostInfo.name}」· ${ghostInfo.tool}`)} />
       );
     }
     if (fileChangeCountText) {
       return (
-        <span className="min-w-0 truncate text-14 font-medium text-[var(--msg-tool-card-chevron)]">
-          {fileChangeCountText}
-        </span>
+        <span className="work-step-label min-w-0 truncate text-14 font-medium text-[var(--msg-tool-card-chevron)]"
+          {...text(fileChangeCountText)} />
       );
     }
     if (!displayParam) return null;
     if (chipFilePath) {
       return (
         <span
-          ref={fileChipRef}
-          data-agent-action-file-chip="true"
+          ref={copy ? undefined : fileChipRef}
+          data-agent-action-file-chip={copy ? undefined : 'true'}
           className={cn(
             'inline-flex items-center gap-0.5 px-1 py-[0.5px]',
             'rounded-[4px] border',
@@ -1296,19 +1303,36 @@ export function AgentActionRow({
           )}
         >
           <FileTypeIcon name={chipFilePath} size={12} className="shrink-0 text-[var(--chat-input-chip-icon)]" />
-          <span className="truncate">{displayParam.text}</span>
+          <span className="truncate" {...text(displayParam.text)} />
         </span>
       );
     }
     return (
       <span
-        className="text-14 font-medium text-[var(--msg-tool-card-chevron)] truncate min-w-0 cursor-pointer"
-        title={displayParam.fullTitle ?? displayParam.text}
-      >
-        {displayParam.text}
-      </span>
+        className="work-step-label text-14 font-medium text-[var(--msg-tool-card-chevron)] truncate min-w-0 cursor-pointer"
+        title={copy ? undefined : displayParam.fullTitle ?? displayParam.text}
+        {...text(displayParam.text)}
+      />
     );
-  })();
+  };
+  const renderVerbCell = (copy: boolean) => !hideVerb && (
+    <span className="work-step-label text-14 text-[var(--msg-tool-card-chevron)] shrink-0"
+      {...(copy ? { 'data-sheen-text': rowVerbLabel } : { children: rowVerbLabel })} />
+  );
+  // A timeline step keeps its text in one box so the live beam crosses verb and target together;
+  // the repeat count and diff stats stay outside it, like the error marker.
+  const rowText = timelineState ? (
+    <span className="work-step-text">
+      {renderVerbCell(false)}
+      {renderDisplayCell(false)}
+      {timelineLive && <WorkStepSheen>{renderVerbCell(true)}{renderDisplayCell(true)}</WorkStepSheen>}
+    </span>
+  ) : (
+    <>
+      {renderVerbCell(false)}
+      {renderDisplayCell(false)}
+    </>
+  );
 
   const onRowContextMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (!chipFilePath) return;
@@ -1336,6 +1360,7 @@ export function AgentActionRow({
     <div className="flex flex-col" data-message-client-id={message.clientId}>
       <ToolActivityButton
         status={status}
+        timelineState={timelineState}
         chevronExpanded={isInlineExpand && expanded}
         onClick={(e) => {
           const anchor = e.currentTarget;
@@ -1360,21 +1385,16 @@ export function AgentActionRow({
               : rowVerbLabel
         }
       >
-        {!hideVerb && (
-          <span className="text-14 text-[var(--msg-tool-card-chevron)] shrink-0">
-            {rowVerbLabel}
-          </span>
-        )}
-        {displayCell}
+        {rowText}
         {repeatCount && repeatCount > 1 && (
           <span
             data-agent-action-repeat-count={repeatCount}
-            className="shrink-0 font-mono text-11 leading-[1.454545] tabular-nums text-[var(--text-tertiary)]"
+            className="shrink-0 text-11 leading-[1.454545] tabular-nums text-[var(--text-tertiary)]"
           >
             ×{repeatCount}
           </span>
         )}
-        <span className="flex-1" />
+        {!timelineState && <span className="flex-1" />}
         {status === 'running' && runningElapsedMs >= 3_000 && (
           <span
             data-testid="action-row-elapsed"
@@ -1384,7 +1404,7 @@ export function AgentActionRow({
           </span>
         )}
         {stats && (
-          <span className="font-mono text-13 font-medium shrink-0 flex gap-1">
+          <span className="text-13 font-medium tabular-nums shrink-0 flex gap-1">
             <span className="text-[var(--diff-add-fg)]">+{stats.add}</span>
             <span className="text-[var(--diff-del-fg)]">-{stats.del}</span>
           </span>

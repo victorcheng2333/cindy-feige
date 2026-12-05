@@ -9,7 +9,7 @@ let lockedDesktop: { prepare(sessionId: string | null): Promise<boolean>; hint()
 export function setLockedDesktopPorts(ports: typeof lockedDesktop): void {
   lockedDesktop = ports;
 }
-export type { ComputerDriverInstallResult, ComputerDriverUpdateCheck, ComputerDriverPermissionGrantResult, ComputerMcpDepsOptions, ActivityTimeoutOptions, CuaDriverReleaseAsset, ComputerDriverUpdateProgress } from './computer.js';
+export type { ComputerDriverInstallResult, ComputerDriverUpdateCheck, ComputerDriverAutoUpdateOutcome, ComputerDriverAutoUpdateRecord, ComputerDriverPermissionGrantResult, ComputerMcpDepsOptions, ActivityTimeoutOptions, CuaDriverReleaseAsset, ComputerDriverUpdateProgress } from './computer.js';
 export const {
   getComputerDriverAppBundlePath,
   resetComputerDriverPermissionProbeCacheForTests,
@@ -35,10 +35,13 @@ export const {
   extractCurlOutputPath,
   matchAssetSizeByFilename,
   updateComputerDriver,
+  autoUpdateComputerDriver,
+  isComputerDriverBackgroundUpdateInstalling,
   getComputerDriverAppIcon,
   resetComputerDriverAppIconCacheForTests,
   cancelComputerDriverPermissionGrant,
   grantComputerDriverPermissions,
+  hasActiveComputerDriverOperations,
   USER_INPUT_ACTIVE_WINDOW_MS,
   resetDesktopInputGuardStateForTests,
   seedDesktopScreenLocked,

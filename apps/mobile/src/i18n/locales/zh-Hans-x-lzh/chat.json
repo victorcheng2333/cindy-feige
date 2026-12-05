@@ -206,6 +206,17 @@
     "working": "方劳作…",
     "worked": "已劳作 {{duration}}",
     "workDetails": "劳作之程",
+    "rhythm": {
+      "steps_one": "凡 {{count}} 步",
+      "steps_other": "凡 {{count}} 步",
+      "kind": {
+        "thinking": "思",
+        "looking": "阅",
+        "acting": "行",
+        "editing": "改",
+        "failed": "谬"
+      }
+    },
     "phases_one": "{{count}} 程",
     "phases_other": "{{count}} 程",
     "phaseKind": {

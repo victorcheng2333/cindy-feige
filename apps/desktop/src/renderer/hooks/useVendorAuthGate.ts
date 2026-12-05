@@ -217,10 +217,13 @@ export function useVendorAuthGate(): UseVendorAuthGateReturn {
   const { confirm } = useConfirmDialog();
   const { t } = useTranslation();
   const copy = useMemo(() => buildCopy(t), [t]);
-  const cc = useVendorReadiness('cc');
-  const codex = useVendorReadiness('codex');
-  const pi = useVendorReadiness('pi');
-  const antigravity = useVendorReadiness('antigravity');
+  // Gate only reads target.revalidate(...) on demand; skip eager mount probes
+  // and unused readiness state updates so opening New Task / SessionView does
+  // not fan out getStatus + listProviders or re-render the route on send.
+  const cc = useVendorReadiness('cc', { eager: false, trackState: false });
+  const codex = useVendorReadiness('codex', { eager: false, trackState: false });
+  const pi = useVendorReadiness('pi', { eager: false, trackState: false });
+  const antigravity = useVendorReadiness('antigravity', { eager: false, trackState: false });
 
   const checkAndConfirm = useCallback(
     async (

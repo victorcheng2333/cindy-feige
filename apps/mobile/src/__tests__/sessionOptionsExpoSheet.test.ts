@@ -140,6 +140,7 @@ vi.mock('@expo/ui/swift-ui/modifiers', () => ({
       'presentationDetents',
       'interactiveDismissDisabled',
       'scrollContentBackground',
+      'scrollDismissesKeyboard',
     ].map((name) => [name, (params: unknown) => ({ modifier: name, params })]),
   ),
   shapes: { rectangle: () => ({ shape: 'rectangle' }) },

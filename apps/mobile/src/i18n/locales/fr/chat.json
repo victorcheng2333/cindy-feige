@@ -183,6 +183,18 @@
     "working": "Travail en cours…",
     "worked": "A travaillé pendant {{duration}}",
     "workDetails": "Détails du travail",
+    "rhythm": {
+      "steps_one": "{{count}} étape",
+      "steps_many": "{{count}} étapes",
+      "steps_other": "{{count}} étapes",
+      "kind": {
+        "thinking": "Réflexion",
+        "looking": "Consultation",
+        "acting": "Exécution",
+        "editing": "Modification",
+        "failed": "Échecs"
+      }
+    },
     "phases_one": "{{count}} étape",
     "phases_other": "{{count}} étapes",
     "phases_many": "{{count}} étapes",

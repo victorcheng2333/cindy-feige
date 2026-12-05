@@ -206,6 +206,17 @@
     "working": "Sedang bekerja…",
     "worked": "Bekerja selama {{duration}}",
     "workDetails": "Detail pekerjaan",
+    "rhythm": {
+      "steps_one": "{{count}} langkah",
+      "steps_other": "{{count}} langkah",
+      "kind": {
+        "thinking": "Berpikir",
+        "looking": "Melihat",
+        "acting": "Menjalankan",
+        "editing": "Mengedit",
+        "failed": "Gagal"
+      }
+    },
     "phases_one": "{{count}} tahap",
     "phases_other": "{{count}} tahap",
     "phaseKind": {

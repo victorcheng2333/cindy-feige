@@ -116,6 +116,15 @@ import { createCodexRateLimitResetService } from '../usage/codexRateLimitReset.j
 
 import { createElectronIpcHandlerRegistry } from './electronIpcRegistry.js';
 import { registerMakerUsageHandlers } from './usageHandlers.js';
+import {
+  clearClaudeAccountCapacity,
+  clearCodexProviderCapacityQuota,
+  flushSubscriptionCapacityStore,
+  observeClaudeCapacityQuota,
+  observeCodexProviderCapacityQuota,
+  observeXaiCapacityQuota,
+  readSubscriptionCapacityForTarget,
+} from '../usage/subscriptionCapacityQuota.js';
 
 const log = createLogger('maker-ipc:usage');
 
@@ -149,8 +158,14 @@ const claudeSubscriptionUsageReader = createClaudeSubscriptionUsageReader({
     const planDisplayName = peekClaudeCliLoginStatus()?.planDisplayName ?? null;
     return { ...snapshot, ...(subscriptionType ? { subscriptionType } : {}), ...(planTier ? { planTier } : {}), planDisplayName };
   },
-  recordSnapshot: recordClaudeSubscriptionUsageSnapshot,
-  clearSnapshot: clearClaudeSubscriptionUsageSnapshot,
+  recordSnapshot: async (snapshot) => {
+    observeClaudeCapacityQuota('default', snapshot, snapshot.updatedAt ?? Date.now());
+    await recordClaudeSubscriptionUsageSnapshot(snapshot);
+  },
+  clearSnapshot: async () => {
+    clearClaudeAccountCapacity('default');
+    await clearClaudeSubscriptionUsageSnapshot();
+  },
   readCachedSnapshot: readClaudeSubscriptionUsageSnapshot,
   now: () => Date.now(),
   onRefreshError: (err) => {
@@ -205,7 +220,10 @@ const xaiSubscriptionUsageReader = createXaiSubscriptionUsageReader({
       accessToken: credentials.accessToken,
       fetchFn: outboundFetch,
     }),
-  recordSnapshot: recordXaiSubscriptionUsageSnapshot,
+  recordSnapshot: async (snapshot) => {
+    observeXaiCapacityQuota('xai', snapshot, snapshot.updatedAt ?? Date.now());
+    await recordXaiSubscriptionUsageSnapshot(snapshot);
+  },
   clearSnapshot: clearXaiSubscriptionUsageSnapshot,
   readCachedSnapshot: readXaiSubscriptionUsageSnapshot,
   now: () => Date.now(),
@@ -288,8 +306,16 @@ export function readCodexAccountUsageSnapshotWithWebRefresh(
       return credentials;
     },
     fetchWebUsageSnapshot: fetchCodexWebUsageSnapshot,
-    recordSnapshot: (snapshot) => scope === activeOwnerScopeKey() ? recordCodexAccountUsageSnapshot(snapshot, providerId) : Promise.resolve(),
-    clearSnapshot: () => scope === activeOwnerScopeKey() ? clearCodexAccountUsageSnapshot(providerId) : Promise.resolve(),
+    recordSnapshot: (snapshot) => {
+      if (scope !== activeOwnerScopeKey()) return Promise.resolve();
+      observeCodexProviderCapacityQuota(providerId, snapshot, snapshot.updatedAt ?? Date.now());
+      return recordCodexAccountUsageSnapshot(snapshot, providerId);
+    },
+    clearSnapshot: () => {
+      if (scope !== activeOwnerScopeKey()) return Promise.resolve();
+      clearCodexProviderCapacityQuota(providerId);
+      return clearCodexAccountUsageSnapshot(providerId);
+    },
     readCachedSnapshot: () => !isAppSessionBoundaryPending() && scope === activeOwnerScopeKey() ? readCodexAccountUsageSnapshot(providerId) : Promise.resolve(null),
     now: () => Date.now(),
     isUnauthorizedError: (err) => err instanceof CodexWebUsageUnauthorizedError,
@@ -377,7 +403,14 @@ export function registerMakerUsageIpc(maker: Maker): void {
       assertScope();
       return { email: identity, accountId };
     },
-    recordRateLimitSnapshot: (snapshot) => scope === activeOwnerScopeKey() ? recordCodexAccountUsageSnapshot(snapshot, providerId) : Promise.resolve(),
+    recordRateLimitSnapshot: (snapshot) => {
+      if (scope !== activeOwnerScopeKey()) return Promise.resolve();
+      if (snapshot && typeof snapshot === 'object') {
+        const typed = snapshot as Parameters<typeof observeCodexProviderCapacityQuota>[1] & { updatedAt?: number };
+        observeCodexProviderCapacityQuota(providerId, typed, typed.updatedAt ?? Date.now());
+      }
+      return recordCodexAccountUsageSnapshot(snapshot, providerId);
+    },
   };
   // The built-in target follows the current authorization for the pool's default account.
   const service = createCodexRateLimitResetService(pooledCodexResetTarget(key)
@@ -524,7 +557,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
       snapshot: connected ? snapshot : null,
     });
   });
-  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); powerMonitor.removeListener('resume', onResume); });
+  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); powerMonitor.removeListener('resume', onResume); flushSubscriptionCapacityStore(); });
   checkEnabled();
 
   const usageTaskDeltaCache = createUsageTaskDeltaCache();
@@ -586,6 +619,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
     readReferenceModelPricing: getDisplayReferenceModelPricing,
     readUsageHistory,
     emptyUsageHistory: emptyUsageHistoryPayload,
+    readSubscriptionCapacity: (query) => readSubscriptionCapacityForTarget(query),
     readUsageDeviceRows: (request) =>
       readUsageDeviceRows(
         {
@@ -634,13 +668,15 @@ export function registerMakerUsageIpc(maker: Maker): void {
     const subscriptionType = peekClaudeCliLoginStatus()?.subscriptionType;
     const planTier = peekClaudeCliLoginStatus()?.planTier;
     const planDisplayName = peekClaudeCliLoginStatus()?.planDisplayName ?? null;
-    void recordClaudeSubscriptionUsageSnapshot({
+    const fullSnapshot = {
       ...snapshot,
       ...(fingerprint ? { accountFingerprint: fingerprint } : {}),
       ...(subscriptionType ? { subscriptionType } : {}),
       ...(planTier ? { planTier } : {}),
       planDisplayName,
-    });
+    };
+    observeClaudeCapacityQuota('default', fullSnapshot, fullSnapshot.updatedAt ?? Date.now());
+    void recordClaudeSubscriptionUsageSnapshot(fullSnapshot);
   });
 
   log.info('maker usage IPC handlers registered');

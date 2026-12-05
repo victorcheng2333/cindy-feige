@@ -65,6 +65,7 @@ function consumeLaunchResume(): Promise<boolean> {
     });
   return _launchResume;
 }
+const _autoResumingOwnerIds = new Set<string | null>();
 
 interface InterruptedTask {
   session: Session;
@@ -181,18 +182,20 @@ function TaskCheckbox({
   );
 }
 
-export function InterruptedTasksResumeDialog({ suspended = false, onPendingChange }: {
+export function InterruptedTasksResumeDialog({ suspended = false, autoContinue = false, onPendingChange }: {
   suspended?: boolean;
+  /** `null` while the one-shot startup update marker is still being read. */
+  autoContinue?: boolean | null;
   /** Includes loading: later startup notices must wait until this choice is settled. */
   onPendingChange?: (pending: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const { dataOwnerId } = useAuth();
   const [tasks, setTasks] = useState<InterruptedTask[]>([]);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState(false);
-  const tRef = useRef(t);
-  tRef.current = t;
 
   useEffect(() => {
     let active = true;
@@ -200,6 +203,11 @@ export function InterruptedTasksResumeDialog({ suspended = false, onPendingChang
     setOpen(false);
     if (_load?.ownerId !== dataOwnerId) {
       _load = { ownerId: dataOwnerId, promise: loadInterruptedTasksWithRetry() };
+    }
+    if (autoContinue === null) {
+      return () => {
+        active = false;
+      };
     }
     void _load.promise.then(async (loaded) => {
       if (!active) return;
@@ -227,13 +235,56 @@ export function InterruptedTasksResumeDialog({ suspended = false, onPendingChang
         return;
       }
       log.info(`found ${loaded.length} interrupted task(s) to offer for resume`);
-      setTasks(loaded);
-      setOpen(true);
+      if (!autoContinue) {
+        setTasks(loaded);
+        setDeselected(new Set());
+        setOpen(true);
+        return;
+      }
+      if (_autoResumingOwnerIds.has(dataOwnerId)) return;
+      _autoResumingOwnerIds.add(dataOwnerId);
+      try {
+        const stillInterrupted = await listStillInterruptedIds().catch(() => null);
+        if (!stillInterrupted) {
+          log.warn(`failed to verify ${loaded.length} interrupted task(s) for automatic resume`);
+          toast.error(tRef.current('chat.interruptedResumeDialog.continueFailed', { count: loaded.length }));
+          if (active) {
+            setTasks(loaded);
+            setDeselected(new Set());
+            setOpen(true);
+          }
+          return;
+        }
+        const ids = loaded
+          .map((task) => task.session.id)
+          .filter((id) => stillInterrupted.has(id));
+        const results = await Promise.allSettled(
+          ids.map((id) => makerChatStore.sendUiTrigger(id, CONTINUE_AFTER_APP_EXIT_PROMPT)),
+        );
+        const failedIds = new Set<string>();
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') failedIds.add(ids[index]);
+        });
+        if (failedIds.size > 0) {
+          log.warn(`failed to automatically continue ${failedIds.size}/${ids.length} interrupted task(s)`);
+          toast.error(tRef.current('chat.interruptedResumeDialog.continueFailed', { count: failedIds.size }));
+          if (active) {
+            setTasks(loaded.filter((task) => failedIds.has(task.session.id)));
+            setDeselected(new Set());
+            setOpen(true);
+          }
+          return;
+        }
+        _handledOwnerIds.add(dataOwnerId);
+        if (active) onPendingChange?.(false);
+      } finally {
+        _autoResumingOwnerIds.delete(dataOwnerId);
+      }
     });
     return () => {
       active = false;
     };
-  }, [dataOwnerId, onPendingChange]);
+  }, [autoContinue, dataOwnerId, onPendingChange]);
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {

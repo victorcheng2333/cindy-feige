@@ -183,6 +183,18 @@
     "working": "Processando…",
     "worked": "Trabalhou por {{duration}}",
     "workDetails": "Detalhes do trabalho",
+    "rhythm": {
+      "steps_one": "{{count}} etapa",
+      "steps_many": "{{count}} etapas",
+      "steps_other": "{{count}} etapas",
+      "kind": {
+        "thinking": "Reflexão",
+        "looking": "Consulta",
+        "acting": "Execução",
+        "editing": "Edição",
+        "failed": "Falhas"
+      }
+    },
     "phases_one": "{{count}} etapa",
     "phases_other": "{{count}} etapas",
     "phases_many": "{{count}} etapas",

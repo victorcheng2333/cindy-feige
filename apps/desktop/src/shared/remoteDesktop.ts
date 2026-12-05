@@ -8,6 +8,7 @@ import type {
   RemoteDesktopIceCandidate,
   RemoteDesktopIceReply,
   DesktopIceServer,
+  DesktopIceTransportPolicy,
 } from '@cindy/device-link';
 import type { SystemScreenSharingPreference, SystemSharingDeviceSettings, SystemScreenSharingSettings } from './remoteDesktopViewer';
 // Initial capture plus three lease-scoped audio retries; also bounds Main's grant.
@@ -35,6 +36,7 @@ export const DESKTOP_LOCAL = {
 } as const;
 export interface DesktopHostCommand {
   iceServers?: DesktopIceServer[];
+  iceTransportPolicy?: DesktopIceTransportPolicy;
   id: string;
   op:
     | 'offer'
@@ -75,6 +77,7 @@ export interface DesktopLocalState {
   enabled: boolean;
   permissionGuide?: boolean;
   windowsSupport?: WindowsDesktopSupport;
+  daemonSession?: 'viewing' | 'controlling';
 }
 export type DesktopHostReply =
   | string
