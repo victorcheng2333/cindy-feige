@@ -1,4 +1,5 @@
 import { readAntigravityQuota } from '../maker-host/antigravity-host.js';
+import { agyTaskAccount, readAgyPoolQuotas, readAgySourceQuota } from '../maker-host/antigravity-accounts.js';
 /**
  * Quota and usage overview: what every subscription has left, the Cindy balance and recent
  * usage, collected once and shared by every surface that shows it.
@@ -698,6 +699,9 @@ export class QuotaOverviewService {
       now: Date.now,
       listProviders: () => getDesktopProviderService().listProviders({ allowSideEffects: false }),
       readAntigravity: () => readAntigravityQuota({ force }),
+      readAgyAccount: providerId => readAgySourceQuota(providerId, { force: forceProvider(providerId) }),
+      readAgyPool: providerId => readAgyPoolQuotas(providerId, { force: forceProvider(providerId) }),
+      readAgyTaskAccount: agyTaskAccount,
       listPluginEngines: () => listPluginEngineViews(),
       readPluginEnginePool: (providerId) => readPluginEnginePoolView(providerId, undefined, forceProvider(providerId)),
       readLocalPluginAccountQuotaModels,

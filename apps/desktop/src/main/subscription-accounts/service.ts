@@ -1,5 +1,5 @@
 import { isProviderDisabled } from '@cindy/model-providers';
-import { isPluginEngineProviderIdShape, type SubscriptionAccountCommand, type SubscriptionProvider } from '../../shared/subscriptionAccounts.js';
+import { isAccountEngineProviderIdShape, type SubscriptionAccountCommand, type SubscriptionProvider } from '../../shared/subscriptionAccounts.js';
 import { runPluginEngineAccountCommand } from '../plugin-engine-accounts/runtime.js';
 import { readSubscriptionPool, runSubscriptionAccountCommand } from './runtime.js';
 import {
@@ -65,7 +65,8 @@ export async function executeSubscriptionAccountCommand(
   };
   // Plugin engines keep their own pools (plugin-engine-accounts/runtime.ts) with the same commands;
   // their change notification also refreshes the engine list (taken-out providers come and go).
-  if (isPluginEngineProviderIdShape(command.providerId)) return runPluginEngineAccountCommand(command);
+  // The built-in Agy's pool (2026-12-06) uses the same engine pool commands.
+  if (isAccountEngineProviderIdShape(command.providerId)) return runPluginEngineAccountCommand(command);
   // Adding a new account into a legacy connection (the add wizard offers connected ones) registers
   // that connection the same way first; otherwise it is not yet a provider of the pool.
   if (command.action === 'merge' || command.action === 'place' || command.action === 'add') {

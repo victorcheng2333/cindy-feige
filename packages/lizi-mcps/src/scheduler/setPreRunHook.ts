@@ -17,6 +17,7 @@
  * host 未注入 hookScript 服务时本工具不注册(见 cindy_schedulerMcpServer.ts)。
  */
 
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { z } from 'zod';
 
 import { withScheduler } from './_shared.js';
@@ -120,7 +121,7 @@ export function registerScheduleSetPreRunHookTool(
             !remoteAgent &&
             effectiveAgentKind !== 'acp' &&
             effectiveAgentKind !== 'antigravity' &&
-            schedule.providerId !== 'antigravity'
+            !isBuiltinAgyProviderId(schedule.providerId)
           ) {
             providerId = schedule.providerId;
             agentKind = effectiveAgentKind;

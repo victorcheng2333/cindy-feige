@@ -25955,6 +25955,7 @@
     "pluginLoginBusy": "ログイン中です。完了するまでお待ちください。",
     "pluginLoginUnsupported": "プラグインはこのログイン方法に対応していません。",
     "pluginLoginInvalidSecret": "プラグインでこのキーを使用できません。キーを確認して再試行してください。",
+    "pluginLoginDuplicate": "このアカウントは追加済みです。",
     "existing": {
       "menu": "アカウントの追加方法",
       "connect": "既存のログインを接続…",

@@ -17,7 +17,8 @@ import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
 import type { RemoteSubscriptionInvoke } from '../subscription-accounts/runtime.js';
-import { parsePluginEngineProviderId, pluginEngineProviderId } from './ids.js';
+import { builtinAccountEngine } from './builtinEngines.js';
+import { parseAccountEngineProviderId, pluginEngineProviderId } from './ids.js';
 import {
   acquirePluginEngineAccount,
   anyPluginEngineAccountPool,
@@ -57,16 +58,22 @@ interface TaskAccount {
   routeProviderId: string;
   engineKey: string;
   accountId: string;
+  /** The account an unbound task stands for (its earlier source's account, or the original login). */
+  unboundAccountId: string;
   model: string | undefined;
 }
 
 function taskAccount(sessionId: string, row: PluginEngineFailoverSession | null): TaskAccount | null {
-  if (!row || row.status === 'deleted' || row.remoteHostId || row.agentDeviceId || row.agentKind !== 'acp') return null;
-  const ref = parsePluginEngineProviderId(row.providerId);
-  if (!ref || !pluginEngineHasAccountPool(ref.engineKey)) return null;
+  if (!row || row.status === 'deleted' || row.remoteHostId || row.agentDeviceId) return null;
+  const ref = parseAccountEngineProviderId(row.providerId);
+  // The built-in Agy runs as its own agent kind; plugin engines run as ACP.
+  if (!ref || row.agentKind !== (ref.builtin ? 'antigravity' : 'acp') || !pluginEngineHasAccountPool(ref.engineKey)) return null;
+  // A source of an earlier release stood for one account: its tasks keep that account.
+  const legacy = ref.suffix !== null ? builtinAccountEngine(ref.engineKey)?.legacyAccount?.(ref.suffix) : undefined;
   // A conversation from before the engine had accounts lives in the agent's original login.
+  const unboundAccountId = legacy ?? 'default';
   const binding = readPluginEngineTaskAccount(ref.engineKey, sessionId, row.sdkSessionId ?? undefined)
-    ?? (row.sdkSessionId ? { accountId: 'default' } : undefined);
+    ?? (legacy || row.sdkSessionId ? { accountId: unboundAccountId } : undefined);
   if (!binding) return null;
   const pool = effectivePluginEnginePool(ref.engineKey);
   // The task follows its account: pick within the provider the account belongs to now.
@@ -77,6 +84,7 @@ function taskAccount(sessionId: string, row: PluginEngineFailoverSession | null)
     routeProviderId: ref.providerId,
     engineKey: ref.engineKey,
     accountId: binding.accountId,
+    unboundAccountId,
     model: row.model ?? undefined,
   };
 }
@@ -98,7 +106,7 @@ async function handOff(
       if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending()) throw new Error('Subscription account owner changed');
       lease.assertDispatchable();
       if (deps.isRunning(sessionId)) throw new Error('Cannot switch a running task subscription account');
-      if ((readPluginEngineTaskAccount(task.engineKey, sessionId, row.sdkSessionId ?? undefined)?.accountId ?? 'default') !== task.accountId)
+      if ((readPluginEngineTaskAccount(task.engineKey, sessionId, row.sdkSessionId ?? undefined)?.accountId ?? task.unboundAccountId) !== task.accountId)
         throw new Error('The task subscription account changed');
     };
     assertCurrent();

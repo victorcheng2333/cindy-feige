@@ -26063,6 +26063,7 @@
     "pluginLoginBusy": "Proses masuk sedang berlangsung. Tunggu sampai selesai.",
     "pluginLoginUnsupported": "Plugin tidak mendukung metode masuk ini.",
     "pluginLoginInvalidSecret": "Plugin tidak dapat menggunakan kunci ini. Periksa kunci dan coba lagi.",
+    "pluginLoginDuplicate": "Akun ini sudah ditambahkan.",
     "existing": {
       "menu": "Cara lain menambah akun",
       "connect": "Hubungkan login yang sudah ada…",

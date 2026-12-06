@@ -27,6 +27,24 @@ export function isAntigravityPluginId(id: string | null | undefined): boolean {
   return /^(?:_root__|_ns__[a-z0-9-]+__)?(?:agy|agy-acp|agy-plugin|cindy-antigravity-acp|cindy-antigravity-plugin|antigravity)$/i.test(id ?? '');
 }
 
+/** The built-in Agy provider: agy's own (global) sign-in. */
+export const ANTIGRAVITY_PROVIDER_ID = 'antigravity';
+
+const ANTIGRAVITY_ACCOUNT_PROVIDER_ID = /^antigravity-[a-z0-9]{8}$/;
+
+/**
+ * A Google account added to the built-in Agy, offered as its own provider (`antigravity-<8 chars>`).
+ * Its sign-in lives in a Cindy-owned folder, apart from agy's global sign-in.
+ */
+export function isAgyAccountProviderId(id: unknown): id is string {
+  return typeof id === 'string' && ANTIGRAVITY_ACCOUNT_PROVIDER_ID.test(id);
+}
+
+/** The built-in Agy provider or one of the accounts added to it (not the official plugin's sources). */
+export function isBuiltinAgyProviderId(id: unknown): id is string {
+  return id === ANTIGRAVITY_PROVIDER_ID || isAgyAccountProviderId(id);
+}
+
 /** Default model-provider display name for the official Antigravity plugin engine. */
 export const GOOGLE_GEMINI_PROVIDER_NAME = 'Google Gemini';
 

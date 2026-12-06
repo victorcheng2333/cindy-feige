@@ -9720,8 +9720,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('maker:usage:claude-subscription', providerId),
       getXaiSubscription: (providerId?: string): Promise<unknown | null> =>
         ipcRenderer.invoke('maker:usage:xai-subscription', providerId),
-      getAntigravitySubscription: (): Promise<import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead> =>
-        ipcRenderer.invoke('maker:usage:antigravity-subscription'),
+      getAntigravitySubscription: (providerId?: string, sessionId?: string): Promise<import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead> =>
+        providerId === undefined
+          ? ipcRenderer.invoke('maker:usage:antigravity-subscription')
+          : sessionId === undefined
+            ? ipcRenderer.invoke('maker:usage:antigravity-subscription', providerId)
+            : ipcRenderer.invoke('maker:usage:antigravity-subscription', providerId, sessionId),
       onAntigravitySubscriptionChanged: (
         cb: (payload: import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead) => void,
       ) => fanOutMakerUsageAntigravitySubscription(cb as (payload: unknown) => void),

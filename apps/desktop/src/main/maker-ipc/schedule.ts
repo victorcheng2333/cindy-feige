@@ -36,6 +36,7 @@
  * 把多账号污染风险换层皮。
  */
 
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import path from 'node:path';
 
 import { ipcMain, BrowserWindow, app } from 'electron';
@@ -477,7 +478,7 @@ export function registerScheduleHandlers(getMaker?: () => Maker | null): void {
     const targetSessionId = typeof body.targetSessionId === 'string' && body.targetSessionId.trim()
       ? body.targetSessionId.trim()
       : undefined;
-    const isExplicitAgy = body.agentKind === 'antigravity' || body.providerId === 'antigravity';
+    const isExplicitAgy = body.agentKind === 'antigravity' || isBuiltinAgyProviderId(body.providerId);
     let providerId = !isExplicitAgy && typeof body.providerId === 'string' ? body.providerId : undefined;
     let agentKind: AgentKind | undefined = isExplicitAgy ? undefined : requestedAgentKind;
     let model = !isExplicitAgy && typeof body.model === 'string' ? body.model : undefined;

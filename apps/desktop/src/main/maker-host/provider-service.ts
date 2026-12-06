@@ -17,6 +17,7 @@ import type { ProviderPickerModel } from '@cindy/device-link';
 import { createLogger } from '../logger.js';
 import { mediaErrorForLog } from '../cindy-media/mediaRequestLog.js';
 import { subscriptionProviderContainerName } from '../../shared/subscriptionProviderName.js';
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 
 import {
   buildRegistry,
@@ -142,6 +143,8 @@ export interface ProviderServiceDeps {
    * 缺省 = 一律未连接。
    */
   antigravityConnected?: (options: ConnectionReadOptions) => boolean | Promise<boolean>;
+  /** A Google account added to the built-in Agy (`antigravity-<8 chars>`) has models. */
+  antigravityAccountConnected?: (providerId: string, options: ConnectionReadOptions) => boolean | Promise<boolean>;
   builtinApiKeyConnected?: (providerId: string) => boolean;
   /** Saved custom configuration is not evidence that its credential still exists. */
   customApiKeyConnected?: (provider: Provider) => boolean;
@@ -308,6 +311,9 @@ export function createProviderService(deps: ProviderServiceDeps): ProviderServic
     const sourceCatalog = pickerCatalog ?? opts?.getCatalog?.() ?? opts?.catalog ?? deps.getCatalog();
     const catalog = pickerCatalog ?? deps.projectCatalog?.(sourceCatalog, routingCatalog) ?? sourceCatalog;
     const connected: ConnectionState = { xd, anthropic, openai, xai, antigravity };
+    await Promise.all(catalog.providers.filter(p => isAgyAccountProviderId(p.id)).map(async (p) => {
+      connected[p.id] = await (deps.antigravityAccountConnected?.(p.id, readOpts) ?? false);
+    }));
     for (const p of catalog.providers) {
       // 无鉴权供应商无需任何登录或密钥：只要目录声明有效，就可立即参与模型选择。
       // 该规则与 source 无关，覆盖远端目录下发的 built-in/self-hosted 条目。
@@ -379,7 +385,8 @@ export function createProviderService(deps: ProviderServiceDeps): ProviderServic
     }
     const subscriptionInfo = new Map<string, ProviderView['subscriptionAccount']>();
     if (!readOpts.snapshotOnly && opts?.includeAccountPresentation !== false && deps.subscriptionAccountInfo) await Promise.all(catalog.providers
-      .filter(p => p.id === 'anthropic' || p.id === 'xai' || p.auth.native === 'claude' || p.auth.native === 'xai')
+      .filter(p => p.id === 'anthropic' || p.id === 'xai' || p.auth.native === 'claude' || p.auth.native === 'xai'
+        || isBuiltinAgyProviderId(p.id))
       .map(async p => subscriptionInfo.set(p.id, await deps.subscriptionAccountInfo!(p.id))));
     const contextLimits = deps.getModelContextLimits?.() ?? {};
     const modelAccess = picker ? access : deps.getModelAccess?.();

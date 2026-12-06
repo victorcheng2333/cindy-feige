@@ -6,6 +6,7 @@ import { CLAUDE_QUOTA_STATE_READ } from '../../shared/claudeQuotaState';
  * import Electron / runtime config。
  */
 
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import type { AgentKind } from '@cindy/maker-core';
 import type { SubscriptionCapacityEstimate } from '@cindy/maker-shared/subscription-capacity';
 import type {
@@ -82,7 +83,9 @@ export interface MakerUsageHandlerDeps {
   consumeCodexRateLimitReset(idempotencyKey: string, providerId?: string): Promise<MobileCodexRateLimitResetResult>;
   readClaudeSubscriptionUsageSnapshot(providerId?: string): Promise<ClaudeSubscriptionUsageSnapshot | null>;
   readXaiSubscriptionUsageSnapshot(providerId?: string): Promise<XaiSubscriptionUsageSnapshot | null>;
-  readAntigravitySubscriptionUsage(): Promise<AntigravitySubscriptionUsageRead>;
+  /** No id: agy's own sign-in. An id: a Google account added to Agy. */
+  /** `sessionId` (2026-12-06): the quota of the pool account this task runs on. */
+  readAntigravitySubscriptionUsage(providerId?: string, sessionId?: string): Promise<AntigravitySubscriptionUsageRead>;
   /**
    * 用量历史会读取完整的 sessions 表，必须在任何参数解析或 DB 查询前确认
    * 请求来自受信任的主页面 renderer。
@@ -177,8 +180,20 @@ export function registerMakerUsageHandlers(
 
   registry.handle(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, async (event, ...args: unknown[]) => {
     deps.assertTrustedSender(event);
-    if (args.length) throwIpcError('INVALID_PARAMS', 'Agy quota takes no arguments');
-    return await deps.readAntigravitySubscriptionUsage();
+    // Optional: an account taken out of Agy's pool, or (with a task) the pool account the task runs
+    // on. Older callers send nothing and read agy's own sign-in.
+    const [providerId, sessionId, ...rest] = args;
+    if (sessionId !== undefined) {
+      if (rest.length || !isBuiltinAgyProviderId(providerId) || typeof sessionId !== 'string'
+        || sessionId.length === 0 || sessionId.length > 256) {
+        throwIpcError('INVALID_PARAMS', 'Agy task quota takes an Agy source and a task');
+      }
+      return await deps.readAntigravitySubscriptionUsage(providerId, sessionId);
+    }
+    if (rest.length || (args.length && !isAgyAccountProviderId(providerId))) {
+      throwIpcError('INVALID_PARAMS', 'Agy quota takes an optional Agy account');
+    }
+    return await deps.readAntigravitySubscriptionUsage(isAgyAccountProviderId(providerId) ? providerId : undefined);
   });
 
   // device-link v1:保留旧扁平 USD 形状，不能把 CNY 伪装成 *Usd。

@@ -44,6 +44,7 @@ import { createMediaDownloadContext } from '../cindy-media/mediaDownloadApproval
 import { setPluginModelPickerAgentProvider, setPluginRouteAgentStatusProvider } from '../cindy-brain/ghostModelPicker.js';
 import { isCodexAccountProvider, setCodexAccountRetirement } from './codex-account-auth.desktop.js';
 import { withSubscriptionAccounts } from '../subscription-accounts/agent.js';
+import { withPluginEngineAccounts } from '../plugin-engine-accounts/agent.js';
 import { readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
 import { prepareLegacyOpenAiPool } from '../subscription-accounts/openAiPoolMerge.js';
 import { onSubscriptionPoolCodexModelsChanged, onSubscriptionPoolClaudeModelsChanged } from '../subscription-accounts/runtime.js';
@@ -2588,7 +2589,9 @@ export function getMaker(): Maker {
         noteOpaqueWrite: noteOpaqueTurnChange,
       },
     );
-    if (antigravity) makerAgents.antigravity = antigravity;
+    // Agy's account pool picks each task's Google account (subscription-account-pools.md 插件引擎的账号);
+    // a conversation lives in the task's own folder, so it can continue on another account.
+    if (antigravity) makerAgents.antigravity = withPluginEngineAccounts(antigravity, { historyFollowsTask: true });
 
     const buildBotRuntimeDeps = (): BotProfileRuntimeDeps => ({
       getUserName: () => getAuthState().user?.name,

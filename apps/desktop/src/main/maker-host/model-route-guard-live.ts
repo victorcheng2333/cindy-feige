@@ -11,6 +11,8 @@
  * 会显式允许认领已有原生订阅凭证。
  */
 
+import { isAgyAccountProviderId } from '@cindy/maker-shared';
+import { readAgyAccountSourceConnection } from './antigravity-accounts.js';
 import {
   findCatalogModel,
   type AgentKind,
@@ -167,10 +169,12 @@ export async function resolveScheduledModelSelectionLive(
     const initial = await getDesktopProviderService().listProviders({
       allowSideEffects: false, getCatalog: getActiveCatalog,
     });
-    const agyProvider = initial.find((provider) => provider.id === 'antigravity');
+    const agyProviderId = isAgyAccountProviderId(selection.providerId) ? selection.providerId : 'antigravity';
+    const agyProvider = initial.find((provider) => provider.id === agyProviderId);
     if (!agyProvider?.connected || !findCatalogModel(agyProvider, selection.model, 'antigravity', { exact: true })) {
       try {
-        await readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true });
+        if (agyProviderId === 'antigravity') await readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true });
+        await readAgyAccountSourceConnection(agyProviderId, { allowSideEffects: true, waitForDiscovery: true });
       } catch {
         // Let resolveScheduledModelSelection classify the resulting state.
       }

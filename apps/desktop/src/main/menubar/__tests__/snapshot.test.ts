@@ -13,7 +13,7 @@ import {
   type MenubarSubscriptionInput,
 } from '../snapshot';
 import { buildMenubarUiStrings, createMenubarTranslate, fillTemplate } from '../strings';
-import { codexSource, pluginEngineSource } from '../collect';
+import { agyPoolAccountSource, codexSource, pluginEngineSource } from '../collect';
 import { buildAgentIslandQuota } from '../../agent-island/quota';
 import { buildUsageWidgetSnapshot } from '../../quota-overview/widgetSnapshot';
 
@@ -1348,6 +1348,38 @@ describe('buildMenubarView routing tree', () => {
     for (const node of accounts) expect(view.details[node.detailId!]).toBeDefined();
     // Older helpers, the Windows card and the widgets keep reading the flat list.
     expect(view.sources.map((cell) => cell.id)).toEqual(['anthropic', 'anthropic:account:sub2', 'solo']);
+  });
+
+  // Unit (Agy account pool; owner decision 2026-12-07: like the Claude pool): each account meters
+  // Gemini and Claude & GPT apart. On Providers the pool is one tube (×N) that reads the model group
+  // in use; each account is one layer down and its detail opens on that group.
+  it('folds the Agy pool into one tube like other pools, reading the model group in use', () => {
+    const agy = { id: 'antigravity', name: 'Agy', source: 'builtin', agents: ['antigravity'], auth: { method: 'oauth' },
+      routing: {}, models: {}, connected: true } as never;
+    const usage = (gemini: number, claude: number) => ({ updatedAt: NOW, windows: [
+      { label: 'Gemini Models · 7d', remainingPercent: gemini, resetsAt: NOW + 2 * DAY, windowMinutes: 10_080, models: ['gemini-4-neon'] },
+      { label: 'Claude and GPT models · 7d', remainingPercent: claude, resetsAt: NOW + 3 * DAY, windowMinutes: 10_080, models: ['claude-opus'] },
+    ] });
+    const pool = (focus: string) => [
+      agyPoolAccountSource(agy, 'default', 'own@example.com', usage(100, 20), NOW),
+      agyPoolAccountSource(agy, 'cindy-a', 'added@example.com', usage(60, 40), NOW),
+    ].map((source) => ({ ...source, focusModels: [{ id: focus, displayName: null, group: null }] }));
+    const tube = (focus: string) => {
+      const view = routed([...anthropicPool, ...pool(focus)], [anthropicRoute]);
+      const routing = view.routing!;
+      const top = routing.scopes[0]!.nodeIds.map((id) => routing.nodes[id]!);
+      expect(top.filter((node) => node.id.startsWith('a:antigravity'))).toEqual([]);
+      const agyTubes = top.filter((node) => node.id.startsWith('p:antigravity'));
+      expect(agyTubes).toHaveLength(1);
+      return { node: agyTubes[0]!, routing, view };
+    };
+    expect(tube('gemini-4-neon').node.cell).toMatchObject({ name: 'Agy', value: '80', accountCount: 2 });
+    const claude = tube('claude-opus');
+    expect(claude.node.cell).toMatchObject({ name: 'Agy', value: '30', accountCount: 2 });
+    const accounts = claude.node.childIds.map((id) => claude.routing.nodes[id]!);
+    expect(accounts).toHaveLength(2);
+    // Each account's detail opens on the model group in use.
+    expect(claude.view.details[accounts[0]!.detailId!]!.defaultGroupId).toBe('claude and gpt models');
   });
 
   // Rule: same document, "Quota alert" (owner decisions 2026-12-05: partial depleted/low tubes are

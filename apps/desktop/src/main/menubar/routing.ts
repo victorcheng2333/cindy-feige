@@ -687,7 +687,9 @@ export function buildMenubarRouting(routes: readonly MenubarRouteInput[], host: 
   for (const source of host.visible) {
     if (covered.has(source.id)) continue;
     if (source.kind === 'subscription' && source.pooled && !source.shared) {
-      const key = `p:${source.device ? `remote:${source.device.id}:` : ''}${source.providerId}`;
+      // Agy meters each model group apart: its pool folds into one tube per group.
+      const group = source.family === 'antigravity' && source.displayName ? `#${source.displayName}` : '';
+      const key = `p:${source.device ? `remote:${source.device.id}:` : ''}${source.providerId}${group}`;
       pools.set(key, [...(pools.get(key) ?? []), source]);
     } else {
       pushLooseLeaf(source);
@@ -700,7 +702,8 @@ export function buildMenubarRouting(routes: readonly MenubarRouteInput[], host: 
     }
     const first = members[0]!;
     const name = first.kind === 'subscription'
-      ? [displayName(first.providerName?.trim() || first.brand), first.device?.name].filter(Boolean).join(' · ')
+      ? [displayName(first.family === 'antigravity' && first.displayName ? first.displayName : first.providerName?.trim() || first.brand),
+        first.device?.name].filter(Boolean).join(' · ')
       : '';
     loose.push(group(id, name, first.logoSvg, members.map((source) => leaf(`${id}/a:${source.id}`, source, standaloneModels(source))), 'routing.accounts'));
   }

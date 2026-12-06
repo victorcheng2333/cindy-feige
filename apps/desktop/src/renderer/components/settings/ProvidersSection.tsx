@@ -167,6 +167,7 @@ import { ProviderAccountHeader, ConnectedPill, PROVIDER_PANE_HEADER_HEIGHT } fro
 import { OAuthBrowserLink, OAuthDeviceCodeCard } from './OAuthDeviceCodeCard';
 import { ProviderImportDialog, ProviderImportBatchDialog, ProviderImportFileButton } from './ProviderImportDialog';
 import { AntigravityProxySettings } from './AntigravityProxySettings';
+import { isAgyAccountProviderId } from '@cindy/maker-shared';
 import { ProviderAppearanceDialog } from './ProviderAppearanceDialog';
 import { SettingsTextInput } from './SettingsTextInput';
 import { buildUnionRows, UnifiedModelList } from './UnifiedModelList';
@@ -730,6 +731,7 @@ function DetailHeader({
   children,
   icon,
   title,
+  titleIdentity,
   identityBadge,
   subtitle,
   status,
@@ -738,6 +740,7 @@ function DetailHeader({
   deleteAction,
   provider,
   detail,
+  accountsSection,
   badge,
   menuItems,
   menuFooter,
@@ -747,6 +750,8 @@ function DetailHeader({
   children?: ReactNode;
   icon: ReactNode;
   title: string;
+  /** Signed-in account shown after the provider name ("Agy · email"); never part of the name. */
+  titleIdentity?: string;
   /** 供应商身份附加标签（如免费套餐）。 */
   identityBadge?: ReactNode;
   subtitle: string;
@@ -756,6 +761,8 @@ function DetailHeader({
   deleteAction?: { label: string; onClick: () => void };
   provider?: ProviderView;
   detail?: ReactNode;
+  /** An account list shown where subscription providers list their accounts (Agy's Google accounts). */
+  accountsSection?: ReactNode;
   badge?: ReactNode;
   /** 供应商专属的低频动作，置于共用「···」菜单顶部（不另开第二个溢出菜单）。 */
   menuItems?: ReactNode;
@@ -871,7 +878,7 @@ function DetailHeader({
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
       <ProviderAccountHeader
         icon={remote ? providerIcon(remote.provider, 18) : (provider && (isProviderConnectionIcon(provider.logoKind) || provider.customIcon) ? providerIcon(provider, 18) : icon)}
-        title={remote ? displayName : (provider ? providerDisplayName(provider, t) : title)}
+        title={remote ? displayName : [provider ? providerDisplayName(provider, t) : title, titleIdentity].filter(Boolean).join(' · ')}
         subtitle={provider ? (
           <ProviderRunLocationSubtitle
             provider={provider}
@@ -1026,6 +1033,7 @@ function DetailHeader({
       >
         {detail && <div className="px-5 pb-4">{detail}</div>}
         {!remote && provider?.subscriptionFastPolicy && <div className="px-5 pb-4"><SubscriptionFastSetting key={provider.id} provider={provider} /></div>}
+        {!remote && accountsSection}
         {/* Account management is local even when model execution uses another computer. */}
         {subscriptionPool && subscriptionKind && (
           <SubscriptionAccountsSection
@@ -1432,7 +1440,10 @@ function AgyHeader({
     }
   }
 
-  return <DetailHeader icon={providerIcon(provider, 18)} title={provider.name} subtitle={tier} provider={provider}
+  // Agy's own sign-in: "Agy · email", with the plan below. Without an email, the plan as before.
+  const email = provider.connected ? provider.subscriptionAccount?.identity?.trim() : undefined;
+  return <DetailHeader icon={providerIcon(provider, 18)} title={provider.name} titleIdentity={email}
+    subtitle={tier} provider={provider}
     status={provider.connected ? { kind: 'connected' } : undefined}
     primaryAction={{
       label: t(pending && !provider.connected ? 'settings.providers.button.cancel'
@@ -1441,7 +1452,26 @@ function AgyHeader({
       disabled: ownerGeneration === null || pending && provider.connected,
     }}
     detail={<AntigravityProxySettings key={`${dataOwnerId}:${ownerGeneration}`} ownerId={dataOwnerId}
-      generation={ownerGeneration} onChanged={onChanged} />}>
+      generation={ownerGeneration} onChanged={onChanged} />}
+    accountsSection={<SubscriptionAccountsSection key={`accounts:${provider.id}:${dataOwnerId}:${ownerGeneration}`}
+      providerId={provider.id} providerName={provider.name} expectAccounts={provider.connected} />}>
+    {children}
+  </DetailHeader>;
+}
+
+/** An account taken out of Agy's pool: its own source, managed like a taken-out subscription provider. */
+function AgyTakenOutHeader({ provider, children, dataOwnerId, ownerGeneration }: {
+  provider: ProviderView;
+  children?: ReactNode;
+  dataOwnerId: string | null;
+  ownerGeneration: number | null;
+}) {
+  const email = provider.subscriptionAccount?.identity?.trim();
+  return <DetailHeader icon={providerIcon(provider, 18)} title={provider.name} titleIdentity={email}
+    subtitle="" provider={provider}
+    status={provider.connected ? { kind: 'connected' } : undefined}
+    accountsSection={<SubscriptionAccountsSection key={`accounts:${provider.id}:${dataOwnerId}:${ownerGeneration}`}
+      providerId={provider.id} providerName={provider.name} expectAccounts={provider.connected} />}>
     {children}
   </DetailHeader>;
 }
@@ -3083,6 +3113,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
         const openaiHasImageCap = p.id === 'openai' && (p.imageModels?.length ?? 0) > 0;
         if (
           p.id === 'xd' || p.id === 'antigravity' ||
+          // An account taken out of Agy's pool stays listed while signed out, like a created provider.
+          isAgyAccountProviderId(p.id) ||
           p.connected ||
           // A provider created for subscription accounts stays listed while signed out, so its
           // accounts can be signed in again or the provider deleted (2026-11-13).
@@ -3891,6 +3923,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     if (isOrganizationManagedProvider(p)) return <ManagedProviderHeader key={p.id} provider={p} children={children} />;
     if (p.id === 'antigravity') return <AgyHeader key={`${dataOwnerId}:${ownerGeneration}`} provider={p}
       dataOwnerId={dataOwnerId} ownerGeneration={ownerGeneration} onChanged={refetch}>{children}</AgyHeader>;
+    if (isAgyAccountProviderId(p.id)) return <AgyTakenOutHeader key={`${p.id}:${dataOwnerId}:${ownerGeneration}`} provider={p}
+      dataOwnerId={dataOwnerId} ownerGeneration={ownerGeneration}>{children}</AgyTakenOutHeader>;
     if (p.id === 'xd')
       return <XdGatewayHeader children={children} provider={p} onChanged={refetch} />;
     if (p.id === 'anthropic' || p.id === 'openai') {

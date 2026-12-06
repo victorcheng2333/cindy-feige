@@ -8193,7 +8193,7 @@ interface ElectronAPI {
       ) => () => void;
       getXaiSubscription: (providerId?: string) => Promise<unknown | null>;
       onXaiSubscriptionChanged: (cb: (payload: unknown) => void, providerId?: string) => () => void;
-      getAntigravitySubscription: () => Promise<
+      getAntigravitySubscription: (providerId?: string, sessionId?: string) => Promise<
         import('../shared/antigravityQuota').AntigravitySubscriptionUsageRead
       >;
       onAntigravitySubscriptionChanged?: (

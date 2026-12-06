@@ -31,6 +31,8 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   stat: (...args: unknown[]) => fixture.stat(...(args as [])),
 }));
 vi.mock('../../appSessionState.js', () => ({
+  activeOwnerScopeKey: () => `owner:${fixture.owner}`,
+  isAppSessionBoundaryPending: () => false,
   ownerScopedUserDataPath: (...parts: string[]) => path.resolve('fixture', fixture.owner, ...parts),
   getActiveAppSession: () => ({ generation: fixture.owner }),
 }));
@@ -302,4 +304,23 @@ it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an e
   } finally {
     vi.useRealTimers();
   }
+});
+
+// Unit: Agy's own sign-in shows as "Agy · email". The email comes from the discovery run's
+// own agy log (reported through onMeta) and is dropped with the models when sign-in fails.
+it('keeps the signed-in email and plan of the last successful discovery', async () => {
+  const discover = () => agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true });
+  fixture.probe.mockImplementationOnce(async (_binary: string, _root: string, _env: unknown, options?: {
+    onMeta?: (meta: { tier?: { name?: string }; email?: string }) => void;
+  }) => {
+    options?.onMeta?.({ tier: { name: 'Google AI Ultra' }, email: 'person@example.com' });
+    return catalog;
+  });
+  await expect(discover()).resolves.toBe(true);
+  expect(agy.antigravityAccountEmail()).toBe('person@example.com');
+  expect(agy.antigravityTierName()).toBe('Google AI Ultra');
+
+  fixture.probe.mockRejectedValueOnce(Object.assign(new Error('fixture'), { name: 'AcpAuthRequiredError' }));
+  await expect(discover()).resolves.toBe(false);
+  expect(agy.antigravityAccountEmail()).toBeUndefined();
 });

@@ -1,5 +1,14 @@
 import { setLocalHarnessProviderReader } from './active-catalog.js';
 import { antigravityModelDiscoveryFailure, antigravityProvider, readAntigravityConnection } from './antigravity-host.js';
+import {
+  agyAccountProviders,
+  agyAccountSourceModelDiscoveryFailure,
+  agyPoolModelsFallback,
+  agySourceIdentity,
+  isAgyPoolAlias,
+  readAgyAccountSourceConnection,
+} from './antigravity-accounts.js';
+import { isAgyAccountProviderId } from '@cindy/maker-shared';
 import { loadManagedClaudeModels, refreshManagedClaudeModels } from './claude-account-models.js';
 import { listEvaluationModels } from '../cindy-evaluate/models.js';
 import { createXaiProviderTokenReader } from './xaiProviderToken.js';
@@ -1029,9 +1038,14 @@ setMergedProviderPoolResolver((providerId) => {
   return ref && merged ? accountProviderId(ref.kind, merged) : undefined;
 });
 
+async function readAgyPoolConnection(options: Parameters<typeof readAntigravityConnection>[0]): Promise<boolean> {
+  return (await readAntigravityConnection(options)) || readAgyAccountSourceConnection('antigravity', options);
+}
+
 function getLocalHarnessProviders() {
   const antigravity = antigravityProvider();
-  return antigravity ? [antigravity] : [];
+  // Agy's account pool is the "Agy" source; accounts taken out of it follow, each as its own source.
+  return antigravity ? [antigravity, ...agyAccountProviders(antigravity)] : [];
 }
 
 /** 进程内单例：注入 active-catalog（同步读）+ 实时连接状态读取器。 */
@@ -1057,8 +1071,14 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
   }
   if (singleton) return singleton;
   singleton = createProviderService({
-    antigravityConnected: readAntigravityConnection,
-    modelDiscoveryFailure: (id) => (id === 'antigravity' ? antigravityModelDiscoveryFailure() : null),
+    // The pool can run while agy's own sign-in is out, on an account Cindy added.
+    antigravityConnected: readAgyPoolConnection,
+    // A merged source runs on the pool it was merged into.
+    antigravityAccountConnected: (id, options) => (isAgyPoolAlias(id)
+      ? readAgyPoolConnection(options) : readAgyAccountSourceConnection(id, options)),
+    modelDiscoveryFailure: (id) => (id === 'antigravity' || isAgyPoolAlias(id)
+      ? (agyPoolModelsFallback() ? null : antigravityModelDiscoveryFailure())
+      : isAgyAccountProviderId(id) ? agyAccountSourceModelDiscoveryFailure(id) : null),
     getModelContextLimits: readModelContextLimits,
     projectProvider: provider => {
       const xaiIdentity = provider.connected && (provider.id === 'xai' || provider.auth?.native === 'xai')
@@ -1071,6 +1091,11 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
         ?? (xaiKey ? [xaiKey] : undefined);
       const projected = { ...projectSubscriptionFastPolicy(provider),
         ...(accountKeys ? { subscriptionAccountKeys: accountKeys } : {}) };
+      // A merged Agy source (or a per-account source of the release before Agy's pool) is hidden
+      // behind the pool, like a merged subscription provider.
+      if (isAgyPoolAlias(provider.id)) {
+        return { ...projected, subscriptionPoolAlias: true, subscriptionPoolTarget: 'antigravity', subscriptionPoolAliasFollowsTarget: true };
+      }
       // Only a provider whose own account belongs to another provider (and that has no accounts
       // left) is hidden behind it: a merged legacy connection or a merged created provider.
       const mergedAccount = readMergedProviderAccount(provider.id);
@@ -1190,6 +1215,10 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
     subscriptionReadUnreachable: (providerId) => !!resolveSubscriptionPoolProvider(providerId)
       && isSubscriptionPoolReadUnreachable(providerId),
     subscriptionAccountInfo: async (providerId) => {
+      // Agy's global sign-in is agy's own (local); an added account signed in through Cindy.
+      // A source names its Google account only when it stands for exactly one.
+      if (providerId === 'antigravity') return { source: 'local', identity: agySourceIdentity(providerId) };
+      if (isAgyAccountProviderId(providerId)) return { source: 'oauth', identity: agySourceIdentity(providerId) };
       if (providerId === 'anthropic') {
         const login = hasClaudeNativeLogin() ? peekClaudeCliLoginStatus() : null;
         const source = getNativeProviderAuthSource('anthropic');

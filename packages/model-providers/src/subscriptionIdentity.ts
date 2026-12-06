@@ -71,13 +71,18 @@ export function subscriptionAccountsWithin(inner: ProviderView, outer: ProviderV
     && left.every(key => typeof key === 'string' && key.length > 0 && right.includes(key));
 }
 
+/** Agy and the Google accounts added to it (`antigravity-<8 chars>`). */
+function isLocalAgySource(id: string): boolean {
+  return /^antigravity(?:-[a-z0-9]{8})?$/.test(id);
+}
+
 /** Match an owner's provider across computers. Unknown built-in logins may still be borrowed;
  * known different subscriptions are never folded just because both are called OpenAI.
  * Local CLI harnesses (Agy) keep one entry per computer: each computer has its own
  * account, proxy, quota and permission defaults, so folding them hides which computer will run.
  */
 export function sameRunLocationProvider(local: ProviderView, remote: ProviderView): boolean {
-  if (local.id === 'antigravity' || remote.id === 'antigravity')
+  if (isLocalAgySource(local.id) || isLocalAgySource(remote.id))
     return false;
   const leftKeys = effectiveSubscriptionAccountKeys(local);
   const rightKeys = effectiveSubscriptionAccountKeys(remote);

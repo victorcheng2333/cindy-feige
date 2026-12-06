@@ -53,7 +53,9 @@ import { buildSubscriptionAccountUsageCard } from '../status/usageCardModel';
 import { QUOTA_TEXT_COLOR_CLASSES, quotaSeverity } from '../status/QuotaBar';
 import { extractAccountQuotaState } from '@cindy/maker-shared/quota-pool-math';
 import {
-  isPluginEngineProviderIdShape,
+  BUILTIN_AGY_ENGINE_KEY,
+  accountEngineKeyOf,
+  isAccountEngineProviderIdShape,
   isUnusedDefaultAccount,
   type SubscriptionAccountCommand,
   type SubscriptionAccountView,
@@ -118,11 +120,6 @@ function SubscriptionAccountNameInput({
       }}
     />
   );
-}
-
-/** `acp-plugin:<plugin>:<engine>[~<suffix>]` → `<plugin>:<engine>`. */
-function pluginEngineKeyOf(providerId: string): string {
-  return providerId.slice('acp-plugin:'.length).replace(/~[a-z0-9]{8}$/, '');
 }
 
 function AccountResetCredits({ scope }: { scope: string }) {
@@ -262,9 +259,10 @@ export function SubscriptionAccountsSection({
   const activeTests = useRef(new Set<string>());
   const login = useRef<string | null>(null);
   const inFlight = useRef(false);
-  // A plugin engine provider (2026-11-23): accounts sign in through the plugin's own methods.
-  const plugin = isPluginEngineProviderIdShape(providerId);
-  const engineKey = plugin ? pluginEngineKeyOf(providerId) : null;
+  // A plugin engine provider (2026-11-23), or the built-in Agy's pool (2026-12-06): accounts sign in
+  // through the engine's own methods.
+  const plugin = isAccountEngineProviderIdShape(providerId);
+  const engineKey = plugin ? accountEngineKeyOf(providerId) : null;
   const engines = usePluginEngines(plugin);
   const pluginSignIn = usePluginEngineSignIn();
   const epoch = useRef(0);
@@ -322,8 +320,7 @@ export function SubscriptionAccountsSection({
     void refresh();
     // Change notifications name the account pool (kind), shared by every provider of that kind.
     const unsubscribe = window.electronAPI.subscriptionAccounts.onChanged((event) => {
-      if (engineKey ? pluginEngineKeyOf(event.providerId) === engineKey && event.providerId.startsWith('acp-plugin:')
-        : event.providerId === kind) void refresh();
+      if (engineKey ? accountEngineKeyOf(event.providerId) === engineKey : event.providerId === kind) void refresh();
     });
     const focus = () => {
       const verified = verifying.current;
@@ -347,11 +344,14 @@ export function SubscriptionAccountsSection({
     };
   }, [providerId, kind, engineKey, refresh]);
   const builtinTargets = useSubscriptionPlacementTargets(plugin ? null : kind, providerId);
-  // A plugin engine's accounts move only between the providers of that engine.
-  const placementTargets = engineKey
-    ? engines.filter((engine) => (engine.accountProviderOf ?? engine.key) === engineKey && engine.providerId !== providerId)
-      .map((engine) => ({ id: engine.providerId, name: engine.name }))
-    : builtinTargets;
+  // A plugin engine's accounts move only between the providers of that engine. An account taken out
+  // of the built-in Agy's pool can go back into it.
+  const placementTargets = engineKey === BUILTIN_AGY_ENGINE_KEY
+    ? providerId === 'antigravity' ? [] : [{ id: 'antigravity', name: 'Agy' }]
+    : engineKey
+      ? engines.filter((engine) => (engine.accountProviderOf ?? engine.key) === engineKey && engine.providerId !== providerId)
+        .map((engine) => ({ id: engine.providerId, name: engine.name }))
+      : builtinTargets;
   const pluginInfo = view?.pluginEngine;
   const pluginMethods = pluginInfo?.methods ?? [];
   /** Plugin engines ask the plugin's method (and a key) first; null = cancelled. */

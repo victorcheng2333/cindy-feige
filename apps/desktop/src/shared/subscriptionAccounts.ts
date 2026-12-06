@@ -11,6 +11,7 @@ export const pluginLoginErrorKeys = new Map([
   ['login_in_progress', 'subscriptionAccounts.pluginLoginBusy'],
   ['login_unsupported', 'subscriptionAccounts.pluginLoginUnsupported'],
   ['login_invalid_secret', 'subscriptionAccounts.pluginLoginInvalidSecret'],
+  ['login_duplicate', 'subscriptionAccounts.pluginLoginDuplicate'],
 ]);
 export const SUBSCRIPTION_ACCOUNTS_CHANGED = 'subscription-accounts:changed';
 /** Appended to legacy remote quota queries when the caller needs the CLI default account itself. */
@@ -532,6 +533,25 @@ export function isSubscriptionPoolProviderIdShape(value: unknown): value is stri
 export function isPluginEngineProviderIdShape(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 300
     && /^acp-plugin:[A-Za-z0-9._-]{1,200}:[a-z][a-z0-9-]{0,31}(?:~[a-z0-9]{8})?$/.test(value);
+}
+/**
+ * The built-in Agy's account pool (2026-12-06): `antigravity`, or a provider an account was taken
+ * out into (`antigravity-<8 lowercase letters or digits>`). It shares the plugin engine pool rules;
+ * its engine key starts with `_`, which no plugin instance does.
+ */
+export const BUILTIN_AGY_ENGINE_KEY = '_builtin:antigravity';
+export function isBuiltinEngineProviderIdShape(value: unknown): value is string {
+  return typeof value === 'string' && /^antigravity(?:-[a-z0-9]{8})?$/.test(value);
+}
+/** The engine pool a provider belongs to (`<plugin instance>:<engine id>` or the built-in Agy's). */
+export function accountEngineKeyOf(providerId: unknown): string | null {
+  if (isBuiltinEngineProviderIdShape(providerId)) return BUILTIN_AGY_ENGINE_KEY;
+  if (!isPluginEngineProviderIdShape(providerId)) return null;
+  return providerId.slice('acp-plugin:'.length).replace(/~[a-z0-9]{8}$/, '');
+}
+/** A provider whose accounts live in an engine account pool: a plugin engine or the built-in Agy. */
+export function isAccountEngineProviderIdShape(value: unknown): value is string {
+  return isPluginEngineProviderIdShape(value) || isBuiltinEngineProviderIdShape(value);
 }
 /** Any provider whose accounts the account channel manages. */
 export function isAccountProviderIdShape(value: unknown): value is string {

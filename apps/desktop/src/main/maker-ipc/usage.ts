@@ -3,6 +3,7 @@ import {
   readAntigravityQuota,
   subscribeAntigravityQuotaChanged,
 } from '../maker-host/antigravity-host.js';
+import { readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
 import { claudeCliLoginRevision } from '../maker-host/claude-native-cli-status.js';
 import { claudeAccountPrincipal } from '../maker-host/claude-account-auth.js';
 import { noteManagedClaudeRateLimit } from '../usage/claudeManagedAccountUsage.js';
@@ -596,9 +597,19 @@ export function registerMakerUsageIpc(maker: Maker): void {
     },
     readClaudeSubscriptionUsageSnapshot: readClaudeSubscriptionUsageSnapshotForDeviceLink,
     readXaiSubscriptionUsageSnapshot: readXaiSubscriptionUsageSnapshotForDeviceLink,
-    readAntigravitySubscriptionUsage: async () => {
+    readAntigravitySubscriptionUsage: async (providerId, sessionId) => {
       if (isAppSessionBoundaryPending()) throw new Error('PRECONDITION_FAILED: Account scope changing');
       const scope = activeOwnerScopeKey();
+      if (providerId && sessionId) {
+        const read = await readAgyTaskUsage(providerId, sessionId);
+        if (isAppSessionBoundaryPending() || scope !== activeOwnerScopeKey()) throw new Error('PRECONDITION_FAILED: Account scope changed');
+        return read;
+      }
+      if (providerId) {
+        const read = await readAgyAccountUsage(providerId);
+        if (isAppSessionBoundaryPending() || scope !== activeOwnerScopeKey()) throw new Error('PRECONDITION_FAILED: Account scope changed');
+        return read;
+      }
       const snapshot = await readAntigravityQuota();
       if (isAppSessionBoundaryPending() || scope !== activeOwnerScopeKey()) throw new Error('PRECONDITION_FAILED: Account scope changed');
       const connected = antigravityQuotaAvailable();

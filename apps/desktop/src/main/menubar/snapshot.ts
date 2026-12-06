@@ -530,7 +530,8 @@ function subscriptionState(source: MenubarSubscriptionInput, nowMs: number): Sub
 
 /** The windows governing `focusModels`, but only when every model maps to a quota group. */
 function focusedPluginLimits(source: MenubarSubscriptionInput, limits: WindowState[], nowMs: number): WindowState[] {
-  if (source.family !== 'plugin' || !source.focusModels?.length || limits.length < 2) return limits;
+  // Plugin engines and the built-in Agy's pool meter model groups apart (Antigravity: Gemini vs Claude and GPT).
+  if ((source.family !== 'plugin' && source.family !== 'antigravity') || !source.focusModels?.length || limits.length < 2) return limits;
   const stateOf = new Map<PluginQuotaWindow, WindowState>();
   const rows = limits.map((state) => {
     const { window } = state;
@@ -642,7 +643,8 @@ function isLiveQuotaWindow(window: MenubarWindowInput, nowMs: number): boolean {
  * Returns null unless every window carries a `<pool> · <period>` label and at least 2 pools appear.
  */
 function groupPoolWindows(family: MenubarFamily, windows: WindowState[]): WindowPoolGroup[] | null {
-  if (windows.length < 3) return null;
+  // Agy always meters two model groups: two windows already make two tabs.
+  if (windows.length < (family === 'antigravity' ? 2 : 3)) return null;
   const groups = new Map<string, WindowPoolGroup>();
   for (const state of windows) {
     const pluginLabeled = family === 'plugin' || state.window.kind === 'custom' || Boolean(state.window.displayLabel?.trim());
@@ -2313,11 +2315,16 @@ class Builder {
         ...(say.expiringPercent !== undefined ? { expiringPercent: say.expiringPercent } : {}),
         facts,
       };
-      return { built, remaining, useResetAction: say.useResetAction };
+      const models = new Set(entries.flatMap((entry) => entry.state.window.models ?? []));
+      return { built, remaining, useResetAction: say.useResetAction, models };
     });
 
     const groups = builtGroups.map((item) => item.built);
-    const defaultItem = builtGroups.reduce((tightest, item) =>
+    // Agy's pool opens on the model group in use (the one its tube reads); otherwise the tightest.
+    const focused = source.family === 'antigravity' && source.focusModels?.length
+      ? builtGroups.find((item) => source.focusModels!.some((model) => !!model.id && item.models.has(model.id)))
+      : undefined;
+    const defaultItem = focused ?? builtGroups.reduce((tightest, item) =>
       item.remaining < tightest.remaining ? item : tightest,
     );
     const selected = defaultItem.built;

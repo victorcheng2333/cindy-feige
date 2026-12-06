@@ -1282,3 +1282,64 @@ describe('Agy startup failure diagnosis', () => {
     }
   });
 });
+
+// Unit: a Google account added to Agy is its own model source. The task's agy process is
+// started for one account, so another account needs a new process, never a live switch.
+describe('Agy accounts as model sources', () => {
+  it('runs with the environment the host prepared for the account', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-account-test-'));
+    const prepared: Array<string | null | undefined> = [];
+    const agent = new AntigravityAgent({
+      binaryPath: '/test/agy',
+      logger: createConsoleLogger('agy-test'),
+      auth: {
+        getState: async () => ({ authenticated: true }),
+        triggerLogin: async () => ({ authenticated: true }),
+        logout: async () => {},
+        getAuthEnv: async () => ({}),
+      },
+      runtimeConfig: { systemPrompt: 'Fixture product instructions' },
+      prepareAcp: async (options) => {
+        prepared.push(options.providerId);
+        return { stateDir: dir, servers: [], dispose() {}, env: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' } };
+      },
+      getEnv: () => ({ CINDY_AGY_PROXY: 'http://127.0.0.1:1' }),
+      localSystemPrompt: 'Fixture local shell notes',
+      getDiscoveredCapabilities: () => undefined,
+    });
+    new AgyProcess('account-run');
+    const handle = await agent.startSession({ workingDir: dir, model: 'gemini-4-neon', providerId: 'antigravity-a1b2c3d4' });
+    try {
+      await sendTurn(handle);
+      expect(prepared).toEqual(['antigravity-a1b2c3d4']);
+      const env = spawnMock.mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv | undefined;
+      expect(env).toMatchObject({ AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', CINDY_AGY_PROXY: 'http://127.0.0.1:1' });
+    } finally {
+      await handle.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('asks the host to rebuild for another account and keeps the same account live', async () => {
+    await withAgy(async start => {
+      new AgyProcess('account-switch');
+      const handle = await start({ providerId: 'antigravity-a1b2c3d4' });
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-4-neon', { providerId: 'antigravity' })).toBe(true);
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-4-neon', { providerId: 'antigravity-z9y8x7w6' })).toBe(true);
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-3.8-flash', { providerId: 'antigravity-a1b2c3d4' })).toBe(false);
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-3.8-flash', {})).toBe(false);
+      await expect(handle.setModel?.('gemini-4-neon', { providerId: 'antigravity' })).rejects.toThrow(/restarts this task/);
+      await expect(handle.setModel?.('gemini-4-neon', { providerId: 'openai' })).rejects.toThrow(/own model source/);
+    });
+  });
+
+  it('treats a task without a source as Agy\'s own sign-in and refuses other providers', async () => {
+    await withAgy(async start => {
+      new AgyProcess('own-sign-in');
+      const handle = await start();
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-4-neon', { providerId: 'antigravity' })).toBe(false);
+      expect(await handle.requiresModelSwitchRebuild?.('gemini-4-neon', { providerId: 'antigravity-a1b2c3d4' })).toBe(true);
+      await expect(start({ providerId: 'openai' })).rejects.toThrow(/own model source/);
+    });
+  });
+});

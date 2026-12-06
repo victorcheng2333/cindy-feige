@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import type { readAgyAccountUsage } from '../maker-host/antigravity-accounts.js';
+import { isAgyAccountProviderId } from '@cindy/maker-shared';
 import {
   JPUSH_REGISTRATION_CHANNEL, orcaWorkerModelSessionIds, readOrcaWorkerModelIdentity,
   parseSessionDeletionStatusRequest, SESSION_DELETE_STATUS_CHANNEL,
@@ -591,6 +593,7 @@ export interface InboundDispatchPorts {
   readOpenCodeGoAccountUsage?: typeof readOpenCodeGoAccountUsage;
   antigravityQuotaAvailable?: typeof antigravityQuotaAvailable;
   readAntigravityQuota?: typeof readAntigravityQuota;
+  readAgyAccountUsage?: typeof readAgyAccountUsage;
   executeTaskTags: typeof executeTaskTags;
   TASK_TAG_CHANNEL: typeof TASK_TAG_CHANNEL;
   requestFilePeer?: typeof requestFilePeer;
@@ -712,6 +715,7 @@ export function createInboundDispatch(ports: InboundDispatchPorts) {
     readOpenCodeGoAccountUsage = unavailable('readOpenCodeGoAccountUsage'),
     antigravityQuotaAvailable = () => false,
     readAntigravityQuota = async () => null,
+    readAgyAccountUsage = async (providerId: string) => ({ providerId, connected: false, status: 'unavailable' as const, snapshot: null }),
     executeTaskTags,
     TASK_TAG_CHANNEL,
     requestFilePeer = unavailable('requestFilePeer'),
@@ -7208,7 +7212,12 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
   // 直读注入的 usage reader(cached-first,只读快照,无副作用)。已过三道 gate。
   if (payload.channel === 'maker:usage:antigravity-subscription') {
     if (!isSameAccountController(src)) return { ok: false, error: { code: 'IPC_ERROR', message: '[FORBIDDEN] Same-account connection required' } };
-    if ((payload.args ?? []).length) return { ok: false, error: { code: 'IPC_ERROR', message: '[INVALID_PARAMS] agy quota takes no arguments' } };
+    // Optional: an account added to Agy. Older controllers send nothing and read agy's own sign-in.
+    const args = payload.args ?? [];
+    if (args.length > 1 || (args.length === 1 && !isAgyAccountProviderId(args[0]))) {
+      return { ok: false, error: { code: 'IPC_ERROR', message: '[INVALID_PARAMS] agy quota takes an optional Agy account' } };
+    }
+    if (args.length === 1 && isAgyAccountProviderId(args[0])) return { ok: true, result: await readAgyAccountUsage(args[0]) };
     const snapshot = await readAntigravityQuota();
     const connected = antigravityQuotaAvailable();
     return { ok: true, result: {

@@ -1,4 +1,5 @@
 import '@/styles/chatContentDirection.css';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import {
   useCallback,
   useEffect,
@@ -8011,10 +8012,14 @@ export function ChatInput({
             });
           }
           if (makerChatStore.getSnapshot(sourceSessionId).agentStatus.isRunning) {
+            // Agy's own sign-in and the Google accounts added to it share models: name the account.
+            const agyAccount = targetAgentKind === 'antigravity' && isBuiltinAgyProviderId(syncedProviderId)
+              ? localProviders.providers.find((p) => p.id === syncedProviderId)?.subscriptionAccount?.identity?.trim()
+              : undefined;
             toast.success(
               t('newChat.chatInput.agentSwitch.deferred', {
                 agent:
-                  targetAgentKind === 'antigravity' ? 'Agy' : targetAgentKind === 'codex'
+                  targetAgentKind === 'antigravity' ? (agyAccount ? `Agy · ${agyAccount}` : 'Agy') : targetAgentKind === 'codex'
                     ? 'Codex'
                     : targetAgentKind === 'pi'
                       ? 'Pi'

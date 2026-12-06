@@ -1,4 +1,5 @@
 /** Desktop wiring for the shared Device Link dispatcher. */
+import { readAgyAccountUsage } from '../maker-host/antigravity-accounts.js';
 import { registerJPushPeer } from './jpush.js';
 import type { readUsageWidgetSnapshot } from '../quota-overview/service.js';
 import { configureStandbyGuestCleanup } from './providerShareAvailabilityGuests.js';
@@ -139,6 +140,7 @@ export const {
   readOpenCodeGoAccountUsage,
   antigravityQuotaAvailable,
   readAntigravityQuota,
+  readAgyAccountUsage,
   executeTaskTags: (...args) => executeTaskTags(...args),
   TASK_TAG_CHANNEL,
   requestFilePeer: (...args) => requestFilePeer(...args),

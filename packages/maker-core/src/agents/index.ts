@@ -217,6 +217,19 @@ export {
   sweepOrphanedAgyProcesses,
 } from './antigravity/acp-process.js';
 export { isAntigravityOrchestratorModel, sortAntigravityCatalogModels } from './antigravity/models.js';
+export { emailFromAgyLog, readAgyLogEmail, readAgyRunEmail } from './antigravity/account-identity.js';
+export {
+  AGY_APP_DATA_DIR_NAME,
+  AGY_FILE_TOKEN_STORAGE_ENV,
+  agyAppDataDir,
+  changedAgyStoreFiles,
+  clearAgyAccountStore,
+  isAgyStoreFileName,
+  linkAgyAccountStore,
+  probeAgySignedIn,
+  snapshotAgyStoreFiles,
+  type AgyStoreFileStat,
+} from './antigravity/account-files.js';
 export type { AcpAntigravityTier, AcpAvailableCommand } from './agy-acp/protocol.js';
 export {
   AGY_INVALID_THINKING_SIGNATURE_REASON,

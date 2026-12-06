@@ -20,7 +20,8 @@ import {
 
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
-import { parsePluginEngineProviderId } from './ids.js';
+import { builtinAccountEngine } from './builtinEngines.js';
+import { parseAccountEngineProviderId } from './ids.js';
 import { readPluginEngineBinding, writePluginEngineBindings } from './store.js';
 import {
   acquirePluginEngineAccount,
@@ -63,7 +64,12 @@ function quotaReceiptModels(event: AgentEvent): string[] | undefined {
   return models.size ? [...models] : undefined;
 }
 
-function wrapHandle(handle: AgentSessionHandle, lease: PluginEngineAccountLease, model: string | undefined): AgentSessionHandle {
+function wrapHandle(
+  handle: AgentSessionHandle,
+  lease: PluginEngineAccountLease,
+  model: string | undefined,
+  historyFollowsTask: boolean,
+): AgentSessionHandle {
   let closing = false;
   let currentModel = model;
   // ACP publishes capabilities for both selection responses and model updates from the engine,
@@ -118,7 +124,7 @@ function wrapHandle(handle: AgentSessionHandle, lease: PluginEngineAccountLease,
         return async function* () {
           for await (const event of target.events()) {
             if (event.type === 'error' && isTerminalTurnEvent(event)) lease.observeFailure(event.data, currentModel, 'run');
-            if (event.type === 'session_id') await lease.bind([`native:${target.id}`]);
+            if (event.type === 'session_id' && !historyFollowsTask) await lease.bind([`native:${target.id}`]);
             if (!closing) {
               const models = quotaReceiptModels(event);
               if (models) lease.observeQuotaUse(models);
@@ -136,15 +142,25 @@ function wrapHandle(handle: AgentSessionHandle, lease: PluginEngineAccountLease,
   });
 }
 
-/** Wraps the ACP engine; runs on the executing computer (also for tasks of other computers). */
-export function withPluginEngineAccounts<T extends BaseAgent>(agent: T): T {
+/**
+ * Wraps the ACP engine (or the built-in Agy); runs on the executing computer (also for tasks of
+ * other computers).
+ *
+ * `historyFollowsTask`: the engine keeps a conversation in the task's own folder, not the account's
+ * (the built-in Agy). A resumed conversation can then run on any account, so a resume is placed
+ * like a new start and moves off an account that is paused or used up.
+ */
+export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: { historyFollowsTask?: boolean } = {}): T {
+  const historyFollowsTask = config.historyFollowsTask === true;
   return new Proxy(agent, {
     get(target, property) {
       if (property === 'startSession')
         return async (options: StartSessionOptions) => {
-          const ref = parsePluginEngineProviderId(options.providerId);
+          const ref = parseAccountEngineProviderId(options.providerId);
           // Host-routed harnesses borrow Cindy's own model provider / account pool, not plugin-owned accounts.
           if (!ref || ref.hostProviderId) return target.startSession(options);
+          // Each wrapper serves only its own kind of engine.
+          if (!!ref.builtin !== historyFollowsTask) return target.startSession(options);
           const pooled = pluginEngineHasAccountPool(ref.engineKey);
           const owner = activeOwnerScopeKey();
           const routedAccountId = options.sessionId
@@ -154,10 +170,21 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T): T {
           if (!pooled && !routedAccountId) return target.startSession(options);
           const keys = [
             options.sessionId ? `task:${options.sessionId}` : '',
-            options.resumeSessionId ? `native:${options.resumeSessionId}` : '',
+            options.resumeSessionId && !historyFollowsTask ? `native:${options.resumeSessionId}` : '',
           ].filter(Boolean);
+          // A task of a source that stood for one account (an earlier release) keeps that account.
+          const legacy = ref.suffix !== null && options.sessionId
+            ? builtinAccountEngine(ref.engineKey)?.legacyAccount?.(ref.suffix) : undefined;
+          if (!routedAccountId && legacy && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
+            try {
+              await writePluginEngineBindings(ref.engineKey, keys, legacy, ref.providerId);
+            } catch (error) {
+              throw new AgentStartupStoppedError(error);
+            }
+          }
           // A conversation from before the engine had accounts lives in the agent's original login.
-          if (!routedAccountId && options.resumeSessionId && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
+          if (!historyFollowsTask && !routedAccountId && options.resumeSessionId
+            && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
             try {
               await writePluginEngineBindings(ref.engineKey, keys, 'default', ref.providerId);
             } catch (error) {
@@ -172,7 +199,7 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T): T {
             let lease: PluginEngineAccountLease | null;
             try {
               lease = await acquirePluginEngineAccount(ref.providerId, options.model, keys, {
-                resuming: !!options.resumeSessionId,
+                resuming: !!options.resumeSessionId && !historyFollowsTask,
                 ...(options.deviceHosted?.guest ? { stayOnProvider: true } : {}),
                 routedAccountId,
                 ...(tried.size ? { exclude: tried } : {}),
@@ -190,8 +217,8 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T): T {
             let handle: AgentSessionHandle | undefined;
             try {
               handle = await target.startSession({ ...options, [NATIVE_SUBSCRIPTION_ACCOUNT]: accountCapability(current) });
-              await current.bind([...keys, `native:${handle.id}`]);
-              return wrapHandle(handle, current, options.model);
+              await current.bind(historyFollowsTask ? keys : [...keys, `native:${handle.id}`]);
+              return wrapHandle(handle, current, options.model, historyFollowsTask);
             } catch (error) {
               let failure: unknown = error;
               const switchable = current.observeFailure(error, options.model, 'start');
@@ -209,7 +236,7 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T): T {
               }
               // A failure that may still own a process keeps its account until the process exits, and
               // never gets a second runtime beside it. Resumes and bound tasks stay on their account.
-              if (!stopped || !switchable || current.pinned || options.resumeSessionId) throw failure;
+              if (!stopped || !switchable || current.pinned || (options.resumeSessionId && !historyFollowsTask)) throw failure;
               tried.add(current.accountId);
               lastFailure = failure;
             }

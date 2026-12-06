@@ -3067,3 +3067,20 @@ it('picks a standalone Claude Max source in the teammate field separately from i
     devices.mockRestore();
   }
 });
+
+// Unit: Agy and each Google account added to it are separate sources named "Agy". Their groups
+// must name the signed-in account, or two identical "Agy" groups cannot be told apart.
+it('titles each Agy group with its signed-in account', async () => {
+  const model = { id: 'gemini-4-neon', name: 'Gemini 4 Neon', contextWindow: 1048576, efforts: ['high'], defaultEffort: 'high' };
+  const agy = (id: string, identity: string) => ({
+    id, name: 'Agy', source: 'builtin', agents: ['antigravity'], auth: { method: 'oauth' },
+    routing: { antigravity: {} }, connected: true, models: { antigravity: [model] },
+    subscriptionAccount: { source: id === 'antigravity' ? 'local' : 'oauth', identity },
+  });
+  providersRef.providers = [agy('antigravity', 'own@example.com'), agy('antigravity-a1b2c3d4', 'added@example.com')] as unknown[];
+  renderSelector({ vendorKey: 'antigravity', modelId: 'gemini-4-neon', currentProviderId: 'antigravity-a1b2c3d4' });
+  await openDropdown();
+  expect(screen.getByRole('group', { name: 'Agy · own@example.com' })).toBeTruthy();
+  const added = screen.getByRole('group', { name: 'Agy · added@example.com' });
+  expect(within(added).getByRole('option', { name: /Gemini 4 Neon/ })).toBeTruthy();
+});

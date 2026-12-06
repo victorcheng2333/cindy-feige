@@ -7,6 +7,7 @@ import { getDeviceLinkInvokeContext, type DeviceLinkInvokeContext } from '../dev
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
   SUBSCRIPTION_ACCOUNTS_CHANNEL,
+  isAccountEngineProviderIdShape,
   isPluginEngineProviderIdShape,
   pluginLoginErrorKeys,
   isSubscriptionPoolProviderIdShape,
@@ -202,7 +203,7 @@ export function registerSubscriptionAccountsIpc(): void {
               : error instanceof Error ? error.name : typeof error,
         });
       if (reason === 'Account not found') throwIpcError('NOT_FOUND', 'Subscription account not found');
-      if (!context && isPluginEngineProviderIdShape(command.providerId)
+      if (!context && isAccountEngineProviderIdShape(command.providerId)
         && (command.action === 'login' || command.action === 'add' || command.action === 'create') && pluginLoginErrorKeys.has(reason))
         throwIpcError('SUBSCRIPTION_ACCOUNT_FAILED', reason);
       if (unreachable)

@@ -8,7 +8,8 @@ export function isLocalOnlyProviderForAgent(
   provider: Pick<Provider, 'id' | 'auth' | 'routing'>,
   agent: AgentKind,
 ): boolean {
-  if (agent === 'antigravity' || provider.id === 'antigravity') return true;
+  // Agy and the Google accounts added to it (`antigravity-<8 chars>`) run on this computer only.
+  if (agent === 'antigravity' || /^antigravity(?:-[a-z0-9]{8})?$/.test(provider.id)) return true;
   if (agent === 'codex' && provider.routing?.codex?.wireProtocol === 'openai-chat') return true;
   if (provider.auth?.method === 'oauth') {
     const brand = providerCatalogId(provider);

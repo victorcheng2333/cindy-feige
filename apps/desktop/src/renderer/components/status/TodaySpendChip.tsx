@@ -1360,6 +1360,9 @@ export function TodaySpendChip({
   const antigravityQuota = useAntigravitySubscriptionUsage(
     quotaPopoverOpen && showsAntigravityQuota,
     accountDeviceId,
+    providerId,
+    // Agy's pool runs each task on one of its accounts: show that account's quota.
+    sessionId,
   );
   const refreshRemoteCodex = React.useCallback(() => {
     if (liveRemoteCodex && remoteCodexDeviceId) requestRemoteCodexLiveRefresh(remoteCodexDeviceId, providerId ?? 'openai');
@@ -2205,7 +2208,14 @@ export function TodaySpendChip({
   }
 
   if (showsAntigravityQuota) {
-    account = buildAntigravityUsageCard(antigravityQuota.snapshot, t, antigravityQuota.waiting, modelId);
+    // The Google account the task runs as: agy's own sign-in or an account added to Agy.
+    const agyIdentity = quotaProviders.find(
+      (provider) => provider.id === (providerId ?? 'antigravity'),
+    )?.subscriptionAccount?.identity?.trim();
+    account = {
+      ...buildAntigravityUsageCard(antigravityQuota.snapshot, t, antigravityQuota.waiting, modelId),
+      ...(agyIdentity ? { identity: agyIdentity } : {}),
+    };
   }
 
   if (mixed) {

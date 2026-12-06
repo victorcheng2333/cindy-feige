@@ -41,6 +41,8 @@ import { openAcpSession, type AcpSession } from '../agy-acp/session.js';
 import { AcpConnectionClosedError, AcpRequestTimeoutError } from '../agy-acp/connection.js';
 import { asRecord, type AcpAntigravityTier, type AcpMcpServer } from '../agy-acp/protocol.js';
 import { agyClientInfo, diagnoseAgyStartup, markAgyLogs, seedAgyStateDir, startAgyAcpProcess, type AgyLogCursor } from './acp-process.js';
+import { readAgyRunEmail } from './account-identity.js';
+import { ANTIGRAVITY_PROVIDER_ID, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { describeAntigravityCatalog, resolveAntigravityModel } from './models.js';
 import {
   classifyAntigravityErrorText,
@@ -100,8 +102,12 @@ export function isAntigravityPermissionMode(mode: unknown): boolean {
 }
 
 export interface AntigravityAgentDeps extends AgentDeps {
+  /**
+   * Prepares the task's Agy folder for the task's provider. `env` is added to agy's launch
+   * environment (an added Google account runs with file token storage, see account-files.ts).
+   */
   prepareAcp(options: StartSessionOptions, memory: { enabled: boolean; scopeKey?: string }):
-    Promise<{ stateDir: string; servers: AcpMcpServer[]; dispose(): void }>;
+    Promise<{ stateDir: string; servers: AcpMcpServer[]; dispose(): void; env?: NodeJS.ProcessEnv }>;
   getEnv(): NodeJS.ProcessEnv;
   /** Instructions for Agy's own shell and file tools, which device-hosted tasks do not have. */
   localSystemPrompt?: string;
@@ -151,12 +157,18 @@ function antigravityCapabilities(session: AcpSession, options?: { includeCindyAu
 }
 
 export interface ProbeAntigravityCatalogOptions {
-  /** Optional callback receiving sanitized session metadata such as the subscription tier. */
-  onMeta?: (meta: { tier?: AcpAntigravityTier }) => void;
+  /**
+   * Optional callback receiving sanitized session metadata: the subscription tier and the
+   * signed-in email from this run's own log (see account-identity.ts). The email is presentation
+   * data and must not be logged.
+   */
+  onMeta?: (meta: { tier?: AcpAntigravityTier; email?: string }) => void;
   /** Max wait (ms) for post-handshake `available_commands_update` / `usage_update` notifications. */
   initialUpdateSettleMs?: number;
   /** Cindy's own version, reported to Agy as ACP `clientInfo.version`. */
   clientVersion?: string;
+  /** Runs on the probe's fresh Gemini dir before agy starts (e.g. to place an added account's sign-in). */
+  prepareStateDir?: (directory: string) => Promise<void>;
 }
 
 /** The same ACP handshake used by a task, with no prompt or registered tools. */
@@ -170,6 +182,7 @@ export async function probeAntigravityCatalog(
   let endpoint: ReturnType<typeof startAgyAcpProcess> | undefined;
   try {
     await seedAgyStateDir(directory);
+    await options?.prepareStateDir?.(directory);
     endpoint = startAgyAcpProcess(binary, directory, directory, env);
     const session = await openAcpSession({
       agentKind: 'antigravity', transport: endpoint.transport, cwd: directory,
@@ -178,7 +191,11 @@ export async function probeAntigravityCatalog(
     });
     try {
       await session.waitForInitialUpdates(options?.initialUpdateSettleMs ?? 150);
-      options?.onMeta?.({ tier: session.antigravityTier });
+      if (options?.onMeta) {
+        // `session/new` used the sign-in, so this run's logs name the account.
+        const email = await readAgyRunEmail(directory);
+        options.onMeta({ tier: session.antigravityTier, ...(email ? { email } : {}) });
+      }
       return antigravityCapabilities(session);
     } finally {
       await session.close();
@@ -339,7 +356,9 @@ export class AntigravityAgent extends BaseAgent {
       if (hosted?.guest) {
         throw new Error('Agy remote execution is available for your own computers only.');
       }
-      if (opts.providerId && opts.providerId !== this.kind) throw new Error('Agy requires its own model source.');
+      if (opts.providerId && !isBuiltinAgyProviderId(opts.providerId)) throw new Error('Agy requires its own model source.');
+      // The Google account (agy's own sign-in or an added one) is fixed when agy starts.
+      const sessionProviderId = opts.providerId || ANTIGRAVITY_PROVIDER_ID;
       if (!isAntigravityPermissionMode(mode)) throw new Error('Unsupported Agy permission mode.');
       if (hosted) {
         const version = await this.readCliVersion();
@@ -473,7 +492,7 @@ export class AntigravityAgent extends BaseAgent {
             (message) => this.agyDeps.logger.warn('antigravity: Skill invocation left unexpanded', { message }),
           );
       const agySettings = this.agyDeps.getSettings?.();
-      const agyEnv = this.agyDeps.getEnv();
+      const agyEnv = { ...this.agyDeps.getEnv(), ...(taskBridge.env ?? {}) };
       const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
       await seedAgyStateDir(stateDir, {
         ...(nativeHomeDir ? { homeDir: nativeHomeDir } : {}),
@@ -663,8 +682,15 @@ export class AntigravityAgent extends BaseAgent {
         abort: () => session.abort(),
         close: () => session.close(),
         compactSession: instructions => session.compact(instructions),
+        // Another Agy account needs a new agy process: the host closes this runtime (or waits
+        // for the turn to end) and starts the next one on the selected account.
+        requiresModelSwitchRebuild: (_model, switchOptions) =>
+          isBuiltinAgyProviderId(switchOptions?.providerId) && switchOptions.providerId !== sessionProviderId,
         setModel: async (model, settings) => {
-          if (settings?.providerId && settings.providerId !== this.kind) throw new Error('Agy requires its own model source.');
+          if (settings?.providerId && !isBuiltinAgyProviderId(settings.providerId)) throw new Error('Agy requires its own model source.');
+          if (settings?.providerId && settings.providerId !== sessionProviderId) {
+            throw new Error('Switching the Agy account restarts this task; send the next message to continue.');
+          }
           await setModel(model, settings?.effort);
         },
         setEffort: effort => session.setEffort(effort),

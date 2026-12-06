@@ -1,6 +1,7 @@
 import type { AntigravityQuotaSnapshot } from '../../shared/antigravityQuota.js';
 import { isBailianPersonalUsageRoute } from '../../shared/bailianPersonalUsage.js';
 import { isAntigravityEngine } from '@cindy/maker-shared/branding';
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { currentMimoTokenPlanSnapshot } from '../../shared/mimoTokenPlanUsage.js';
 import { currentStepFunPlanBuckets } from '../../shared/stepFunPlanUsage.js';
 import { PROVIDER_ACCOUNT_USAGE_AGENTS, type ProviderAccountUsageResult } from '../../shared/providerAccountUsage.js';
@@ -104,6 +105,18 @@ export interface MenubarCollectDeps {
   nowMs: number;
   listProviders(): Promise<ProviderView[]>;
   readAntigravity?(): Promise<AntigravityQuotaSnapshot | null>;
+  /** Usage of an account taken out of Agy's pool (`antigravity-<8 chars>`). */
+  readAgyAccount?(providerId: string): Promise<AntigravityQuotaSnapshot | null>;
+  /** Each unpaused Google account of an Agy source with its quota (one menu entry each). */
+  readAgyPool?(providerId: string): Promise<Array<{
+    accountId: string;
+    identity?: string;
+    snapshot: AntigravityQuotaSnapshot | null;
+    /** The same windows with the models each limits (one tube per account, focused on the models in use). */
+    usage?: GhostHarnessUsage | null;
+  }> | null>;
+  /** The Agy source and pool account a task runs on. */
+  readAgyTaskAccount?(sessionId: string, providerId: string | null | undefined): { sourceId: string; accountId?: string };
   /** Null means the provider still uses the original single-account reader. */
   readSubscriptionPool?(providerId: string): Promise<SubscriptionPoolView | null>;
   readBailianPersonal?(providerId: string): Promise<ProviderAccountUsageResult>;
@@ -189,7 +202,26 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
   let hasBailianPersonalSource = false;
   const subscriptionReads = providers.map(async (provider): Promise<MenubarSourceInput | MenubarSourceInput[] | null> => {
     if (!provider.connected || provider.suspended || provider.removed) return null;
+    // A merged Agy source (or a per-account source before Agy's pool) is shown by its pool.
+    if (isBuiltinAgyProviderId(provider.id) && provider.subscriptionPoolAlias) return null;
+    if (isBuiltinAgyProviderId(provider.id) && deps.readAgyPool) {
+      const providerId = provider.id;
+      const accounts = await safe(`agy-pool:${providerId}`, async () => await deps.readAgyPool!(providerId), null);
+      if (accounts?.length) {
+        // Like the Claude and Codex pools: one tube for the pool (×N), each account one layer down
+        // (owner decision 2026-12-07).
+        return accounts.flatMap(entry => entry.usage !== undefined
+          ? [agyPoolAccountSource(provider, entry.accountId, entry.identity, entry.usage, deps.nowMs)]
+          : antigravitySources(provider, entry.snapshot, deps.nowMs, {
+            key: entry.accountId, ...(entry.identity ? { identity: entry.identity } : {}),
+          }));
+      }
+    }
     if (provider.id === 'antigravity') return antigravitySources(provider, await safe('antigravity', async () => await deps.readAntigravity?.() ?? null, null), deps.nowMs);
+    if (isAgyAccountProviderId(provider.id)) {
+      const providerId = provider.id;
+      return antigravitySources(provider, await safe(providerId, async () => await deps.readAgyAccount?.(providerId) ?? null, null), deps.nowMs);
+    }
     // Migrated routes remain addressable for old tasks, but are now displayed by the pool.
     if (provider.subscriptionPoolAlias && deps.readSubscriptionPool) return null;
     if ((isSubscriptionProvider(provider.id) || provider.subscriptionPool || provider.subscriptionAccountPool) && deps.readSubscriptionPool) {
@@ -301,7 +333,8 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
     }
     if (consuming.has(source.id) && !(source.kind === 'subscription' && (source.pooled || source.family === 'bailian-personal'))) source.consuming = true;
   }
-  markConsumingAntigravityPools(sources, tasks, consuming);
+  markConsumingAntigravityPools(sources, tasks, consuming, deps.readAgyTaskAccount);
+  focusAgyPoolAccounts(sources, tasks, deps.readAgyTaskAccount);
   const routingSubscriptions: MenubarSubscriptionInput[] = [
     ...sources.filter((source): source is MenubarSubscriptionInput => source.kind === 'subscription' && !source.routingAgent),
     ...localPlanReadings.map(source => (source.family === 'zhipu' || source.family === 'mimo-token-plan') ? currentZhipuQuota(source, collectedAt) : source),
@@ -1556,6 +1589,7 @@ function markConsumingAntigravityPools(
   sources: readonly MenubarSourceInput[],
   tasks: readonly MenubarTaskInput[],
   consuming: ReadonlySet<string>,
+  readTaskAccount?: MenubarCollectDeps['readAgyTaskAccount'],
 ): void {
   const agyPools = sources.filter(
     (source): source is MenubarSubscriptionInput =>
@@ -1563,15 +1597,25 @@ function markConsumingAntigravityPools(
   );
   if (agyPools.length === 0) return;
   const runningAgyTasks = tasks.filter(
-    (task) => task.running && (task.providerId === 'antigravity' || task.routeAgentKind === 'antigravity'),
+    (task) => task.running && (isBuiltinAgyProviderId(task.providerId) || task.routeAgentKind === 'antigravity'),
   );
   if (runningAgyTasks.length === 0 && !consuming.has('antigravity')) return;
+  // A task uses one Google account: the pool account it runs on, within its source.
+  const taskAccount = (task: (typeof runningAgyTasks)[number]) => readTaskAccount?.(task.sessionId, task.providerId)
+    ?? { sourceId: isAgyAccountProviderId(task.providerId) ? task.providerId! : 'antigravity' };
+  const usesPool = (task: (typeof runningAgyTasks)[number], pool: MenubarSubscriptionInput) => {
+    const used = taskAccount(task);
+    const account = agySourceAccounts.get(pool);
+    return pool.providerId === used.sourceId
+      && (!used.accountId || !account || account === used.accountId);
+  };
 
   let matchedSpecific = false;
   for (const task of runningAgyTasks) {
     const model = task.routeModel ?? task.model;
     if (!model) continue;
     for (const pool of agyPools) {
+      if (!usesPool(task, pool)) continue;
       if (pool.displayName && antigravityPoolMatchesModel(pool.displayName, model)) {
         pool.consuming = true;
         matchedSpecific = true;
@@ -1579,34 +1623,119 @@ function markConsumingAntigravityPools(
     }
   }
   if (!matchedSpecific) {
-    for (const pool of agyPools) pool.consuming = true;
+    for (const pool of agyPools) {
+      if (!runningAgyTasks.length || runningAgyTasks.some(task => usesPool(task, pool))) pool.consuming = true;
+    }
   }
 }
+
+/**
+ * One account of Agy's pool as one tube with every quota window (Gemini, Claude and GPT; 5 hours and
+ * a week). The tube reads the windows of the models in use (`focusAgyPoolAccounts`); the detail page
+ * lists them all.
+ */
+export function agyPoolAccountSource(
+  provider: ProviderView,
+  accountId: string,
+  identity: string | undefined,
+  usage: GhostHarnessUsage | null,
+  nowMs: number,
+): MenubarSubscriptionInput {
+  const windows = pluginEngineUsageWindows(usage, nowMs);
+  const accountPart = accountId === 'default' ? '' : `:account:${accountId}`;
+  const source: MenubarSubscriptionInput = {
+    kind: 'subscription',
+    id: `${provider.id}${accountPart}`,
+    providerId: provider.id,
+    pooled: true,
+    family: 'antigravity',
+    logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
+    brand: 'Agy',
+    account: identity?.trim() || accountIdentity(provider),
+    plan: null,
+    windows,
+    credits: null,
+    creditsUnlimited: false,
+    prepaidUsd: null,
+    updatedAtMs: windows.length > 0 ? usage?.updatedAt ?? null : null,
+    accountKeys: [`antigravity${accountPart}`],
+  };
+  agySourceAccounts.set(source, accountId);
+  return source;
+}
+
+/**
+ * Which models each Agy pool tube reads: the model of a task running on that account, otherwise
+ * the model of the latest Agy task, otherwise Gemini. A tube never mixes the two model groups.
+ */
+function focusAgyPoolAccounts(
+  sources: readonly MenubarSourceInput[],
+  tasks: readonly MenubarTaskInput[],
+  readTaskAccount?: MenubarCollectDeps['readAgyTaskAccount'],
+): void {
+  const pools = sources.filter((source): source is MenubarSubscriptionInput =>
+    source.kind === 'subscription' && source.family === 'antigravity' && agySourceAccounts.has(source)
+    && source.windows.some(window => window.models !== undefined));
+  if (!pools.length) return;
+  const agyTasks = tasks.filter(task => isBuiltinAgyProviderId(task.providerId) || task.routeAgentKind === 'antigravity');
+  const modelOf = (task: MenubarTaskInput) => task.routeModel ?? task.model;
+  const latest = [...agyTasks].sort((a, b) => b.lastActiveAtMs - a.lastActiveAtMs).find(task => !!modelOf(task));
+  for (const pool of pools) {
+    const account = agySourceAccounts.get(pool);
+    const offered = new Set(pool.windows.flatMap(window => window.models ?? []));
+    const running = agyTasks.filter((task) => {
+      if (!task.running || !modelOf(task) || !offered.has(modelOf(task)!)) return false;
+      const used = readTaskAccount?.(task.sessionId, task.providerId);
+      return used?.accountId === account;
+    }).map(modelOf) as string[];
+    const recent = latest && offered.has(modelOf(latest)!) ? [modelOf(latest)!] : [];
+    const gemini = [...offered].filter(id => /gemini/i.test(id)).slice(0, 1);
+    const focus = running.length ? running : recent.length ? recent : gemini;
+    if (focus.length) pool.focusModels = [...new Set(focus)].map(id => ({ id, displayName: null, group: null }));
+  }
+}
+
+/** The pool account each Agy menu entry stands for (entries of one source, one per account). */
+const agySourceAccounts = new WeakMap<MenubarSubscriptionInput, string>();
 
 export function antigravitySources(
   provider: ProviderView,
   snapshot: AntigravityQuotaSnapshot | null,
   nowMs: number,
+  /** One account of Agy's pool (agy's own sign-in keeps the source's plain ids). */
+  poolAccount?: { key: string; identity?: string },
 ): MenubarSubscriptionInput[] {
   const activeWindows = (snapshot?.windows ?? []).filter(
     (window) => window.resetsAtMs === null || window.resetsAtMs > nowMs,
   );
+  // Each Google account (agy's own sign-in or one added to Agy) keeps its own rows.
+  const account = poolAccount?.identity?.trim() || accountIdentity(provider);
+  // `:account:<id>` ends the id, as for other pools; agy's own sign-in has none (`default`).
+  const accountPart = poolAccount && poolAccount.key !== 'default' ? `:account:${poolAccount.key}` : '';
+  const groupKeyPrefix = provider.id === 'antigravity' ? 'antigravity' : provider.id;
+  // Accounts of Agy's pool fold into one tube per model group (like other pools' ×N tubes).
+  const pooled = poolAccount ? { pooled: true as const } : {};
+  const remember = (sources: MenubarSubscriptionInput[]) => {
+    if (poolAccount) for (const source of sources) agySourceAccounts.set(source, poolAccount.key);
+    return sources;
+  };
   if (activeWindows.length === 0) {
-    return [{
+    return remember([{
       kind: 'subscription',
-      id: provider.id,
+      id: `${provider.id}${accountPart}`,
       providerId: provider.id,
+      ...pooled,
       family: 'antigravity',
       logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
       brand: 'Agy',
-      account: null,
+      account,
       plan: null,
       windows: [],
       credits: null,
       creditsUnlimited: false,
       prepaidUsd: null,
       updatedAtMs: snapshot?.fetchedAtMs ?? null,
-    }];
+    }]);
   }
 
   const grouped = new Map<string, typeof activeWindows>();
@@ -1632,12 +1761,13 @@ export function antigravitySources(
       }));
     result.push({
       kind: 'subscription',
-      id: `${provider.id}:group:${slug}`,
+      id: `${provider.id}:group:${slug}${accountPart}`,
       providerId: provider.id,
+      ...pooled,
       family: 'antigravity',
       logoSvg: MENUBAR_HARNESS_LOGOS.antigravity,
       brand: 'Agy',
-      account: null,
+      account,
       displayName: label,
       plan: label,
       windows,
@@ -1645,10 +1775,10 @@ export function antigravitySources(
       creditsUnlimited: false,
       prepaidUsd: null,
       updatedAtMs: snapshot?.fetchedAtMs ?? null,
-      accountKeys: [`antigravity:group:${slug}`],
+      accountKeys: [`${groupKeyPrefix}:group:${slug}${accountPart}`],
     });
   }
-  return result;
+  return remember(result);
 }
 
 export function antigravitySource(provider: ProviderView, snapshot: AntigravityQuotaSnapshot | null, nowMs: number): MenubarSubscriptionInput {

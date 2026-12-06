@@ -4,8 +4,10 @@ import {
   ANTIGRAVITY_MARK_DATA_URL,
   GOOGLE_GEMINI_MARK_DATA_URL,
   GOOGLE_GEMINI_PROVIDER_NAME,
+  isAgyAccountProviderId,
   isAntigravityPluginId,
   isAntigravityProviderId,
+  isBuiltinAgyProviderId,
   normalizeAntigravityProviderName,
   pluginEngineDefaultProviderName,
   pluginEngineHarnessIconDataUrl,
@@ -70,5 +72,24 @@ describe('Antigravity display identity', () => {
     expect(pluginEngineProviderIconDataUrl(other)).toBe('data:image/png;base64,dsh');
     expect(pluginEngineHarnessName(other)).toBe('DeepSeek Harness');
     expect(pluginEngineHarnessIconDataUrl(other)).toBe('data:image/png;base64,dsh');
+  });
+});
+
+// Unit: Google accounts added to the built-in Agy are separate model sources. The id shape is the
+// only thing that tells them apart from other providers, so near misses must stay out.
+describe('built-in Agy model sources', () => {
+  it('accepts Agy and the accounts added to it', () => {
+    expect(isBuiltinAgyProviderId('antigravity')).toBe(true);
+    expect(isBuiltinAgyProviderId('antigravity-a1b2c3d4')).toBe(true);
+    expect(isAgyAccountProviderId('antigravity-a1b2c3d4')).toBe(true);
+    expect(isAgyAccountProviderId('antigravity')).toBe(false);
+  });
+
+  it('rejects other shapes and the official plugin sources', () => {
+    for (const id of ['antigravity-A1B2C3D4', 'antigravity-a1b2c3d', 'antigravity-a1b2c3d45', 'antigravity-', 'antigravity-a1b2-3d4',
+      'acp-plugin:agy-plugin:antigravity', 'xantigravity-a1b2c3d4', '', null, undefined, 42]) {
+      expect(isBuiltinAgyProviderId(id)).toBe(false);
+      expect(isAgyAccountProviderId(id)).toBe(false);
+    }
   });
 });

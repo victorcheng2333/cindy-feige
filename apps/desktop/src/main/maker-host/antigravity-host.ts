@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { getUserDataDir } from '../userDataPath.js';
@@ -24,6 +24,14 @@ import * as activeCatalog from './active-catalog.js';
 import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigravityQuota, type AntigravityQuotaSnapshot } from './antigravity-quota.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { getRipgrepBinaryPath } from './runtime-configs.js';
+import {
+  agyPoolModelsFallback,
+  configureAgyAccounts,
+  invalidateAgyAccountQuotas,
+  prepareAgyTaskAccount,
+  refreshAgyAccountConnections,
+  resetAgyAccountCaches,
+} from './antigravity-accounts.js';
 
 const exec = promisify(execFile);
 
@@ -79,6 +87,9 @@ export function refreshAntigravityProxyRouting(): void {
   clearPersistedAntigravityQuota();
   notifyAntigravityQuotaChanged({ connected: false, snapshot: null });
   void readAntigravityConnection({ allowSideEffects: true }).catch(() => undefined);
+  // Added accounts share the proxy and CLI.
+  resetAgyAccountCaches();
+  refreshAgyAccountConnections();
 }
 function binaryPath(): string | undefined {
   // Process groups provide task-scoped stop/kill on macOS.
@@ -128,6 +139,8 @@ let snapshot: {
   runtimeVerifiedContextModels?: ReadonlySet<string>;
   /** Sanitized subscription plan label from `_meta.antigravity.tier.name`, e.g. `Google AI Ultra`. */
   tierName?: string;
+  /** Signed-in Google account from the probe's own agy log. Presentation only: never logged. */
+  email?: string;
   expiresAt: number;
   failure: ProviderModelDiscoveryFailure | null;
 } | undefined;
@@ -358,10 +371,15 @@ function quotaScope() {
   return JSON.stringify([getActiveAppSession().generation, ownerScopedUserDataPath('antigravity'), executable]);
 }
 
-/** Marks the cached quota stale so the next read reflects usage from a turn that just ended. */
-export function invalidateAntigravityQuota(): void {
+function invalidateOwnAntigravityQuota(): void {
   quotaGeneration += 1;
   if (quota) quota = { ...quota, expiresAt: 0 };
+}
+
+/** Marks the cached quota stale so the next read reflects usage from a turn that just ended. */
+export function invalidateAntigravityQuota(): void {
+  invalidateOwnAntigravityQuota();
+  invalidateAgyAccountQuotas();
 }
 
 export interface AntigravityQuotaChangePayload {
@@ -539,6 +557,16 @@ function currentTierName(): string | undefined {
   return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.tierName : undefined;
 }
 
+/** The Google account of agy's global sign-in, when the last model check found it. */
+export function antigravityAccountEmail(): string | undefined {
+  return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.email : undefined;
+}
+
+/** The plan of agy's global sign-in, e.g. `Google AI Ultra`. */
+export function antigravityTierName(): string | undefined {
+  return currentTierName();
+}
+
 function readActiveModelRegistry() {
   try {
     return typeof activeCatalog.getActiveModelRegistry === 'function'
@@ -549,7 +577,7 @@ function readActiveModelRegistry() {
   }
 }
 
-function enrichAntigravityCapabilities(capabilities: Capabilities): {
+export function enrichAntigravityCapabilities(capabilities: Capabilities): {
   capabilities: Capabilities;
   runtimeVerifiedContextModels: ReadonlySet<string>;
 } {
@@ -604,6 +632,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
     let capabilities: Capabilities | undefined;
     let runtimeVerifiedContextModels: ReadonlySet<string> | undefined;
     let discoveredTier: string | undefined;
+    let discoveredEmail: string | undefined;
     let failureKind: ProviderModelDiscoveryFailure['kind'] | null = null;
     try {
       const probe = path.join(scope, 'discovery');
@@ -611,7 +640,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
       // Discovery must not trigger a background CLI self-update mid-probe.
       const env = { ...configuredEnvironment(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
       const rawCapabilities = await probeAntigravityCatalog(bin, probe, env, {
-        onMeta: ({ tier }) => { discoveredTier = tier?.name; },
+        onMeta: ({ tier, email }) => { discoveredTier = tier?.name; discoveredEmail = email; },
         clientVersion,
       });
       const enriched = enrichAntigravityCapabilities(rawCapabilities);
@@ -638,6 +667,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
     const retainedCapabilities = retainPrevious ? snapshot?.capabilities : failure ? undefined : capabilities;
     const retainedVerified = retainPrevious ? snapshot?.runtimeVerifiedContextModels : failure ? undefined : runtimeVerifiedContextModels;
     const retainedTier = retainPrevious ? snapshot?.tierName : failure ? undefined : discoveredTier;
+    const retainedEmail = retainPrevious ? snapshot?.email : failure ? undefined : discoveredEmail;
     const failures = failure ? (discoveryFailures?.scope === scope ? discoveryFailures.count : 0) + 1 : 0;
     discoveryFailures = failures ? { scope, count: failures } : undefined;
     const ttl = failure
@@ -648,6 +678,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
       capabilities: retainedCapabilities,
       runtimeVerifiedContextModels: retainedVerified,
       tierName: retainedTier,
+      ...(retainedEmail ? { email: retainedEmail } : {}),
       expiresAt: now + ttl,
       failure,
     };
@@ -659,10 +690,19 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
   return options.waitForDiscovery ? promise : currentModels().length > 0;
 }
 
+/** Models of the "Agy" source: agy's own sign-in, or an added account of the pool while it has none. */
+function poolCapabilities(): Capabilities | undefined {
+  const own = currentCapabilities();
+  return own?.availableModels.length ? own : agyPoolModelsFallback()?.capabilities ?? own;
+}
+
 export function antigravityProvider(): Provider | undefined {
   if (!executable) return undefined;
   const scope = ownerScopedUserDataPath('antigravity');
-  const verifiedModels = snapshot?.scope === scope ? snapshot.runtimeVerifiedContextModels : undefined;
+  const own = currentModels().length > 0;
+  const verifiedModels = own
+    ? snapshot?.scope === scope ? snapshot.runtimeVerifiedContextModels : undefined
+    : agyPoolModelsFallback()?.runtimeVerifiedContextModels;
   return {
     id: 'antigravity',
     name: 'Agy',
@@ -670,7 +710,7 @@ export function antigravityProvider(): Provider | undefined {
     agents: ['antigravity'],
     auth: { method: 'oauth' },
     routing: { antigravity: { upstream: 'https://antigravity.google', authStrategy: 'none' } },
-    models: { antigravity: currentModels().map(({ id, displayName, contextWindow, efforts, defaultEffort, defaultEnabled, effortsUnknown }) => ({
+    models: { antigravity: (poolCapabilities()?.availableModels ?? []).map(({ id, displayName, contextWindow, efforts, defaultEffort, defaultEnabled, effortsUnknown }) => ({
       id, name: displayName, contextWindow,
       ...(contextWindow > 0 ? { contextWindowVerified: verifiedModels?.has(id) === true } : {}),
       efforts: [...(efforts ?? [])], defaultEffort,
@@ -798,6 +838,27 @@ export function buildAntigravityAgent(
   executable = binaryPath();
   if (!executable) return null;
   scheduleOrphanedAgySweep(executable, logger);
+  configureAgyAccounts({
+    binary: () => executable,
+    env: configuredEnvironment,
+    clientVersion: () => clientVersion,
+    cliVersion: bin => readAntigravityCliVersion(bin),
+    useG1Credits: readConfiguredUseG1Credits,
+    enrich: enrichAntigravityCapabilities,
+    classifyFailure: discoveryFailureKind,
+    ownEmail: antigravityAccountEmail,
+    ownTier: currentTierName,
+    ownModels: currentCapabilities,
+    readOwnConnection: () => readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true }),
+    ownFailure: antigravityModelDiscoveryFailure,
+    readOwnQuota: force => readAntigravityQuota({ force }),
+    invalidateOwnQuota: invalidateOwnAntigravityQuota,
+    signInOwn: async (signal) => {
+      await changeAgyAccount('authenticate', signal);
+      return readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true });
+    },
+    onChanged: () => activeCatalog.notifyLocalHarnessProviderChanged(),
+  });
   return new AntigravityAgent({
     binaryPath: executable,
     ...(appVersion ? { clientVersion: appVersion } : {}),
@@ -816,7 +877,7 @@ export function buildAntigravityAgent(
     },
     getEnv: configuredEnvironment,
     localSystemPrompt: antigravitySystemPrompt,
-    getDiscoveredCapabilities: currentCapabilities,
+    getDiscoveredCapabilities: poolCapabilities,
     getCliVersion: () => readAntigravityCliVersion(executable),
     getSettings: () => ({
       useG1Credits: readConfiguredUseG1Credits(),
@@ -830,10 +891,16 @@ export function buildAntigravityAgent(
       try {
         await mkdir(stateDir, { mode: 0o700, recursive: true });
         if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
+        // The Google account the pool chose: links to an added account's sign-in, or none for agy's own.
+        const account = opts[NATIVE_SUBSCRIPTION_ACCOUNT];
+        account?.assertCurrent?.();
+        const accountEnv = await prepareAgyTaskAccount(stateDir, account);
+        if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
+        const env = accountEnv ? { env: accountEnv } : {};
         if (opts.deviceHosted) {
           // Device-hosted tasks reach the task computer's MCP servers (`cindy_exec`, etc.)
           // through the task's loopback tunnel; never expose this computer's local MCP bridge.
-          return { stateDir, dispose: release, servers: [] };
+          return { stateDir, dispose: release, servers: [], ...env };
         }
         const bridge = await getPiExtraSpawnConfig(providers, logger, {
           agentKind: 'antigravity',
@@ -860,6 +927,7 @@ export function buildAntigravityAgent(
         const transport = bridge?.mcpBridge;
         return {
           stateDir,
+          ...env,
           dispose() {
             try { bridge?.disposeSessionCtx?.(); }
             finally { release(); }

@@ -680,3 +680,34 @@ describe('alias exact-route overrides in provider snapshots', () => {
     expect((await svc.listProviders())[0].models.codex!.every((m) => m.selectionAliasKey)).toBe(true);
   });
 });
+
+// Unit: Agy and the Google accounts added to it show as "Agy · email": the email travels as the
+// provider's subscription account, and an added account is connected through its own reader.
+describe('built-in Agy accounts', () => {
+  const agy = (id: string) => ({
+    id, name: 'Agy', source: 'builtin' as const, agents: ['antigravity' as const], auth: { method: 'oauth' as const },
+    routing: { antigravity: { upstream: 'https://antigravity.google', authStrategy: 'none' as const } },
+    models: { antigravity: [{ id: 'gemini-fixture', name: 'Gemini fixture', contextWindow: 0, efforts: [], defaultEffort: null }] },
+  });
+  it('carries each Agy account email and connects added accounts separately', async () => {
+    const catalog = { ...BUNDLED_CATALOG, providers: [...BUNDLED_CATALOG.providers, agy('antigravity'), agy('antigravity-a1b2c3d4')] };
+    const read = vi.fn(() => false);
+    const svc = createProviderService({
+      getCatalog: () => catalog,
+      connection: { xd: read, anthropic: read, openai: read, xai: read },
+      antigravityConnected: () => true,
+      antigravityAccountConnected: id => id === 'antigravity-a1b2c3d4',
+      subscriptionAccountInfo: async id => ({
+        source: id === 'antigravity' ? 'local' as const : 'oauth' as const,
+        identity: id === 'antigravity' ? 'own@example.com' : id === 'antigravity-a1b2c3d4' ? 'added@example.com' : undefined,
+      }),
+    });
+    const views = await svc.listProviders({ allowSideEffects: true });
+    expect(views.find(view => view.id === 'antigravity')).toMatchObject({
+      connected: true, subscriptionAccount: { source: 'local', identity: 'own@example.com' },
+    });
+    expect(views.find(view => view.id === 'antigravity-a1b2c3d4')).toMatchObject({
+      connected: true, subscriptionAccount: { source: 'oauth', identity: 'added@example.com' },
+    });
+  });
+});

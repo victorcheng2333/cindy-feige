@@ -279,3 +279,34 @@ it('passes display-only tiers to the selector without opening runtime efforts', 
   });
   expect(sections[0].models[0]).toMatchObject({ efforts: ['medium'], displayEfforts: ['low', 'medium', 'max'] });
 });
+
+// Unit (2026-12-06, Agy account pool): a merged source carries its pool's models so old tasks still
+// resolve. The grouped picker must not list it as an extra group, and a choice saved on a source that
+// runs exactly as its pool is shown on the pool's row.
+describe('merged account sources in sections', () => {
+  const models = [model('m1', 'Model 1'), model('m2', 'Model 2')];
+  const pool = { ...provider('pool', 'Agy', models), connected: true };
+  const alias: ProviderView = {
+    ...provider('pool-abcd1234', 'Agy', models), connected: true,
+    subscriptionPoolAlias: true, subscriptionPoolTarget: 'pool',
+  };
+  const ids = (sections: ReturnType<typeof buildProviderSections>) =>
+    sections.map(({ provider, models: rows }) => [provider.id, rows.map((row) => row.id)]);
+
+  it('lists an alias only for its exact saved row', () => {
+    expect(ids(buildProviderSections({ providers: [pool, alias], agent: 'claude-code', isVisible: () => true })))
+      .toEqual([['pool', ['m1', 'm2']]]);
+    expect(ids(buildProviderSections({
+      providers: [pool, alias], agent: 'claude-code', isVisible: () => true,
+      selectedProviderId: alias.id, selectedModelId: 'm1',
+    }))).toEqual([['pool', ['m1', 'm2']], ['pool-abcd1234', ['m1']]]);
+  });
+
+  it('shows a saved choice on an alias that follows its pool as the pool row', () => {
+    const following = { ...alias, subscriptionPoolAliasFollowsTarget: true as const };
+    expect(ids(buildProviderSections({
+      providers: [pool, following], agent: 'claude-code', isVisible: () => true,
+      selectedProviderId: following.id, selectedModelId: 'm1',
+    }))).toEqual([['pool', ['m1', 'm2']]]);
+  });
+});

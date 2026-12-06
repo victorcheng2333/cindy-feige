@@ -1281,6 +1281,24 @@ describe('maker usage IPC handlers', () => {
     expect(readAntigravitySubscriptionUsage).toHaveBeenCalledOnce();
   });
 
+  // Unit (2026-12-06): a task's quota card reads the Agy pool account the task runs on.
+  it('reads the Agy pool account of a task only with an Agy source and a task id', async () => {
+    const harness = new IpcHarness();
+    const result = { providerId: 'antigravity', connected: false, status: 'unavailable', snapshot: null };
+    const readAntigravitySubscriptionUsage = vi.fn().mockResolvedValue(result);
+    registerMakerUsageHandlers(harness, makeUsageDeps({ assertTrustedSender: vi.fn(), readAntigravitySubscriptionUsage }));
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity', 'task-1')).resolves.toEqual(result);
+    expect(readAntigravitySubscriptionUsage).toHaveBeenLastCalledWith('antigravity', 'task-1');
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity-abcd1234', 'task-2')).resolves.toEqual(result);
+    expect(readAntigravitySubscriptionUsage).toHaveBeenLastCalledWith('antigravity-abcd1234', 'task-2');
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'openai', 'task-1')).rejects.toThrow(/INVALID_PARAMS/);
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity', 42)).rejects.toThrow(/INVALID_PARAMS/);
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity', 'task-1', 'extra')).rejects.toThrow(/INVALID_PARAMS/);
+    // Without a task, `antigravity` itself is still not an account argument (older behavior).
+    await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity')).rejects.toThrow(/INVALID_PARAMS/);
+    expect(readAntigravitySubscriptionUsage).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects SuperGrok usage reads from untrusted senders', async () => {
     const harness = new IpcHarness();
     const readXaiSubscriptionUsageSnapshot = vi

@@ -1,7 +1,9 @@
 import { currentStepFunPlanBuckets, type StepFunPlanUsageSnapshot } from '../../../shared/stepFunPlanUsage';
 import type { BailianPersonalUsageSnapshot } from '../../../shared/bailianPersonalUsage';
 /** Provider snapshots are adapted here; the card renders only this common presentation model. */
-import type { AntigravityQuotaSnapshot } from '../../../shared/antigravityQuota';
+import { matchAntigravityQuotaGroup, type AntigravityQuotaSnapshot } from '../../../shared/antigravityQuota';
+
+export { matchAntigravityQuotaGroup };
 import type { CommandCodeUsageSnapshot } from '../../../shared/commandCodeUsage';
 import { kimiUsageWindowMinutes, type KimiCodingUsageSnapshot } from '../../../shared/kimiCodingUsage';
 import { currentMimoTokenPlanSnapshot, type MimoTokenPlanUsageSnapshot } from '../../../shared/mimoTokenPlanUsage';
@@ -265,19 +267,6 @@ export function buildZhipuUsageCard(
 }
 
 /** Matches an Agy `/usage` quota group label against the currently selected Agy model ID. */
-export function matchAntigravityQuotaGroup(groupName: string, modelId?: string | null): boolean {
-  const model = (modelId ?? '').trim().toLowerCase();
-  const group = groupName.trim().toLowerCase();
-  if (!model || !group) return false;
-  if (model.includes('claude')) return group.includes('claude');
-  if (model.includes('gpt') || model.includes('oss')) return group.includes('gpt') || group.includes('openai');
-  if (model.includes('flash')) return group.includes('flash') || group.includes('gemini');
-  if (model.includes('gemini') || model.includes('orchestrator')) {
-    return group.includes('gemini') || group.includes('pro');
-  }
-  return false;
-}
-
 /** Agy returns remaining percentages for each model group and period independently. */
 export function buildAntigravityUsageCard(
   snapshot: AntigravityQuotaSnapshot | null,

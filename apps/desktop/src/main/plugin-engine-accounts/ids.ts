@@ -8,6 +8,8 @@ import { randomBytes } from 'node:crypto';
 
 import { ACP_PLUGIN_PROVIDER_PREFIX } from '@cindy/maker-core';
 
+import { BUILTIN_AGY_ENGINE_KEY } from '../../shared/subscriptionAccounts.js';
+
 import { ENGINE_KEY_RE, PROVIDER_SUFFIX_RE } from './store.js';
 
 export interface PluginEngineProviderRef {
@@ -20,6 +22,35 @@ export interface PluginEngineProviderRef {
   suffix: string | null;
   /** Non-null when this task pairs the harness with a Cindy host model provider (`…@<hostProviderId>`). */
   hostProviderId?: string;
+  /** A built-in engine (the built-in Agy), not a plugin's. */
+  builtin?: true;
+}
+
+/**
+ * The built-in Agy's account pool (2026-12-06). Its providers keep their own ids — `antigravity`
+ * and, for an account taken out of the pool, `antigravity-<8 lowercase letters or digits>` — so
+ * tasks, routes and older clients keep naming them as before. No plugin instance starts with `_`.
+ */
+export { BUILTIN_AGY_ENGINE_KEY };
+const BUILTIN_AGY_PROVIDER_RE = /^antigravity(?:-([a-z0-9]{8}))?$/;
+
+function parseBuiltinEngineProviderId(providerId: string): PluginEngineProviderRef | null {
+  const match = BUILTIN_AGY_PROVIDER_RE.exec(providerId);
+  if (!match) return null;
+  return {
+    providerId,
+    engineKey: BUILTIN_AGY_ENGINE_KEY,
+    ghostId: '_builtin',
+    harnessId: 'antigravity',
+    suffix: match[1] ?? null,
+    builtin: true,
+  };
+}
+
+/** A provider whose accounts an engine account pool keeps: a plugin engine's or the built-in Agy's. */
+export function parseAccountEngineProviderId(providerId: unknown): PluginEngineProviderRef | null {
+  if (typeof providerId !== 'string') return null;
+  return parseBuiltinEngineProviderId(providerId) ?? parsePluginEngineProviderId(providerId);
 }
 
 // eslint-disable-next-line no-control-regex
@@ -52,6 +83,7 @@ export function parsePluginEngineProviderId(providerId: unknown): PluginEnginePr
 }
 
 export function pluginEngineProviderId(engineKey: string, suffix: string | null = null): string {
+  if (engineKey === BUILTIN_AGY_ENGINE_KEY) return suffix ? `antigravity-${suffix}` : 'antigravity';
   return `${ACP_PLUGIN_PROVIDER_PREFIX}${engineKey}${suffix ? `~${suffix}` : ''}`;
 }
 

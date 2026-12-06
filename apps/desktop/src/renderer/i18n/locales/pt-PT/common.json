@@ -26406,6 +26406,7 @@
     "pluginLoginBusy": "Já está a iniciar sessão. Aguarde a conclusão.",
     "pluginLoginUnsupported": "O plugin não suporta este método de início de sessão.",
     "pluginLoginInvalidSecret": "O plugin não consegue usar esta chave. Verifique-a e tente novamente.",
+    "pluginLoginDuplicate": "Esta conta já foi adicionada.",
     "existing": {
       "menu": "Outras formas de adicionar contas",
       "connect": "Conectar um login existente…",

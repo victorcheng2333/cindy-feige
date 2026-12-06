@@ -21,6 +21,7 @@ import {
 import type { ModelPriceQuote, ModelPricingCatalog } from '../../shared/regionalMoney.js';
 import { getByokPricing } from '../model-access/byokPricing.js';
 import { nativeSubscriptionReferenceQuote } from './nativeSubscriptionApiValue.js';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { getActiveCatalog } from '../maker-host/active-catalog.js';
 import {
   accountReferencePriceQuote as providerReferencePriceQuote,
@@ -150,11 +151,11 @@ export function getReferenceModelPricing(
       }
     }
   }
-  for (const providerId of ['antigravity'] as const) {
-    const provider = (options.providers ?? catalog.providers).find(entry => entry.id === providerId);
-    for (const model of provider?.models[providerId] ?? []) {
-      const quote = nativeSubscriptionReferenceQuote(registry, providerId, model.id, at);
-      if (quote) (pricing[providerId] ??= {})[modelPricingKey(model.id, providerId)] = quote;
+  // Agy and the Google accounts added to it share one subscription reference tariff.
+  for (const provider of (options.providers ?? catalog.providers).filter(entry => isBuiltinAgyProviderId(entry.id))) {
+    for (const model of provider.models.antigravity ?? []) {
+      const quote = nativeSubscriptionReferenceQuote(registry, 'antigravity', model.id, at);
+      if (quote) (pricing[provider.id] ??= {})[modelPricingKey(model.id, 'antigravity')] = quote;
     }
   }
   return {

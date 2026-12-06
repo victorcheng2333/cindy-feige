@@ -37,6 +37,17 @@ export function newPluginEngineAccountId(): string {
   return `cindy-${prefix}-${randomUUID()}`;
 }
 
+/**
+ * The same account id every time for one seed of the current Cindy account: a one-time move of
+ * earlier account records can run again after an interruption without adding a second account.
+ */
+export function derivedPluginEngineAccountId(seed: string): string {
+  const prefix = ownerPrefix();
+  if (!prefix) throw new Error('An active owner is required');
+  const hex = createHash('sha256').update(JSON.stringify([prefix, seed])).digest('hex');
+  return `cindy-${prefix}-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
 /** Owner-scoped parent holding all plugin-engine isolated account directories. */
 export function pluginEngineAccountsOwnerRoot(): string | null {
   if (!getActiveAppSession().dataOwnerId) return null;

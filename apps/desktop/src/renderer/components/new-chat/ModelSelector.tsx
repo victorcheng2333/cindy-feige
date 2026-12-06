@@ -1,4 +1,5 @@
 import { useMoneyDisplayPreferences } from '@/lib/moneyDisplayPreferences';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { ModelIconMark } from './ModelIconMark';
 export { ModelIconMark, ProviderMark } from './ModelIconMark';
 import { useRemoteProviderDisable } from '@/lib/remoteProviderDisable';
@@ -343,6 +344,24 @@ export interface EffortChangeOptions {
   serializedByPanel?: boolean;
 }
 
+
+/**
+ * An alias that runs exactly as its target (Agy's merged per-account sources) is shown as its target,
+ * so the saved choice is marked on the target's row (the list shows it there too).
+ */
+function followPoolAliasSource(
+  providers: readonly ProviderView[],
+  sourceId: string | null,
+  modelId: string,
+  agent: string,
+): string | null {
+  const alias = sourceId ? providers.find((provider) => provider.id === sourceId) : undefined;
+  if (!alias?.subscriptionPoolAlias || !alias.subscriptionPoolAliasFollowsTarget || !alias.subscriptionPoolTarget) return sourceId;
+  const target = providers.find((provider) => provider.id === alias.subscriptionPoolTarget);
+  const models = target?.models[agent as keyof typeof target.models] as readonly { id: string }[] | undefined;
+  return target && models?.some((model) => model.id === modelId) ? target.id : sourceId;
+}
+
 export function modelTagDensityForWidth(width: number | null): ModelTagDensity {
   if (width === null || width > UNIFIED_COMPACT_PANEL_MAX_WIDTH_PX) return 'full';
   if (width >= 370) return 'subscription';
@@ -531,6 +550,16 @@ function ModelOptionsFloatingPanel({
 
 function providerDisplayName(p: ProviderView, t: (key: string) => string): string {
   return sharedProviderDisplayName(p, t);
+}
+
+/**
+ * Group title in the model list. Agy and the Google accounts added to it share the name "Agy",
+ * so their groups also name the signed-in account ("Agy · email").
+ */
+function providerSectionTitle(p: ProviderView, t: (key: string) => string): string {
+  const name = providerDisplayName(p, t);
+  const identity = isBuiltinAgyProviderId(p.id) ? p.subscriptionAccount?.identity?.trim() : undefined;
+  return identity && !name.includes(identity) ? `${name} · ${identity}` : name;
 }
 
 /** Display-only alias lookup; implicit choices retain the default-source eligibility/order. */
@@ -2646,7 +2675,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
   const activeSourceId = useMemo(
     () =>
       effectiveCurrentAgentKind
-        ? resolveCurrentSourceId(providers, currentProviderId, shownModelId, effectiveCurrentAgentKind)
+        ? followPoolAliasSource(providers,
+          resolveCurrentSourceId(providers, currentProviderId, shownModelId, effectiveCurrentAgentKind),
+          shownModelId, effectiveCurrentAgentKind)
         : null,
     [providers, currentProviderId, shownModelId, effectiveCurrentAgentKind, resolveCurrentSourceId],
   );
@@ -3916,7 +3947,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                     <span className="min-w-0 truncate text-14 font-medium leading-5 text-[var(--model-item-text)]" title={disabledReason ?? displayName}>
                       {displayName}
                     </span>
-                    {(providerId === 'antigravity' || browseVendor === 'antigravity') &&
+                    {(isBuiltinAgyProviderId(providerId) || browseVendor === 'antigravity') &&
                       (/\borchestrator\b/i.test(model.id) || /\borchestrator\b/i.test(displayName)) && (
                         <Badge size="xs" data-orch-badge>
                           Orch
@@ -5082,11 +5113,11 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
               <div
                 key={sec.provider.id}
                 role="group"
-                aria-label={providerDisplayName(sec.provider, t)}
+                aria-label={providerSectionTitle(sec.provider, t)}
               >
                 {(index > 0 || catalogSection) && <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />}
                 <div className="flex min-w-0 items-center gap-2 px-3 pb-0.5 pt-1 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta)]">
-                  <span className="min-w-0 truncate">{providerDisplayName(sec.provider, t)}</span>
+                  <span className="min-w-0 truncate">{providerSectionTitle(sec.provider, t)}</span>
                   {catalogSection && (
                     <span
                       className="ml-auto max-w-[50%] truncate text-11 font-normal text-[var(--text-secondary)]"
@@ -5740,7 +5771,7 @@ export function ModelSelector({
     if (providers.some((p) => providerOffersModel(p, currentModel.id, 'codex'))) {
       return 'codex';
     }
-    if (currentProviderId === 'antigravity') return 'antigravity';
+    if (isBuiltinAgyProviderId(currentProviderId)) return 'antigravity';
     return null;
   }, [currentModel, providers, agentKind]);
 
@@ -5766,12 +5797,12 @@ export function ModelSelector({
   const activeSourceId = useMemo<string | null>(
     () =>
       currentAgentKind
-        ? (actualRoute ? actualSourceIdForModel : effectiveSourceIdForModel)(
+        ? followPoolAliasSource(providers, (actualRoute ? actualSourceIdForModel : effectiveSourceIdForModel)(
             providers,
             currentProviderId,
             modelId,
             currentAgentKind,
-          )
+          ), modelId, currentAgentKind)
         : null,
     [providers, currentAgentKind, currentProviderId, modelId, actualRoute],
   );

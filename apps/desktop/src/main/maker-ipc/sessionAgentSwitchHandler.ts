@@ -1,4 +1,5 @@
 import { parseSessionModelChoice, type createSessionModelChoiceStore, type SessionModelChoiceCommit } from '../localDb/sessionModelChoice.js';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { parseScheduledModelBaseline, type ScheduledBaselinePermissionMode } from '../../shared/scheduledModelBaseline.js';
 /**
  * session-agent-switch:同一会话的引擎／模型选择与发送时应用。
@@ -1236,7 +1237,7 @@ export async function performSessionAgentSwitch(
     if (changesHarness && (row.orcaRemoteLead || (row.source && row.source !== 'desktop' && row.source !== 'scheduler'))) {
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity handoff supports ordinary tasks only');
     }
-    if (targetAgentKind === 'antigravity' && normalizedProviderId && normalizedProviderId !== 'antigravity') {
+    if (targetAgentKind === 'antigravity' && normalizedProviderId && !isBuiltinAgyProviderId(normalizedProviderId)) {
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity requires its own model source');
     }
     if (changesHarness && targetAgentKind === 'antigravity') {
@@ -1244,7 +1245,8 @@ export async function performSessionAgentSwitch(
         throwIpcError('UNSUPPORTED_CAPABILITY', 'Exit Plan mode before switching to agy');
       }
       await deps.assertAntigravityHandoffDirectories?.(sessionId);
-      normalizedProviderId = 'antigravity';
+      // Agy's own sign-in, or the Google account added to Agy that the picker chose.
+      normalizedProviderId = isBuiltinAgyProviderId(normalizedProviderId) ? normalizedProviderId : 'antigravity';
     }
   }
   if (params.runtimeSource === 'agent' && row.status === 'archived') {

@@ -122,6 +122,11 @@ export interface ProviderView extends Provider {
   /** Current owner-only destination of a merged provider. Older hosts imply only `openai`. */
   subscriptionPoolTarget?: string;
   /**
+   * 2026-12-06: an alias that runs exactly as its target (the built-in Agy's merged per-account
+   * sources): a saved choice on it is shown, and picked, as the target's row.
+   */
+  subscriptionPoolAliasFollowsTarget?: true;
+  /**
    * 2026-11-13: this host manages the provider's subscription accounts in its account pool of this
    * kind (built-in subscriptions with a pool, providers Cindy created, registered legacy Codex
    * connections). Older hosts omit it; clients then keep their built-in-only behavior.

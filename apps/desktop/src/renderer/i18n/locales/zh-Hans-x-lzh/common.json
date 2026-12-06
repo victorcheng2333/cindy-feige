@@ -25955,6 +25955,7 @@
     "pluginLoginBusy": "方登录，请俟其毕。",
     "pluginLoginUnsupported": "法器不支持此登录之法。",
     "pluginLoginInvalidSecret": "法器不能用此密钥，请核而重试。",
+    "pluginLoginDuplicate": "此账号已增矣。",
     "existing": {
       "menu": "更多添加方式",
       "connect": "连接已有登录…",

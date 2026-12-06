@@ -2518,6 +2518,76 @@ describe('Agy model pool splitting', () => {
     )).toMatchObject([{ id: 'antigravity', brand: 'Agy', windows: [] }]);
   });
 
+  // Unit (2026-12-06, Agy account pool): each Google account of the pool is its own menu entry,
+  // a merged per-account source of the release before the pool is not listed again, and a running
+  // task marks only the account it runs on.
+  it('lists each Agy pool account and marks the one a running task uses', async () => {
+    const alias = { ...provider({ id: 'antigravity-abcd1234', name: 'Agy' }), subscriptionPoolAlias: true as const };
+    const window = (remaining: number) => ({
+      fetchedAtMs: NOW,
+      windows: [{ group: 'Gemini Models', minutes: 10_080 as const, remaining, resetsAtMs: NOW + 86_400_000 }],
+    });
+    const readAgyPool = vi.fn(async (providerId: string) => providerId === 'antigravity' ? [
+      { accountId: 'default', identity: 'own@example.com', snapshot: window(50) },
+      { accountId: 'cindy-a', identity: 'added@example.com', snapshot: window(90) },
+    ] : null);
+    const collected = await collectMenubarInputs({
+      nowMs: NOW,
+      listProviders: async () => [agyProvider, alias],
+      readAgyPool,
+      readAgyTaskAccount: () => ({ sourceId: 'antigravity', accountId: 'cindy-a' }),
+      readAgyAccount: async () => { throw new Error('a merged source is not read'); },
+      readCodex: async () => null,
+      readClaude: async () => null,
+      readXai: async () => null,
+      readBalance: async () => null,
+      readUsage: async () => null,
+      activities: () => [{ sessionId: 'run-gemini', phase: 'running' } as never],
+      sessionRow: async () => ({ title: 'Gemini task', model: 'gemini-4-neon', agentKind: 'antigravity', providerId: 'antigravity' }),
+      selfDeviceName: 'Mac',
+    });
+    const agySources = collected.sources.filter((s): s is MenubarSubscriptionInput => s.kind === 'subscription' && s.family === 'antigravity');
+    expect(agySources.map(s => [s.id, s.account, Boolean(s.consuming), s.pooled])).toEqual([
+      ['antigravity:group:gemini-models', 'own@example.com', false, true],
+      ['antigravity:group:gemini-models:account:cindy-a', 'added@example.com', true, true],
+    ]);
+    expect(readAgyPool).toHaveBeenCalledTimes(1);
+  });
+
+  // Unit (2026-12-06): one tube per Agy pool account reads the model group in use: a task running on
+  // that account, otherwise the latest Agy task, otherwise Gemini.
+  it('focuses each Agy pool account on the model its task uses', async () => {
+    const usage = { updatedAt: NOW, windows: [
+      { label: 'Gemini Models · 7d', remainingPercent: 90, resetsAt: NOW + 86_400_000, windowMinutes: 10_080, models: ['gemini-4-neon'] },
+      { label: 'Claude and GPT models · 7d', remainingPercent: 30, resetsAt: NOW + 86_400_000, windowMinutes: 10_080, models: ['claude-opus-5-5'] },
+    ] };
+    const collect = (running: boolean) => collectMenubarInputs({
+      nowMs: NOW,
+      listProviders: async () => [agyProvider],
+      readAgyPool: async () => [
+        { accountId: 'default', identity: 'own@example.com', snapshot: null, usage },
+        { accountId: 'cindy-a', identity: 'added@example.com', snapshot: null, usage },
+      ],
+      readAgyTaskAccount: () => ({ sourceId: 'antigravity', accountId: 'cindy-a' }),
+      readCodex: async () => null,
+      readClaude: async () => null,
+      readXai: async () => null,
+      readBalance: async () => null,
+      readUsage: async () => null,
+      activities: () => (running ? [{ sessionId: 'run-claude', phase: 'running' } as never] : []),
+      sessionRow: async () => ({ title: 'Claude task', model: 'claude-opus-5-5', agentKind: 'antigravity', providerId: 'antigravity' }),
+      selfDeviceName: 'Mac',
+    });
+    const focus = async (running: boolean) => (await collect(running)).sources
+      .filter((s): s is MenubarSubscriptionInput => s.kind === 'subscription' && s.family === 'antigravity')
+      .map(s => [s.id, s.focusModels?.map(model => model.id)]);
+    // The running task's account reads its model; the other follows the latest Agy task.
+    expect(await focus(true)).toEqual([
+      ['antigravity', ['claude-opus-5-5']],
+      ['antigravity:account:cindy-a', ['claude-opus-5-5']],
+    ]);
+  });
+
   it('marks only the matching Agy pool as consuming based on running task routeModel', async () => {
     const collected = await collectMenubarInputs({
       nowMs: NOW,

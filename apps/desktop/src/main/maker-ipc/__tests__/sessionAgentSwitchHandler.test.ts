@@ -136,6 +136,35 @@ describe('Antigravity model selection', () => {
       .rejects.toThrow('UNSUPPORTED_CAPABILITY');
   });
 
+  // Google accounts added to Agy are their own sources (`antigravity-<8 chars>`). Switching between
+  // Agy's own sign-in and an account stays a same-engine choice; handing a task to Agy keeps the
+  // chosen account; any other provider is still refused for Agy.
+  it('keeps the chosen Agy account as the source of a same-engine choice and a handoff', async () => {
+    const selectSameAgentModel = vi.fn(async () => ({ deferred: true }));
+    const same = makeDeps({
+      getSessionRow: async () => makeRow({ agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon' }),
+      selectSameAgentModel,
+    });
+    await expect(performSessionAgentSwitch(same.deps, { ...selection, providerId: 'antigravity-a1b2c3d4' }))
+      .resolves.toMatchObject({ switched: false, deferred: true });
+    expect(selectSameAgentModel.mock.calls[0]).toContainEqual(expect.objectContaining({ providerId: 'antigravity-a1b2c3d4' }));
+    expect(same.calls).toEqual([]);
+
+    const handoff = makeDeps({ getSessionRow: async () => makeRow({ permissionMode: 'auto' }) });
+    await expect(performSessionAgentSwitch(handoff.deps, { ...selection, providerId: 'antigravity-a1b2c3d4' }))
+      .resolves.toMatchObject({ switched: true });
+    expect(handoff.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({
+      agentKind: 'antigravity', providerId: 'antigravity-a1b2c3d4',
+    }));
+  });
+
+  it('refuses a non-Agy provider for an Agy target', async () => {
+    const { deps, calls } = makeDeps({ getSessionRow: async () => makeRow({ permissionMode: 'auto' }) });
+    await expect(performSessionAgentSwitch(deps, { ...selection, providerId: 'openai' })).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+    await expect(performSessionAgentSwitch(deps, { ...selection, providerId: 'antigravity-NOTVALID' })).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+    expect(calls).toEqual([]);
+  });
+
   it('blocks agy handoff before mutation while Plan mode is active', async () => {
     const { deps, calls } = makeDeps({
       getSessionRow: async () => makeRow({ planModeEnabled: true }),

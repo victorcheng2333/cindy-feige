@@ -126,6 +126,24 @@ function resolveRail(
   }
 }
 
+/**
+ * A saved choice on an alias that runs exactly as its target is the target's row, when the target is
+ * listed with that model (otherwise the alias row is kept, as for any alias).
+ */
+function followPoolAlias(
+  providers: readonly ProviderView[],
+  agent: AgentKind,
+  keep: DeriveModelListOptions['keepSelected'],
+): DeriveModelListOptions['keepSelected'] {
+  if (!keep?.providerId) return keep;
+  const alias = providers.find((provider) => provider.id === keep.providerId);
+  if (!alias?.subscriptionPoolAlias || !alias.subscriptionPoolAliasFollowsTarget || !alias.subscriptionPoolTarget) return keep;
+  const target = providers.find((provider) => provider.id === alias.subscriptionPoolTarget);
+  return target?.models[agent]?.some((model) => model.id === keep.modelId)
+    ? { providerId: target.id, modelId: keep.modelId }
+    : keep;
+}
+
 function matchesSelected(
   keep: DeriveModelListOptions['keepSelected'],
   providerId: string,
@@ -149,10 +167,10 @@ export function deriveModelList(opts: DeriveModelListOptions): ModelListEntry[] 
     dedupe = 'first-wins',
     excludeProvider,
     excludeModel,
-    keepSelected,
     includePaymentRequired = false,
     includeHiddenProviders = false,
   } = opts;
+  const keepSelected = followPoolAlias(providers, agent, opts.keepSelected);
 
   // first-wins 的占坑表直接记「id → 首见行在 out 里的下标」,选中行替换时 O(1) 定位
   // (findIndex 线性扫在大目录下会让派生退化 O(n²),Greptile review)。
@@ -224,10 +242,10 @@ export function deriveModelSections(
     isVisible,
     excludeProvider,
     excludeModel,
-    keepSelected,
     includePaymentRequired = false,
     includeHiddenProviders = false,
   } = opts;
+  const keepSelected = followPoolAlias(providers, agent, opts.keepSelected);
   const q = (opts.query ?? '').trim().toLowerCase();
 
   const sections: ModelListSection[] = [];
@@ -237,6 +255,8 @@ export function deriveModelSections(
     for (const m of provider.models[agent] ?? []) {
       if (excludeModel?.(m, provider)) continue;
       const selected = matchesSelected(keepSelected, provider.id, m.id);
+      // Like the flat list: an alias offers nothing new, only the exact saved row stays.
+      if (provider.subscriptionPoolAlias && !(selected && keepSelected?.providerId === provider.id)) continue;
       const userProvider = provider.source === 'user';
       const selectable = selected || (includePaymentRequired && m.availability === 'requires_payment')
         ? isAgentSelectableModel(m, { userProvider })

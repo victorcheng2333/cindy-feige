@@ -1,5 +1,7 @@
 import { removeAntigravityTaskState } from '../maker-host/antigravity-state.js';
 import { antigravityModelDiscoveryFailure, readAntigravityConnection, readAntigravityCliState, readAntigravityCliVersion, updateAntigravityCli } from '../maker-host/antigravity-host.js';
+import { agyAccountSourceModelDiscoveryFailure, readAgyAccountSourceConnection } from '../maker-host/antigravity-accounts.js';
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { assertAntigravityTaskCreationAllowed, isSameAccountTaskController } from '../localDb/ipc/antigravityTaskCreation.js';
 import { retireClaudeAccount, finalizeDeletedClaudeAccount, readClaudeAccountRecord, claudeAccountHome } from '../maker-host/claude-account-auth.js';
 import { queuedSendClientIds, retainQueuedBatchCallbacks } from './queuedTurnBatch.js';
@@ -9862,7 +9864,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (providerId === 'antigravity') {
         const refreshed = await readAntigravityConnection({ force: true, allowSideEffects: true, waitForDiscovery: true });
         if (refreshed) return null;
+        // agy's own sign-in is out: the pool still runs on an account Cindy added.
+        if (await readAgyAccountSourceConnection(providerId, { force: true, allowSideEffects: true, waitForDiscovery: true })) return null;
         const failure = antigravityModelDiscoveryFailure();
+        if (failure) return failure;
+        throw new Error('Antigravity model discovery failed');
+      }
+      if (isAgyAccountProviderId(providerId)) {
+        if (await readAgyAccountSourceConnection(providerId, { force: true, allowSideEffects: true, waitForDiscovery: true })) return null;
+        const failure = agyAccountSourceModelDiscoveryFailure(providerId);
         if (failure) return failure;
         throw new Error('Antigravity model discovery failed');
       }
@@ -12886,13 +12896,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   const agyDraftRoute = (opts: CreateOpts): string | null => {
     if (opts.agentKind !== 'antigravity' || (opts.workspaceKind !== 'project' && opts.workspaceKind !== 'dialogue') ||
         !opts.workingDir || !path.isAbsolute(opts.workingDir) || !opts.model ||
-        (opts.providerId && opts.providerId !== 'antigravity') ||
+        (opts.providerId && !isBuiltinAgyProviderId(opts.providerId)) ||
         opts.remoteHostId || opts.agentDeviceId || opts.orcaRole || opts.resumeSessionId ||
         opts.reviewMode || opts.botRuntimeProfile ||
         opts.fastMode || opts.extraDirs?.length || opts.writableDirs?.length ||
         !isAntigravityPermissionMode(opts.permissionMode)) return null;
     return JSON.stringify([opts.workspaceKind, opts.workspaceKind === 'project' ? normalizeWorkingDirForStorage(opts.workingDir) : null, opts.model,
-      opts.effort ?? null, opts.permissionMode, !!opts.planMode]);
+      opts.effort ?? null, opts.permissionMode, !!opts.planMode, opts.providerId || 'antigravity']);
   };
   // Runs under the existing send lock. Only this controller's provisional
   // task can be discarded; leaving a sent task alone is mandatory.
@@ -14667,12 +14677,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   configureForkTargetAdmission(async (target) => {
     if (target.agentKind === 'antigravity') {
       assertAntigravityTaskCreationAllowed({ agentDeviceId: target.agentDeviceId });
-      if (target.providerId && target.providerId !== 'antigravity') {
+      if (target.providerId && !isBuiltinAgyProviderId(target.providerId)) {
         throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity requires its own model source');
       }
     }
     const normalizedTarget = target.agentKind === 'antigravity'
-      ? { ...target, providerId: 'antigravity', fastMode: false as const }
+      ? { ...target, providerId: target.providerId || 'antigravity', fastMode: false as const }
       : target;
     const resolver = createScheduledModelSelectionResolver({
       readRemoteProviders: (deviceId, agent, model, providerId) =>
@@ -24838,7 +24848,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             }
             if (existingDraft.route !== route) {
               try {
-                await live.setModel(opts.model, { providerId: 'antigravity', effort: opts.effort });
+                await live.setModel(opts.model, { providerId: opts.providerId || 'antigravity', effort: opts.effort });
                 await live.setPermissionMode(opts.permissionMode ?? 'auto');
                 await live.setPlanMode(!!opts.planMode);
                 if (getCurrentDbClientSnapshot() !== owner || maker.getSession(sid) !== live) return { accepted: false };
@@ -24890,14 +24900,14 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             id: draftId, agentKind: 'antigravity', workspaceKind: opts.workspaceKind,
             ...(opts.workspaceKind === 'project' ? { workingDir: opts.workingDir } : {}),
             model: opts.model, effort: opts.effort,
-            providerId: 'antigravity', permissionMode: opts.permissionMode, planModeEnabled: opts.planMode, provisional: true,
+            providerId: opts.providerId || 'antigravity', permissionMode: opts.permissionMode, planModeEnabled: opts.planMode, provisional: true,
           }, { senderId: 0, userDataDir: app.getPath('userData'), notifyPluginSessionCreated() {} });
           if (getCurrentDbClientSnapshot() !== owner || !draft.workingDir) return { accepted: false };
           entry.workingDir = normalizeWorkingDirForStorage(draft.workingDir);
           const outcome = await agentPrewarmer.request(draftId, {
             id: draftId, agentKind: 'antigravity', workspaceKind: opts.workspaceKind,
             workingDir: draft.workingDir, model: opts.model, effort: opts.effort,
-            providerId: 'antigravity', permissionMode: opts.permissionMode, planMode: opts.planMode,
+            providerId: opts.providerId || 'antigravity', permissionMode: opts.permissionMode, planMode: opts.planMode,
           });
           if (outcome === 'started' && getCurrentDbClientSnapshot() === owner) {
             entry.ready = true;

@@ -1,4 +1,5 @@
 import { clearGlmFlashDiscovery, GLM_REALTIME_FLASH, hasGlmFlashDiscovery, isGlmApiBase, isGlmPresetRoute } from '../../shared/glmRealtimeDiscovery.js';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { createGlmFlashProbeBatch } from '../voice-conversation/glmFlashProbe.js';
 import { realtimeHeaders } from '../voice-conversation/realtimeProtocol.js';
 import { getDeviceLinkInvokeContext } from '../device-link/invoke-context.js';
@@ -1417,7 +1418,7 @@ export function registerProviderHandlers(
         dataOwnerId,
         ownerGeneration: ownerAtIngress?.generation ?? 0,
         ...(scope === 'available' ? { deferredProviderIds } : {}),
-        providers: providers.filter(provider => trusted || provider.id !== 'antigravity' || (
+        providers: providers.filter(provider => trusted || !isBuiltinAgyProviderId(provider.id) || (
           getDeviceLinkInvokeContext()?.sameAccountController === true && !getDeviceLinkInvokeContext()?.sharedTask
         )).map((provider) => {
           const safe = withoutProviderHeaderCredentials(provider);
