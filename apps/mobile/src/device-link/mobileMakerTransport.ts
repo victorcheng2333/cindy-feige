@@ -642,8 +642,9 @@ export interface MobileMakerTransport {
   setModel(
     sessionId: string,
     model: string,
-    providerId?: string,
+    providerId?: string | null,
     selection?: { effort: string | null; fastMode: boolean | 'ultrafast'; taskChoice?: true },
+    expectedAgentSwitchRevision?: number,
   ): Promise<{ deferred?: boolean; superseded?: boolean } | undefined>;
   /**
    * 登记跨 Agent 切换意图；真正切换在下一条消息发送时由 desktop main 执行。
@@ -1441,12 +1442,15 @@ export function createMobileMakerTransport({
       return call("maker:send", [sessionId, message, createOpts, sendOpts]);
     },
     listActiveSessions: () => call("maker:list-active", [{ summary: true, snapshotVersion: 2 }]),
-    setModel: async (sessionId, model, providerId, selection) => {
+    setModel: async (sessionId, model, providerId, selection, expectedAgentSwitchRevision) => {
+      const hasRevision = typeof expectedAgentSwitchRevision === "number";
       const wireArgs = selection
-        ? [sessionId, model, providerId ?? null, null, selection]
-        : providerId
-          ? [sessionId, model, providerId]
-          : [sessionId, model];
+        ? [sessionId, model, providerId ?? null, hasRevision ? expectedAgentSwitchRevision : null, selection]
+        : hasRevision
+          ? [sessionId, model, providerId ?? null, expectedAgentSwitchRevision]
+          : providerId
+            ? [sessionId, model, providerId]
+            : [sessionId, model];
       const result = await call<
         { deferred?: boolean; superseded?: boolean } | undefined
       >("maker:set-model", wireArgs);

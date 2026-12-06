@@ -1456,3 +1456,21 @@ it('retries an existing image artifact on the task Host without sending a new pr
   await maker.input.retryImageDelivery('task', 'a'.repeat(64));
   expect(calls).toEqual([{ deviceId: 'dev-1', channel: 'maker:images:retry', args: ['task', 'a'.repeat(64)] }]);
 });
+
+it('forwards expectedAgentSwitchRevision in slot 3 on maker:set-model', async () => {
+  const { calls, maker } = harness();
+  await maker.setModel('s1', 'gemini-4-neon', 'antigravity', { effort: 'medium', fastMode: false }, 7);
+  await maker.setModel('s1', 'gemini-4-neon', null, undefined, 9);
+  expect(calls).toEqual([
+    {
+      deviceId: 'dev-1',
+      channel: 'maker:set-model',
+      args: ['s1', 'gemini-4-neon', 'antigravity', 7, { effort: 'medium', fastMode: false }],
+    },
+    {
+      deviceId: 'dev-1',
+      channel: 'maker:set-model',
+      args: ['s1', 'gemini-4-neon', null, 9],
+    },
+  ]);
+});

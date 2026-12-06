@@ -10181,6 +10181,48 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
           : undefined,
       );
       if (agentSwitchWriteSeqRef.current !== seq) return true;
+      if (result.sameEngineSuperseded === true) {
+        let authoritative: ReturnType<typeof sessionAgentSwitchIntentPatch> = {
+          agentSwitchIntent: previousIntent, pluginEngineSwitchIntent: previousPluginEngineIntent,
+        };
+        try {
+          authoritative = sessionAgentSwitchIntentPatch(await maker.getSessionAgentSwitchIntent(sessionId));
+        } catch {
+          remoteSessionStore.requestReseed(deviceId);
+        }
+        if (agentSwitchWriteSeqRef.current === seq) {
+          remoteSessionStore.applySessionPatch(deviceId, sessionId, authoritative);
+        }
+        return false;
+      }
+      if (result.deferred !== true && typeof result.sameEngineRevision === 'number') {
+        // 定时任务临时覆盖基线或同引擎回选：host 只撤销了跨引擎意图并返回修订号，
+        // 需要调用方紧接着补发 SET_MODEL（带修订号与 effort/fastMode）落库更新基线。
+        const setModelResult = await maker.setModel(
+          sessionId,
+          nextIntent.model,
+          nextIntent.providerId,
+          {
+            effort: nextIntent.effort ?? null,
+            fastMode: nextIntent.fastMode ?? false,
+          },
+          result.sameEngineRevision,
+        );
+        if (agentSwitchWriteSeqRef.current !== seq) return true;
+        if (setModelResult?.superseded === true) {
+          remoteSessionStore.requestReseed(deviceId);
+          return false;
+        }
+        remoteSessionStore.applySessionPatch(deviceId, sessionId, {
+          agentSwitchIntent: null,
+          pluginEngineSwitchIntent: null,
+          model: nextIntent.model,
+          providerId: nextIntent.providerId,
+          ...(nextIntent.effort ? { effort: nextIntent.effort } : {}),
+          ...(nextIntent.fastMode !== undefined ? { fastMode: nextIntent.fastMode } : {}),
+        });
+        return true;
+      }
       // 正常跨引擎写入应返回 deferred。若另一控制端已先完成真实切换，desktop
       // 会把这次调用视为同引擎 no-op；此时立即回读，不能继续显示虚假的 pending chip。
       if (result.deferred !== true) {

@@ -420,6 +420,8 @@ export interface MobileSessionAgentSwitchResult {
   model: string;
   engineReady: boolean;
   deferred?: boolean;
+  sameEngineRevision?: number;
+  sameEngineSuperseded?: boolean;
 }
 
 export const MOBILE_REMOTE_INVOKE_CHANNELS = [

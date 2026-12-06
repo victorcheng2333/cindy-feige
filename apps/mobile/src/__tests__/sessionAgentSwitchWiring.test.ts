@@ -300,6 +300,20 @@ describe('session Agent switch UI wiring', () => {
     expect(controlAction).toContain('applied === false && rollbackPatch && deviceId');
     expect(controlAction).toContain('setError(formatRemoteError(err));');
   });
+
+  it('follows up sameEngineRevision with maker.setModel and handles sameEngineSuperseded', () => {
+    const source = readSource('app/sessions/[sessionId].tsx');
+    const writeIntent = source.slice(
+      source.indexOf('const writeSessionAgentSwitchIntent = useCallback'),
+      source.indexOf('const togglePlanMode = useCallback'),
+    );
+    expect(writeIntent).toContain('if (result.sameEngineSuperseded === true)');
+    expect(writeIntent).toContain("if (result.deferred !== true && typeof result.sameEngineRevision === 'number')");
+    expect(writeIntent).toContain('const setModelResult = await maker.setModel(');
+    expect(writeIntent).toContain('result.sameEngineRevision,');
+    expect(writeIntent).toContain('if (setModelResult?.superseded === true)');
+    expect(writeIntent).toContain('...(nextIntent.effort ? { effort: nextIntent.effort } : {}),');
+  });
 });
 
 // guard: Permission ownership: bot-owned session controls remain host-only while user send/stop remain usable.
