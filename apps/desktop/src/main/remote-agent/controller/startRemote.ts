@@ -743,6 +743,7 @@ async function prepareAndStartRemoteAgentSession(
   let effort = opts.effort;
   let fastMode = opts.fastMode;
   let thinkingEnabled = opts.thinkingEnabled;
+  let contextWindowBudget = opts.contextWindowBudget;
   const toolApproval = (kind === 'claude-code' || kind === 'antigravity') && deps.claudeApproval ? new ClaudeToolApproval({
     ...deps.claudeApproval,
     agentKind: kind,
@@ -1314,6 +1315,7 @@ async function prepareAndStartRemoteAgentSession(
       effort: typeof state.effort === 'string' ? state.effort as Effort : effort,
       fastMode: (typeof state.fastMode === 'boolean' || state.fastMode === 'ultrafast') ? state.fastMode : fastMode,
       thinkingEnabled,
+      contextWindowBudget,
       permissionMode: toolApproval ? 'default' : permissionMode,
       planMode: typeof state.planMode === 'boolean' ? state.planMode : planMode,
       ...openedDirs,
@@ -1321,7 +1323,7 @@ async function prepareAndStartRemoteAgentSession(
       resumeSessionId: resumeId,
       codexHistoryHasProductPrompt: historyHasProductPrompt,
     };
-    for (const key of ['resumeSessionId', 'codexHistoryHasProductPrompt', 'effort', 'fastMode', 'thinkingEnabled', 'providerId'] as const) {
+    for (const key of ['resumeSessionId', 'codexHistoryHasProductPrompt', 'effort', 'fastMode', 'thinkingEnabled', 'providerId', 'contextWindowBudget'] as const) {
       if (next[key] === undefined) delete next[key];
     }
     return next;
@@ -1749,6 +1751,8 @@ async function prepareAndStartRemoteAgentSession(
           model = next;
           if (modelOpts?.providerId !== undefined) providerId = modelOpts.providerId;
           if (modelOpts?.effort) effort = modelOpts.effort;
+          // 换模型时随之下发的新档位：连回时按它打开，不退回启动时的旧值。
+          if (typeof modelOpts?.contextWindowBudget === 'number') contextWindowBudget = modelOpts.contextWindowBudget;
         },
         onEffort: (next) => {
           effort = next;

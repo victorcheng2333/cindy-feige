@@ -81,6 +81,8 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
       agentKind: AgentKind | 'acp';
       providerId?: string | null;
       model?: string | null;
+      /** Set when the engine runs on another computer of the same account. */
+      agentDeviceId?: string | null;
     },
     catalog: Pick<Catalog, 'providers'>,
   ): Promise<void> {
@@ -104,7 +106,12 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
     const resolvedBudget = resolveConfiguredContextWindow(
       catalog, opts.agentKind, opts.providerId ?? null, opts.model, requestedBudget,
     );
-    if (resolvedBudget !== null) opts.contextWindowBudget = resolvedBudget;
+    // 引擎在另一台电脑上：线路（订阅账号、目录上限）属于那台电脑，本机目录里可能根本没有
+    // 这条线路，本机收敛不出值不代表用户没设。原样带上已保存的档位，由那台电脑按自己的
+    // 目录与模型级上限收敛后再交给引擎（remote-agent/host/hostedContextWindowBudget.ts）；
+    // 旧版那台电脑不认识这个字段，解码时丢弃，行为与之前一致。
+    const budget = resolvedBudget ?? (opts.agentDeviceId ? requestedBudget : null);
+    if (budget !== null) opts.contextWindowBudget = budget;
     else delete opts.contextWindowBudget;
   }
 

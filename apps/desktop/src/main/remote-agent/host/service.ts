@@ -24,8 +24,11 @@ import {
   supportsPluginEngineHostToolsOnly,
   isPluginEngineOfferedToGuests,
 } from '../../maker-host/pluginEngineRemoteUse.js';
-import type { Maker } from '@cindy/maker-core';
+import type { Maker, StartSessionOptions } from '@cindy/maker-core';
 import { hostedStartOptions } from './hostedStartOptions.js';
+import { applyHostedContextWindowBudget } from './hostedContextWindowBudget.js';
+import { getActiveCatalog } from '../../maker-host/active-catalog.js';
+import { applySessionContextWindowBudgetToCreateOpts } from '../../maker-host/model-context-settings.js';
 export { hostedStartOptions } from './hostedStartOptions.js';
 
 import { getDeviceId } from '../../authManager.js';
@@ -1122,11 +1125,18 @@ export function installRemoteAgentHost(options: {
     ...(options.managedSkills ? { managedSkills: options.managedSkills } : {}),
     startHosted: async (input) => {
       if (input.groupProviderId) await bindLocalHostedGroupFastPolicy(input.groupProviderId, input.hostSessionId);
-      return options.getMaker().startHostedAgentSession(input.kind, {
+      const startOptions: StartSessionOptions = {
         ...hostedStartOptions(input),
         fastModePolicy: createSubscriptionFastPolicy(input.hostSessionId,
           () => getSessionProvider(input.hostSessionId) ?? input.options.providerId, input.requireGroupFastPolicy),
+      };
+      // 本任务的工作上下文档位按本机线路收敛(控制端的目录可能没有这条线路)。
+      await applyHostedContextWindowBudget(input, startOptions, {
+        catalog: getActiveCatalog,
+        sessionProvider: getSessionProvider,
+        settle: applySessionContextWindowBudgetToCreateOpts,
       });
+      return options.getMaker().startHostedAgentSession(input.kind, startOptions);
     },
     forkHosted: (kind, opts) => options.getMaker().forkSdkSession(kind, opts),
     bindOwnerProviderRoute: bindHostedSessionProvider,

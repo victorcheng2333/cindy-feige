@@ -44,6 +44,18 @@ it('roundtrips the project memory locator without requiring it from older sender
   expect(decodeStartOptions({ model: 'm', makerMemoryProjectDir: 7 }).makerMemoryProjectDir).toBeUndefined();
 });
 
+// 用户实测：任务存了 1M，Agent 在另一台电脑上仍按那台的默认 400K 压缩 —— 启动选项里没有
+// 这个字段。unit：真实编解码往返；旧控制端不带时被控端照旧用自己的默认窗口。
+it('carries the task context window budget to the executor and drops invalid values', () => {
+  const input = { model: 'claude-opus-5-5', workingDir: '/project', contextWindowBudget: 1_000_000 };
+  const decoded = decodeStartOptions(JSON.parse(JSON.stringify(encodeStartOptions(input))));
+  expect(decoded.contextWindowBudget).toBe(1_000_000);
+  expect(encodeStartOptions({ model: 'm', workingDir: '/project' })).not.toHaveProperty('contextWindowBudget');
+  for (const contextWindowBudget of [undefined, 0, -1, 10, '1000000', Number.NaN]) {
+    expect(decodeStartOptions({ model: 'm', contextWindowBudget })).not.toHaveProperty('contextWindowBudget');
+  }
+});
+
 it('encodes only application isolation, never its private URL, token, path or target', () => {
   const encoded = encodeStartOptions({ sessionId: 'client', workingDir: '/workspace', model: 'm', [LOCAL_AGENT_CLIENT]: {
     url: 'http://127.0.0.1:12345/private', token: 'private-token', storageDirectory: '/private-history', agentDeviceId: 'share:private', mcpName: 'hhh', hostToolsOnly: true,

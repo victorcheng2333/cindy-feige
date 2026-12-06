@@ -428,6 +428,25 @@ describe('applySessionContextWindowBudgetToCreateOpts', () => {
     expect(resolveConfiguredContextWindow(undeclaredCatalog, 'claude-code', 'xd', 'model-absent-from-catalog'))
       .toBeNull();
   });
+
+  // 用户实测：任务存了 1M，模型由另一台电脑的订阅账号提供，本机目录没有这条线路 ——
+  // 预算在这里被删掉，那台电脑只能用自己的默认 400K。unit：同一份目录，只差引擎在哪台电脑。
+  it('引擎在另一台电脑上时，本机收敛不出值也原样带上已存档位，交给那台电脑收敛', async () => {
+    writeSessionContextWindowBudget('sess-device', 1_000_000);
+    const remote = { ...optsFor({ providerId: 'anthropic-remote-only', model: 'model-absent-from-catalog' }),
+      agentDeviceId: 'device-b' };
+    await applySessionContextWindowBudgetToCreateOpts('sess-device', remote, undeclaredCatalog);
+    expect(remote.contextWindowBudget).toBe(1_000_000);
+
+    const local = optsFor({ providerId: 'anthropic-remote-only', model: 'model-absent-from-catalog' });
+    await applySessionContextWindowBudgetToCreateOpts('sess-device', local, undeclaredCatalog);
+    expect('contextWindowBudget' in local).toBe(false);
+
+    // 本机认识这条线路时仍按本机口径收敛（压到目录物理上限内），不改原有行为。
+    const known = { ...optsFor({ contextWindowBudget: 4_000_000 }), agentDeviceId: 'device-b' };
+    await applySessionContextWindowBudgetToCreateOpts('sess-device', known, catalog);
+    expect(known.contextWindowBudget).toBe(1_000_000);
+  });
 });
 
 // Preserve the existing test owner/path contract after storage ports were extracted.
