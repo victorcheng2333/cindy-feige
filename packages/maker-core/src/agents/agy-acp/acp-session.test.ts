@@ -95,13 +95,14 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
     if (typeof message.id === 'number') pendingAgentRequests.get(message.id)?.(message);
   };
 
-  const requestPermissionResponse = (params: AcpRecord): Promise<AcpRecord> => {
+  const agentRequest = (method: string, params: AcpRecord): Promise<AcpRecord> => {
     const id = nextAgentRequestId++;
     return new Promise((resolve) => {
       pendingAgentRequests.set(id, resolve);
-      toClient({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'sess-1', ...params } });
+      toClient({ jsonrpc: '2.0', id, method, params: { sessionId: 'sess-1', ...params } });
     });
   };
+  const requestPermissionResponse = (params: AcpRecord): Promise<AcpRecord> => agentRequest('session/request_permission', params);
 
   const transport: AcpLineTransport = {
     write(line) {
@@ -140,6 +141,10 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
     requestPermissionResponse,
     requestPermission(params: AcpRecord): Promise<AcpRecord> {
       return requestPermissionResponse(params).then(response => (response.result ?? {}) as AcpRecord);
+    },
+    /** `elicitation/create` (agy's `ask_question`); resolves with the full JSON-RPC response. */
+    requestElicitationResponse(params: AcpRecord): Promise<AcpRecord> {
+      return agentRequest('elicitation/create', params);
     },
     exit() {
       closed = true;
@@ -198,7 +203,7 @@ describe('ACP line decoder (host stdout chunks)', () => {
 });
 
 describe('openAcpSession handshake', () => {
-  it('negotiates v1 without client fs/terminal and drops MCP transports the agent did not advertise', async () => {
+  it('negotiates v1 with form elicitation but without client fs/terminal, and drops MCP transports the agent did not advertise', async () => {
     const agent = createFakeAgent({ agentCapabilities: { mcpCapabilities: { http: false } } });
     const { session } = await open(agent, {
       mcpServers: [
@@ -207,9 +212,10 @@ describe('openAcpSession handshake', () => {
       ],
     });
     const [initialize, sessionNew] = agent.sent;
-    expect(initialize).toMatchObject({
-      method: 'initialize',
-      params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } },
+    expect(initialize).toMatchObject({ method: 'initialize', params: { protocolVersion: 1 } });
+    // Without `elicitation.form` agy prints `ask_question` options as plain text instead of asking Cindy.
+    expect((initialize.params as AcpRecord).clientCapabilities).toEqual({
+      fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
     });
     expect(sessionNew).toMatchObject({ method: 'session/new', params: { cwd: '/work/project' } });
     expect((sessionNew.params as AcpRecord).mcpServers).toEqual([{ name: 'local', command: '/bin/tool', args: [], env: [] }]);
@@ -762,6 +768,216 @@ describe('AcpSession permissions', () => {
       }],
     });
     await askSession.close();
+  });
+});
+
+// `elicitation/create` exactly as agy 1.5.25 sends it for `ask_question` (captured 2026-12-06).
+const AGY_ONE_QUESTION = {
+  toolCallId: 'call_137',
+  mode: 'form',
+  message: 'The agent has a question.',
+  requestedSchema: {
+    type: 'object',
+    properties: {
+      q1: {
+        type: 'string',
+        title: 'Which color do you prefer?',
+        oneOf: [{ const: '1', title: 'Red' }, { const: '2', title: 'Green' }, { const: '3', title: 'Blue' }],
+      },
+      q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Which color do you prefer?' },
+    },
+  },
+};
+const AGY_TWO_QUESTIONS = {
+  toolCallId: 'call_138',
+  mode: 'form',
+  message: 'The agent has 2 questions.',
+  requestedSchema: {
+    type: 'object',
+    properties: {
+      q1: {
+        type: 'string',
+        title: '选哪种数据库？',
+        oneOf: [{ const: '1', title: 'SQLite' }, { const: '2', title: 'PostgreSQL' }, { const: '3', title: 'MySQL' }],
+      },
+      q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: 选哪种数据库？' },
+      q2: {
+        type: 'array',
+        title: '要启用哪些功能？',
+        items: { anyOf: [{ const: '1', title: '缓存' }, { const: '2', title: '日志' }, { const: '3', title: '监控' }] },
+      },
+      q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: 要启用哪些功能？' },
+    },
+  },
+};
+
+// 测试价值
+// - 生产入口：agy 的 `ask_question` 经 `elicitation/create` 进入 AcpSession，断言 Cindy 收到的提问卡片
+//   与回给 agy 的 ElicitationResult。
+// - 缺口：Agy 通道原先不声明 `elicitation`，agy 只能把选项写成「- [1] (Recommended) …」纯文本并结束本轮。
+// - 最小失败输入：上面两份 agy 1.5.25 真实请求。tier：unit。
+describe('AcpSession ask_question cards', () => {
+  it('shows agy ask_question as a native question card even in Full access and returns the chosen option', async () => {
+    const agent = createFakeAgent();
+    const { session } = await open(agent, { permissionMode: 'bypassPermissions' });
+    const seen: InteractionRequest[] = [];
+    session.setInteractionResolver(async (request) => {
+      seen.push(request);
+      return { kind: 'ask_user_question', answers: { q1: 'Green' } };
+    });
+    const response = await agent.requestElicitationResponse(AGY_ONE_QUESTION);
+    expect(response.result).toEqual({ action: 'accept', content: { q1: '2' } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({
+      kind: 'ask_user_question',
+      toolUseId: 'call_137',
+      isBlocking: true,
+      questions: [{
+        id: 'q1',
+        question: 'Which color do you prefer?',
+        multiSelect: false,
+        options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+      }],
+    });
+    expect(seen[0]!.requestId).toMatch(/^acp-elicitation-/);
+    // agy's generic "The agent has a question." is neither shown nor used as the header chip.
+    const card = seen[0] as Extract<InteractionRequest, { kind: 'ask_user_question' }>;
+    expect(card.questions[0]).not.toHaveProperty('header');
+    await session.close();
+  });
+
+  it.each<{ name: string; answers: Record<string, string>; dismissed?: boolean; result: AcpRecord }>([
+    {
+      name: 'option labels map back to agy option values, multi-select included',
+      answers: { q1: 'PostgreSQL', q2: JSON.stringify(['缓存', '监控']) },
+      result: { action: 'accept', content: { q1: '2', q2: ['1', '3'] } },
+    },
+    {
+      name: 'typed answers go to the matching *_other fields',
+      answers: { q1: '用 DuckDB', q2: JSON.stringify(['日志', '再加告警']) },
+      result: { action: 'accept', content: { q1_other: '用 DuckDB', q2: ['2'], q2_other: '再加告警' } },
+    },
+    {
+      name: 'answers keyed by question text are accepted and unanswered optional questions are left out',
+      answers: { '选哪种数据库？': 'MySQL' },
+      result: { action: 'accept', content: { q1: '3' } },
+    },
+    {
+      name: 'a dismissed card cancels the question',
+      answers: {},
+      dismissed: true,
+      result: { action: 'cancel' },
+    },
+  ])('two questions: $name', async ({ answers, dismissed, result }) => {
+    const agent = createFakeAgent();
+    const { session } = await open(agent);
+    const seen: InteractionRequest[] = [];
+    session.setInteractionResolver(async (request) => {
+      seen.push(request);
+      return { kind: 'ask_user_question', answers, ...(dismissed ? { dismissed } : {}) };
+    });
+    const response = await agent.requestElicitationResponse(AGY_TWO_QUESTIONS);
+    expect(response.result).toEqual(result);
+    expect(seen[0]).toMatchObject({
+      kind: 'ask_user_question',
+      toolUseId: 'call_138',
+      questions: [
+        { id: 'q1', question: '选哪种数据库？', multiSelect: false, options: [{ label: 'SQLite' }, { label: 'PostgreSQL' }, { label: 'MySQL' }] },
+        { id: 'q2', question: '要启用哪些功能？', multiSelect: true, options: [{ label: '缓存' }, { label: '日志' }, { label: '监控' }] },
+      ],
+    });
+    await session.close();
+  });
+
+  it('keeps the turn alive while the user answers, and Stop answers the open card with cancel', async () => {
+    vi.useFakeTimers();
+    try {
+      const agent = createFakeAgent();
+      const { session, events } = await open(agent, { promptInactivityTimeoutMs: 500 });
+      const seen: InteractionRequest[] = [];
+      session.setInteractionResolver((request) => {
+        seen.push(request);
+        return new Promise<InteractionDecision>(() => {}); // user is still thinking
+      });
+      await session.send({ type: 'user', content: 'ask me' });
+      await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+      const answer = agent.requestElicitationResponse(AGY_ONE_QUESTION);
+      await vi.waitFor(() => expect(seen).toHaveLength(1));
+      // The inactivity watchdog must not end a turn that is waiting on the user.
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(events.some(event => event.type === 'error')).toBe(false);
+      expect(session.isTurnRunning()).toBe(true);
+
+      await session.abort();
+      expect((await answer).result).toEqual({ action: 'cancel' });
+      expect(agent.methods()).toContain('session/cancel');
+      agent.prompts[0]!.settle.resolve({ stopReason: 'cancelled' });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+      expect(events.at(-1)?.data).toMatchObject({ status: 'cancelled' });
+      await session.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    {
+      name: 'a question naming another session fails closed with resource-not-found',
+      params: { ...AGY_ONE_QUESTION, sessionId: 'other-session' },
+      resolver: true,
+      expected: { error: { code: -32002 } },
+    },
+    {
+      name: 'an unsupported form is rejected so agy asks in chat instead',
+      params: { mode: 'url', url: 'https://example.com/form', message: 'Open this' },
+      resolver: true,
+      expected: { error: { code: -32602 } },
+    },
+    {
+      name: 'nobody to answer cancels the question',
+      params: AGY_ONE_QUESTION,
+      resolver: false,
+      expected: { result: { action: 'cancel' } },
+    },
+  ])('$name', async ({ params, resolver, expected }) => {
+    const agent = createFakeAgent();
+    const { session } = await open(agent);
+    const seen: InteractionRequest[] = [];
+    if (resolver) {
+      session.setInteractionResolver(async (request) => {
+        seen.push(request);
+        return { kind: 'ask_user_question', answers: { q1: 'Red' } };
+      });
+    }
+    const response = await agent.requestElicitationResponse(params);
+    expect(response).toMatchObject(expected);
+    expect(seen).toHaveLength(0);
+    await session.close();
+  });
+
+  // Desktop rejects a card whose requestId is already pending in any task (#14791). Per-task
+  // counters gave two Agy tasks the same `acp-permission-1`, so the second card was denied unseen.
+  it('gives every card a requestId that is unique across concurrent Agy tasks', async () => {
+    const ids: string[] = [];
+    for (const task of ['A', 'B']) {
+      const agent = createFakeAgent();
+      const { session } = await open(agent, { permissionMode: 'ask' });
+      session.setInteractionResolver(async (request) => {
+        ids.push(request.requestId);
+        return request.kind === 'permission'
+          ? { kind: 'permission', behavior: 'deny' }
+          : { kind: 'ask_user_question', answers: {}, dismissed: true };
+      });
+      await agent.requestPermission({ toolCall: { toolCallId: `write-${task}`, title: 'Write' }, options: PERMISSION_OPTIONS });
+      await agent.requestPermission({
+        toolCall: { toolCallId: `interaction_${task}`, title: 'Pick one' },
+        options: [{ optionId: 'a', name: 'A', kind: 'allow_once' }],
+      });
+      await agent.requestElicitationResponse(AGY_ONE_QUESTION);
+      await session.close();
+    }
+    expect(ids).toHaveLength(6);
+    expect(new Set(ids).size).toBe(6);
   });
 });
 

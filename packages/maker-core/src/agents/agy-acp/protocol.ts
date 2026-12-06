@@ -15,7 +15,11 @@ export const ACP_PROTOCOL_VERSION = 1;
 export const ACP_ERROR_AUTH_REQUIRED = -32000;
 export const ACP_ERROR_RESOURCE_NOT_FOUND = -32002;
 export const JSONRPC_METHOD_NOT_FOUND = -32601;
+export const JSONRPC_INVALID_PARAMS = -32602;
 export const JSONRPC_INTERNAL_ERROR = -32603;
+
+/** ACP form elicitation: agy's `ask_question` tool arrives as this request. */
+export const ACP_ELICITATION_CREATE_METHOD = 'elicitation/create';
 
 export type AcpRecord = Record<string, unknown>;
 

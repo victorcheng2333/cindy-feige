@@ -76,7 +76,8 @@ export interface AcpElicitationForm {
   fields: AcpElicitationField[];
 }
 
-const GENERIC_QUESTION_COUNT_MESSAGE = /^the agent has \d+ questions?\.?$/i;
+// Antigravity 1.5.25 says "The agent has a question." for one and "The agent has 2 questions." for more.
+const GENERIC_QUESTION_COUNT_MESSAGE = /^the agent has (?:\d+|an?|one) questions?\.?$/i;
 
 function isSecretProperty(property: AcpRecord): boolean {
   return property.writeOnly === true || property.format === 'password' || property.isSecret === true;

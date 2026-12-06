@@ -8,6 +8,7 @@
  * Maker / Desktop is a separate step; this module has no host dependencies.
  */
 
+import { randomUUID } from 'node:crypto';
 import { readFile as fsReadFile, realpath as fsRealpath, stat as fsStat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +16,7 @@ import type { Logger } from '../../interfaces/logger.js';
 import type { SendOptions, TurnChangeCaptureHooks } from '../base-agent.js';
 import { NotSupportedError, type Capabilities, type ManualCompactResult } from '../../types/capabilities.js';
 import type { AgentKind, Effort, PermissionMode, UserContentBlock, UserMessage } from '../../types/common.js';
-import type { AgentEvent, InteractionRequest, InteractionResolver, UsageSnapshot } from '../../types/events.js';
+import type { AgentEvent, InteractionDecision, InteractionRequest, InteractionResolver, UsageSnapshot } from '../../types/events.js';
 import { createAsyncQueue } from '../shared/async-queue.js';
 import {
   ACP_SUPPORTED_PERMISSION_MODES,
@@ -29,11 +30,15 @@ import {
 } from './capabilities.js';
 import { AcpConnection, AcpConnectionClosedError, AcpHandlerError, AcpRequestTimeoutError, AcpRpcError, methodNotFound } from './connection.js';
 import { defusePluginEngineSlashMentions, isLeadingSlashCommand } from '../acp/briefing.js';
+import { encodeAcpElicitationResponse, parseAcpElicitationForm } from '../acp/elicitation.js';
+import type { AcpElicitationResult } from '../acp/protocol.js';
 import type { AcpLineTransport, AcpTransportClosed } from './line-transport.js';
 import {
+  ACP_ELICITATION_CREATE_METHOD,
   ACP_ERROR_AUTH_REQUIRED,
   ACP_ERROR_RESOURCE_NOT_FOUND,
   ACP_PROTOCOL_VERSION,
+  JSONRPC_INVALID_PARAMS,
   asNonEmptyString,
   asRecord,
   extractAcpUserInputQuestion,
@@ -478,6 +483,7 @@ class AcpRouter {
   async request(method: string, params: AcpRecord, signal: AbortSignal): Promise<unknown> {
     if (this.target) return this.target.handleRequest(method, params, signal);
     if (method === 'session/request_permission') return { outcome: { outcome: 'cancelled' } };
+    if (method === ACP_ELICITATION_CREATE_METHOD) return { action: 'cancel' };
     throw methodNotFound(method);
   }
 
@@ -508,8 +514,9 @@ export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSe
   try {
     const init = normalizeInitializeResult(await connection.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      // Phase 1 lets the agent read/write files and run commands itself.
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      // Phase 1 lets the agent read/write files and run commands itself. Form elicitation turns
+      // agy's `ask_question` into Cindy's question card; without it agy prints the options as text.
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
       clientInfo: { name: opts.clientInfo.name, version: opts.clientInfo.version, ...(opts.clientInfo.title ? { title: opts.clientInfo.title } : {}) },
     }));
     if (init.protocolVersion !== ACP_PROTOCOL_VERSION) throw new AcpProtocolVersionError(init.protocolVersion);
@@ -842,7 +849,6 @@ export class AcpSession {
   private compacting: ActiveCompaction | null = null;
   private lastTransportClose: AcpTransportClosed | undefined;
   private turnSeq = 0;
-  private permissionSeq = 0;
   private usage: UsageSnapshot = { tokenUsage: 0, contextTokens: 0, contextWindow: 0, costUsd: 0 };
   private title: string | undefined;
   private closing: Promise<void> | null = null;
@@ -1467,7 +1473,12 @@ export class AcpSession {
       this.logger?.warn('acp: permission request for an unknown session; rejecting');
       throw new AcpHandlerError(ACP_ERROR_RESOURCE_NOT_FOUND, 'Unknown session');
     }
-    // fs/*, terminal/* and elicitation are not advertised; agy falls back to asking in chat.
+    if (method === ACP_ELICITATION_CREATE_METHOD) {
+      if (params.sessionId === undefined || params.sessionId === this.nativeId) return this.handleElicitation(params, signal);
+      this.logger?.warn('acp: question for an unknown session; rejecting');
+      throw new AcpHandlerError(ACP_ERROR_RESOURCE_NOT_FOUND, 'Unknown session');
+    }
+    // fs/* and terminal/* are not advertised.
     throw methodNotFound(method);
   }
 
@@ -2818,6 +2829,57 @@ export class AcpSession {
   ): Promise<AcpPermissionOutcome> {
     const resolver = this.resolver;
     if (!resolver) return { outcome: 'cancelled' };
+    const decision = await this.askUserQuestion(resolver, {
+      kind: 'ask_user_question',
+      // Desktop indexes pending interactions by requestId across all sessions.
+      requestId: `acp-question-${randomUUID()}`,
+      toolUseId: spec.id,
+      isBlocking: true,
+      questions: [{
+        id: spec.id,
+        question: spec.question,
+        header: spec.header,
+        multiSelect: false,
+        options: spec.options.map(option => ({ label: option.label })),
+        answerConstraints: {
+          required: true,
+          choices: spec.options.map(option => option.label),
+        },
+      }],
+    }, signal);
+    if (!decision || decision.kind !== 'ask_user_question' || decision.dismissed) return { outcome: 'cancelled' };
+    const optionId = resolveAcpUserInputOptionId(spec, decision.answers);
+    return optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' };
+  }
+
+  /** agy's `ask_question` tool arrives as a form elicitation and is answered through Cindy's question card. */
+  private async handleElicitation(params: AcpRecord, signal: AbortSignal): Promise<AcpElicitationResult> {
+    if (signal.aborted || this.closing || this.violationTerminated || this.compacting || this.turn?.cancelTimer) return { action: 'cancel' };
+    const form = parseAcpElicitationForm(params);
+    // An unsupported form (URL mode, secrets, nested schemas) is rejected so agy asks in chat instead.
+    if (!form) throw new AcpHandlerError(JSONRPC_INVALID_PARAMS, 'Unsupported ACP elicitation form');
+    const resolver = this.resolver;
+    if (!resolver) return { action: 'cancel' };
+    const toolCallId = asNonEmptyString(params.toolCallId);
+    const decision = await this.askUserQuestion(resolver, {
+      kind: 'ask_user_question',
+      requestId: `acp-elicitation-${randomUUID()}`,
+      ...(toolCallId ? { toolUseId: toolCallId } : {}),
+      isBlocking: true,
+      questions: form.questions,
+    }, signal);
+    return decision ? encodeAcpElicitationResponse(form, decision) : { action: 'cancel' };
+  }
+
+  /**
+   * Shows one blocking question card and waits for the answer. While it is open the inactivity
+   * watchdog and background settle timers stay paused; `null` means stopped, closed or failed.
+   */
+  private async askUserQuestion(
+    resolver: InteractionResolver,
+    request: Extract<InteractionRequest, { kind: 'ask_user_question' }>,
+    signal: AbortSignal,
+  ): Promise<InteractionDecision | null> {
     if (this.turn) {
       this.clearInFlightIdleSettleTimer(this.turn);
       this.clearInFlightAsyncWaitTimer(this.turn);
@@ -2836,33 +2898,13 @@ export class AcpSession {
     signal.addEventListener('abort', forwardAbort, { once: true });
     this.questionControllers.add(controller);
     this.refreshPromptInactivityTimer(this.turn);
-    const request: Extract<InteractionRequest, { kind: 'ask_user_question' }> = {
-      kind: 'ask_user_question',
-      requestId: `acp-question-${++this.permissionSeq}`,
-      toolUseId: spec.id,
-      isBlocking: true,
-      questions: [{
-        id: spec.id,
-        question: spec.question,
-        header: spec.header,
-        multiSelect: false,
-        options: spec.options.map(option => ({ label: option.label })),
-        answerConstraints: {
-          required: true,
-          choices: spec.options.map(option => option.label),
-        },
-      }],
-    };
     try {
       const decision = await untilAborted(resolver(request, controller.signal), controller.signal);
-      if (decision === ABORTED || controller.signal.aborted) return { outcome: 'cancelled' };
-      if (decision.kind !== 'ask_user_question' || decision.dismissed) return { outcome: 'cancelled' };
-      const optionId = resolveAcpUserInputOptionId(spec, decision.answers);
-      return optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' };
+      return decision === ABORTED || controller.signal.aborted ? null : decision;
     } catch (error) {
-      if (controller.signal.aborted) return { outcome: 'cancelled' };
+      if (controller.signal.aborted) return null;
       this.logger?.warn('acp: question resolver failed; cancelling', { error: String(error) });
-      return { outcome: 'cancelled' };
+      return null;
     } finally {
       signal.removeEventListener('abort', forwardAbort);
       this.questionControllers.delete(controller);
@@ -2880,7 +2922,7 @@ export class AcpSession {
   private async decidePermission(params: AcpRecord, signal: AbortSignal): Promise<AcpPermissionOutcome> {
     if (signal.aborted || this.closing || this.violationTerminated || this.compacting || this.turn?.cancelTimer) return { outcome: 'cancelled' };
     const options = normalizePermissionOptions(params.options);
-    let toolCall = normalizeToolCallFields(params.toolCall) ?? { toolCallId: `acp-permission-${this.permissionSeq + 1}` };
+    let toolCall = normalizeToolCallFields(params.toolCall) ?? { toolCallId: `acp-permission-${randomUUID()}` };
     // Native fixed-choice questions (`interaction_*`) must always be answered by the user,
     // even in Full access or Auto modes, and never fall through to auto-approval if malformed.
     if (isAcpUserInputInteraction(toolCall)) {
@@ -2979,7 +3021,8 @@ export class AcpSession {
     const cardTool = agyPermissionCardTool(toolCall, this.mcpServerNames);
     const card: Extract<InteractionRequest, { kind: 'permission' }> = {
       kind: 'permission',
-      requestId: `acp-permission-${++this.permissionSeq}`,
+      // Desktop indexes pending interactions by requestId across all sessions.
+      requestId: `acp-permission-${randomUUID()}`,
       toolUseId: toolCall.toolCallId,
       toolName: cardTool.toolName,
       input: cardTool.input,
