@@ -5,6 +5,7 @@
  * Review 的「最近一轮」过滤与本地 HTML 预览刷新共用同一套口径。
  */
 
+import { describeToolUse } from '@cindy/maker-shared/tool-use-descriptor';
 import type { ChatMessage } from '@/lib/makerChatStore';
 
 // CC 大写(file_path 字段)+ pi 小写(path 字段,见 toolUseDescriptor.ts 数据来源约定)。
@@ -86,9 +87,31 @@ function collectAcpEditPaths(input: Record<string, unknown>): string[] {
 }
 
 function extractToolFilePaths(msg: ChatMessage): string[] {
-  if (msg.role !== 'tool_use' || !msg.toolName) return [];
+  if (msg.role !== 'tool_use' || !msg.toolName || msg.mcpToolName) return [];
   const input = (msg.toolInput as Record<string, unknown> | null) ?? null;
-  if (msg.toolName === 'file_change') return collectCodexFileChangePaths(input);
+  if (msg.toolName === 'file_change') {
+    const paths = collectCodexFileChangePaths(input);
+    if (paths.length || !msg.acp) return paths;
+  }
+  if (msg.acp) {
+    const descriptor = describeToolUse(msg.toolName, input, { acp: msg.acp, includeCommandIntent: false });
+    if (descriptor.kind === 'fileChange') {
+      return collectCodexFileChangePaths(input);
+    }
+    if (descriptor.kind === 'file') {
+      if (descriptor.action === 'read') return [];
+      if (msg.acp.kind === 'move' && input) {
+        const moved = collectAcpEditPaths(input);
+        if (moved.length > 0) return moved;
+      }
+      if (descriptor.filePath) return [descriptor.filePath];
+      return input ? collectAcpEditPaths(input) : [];
+    }
+    if (msg.acp.kind && ACP_FILE_MUTATION_KINDS.has(msg.acp.kind) && input) {
+      return collectAcpEditPaths(input);
+    }
+    if (descriptor.kind !== 'generic') return [];
+  }
   if (typeof input?.acpKind === 'string' && ACP_FILE_MUTATION_KINDS.has(input.acpKind)) {
     return collectAcpEditPaths(input);
   }

@@ -5,3 +5,4 @@
 
 - 鼓励为更好体验采用原生方案并正常触发冷更；纯 JS/UI 改动避免误碰 runtime fingerprint 输入（`app.json`/`app.config.js`/`eas.json`/`package.json`/`plugins/`/`modules/`）；有原生改动时对旧包做能力探测与平滑降级。
 - 个人构建可选接入极光 iOS 推送（配置与验收见 [个人极光推送](../jpush-personal-push.md)），默认不初始化 SDK，且不得把 Desktop Master Secret 写入手机构建；iOS 底部收起态输入栏长按按住说话浮层由 `VoiceHoldOverlay.tsx` 与 `voiceHoldGesture.ts` 实现。
+- 历史缓存持久层（`Paths.document/history-views-v1`，512 MiB LRU / 单条 8 MiB）依赖本地原生模块 `CindyHistoryStorage`（`apps/mobile/modules/cindy-history-storage/`）在运行时确认排除出 iOS iCloud / Android 备份后才启用；未含该模块的旧原生包仅收 JS 热更时自动留在 `Paths.cache/history-views-v1`。

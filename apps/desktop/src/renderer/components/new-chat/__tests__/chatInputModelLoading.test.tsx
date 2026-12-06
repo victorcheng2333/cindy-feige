@@ -39,12 +39,15 @@ import {
   resolvePromptRecommendationPrediction,
 } from '@/lib/promptRecommendationStore';
 
+type ModelSelectorProps = ComponentProps<typeof import('../ModelSelector').ModelSelector>;
+
 const h = vi.hoisted(() => ({ t: (key: string, _options?: { shortcut?: string }) => key, confirm: vi.fn(), editor: null as Editor | null, listening: false, voiceDraftText: '', stop: vi.fn().mockResolvedValue(undefined),
   cancel: vi.fn().mockResolvedValue(undefined),
-  setModel: vi.fn(), selectModel: undefined as undefined | ((id: string) => Promise<void | boolean>), selectEffort: undefined as string | null | undefined, selectEffortChange: undefined as undefined | ((effort: string) => Promise<void | boolean> | void | boolean), selectPermissionMode: undefined as undefined | ((mode: string) => Promise<void> | void), remoteProviders: [] as ProviderView[],
+  setModel: vi.fn(), selectModel: undefined as ModelSelectorProps['onModelChange'] | undefined, selectEffort: undefined as string | null | undefined, selectEffortChange: undefined as ModelSelectorProps['onEffortChange'] | undefined, selectPermissionMode: undefined as undefined | ((mode: string) => Promise<void> | void), remoteProviders: [] as ProviderView[],
   setThinkingEnabled: vi.fn(), selectThinking: undefined as undefined | ((enabled: boolean) => void | boolean | Promise<void | boolean>), thinkingValue: undefined as boolean | undefined,
   switchSessionAgent: vi.fn(),
   localProviders: [] as ProviderView[],
+  renderRealModelSelector: false,
   remoteStatus: 'ready' as 'ready' | 'loading' | 'error',
   sshCatalogHosts: [] as (string | null)[],
   sshCodex: undefined as undefined | { status: string; refresh: () => void },
@@ -70,7 +73,7 @@ vi.mock('@/lib/slashCommands', async (original) => {
     return roster.commands ? Promise.resolve([...roster.commands] as Awaited<ReturnType<typeof actual.loadAllCommands>>) : actual.loadAllCommands(...args);
   } };
 });
-vi.mock('react-i18next', async (original) => ({ ...await original<typeof import('react-i18next')>(), useTranslation: () => ({ t: h.t }) }));
+vi.mock('react-i18next', async (original) => ({ ...await original<typeof import('react-i18next')>(), useTranslation: () => ({ t: h.t, i18n: { language: 'en', resolvedLanguage: 'en' } }) }));
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({ useConfirmDialog: () => ({ confirm: h.confirm }) }));
 vi.mock('@/components/sidebar/SortableList', () => ({
@@ -94,15 +97,20 @@ vi.mock('@/components/sidebar/SortableList', () => ({
     </div>
   ),
 }));
-vi.mock('../ModelSelector', async (original) => ({ ...await original<typeof import('../ModelSelector')>(), ModelSelector: ({ modelId, onModelChange, onEffortChange, disabled, effort, sshCodex, onThinkingChange, thinkingEnabled, unifiedAgents }: ComponentProps<typeof import('../ModelSelector').ModelSelector>) => {
-  h.sshCodex = sshCodex;
-  h.selectModel = async (id) => onModelChange(id);
-  h.selectEffort = effort;
-  h.selectEffortChange = onEffortChange;
-  h.selectThinking = onThinkingChange;
-  h.thinkingValue = thinkingEnabled;
-  return <button data-testid="model-selector" data-harnesses={unifiedAgents?.join(',')} disabled={disabled}>{modelId}</button>;
-} }));
+vi.mock('../ModelSelector', async (original) => {
+  const actual = await original<typeof import('../ModelSelector')>();
+  return { ...actual, ModelSelector: (props: ModelSelectorProps) => {
+    if (h.renderRealModelSelector) return <actual.ModelSelector {...props} />;
+    const { modelId, onModelChange, onEffortChange, disabled, effort, sshCodex, onThinkingChange, thinkingEnabled, unifiedAgents } = props;
+    h.sshCodex = sshCodex;
+    h.selectModel = onModelChange;
+    h.selectEffort = effort;
+    h.selectEffortChange = onEffortChange;
+    h.selectThinking = onThinkingChange;
+    h.thinkingValue = thinkingEnabled;
+    return <button data-testid="model-selector" data-harnesses={unifiedAgents?.join(',')} disabled={disabled}>{modelId}</button>;
+  } };
+});
 vi.mock('@/hooks/useSshCodexProviders', () => ({ useSshCodexProviders: (hostId?: string | null) => {
   h.sshCatalogHosts.push(hostId ?? null);
   return { providers: hostId ? h.remoteProviders : [], status: hostId ? h.remoteStatus : 'loading', refresh: () => {} };
@@ -137,6 +145,7 @@ vi.mock('@/voice-input/useVoiceInput', () => ({ useVoiceInput: (editor: Editor |
 } }));
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: h.localProviders, loading: false }) }));
 vi.mock('@/hooks/useDeviceProviders', () => ({ useDeviceProviders: () => ({ providers: [], loading: false, unsupported: false }) }));
+vi.mock('@/hooks/useModelAccessStatus', () => ({ useModelAccessStatus: () => ({ accountTier: null }) }));
 vi.mock('@/hooks/useConnectedSource', () => ({ useConnectedSource: () => ({ hasConnectedSource: true, loading: false }) }));
 vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: () => ({
   loaded: h.controlledAgyRegistered,
@@ -269,6 +278,50 @@ it('confirms a thinking preference only after the real session write succeeds', 
   expect(h.thinkingValue).toBe(false);
   expect(getProviderModelThinking('pi', 'mimo-thinking-test', 'mimo-v2.6-pro')).toBe(false);
   await act(async () => { setProviderModelThinking('pi', 'mimo-thinking-test', 'mimo-v2.6-pro', true); });
+});
+
+// Greptile #15838, unit/jsdom: the draft selector covers the model label but
+// not the existing composer's host projection. Mirror one pending switch with
+// an @provider suffix and the same engine on another computer; render both
+// production components and check the pending button's model and engine name.
+it('shows the chosen host model while an existing task is waiting to switch to a plugin engine', async () => {
+  const sessionId = 'pending-host-model';
+  const key = 'grok-plugin:grok';
+  const engine = {
+    key, providerId: `acp-plugin:${key}`, ghostId: 'grok-plugin', harnessId: 'grok', name: 'Grok',
+    availability: { state: 'available' as const }, models: [], permissionModes: [],
+    defaultPermissionMode: 'ask' as const,
+    hostModelRouting: { protocols: ['openai-responses' as const] },
+  };
+  h.localProviders = [sshNativeCodexProvider([sshModel('old')]), {
+    id: 'xai', name: 'xAI', source: 'builtin', agents: ['codex'], auth: { method: 'oauth' }, connected: true,
+    routing: { codex: { wireProtocol: 'openai-responses', upstream: 'https://fixture.invalid', authStrategy: 'oauth-passthrough' } },
+    models: { codex: [{ ...sshModel('grok-4.7'), name: 'Grok 4.7' }] },
+  }];
+  h.renderRealModelSelector = true;
+  h.t = (label, options?: { shortcut?: string; agent?: string; model?: string }) =>
+    label === 'newChat.modelSelector.trigger.pendingAria'
+      ? `Next message: ${options?.agent} · ${options?.model}`
+      : label;
+  try {
+    render(<ChatInput {...props} sessionId={sessionId} initialModel="old" initialProviderId="openai"
+      deviceLinkDeviceId={null} hideRuntimeControls={false} onSend={vi.fn()}
+      pluginEngines={{
+        engines: [{ ...engine, deviceId: 'other-computer', name: 'Other Grok' }, engine],
+        active: null, onSelect: vi.fn(),
+      }} />);
+    await act(async () => {
+      makerChatStore.mirrorAgentSwitchIntent(sessionId, {
+        targetAgentKind: 'acp', providerId: `acp-plugin:${key}@xai`, model: 'grok-4.7', agentDeviceId: null,
+      });
+    });
+    const button = screen.getByRole('button', { name: 'Next message: Grok · Grok 4.7' });
+    expect(button.textContent).toContain('Grok 4.7');
+  } finally {
+    cleanup();
+    h.renderRealModelSelector = false;
+    makerChatStore.clearAgentSwitchIntent(sessionId);
+  }
 });
 
 // Unit: exercise eligibility at the actual ChatInput entry. The contribution
@@ -777,7 +830,7 @@ it('keeps the next remote picker choice when an earlier task patch arrives befor
     hideRuntimeControls={false} onModelDidChange={onModelDidChange} onSend={vi.fn()} />;
   const view = render(controller('old'));
   let choice: Promise<void | boolean> | undefined;
-  act(() => { choice = h.selectModel!('next'); });
+  act(() => { choice = Promise.resolve(h.selectModel!('next')); });
   await waitFor(() => expect(invoke.mock.calls.some(([, channel]) => channel === 'maker:set-model')).toBe(true));
   expect(screen.getByTestId('model-selector').textContent).toBe('next');
   // The mirror receives an authoritative patch for the previous selection

@@ -1656,6 +1656,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
       let providerDispatchStarted = false;
       let sendAccepted = false;
       let cancelCardReply: (() => void) | undefined;
+      let cancelQuestionReply: (() => void) | undefined;
       if (deps.materializeDirectSendOssAttachments) {
         const materialized = await deps.materializeDirectSendOssAttachments(
           sessionId,
@@ -2422,7 +2423,7 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
               for (const row of additionalPersistRows) deps.onModelDispatched?.(sessionId, row.clientId);
             }
             if (startCardReply) cancelCardReply = startCardReply(sess);
-            activateTelegramQuestionReply(so[TELEGRAM_QUESTION_ORIGIN], sess);
+            cancelQuestionReply = activateTelegramQuestionReply(so[TELEGRAM_QUESTION_ORIGIN], sess, persistUserMessage?.clientId) || undefined;
             dispatchProductTurn?.();
             const desktopUser = mainOwnedSendContext?.origin.kind === 'desktop' ||
               (!!persistUserMessage?.clientId && !so.origin && !so.fromMobileClient);
@@ -2708,7 +2709,9 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           throwIpcError('SESSION_RUNNING', `Session ${sessionId} is already running a turn`);
         }
       } finally {
-        if (!sendAccepted) cancelCardReply?.();
+        if (!sendAccepted) {
+          try { cancelCardReply?.(); } finally { cancelQuestionReply?.(); }
+        }
         disposeReconnect();
       }
 

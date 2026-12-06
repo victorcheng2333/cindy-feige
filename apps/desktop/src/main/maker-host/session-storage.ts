@@ -42,18 +42,18 @@ export class DesktopSessionStorage extends OwnerSessionStorage {
     this.hooks = hooks;
   }
 
-  override async update(id: string, patch: Parameters<OwnerSessionStorage['update']>[1]) {
+  override async update(id: string, patch: Parameters<OwnerSessionStorage['update']>[1], expected?: Parameters<OwnerSessionStorage['update']>[2]) {
     const cleanup = patch.sdkSessionId !== undefined ? captureNativeHistoryBackupCleanup(id) : undefined;
     const scope = patch.permissionMode !== undefined ? captureDataOwnerBroadcastScope() : undefined;
-    const result = await super.update(id, patch);
+    const result = await super.update(id, patch, expected);
     cleanup?.();
     if (scope) this.hooks?.broadcastSessionPatched?.(id, { permissionMode: result.permissionMode }, scope);
     return result;
   }
 
-  override async compareAndClearSdkSessionId(id: string, expectedSdkSessionId: string) {
+  override async compareAndClearSdkSessionId(id: string, expectedSdkSessionId: string, expected?: Parameters<OwnerSessionStorage['update']>[2]) {
     const cleanup = captureNativeHistoryBackupCleanup(id);
-    const cleared = await super.compareAndClearSdkSessionId(id, expectedSdkSessionId);
+    const cleared = await super.compareAndClearSdkSessionId(id, expectedSdkSessionId, expected);
     if (cleared) cleanup();
     return cleared;
   }

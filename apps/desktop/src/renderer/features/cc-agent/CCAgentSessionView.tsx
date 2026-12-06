@@ -99,6 +99,8 @@ import {
   type ErrorDiagnosisSource,
 } from '@/lib/errorDiagnosisPrompt';
 import {
+  formatModelRecoveryAction,
+  formatModelSourceSwitch,
   isCodexResumeNotReadyProjectionError,
   type AgentInputReference,
 } from '@cindy/maker-shared/agent-input-projection';
@@ -159,6 +161,7 @@ import {
   useModelGroups,
   useModelGroupSwitchOffer,
 } from '@/features/model-groups/modelGroupsClient';
+import { modelGroupSwitchFailedText, modelGroupSwitchUnavailableText } from '@/features/model-groups/modelGroupSwitchFailure';
 import { TaskMixedBalanceScope } from '@/features/model-groups/TaskMixedBalance';
 import {
   bindDeviceModelGroupSession,
@@ -232,6 +235,7 @@ import {
   useShareSelectionActive,
 } from '@/components/chat/shareSelectionStore';
 import { ErrorBanner } from '@/components/chat/ErrorBanner';
+import { registerForegroundSession } from '@/lib/providerUpstreamErrorToast';
 import { useSharedTaskRecovery } from '@/hooks/useSharedTaskRecovery';
 import {
   ErrorTailErrorBanner,
@@ -1136,7 +1140,8 @@ function CCAgentSessionContent({
   const inheritedSessionNavigate = useSessionNavigationIntent();
   const navigationMode = navigationModeProp ?? inheritedNavigationMode;
   const onSessionNavigate = onSessionNavigateProp ?? inheritedSessionNavigate ?? undefined;
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const uiLocale = i18n.resolvedLanguage ?? i18n.language;
   const hasWorkdirMenu = usePluginUiHas('workdir.menu');
   const hasPluginStatusbar = usePluginUiHas('statusbar');
   const hasComposerHeader = usePluginUiHas('composer.header');
@@ -1323,6 +1328,11 @@ function CCAgentSessionContent({
   } = useProportionalWidth(STANDARD_CHAT_MESSAGE_WIDTH, {
     compact: isCompactRail,
   });
+  useLayoutEffect(() => {
+    const element = containerRef.current;
+    if (!viewVisible || !sessionId || !element) return;
+    return registerForegroundSession(sessionId, element);
+  }, [containerRef, sessionId, viewVisible]);
   const localSessionFromList = useCCSessionById(sessionId);
   const { refreshSessions, patchLocal: patchLocalSession } = useCCSessionActions();
   // /ctr 接管态: attached=true 时把 ChatInput 替换为 TakeoverMask, 防止 desktop
@@ -3078,9 +3088,16 @@ function CCAgentSessionContent({
     }),
     [messages, agentStatus.isRunning, isStreaming, continuationTurnClientId, continuationInFlightProjectionCapability],
   );
+  const routeRecoveryStatus = activeReconnect?.recoveryAction
+    ? activeReconnect.agentSwitch
+      ? formatModelSourceSwitch(activeReconnect.agentSwitch, t)
+      : formatModelRecoveryAction(activeReconnect, true, t)
+    : null;
   const reconnectStatus = activeReconnect
     ? activeReconnect.groupSwitchPending
       ? t('chat.systemCard.autoResumePending.groupSwitch')
+      : routeRecoveryStatus !== null
+      ? routeRecoveryStatus
       : activeReconnect.attempt !== undefined && activeReconnect.maxAttempts !== undefined
       ? t(
           activeReconnect.providerRestarting
@@ -3396,32 +3413,45 @@ function CCAgentSessionContent({
       const sshHostId = session?.remoteHostId || undefined;
       // 非 SSH 任务不锁位置，允许按路由规则跨本机 / 分享 / 其他电脑交接；SSH 任务按远端主机能力过滤并保持本机发起。
       const fallbackName = (modelGroupsConfig ? findModelGroupRoute(modelGroupsConfig, selection)?.name : undefined) || '';
-      const result = modelGroupsTaskDeviceId
-        ? await resolveDeviceModelGroup(modelGroupsTaskDeviceId, selection, context, undefined, { existingSession: true, ...(sshHostId ? { sshHostId } : {}) })
-        : await resolveModelGroup(selection, context, undefined, { existingSession: true, ...(sshHostId ? { sshHostId } : {}) });
+      const resolveOptions = { existingSession: true as const, throwOnError: true as const, ...(sshHostId ? { sshHostId } : {}) };
+      let result: Awaited<ReturnType<typeof resolveModelGroup>>;
+      try {
+        result = modelGroupsTaskDeviceId
+          ? await resolveDeviceModelGroup(modelGroupsTaskDeviceId, selection, context, undefined, resolveOptions)
+          : await resolveModelGroup(selection, context, undefined, resolveOptions);
+      } catch (err) {
+        if (sessionNavigationVersionRef.current === navigationVersion) {
+          toast.warning(modelGroupSwitchFailedText(err, fallbackName, t, 'resolve'));
+        }
+        return false;
+      }
       if (sessionNavigationVersionRef.current !== navigationVersion) return false;
       if (!result || result.outcome !== 'routed') {
-        toast.warning(t('modelGroups.picker.switchUnavailable', { name: result?.groupName || fallbackName }));
+        toast.warning(modelGroupSwitchUnavailableText(result, fallbackName, t, uiLocale, modelGroupSwitchLocationName));
         return false;
       }
       if (result.supportsDeferredSessionSelection && !isSameAcpModelRoute({
         agentKind: session?.agentKind, providerId: session?.providerId, agentDeviceId: session?.agentDeviceId,
       }, result.route)) {
-        const saved = modelGroupsTaskDeviceId
+        const stage = modelGroupsTaskDeviceId
           ? await stageDeviceSessionModelGroup(modelGroupsTaskDeviceId, sessionId, selection, context ?? {})
           : await stageSessionModelGroup(sessionId, selection, context ?? {});
-        if (!saved) toast.warning(t('modelGroups.picker.switchUnavailable', { name: result.groupName || fallbackName }));
-        else {
+        if (!stage.staged) {
+          // 登记被拒绝时说出原因(如任务已删除)；没被拒绝却也没登记上，才是路由此刻用不了。
+          toast.warning(stage.error !== undefined
+            ? modelGroupSwitchFailedText(stage.error, result.groupName || fallbackName, t, 'stage')
+            : t('modelGroups.picker.switchUnavailable', { name: result.groupName || fallbackName }));
+        } else {
           setDetachedBindingKey(null);
           toast.success(t('modelGroups.picker.switched', { name: result.groupName, model: `${result.modelName} · ${result.sourceName}` }));
         }
-        return saved;
+        return stage.staged;
       }
       let applied: boolean;
       if (result.route.agentKind === 'acp') {
         const switchPlugin = pluginEngineSwitchSelectRef.current;
         if (!switchPlugin) {
-          toast.warning(t('modelGroups.picker.switchUnavailable', { name: result.groupName || fallbackName }));
+          toast.warning(t('newChat.chatInput.switchFailed'));
           return false;
         }
         applied = await switchPlugin({
@@ -3433,7 +3463,7 @@ function CCAgentSessionContent({
       } else {
         const pick = sessionModelPickRef.current;
         if (!pick) {
-          toast.warning(t('modelGroups.picker.switchUnavailable', { name: result.groupName || fallbackName }));
+          toast.warning(t('newChat.chatInput.switchFailed'));
           return false;
         }
         applied = await pick({
@@ -3459,15 +3489,17 @@ function CCAgentSessionContent({
     } finally {
       finishSwitch();
     }
-  }, [sessionId, session?.remoteHostId, session?.agentKind, session?.providerId, session?.agentDeviceId, modelGroupsConfig, t, modelGroupsTaskDeviceId]);
+  }, [sessionId, session?.remoteHostId, session?.agentKind, session?.providerId, session?.agentDeviceId, modelGroupsConfig, t, uiLocale,
+    modelGroupSwitchLocationName, modelGroupsTaskDeviceId]);
   const resetDeferredModelGroupEffort = useCallback(async (): Promise<boolean> => {
     if (!sessionId || !effectiveManagedBinding?.pendingSwitch || effectiveManagedBinding.isSourceRoute) return false;
     if (hasPendingAgentSendDispatch(sessionId) || hasPendingAgentSwitchOperation(sessionId)) return false;
     const finishSwitch = beginAgentSwitchOperation(sessionId);
     try {
-      return modelGroupsTaskDeviceId
+      const stage = modelGroupsTaskDeviceId
         ? await stageDeviceSessionModelGroup(modelGroupsTaskDeviceId, sessionId, effectiveManagedBinding.selection, {})
         : await stageSessionModelGroup(sessionId, effectiveManagedBinding.selection, {});
+      return stage.staged;
     } finally {
       finishSwitch();
     }
@@ -7011,8 +7043,9 @@ function CCAgentSessionContent({
       }}
     /> : null;
   };
+  const recoveryPending = syntheticContinuationPending || !!activeReconnect?.recoveryAction;
   const showErrorTailBanner = !readOnly && !!errorTailMsg && !errorTailBannerHidden
-    && !syntheticContinuationPending && !error && !credentialSwitchWait
+    && !recoveryPending && !error && !credentialSwitchWait
     && !isStreaming && !agentStatus.isRunning && !!sessionId;
   const showLiveErrorBanner = !readOnly && !!error && !hasInlineOverloadRetry({
     error, errorReason, isRecoverable: errorIsRecoverable, messages, continuationTurnClientId,
@@ -7033,7 +7066,7 @@ function CCAgentSessionContent({
   const retryErrorClientId = !readOnly && !!sessionId && !!dismissedErrorTailMsg
     && dismissedErrorTailMsg.errorReason !== APP_EXIT_INTERRUPTED_REASON
     && errorTailBannerHiddenFor !== dismissedErrorTailMsg.clientId
-    && !syntheticContinuationPending && !error && !credentialSwitchWait
+    && !recoveryPending && !error && !credentialSwitchWait
     && !isStreaming && !agentStatus.isRunning
     ? dismissedErrorTailMsg.clientId
     : null;
@@ -7118,7 +7151,7 @@ function CCAgentSessionContent({
             {!readOnly &&
               !errorTailMsg &&
               interruptedFromSession &&
-              !syntheticContinuationPending &&
+              !recoveryPending &&
               !error &&
               !credentialSwitchWait &&
               !isStreaming &&
@@ -7141,7 +7174,7 @@ function CCAgentSessionContent({
               activeTurnStartedAt: session?.id === sessionId ? session?.activeTurnStartedAt : undefined,
               lastTurnEndedAt: session?.id === sessionId ? session?.lastTurnEndedAt : undefined,
               readOnly, tailError: !!errorTailMsg, interrupted: !!interruptedFromSession,
-              continuationPending: !!syntheticContinuationPending, error: !!error,
+              continuationPending: recoveryPending, error: !!error,
               credentialWait: !!credentialSwitchWait, streaming: isStreaming, running: agentStatus.isRunning,
             }) && (
                 <UnreadFailedScheduleBanner

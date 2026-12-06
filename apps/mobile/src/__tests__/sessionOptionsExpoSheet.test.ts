@@ -6,6 +6,9 @@ vi.mock('@/session/SessionProjectMoveSheet', () => ({
 vi.mock('@/session/messageActions', () => ({
   writeClipboardText: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@/session/SessionContextHeader', () => ({
+  SessionContextHeader: () => null,
+}));
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';

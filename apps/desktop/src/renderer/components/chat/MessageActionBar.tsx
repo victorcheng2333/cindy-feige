@@ -65,7 +65,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { toast } from '@/lib/toast';
-import { formatAbsolute, useRelativeTime } from '@/hooks/useRelativeTime';
+import { MessageRelativeTimeText } from './MessageRelativeTimeText';
+import { formatAbsolute } from '@/hooks/useRelativeTime';
 import { SHARE_EXCLUDE_ATTR } from '@/lib/shareConversationImage';
 import { formatCompactTokens, formatTurnCostMoney } from '@/lib/usageFormat';
 import { buildTurnUsageTooltipLines } from '@/lib/turnUsageTooltip';
@@ -235,6 +236,8 @@ export function MessageActionBar({
   // trailing debounce so the bar fades out smoothly (CSS handles the
   // opacity interpolation from current value, not from 1).
   const [visible, setVisible] = useState(hovered);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const barVisible = simplifiedBotConversation || visible || menuOpen || forking || reactionAction?.open;
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -351,7 +354,6 @@ export function MessageActionBar({
     finally { setMenuActionPending(false); }
   };
 
-  const relText = useRelativeTime(createdAt, { hovered });
   const absText = formatAbsolute(createdAt);
   const Icon = copied ? Check : Copy;
 
@@ -529,7 +531,7 @@ export function MessageActionBar({
     </Popover>
   );
 
-  const timeText = relText && (
+  const timeText = absText && (
     <Tooltip.Root key="time">
       <Tooltip.Trigger asChild>
         <time
@@ -547,7 +549,7 @@ export function MessageActionBar({
             'text-[var(--settings-section-desc)] cursor-default',
           )}
         >
-          {relText}
+          <MessageRelativeTimeText createdAt={createdAt} live={!!barVisible || focusWithin} />
         </time>
       </Tooltip.Trigger>
       {absText && (
@@ -952,6 +954,12 @@ export function MessageActionBar({
       // 操作栏是纯交互件:分享图片的光栅化会按这个标记整条剔除,不进产物。
       {...{ [SHARE_EXCLUDE_ATTR]: '' }}
       data-chat-copy-exclude
+      onFocus={(event) => {
+        if (event.currentTarget.contains(event.target)) setFocusWithin(true);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusWithin(false);
+      }}
       className={cn(
         'flex flex-wrap items-center gap-0.5',
         companionFooter && 'gap-1 [&>button]:h-8 [&>button]:w-8',
@@ -961,7 +969,7 @@ export function MessageActionBar({
         // Hover re-enters mid-fade interpolate from the current opacity
         // (browser CSS transition behavior — no replay from 0).
         'transition-opacity duration-[var(--motion-enter)] ease-[var(--motion-ease-out)] motion-reduce:transition-none',
-        simplifiedBotConversation || visible || menuOpen || forking || reactionAction?.open
+        barVisible
           ? 'opacity-100'
           : 'opacity-0 pointer-events-none focus-within:opacity-100 focus-within:pointer-events-auto',
         // Menu-owned actions dim the entire bar and block clicks. Fork only

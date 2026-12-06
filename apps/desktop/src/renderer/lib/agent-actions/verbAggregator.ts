@@ -164,8 +164,25 @@ export function formatCollabRowLabel(
 }
 
 /** Pure helper — exposed for unit testing the per-row label too. */
-export function verbForTool(toolName: string, toolInput?: unknown): Verb {
-  return TOOL_TO_VERB[toolName] ?? acpKindToToolVerb(toolInput, toolName) ?? 'used';
+export function verbForTool(toolName: string, acpKindOrInput?: unknown, toolInput?: unknown): Verb {
+  if (typeof acpKindOrInput === 'string') {
+    const refined = toolInput !== undefined ? acpKindToToolVerb(toolInput, toolName) : undefined;
+    switch (acpKindOrInput) {
+      case 'read': return 'read';
+      case 'create': return 'created';
+      case 'edit': return refined === 'created' ? 'created' : 'edited';
+      case 'delete':
+      case 'move': return 'edited';
+      case 'search': return refined === 'fetched' ? 'fetched' : 'searched';
+      case 'command':
+      case 'execute': return 'ran';
+      case 'todo': return 'updated';
+      case 'web':
+      case 'fetch': return 'fetched';
+    }
+    return TOOL_TO_VERB[toolName] ?? refined ?? 'used';
+  }
+  return TOOL_TO_VERB[toolName] ?? acpKindToToolVerb(acpKindOrInput, toolName) ?? 'used';
 }
 
 /**
@@ -180,7 +197,7 @@ export function verbLabelKeyForRow(verb: Verb): string {
 export function aggregateVerbs(toolCalls: ChatMessage[]): AgentActionSummary {
   const counter = new Map<Verb, number>();
   for (const msg of toolCalls) {
-    const v = verbForTool(msg.toolName ?? '', msg.toolInput);
+    const v = verbForTool(msg.toolName ?? '', msg.acp?.kind ?? msg.toolInput, msg.toolInput);
     counter.set(v, (counter.get(v) ?? 0) + 1);
   }
 

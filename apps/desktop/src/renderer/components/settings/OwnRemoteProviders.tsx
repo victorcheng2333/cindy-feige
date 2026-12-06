@@ -30,6 +30,11 @@ import {
   QuotaWindowSubgridContext,
 } from '@/components/status/QuotaHoverCard';
 import { buildSubscriptionAccountUsageCard } from '@/components/status/usageCardModel';
+import {
+  computeSettingsAccountsPool,
+  PoolQuotaSummaryBanner,
+  SubscriptionCapacityStrip,
+} from './SubscriptionCapacityStrip';
 import { Tip } from '@/components/ui/tooltip';
 import { useGroupMemberAccounts } from '@/features/provider-group/GroupMemberAccounts';
 import { RemoteProviderGroupMembers } from '@/features/provider-group/RemoteProviderGroupMembers';
@@ -531,7 +536,11 @@ function OwnRemoteProviderQuota({ entry }: { entry: OwnRemoteProvider }) {
                 ...(plan ? { planLabel: plan } : {}),
               }}
               nowMs={nowMs}
-            />
+            >
+              {!account.apiKey && account.capacity?.length ? (
+                <SubscriptionCapacityStrip estimates={account.capacity} locale={locale} />
+              ) : null}
+            </QuotaHoverCard>
           </div>
         );
       }
@@ -571,6 +580,14 @@ function OwnRemoteProviderQuota({ entry }: { entry: OwnRemoteProvider }) {
       );
     }
 
+    const remotePool = computeSettingsAccountsPool(
+      accounts.map((item) => item.account),
+      poolKind ?? entry.provider.id,
+      nowMs,
+    );
+    const shareById = new Map(
+      (remotePool?.members ?? []).map((member) => [member.id, member.sharePercent]),
+    );
     return (
       <div
         data-testid="provider-usage-module"
@@ -588,6 +605,7 @@ function OwnRemoteProviderQuota({ entry }: { entry: OwnRemoteProvider }) {
             {accounts.length}
           </span>
         </div>
+        <PoolQuotaSummaryBanner pool={remotePool} nowMs={nowMs} className="mx-4 mb-2 mt-1.5" />
         <QuotaWindowSubgridContext.Provider value={true}>
           <div className={cn('grid gap-x-4 px-1', QUOTA_WINDOW_COLUMNS)}>
             {accounts.map(({ account, number }, index) => {
@@ -626,6 +644,11 @@ function OwnRemoteProviderQuota({ entry }: { entry: OwnRemoteProvider }) {
                     >
                       {accountName}
                     </span>
+                    {remotePool?.hasWeightedCapacity && (shareById.get(account.id) ?? 0) > 0 && (
+                      <span className="shrink-0 text-11 tabular-nums text-[var(--text-tertiary)]">
+                        {t('modelGroups.balance.memberShare', { percent: shareById.get(account.id)! })}
+                      </span>
+                    )}
                     {status && (
                       <span
                         title={status}
@@ -645,7 +668,11 @@ function OwnRemoteProviderQuota({ entry }: { entry: OwnRemoteProvider }) {
                     )}
                   </div>
                   {hasWindows && usage && (
-                    <QuotaHoverCard variant="embedded" hideIdentity account={usage} nowMs={nowMs} />
+                    <QuotaHoverCard variant="embedded" hideIdentity account={usage} nowMs={nowMs}>
+                      {!account.apiKey && account.capacity?.length ? (
+                        <SubscriptionCapacityStrip estimates={account.capacity} locale={locale} />
+                      ) : null}
+                    </QuotaHoverCard>
                   )}
                 </div>
               );

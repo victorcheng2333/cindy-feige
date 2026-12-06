@@ -19,6 +19,7 @@ import {
 import { useRunningTokenRateHistory } from "../session/useRunningTokenRateHistory";
 import { RunningTokenRatePopover } from "@/session/RunningTokenRatePopover";
 import { taskWorkingPhase } from "@/session/companionWorkingPhase";
+import { remoteRetryLabelKey } from "@/session/autoResumePresentation";
 import {
   keyboardControlRegion,
   type ReservedRegion,
@@ -198,6 +199,7 @@ const bindings = {
   iconSize: {},
   iconStroke: {},
   RunningTokenRatePopover,
+  remoteRetryLabelKey,
   useRunningTokenRateHistory,
   taskWorkingPhase,
   formatComposerActivityElapsed: () => "1s",

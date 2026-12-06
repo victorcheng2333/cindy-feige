@@ -38,6 +38,7 @@ import {
   detectLeakedToolCallMarkup,
   type LeakedToolMarkupHit,
 } from '../shared/leaked-tool-markup.js';
+import { modelRetryCounts } from '@cindy/maker-shared/agent-input-projection';
 import { formatOverloadRetryMessage, parseOverloadError } from '../shared/overload-error.js';
 import {
   CONTEXT_OVERFLOW_REASON,
@@ -1398,54 +1399,24 @@ function handleSystem(
       errorStatus: msg.error_status,
       sdkError: redactSensitiveText(msg.error ?? 'unknown'),
     });
-    // SDK 正在自己退避重试 → 透出**非终止**进度，别让用户对着无提示的转圈干等
-    // （PR #790 给 Codex `Reconnecting N/M` 做的是同一件事）。恢复后由后续正常
-    // 事件按现有机制自动清除，不结束 turn、不落 error 行。
-    //
-    // **绝不在这里自己重投**：SDK 已带退避重试（529 overloaded / 429 / 连接错误
-    // 都走它），客户端再叠一层会把一次上游过载放大成指数级请求，而失败请求照扣
-    // 额度。Codex 那侧要自己重投只是因为 app-server 对容量拒绝根本不重试。
-    //
-    // Suppress a brief first retry, but a first-byte timeout has already kept the
-    // user waiting. Reuse localized Desktop/Mobile progress markers; the SDK
-    // alone owns retry execution. Do not classify quota/429 as a network failure.
-    const validRetry = typeof msg.attempt === 'number' && typeof msg.max_retries === 'number' &&
-      Number.isSafeInteger(msg.attempt) && Number.isSafeInteger(msg.max_retries) &&
-      msg.attempt >= 1 && msg.max_retries >= msg.attempt;
-    const noResponse = msg.no_response && typeof msg.no_response.waited_ms === 'number' &&
-      Number.isFinite(msg.no_response.waited_ms) && msg.no_response.waited_ms > 0;
-    const visibleRetry = validRetry && ((msg.attempt ?? 0) >= 2 || noResponse);
-    if (visibleRetry && (msg.error_status === null || msg.error_status === 429)) {
-      const rateLimited = msg.error_status === 429;
-      queue.push({ type: 'error', source: 'claude-code', data: {
-        message: rateLimited
-          ? `SDK API request rate limited (HTTP 429) (rate-limit-retry ${msg.attempt}/${msg.max_retries})`
-          : `Reconnecting... ${msg.attempt}/${msg.max_retries}`,
-        isTerminal: false, willRetry: true,
-        ...(rateLimited ? { errorStatus: 429, reason: 'upstream-rate-limit-retry' } : {}),
-      } });
-      return;
-    }
-    const overloadRetry = parseOverloadError(
-      `${sdkError} ${statusLabel}`,
-      msg.error_status ?? undefined,
-    ) !== null;
-    const networkRetry = [500, 502, 503, 504].includes(msg.error_status ?? 0);
-    if (validRetry && (msg.attempt ?? 0) >= 2 && (overloadRetry || networkRetry)) {
-      const detail = `SDK API request failed: ${sdkError} (${statusLabel})`;
-      queue.push({
-        type: 'error',
-        data: {
-          message: overloadRetry
-            ? formatOverloadRetryMessage(detail, msg.attempt as number, msg.max_retries as number)
-            : `Reconnecting... ${msg.attempt}/${msg.max_retries} (${detail})`,
-          isTerminal: false,
-          willRetry: true,
-          ...(msg.error_status != null ? { errorStatus: msg.error_status } : {}),
-        },
-        source: 'claude-code',
-      });
-    }
+    // The SDK already owns the retry. Keep its diagnostic separate from the localized UI state.
+    const progress = modelRetryCounts(msg.attempt, msg.max_retries);
+    const detail = `SDK API request failed: ${sdkError} (${statusLabel})`;
+    const overload = parseOverloadError(detail, msg.error_status ?? undefined) !== null;
+    const network = [500, 502, 503, 504].includes(msg.error_status ?? 0);
+    let message = detail;
+    if (progress && overload) message = formatOverloadRetryMessage(detail, progress.attempt, progress.maxAttempts);
+    else if (progress && network) message = `Reconnecting... ${progress.attempt}/${progress.maxAttempts} (${detail})`;
+    queue.push({
+      type: 'error',
+      data: {
+        message, sdkError, isTerminal: false, willRetry: true,
+        ...(overload && (!progress || progress.attempt === 1) ? { retryProgressOnly: true } : {}),
+        ...(progress ? { retryAttempt: progress.attempt, maxRetries: progress.maxAttempts } : {}),
+        ...(msg.error_status != null ? { errorStatus: msg.error_status } : {}),
+      },
+      source: 'claude-code',
+    });
     return;
   }
   if (msg.subtype === 'compact_boundary') {
@@ -2235,7 +2206,7 @@ function handleStreamEvent(
         cacheCreateTokens: dCacheCreate,
         ...(dCacheCreate1h !== undefined ? { cacheCreate1hTokens: dCacheCreate1h } : {}),
         complete: hasCompleteUsageSnapshot,
-      });
+      }, { updateContext: !parentToolUseId });
       if (parentToolUseId) noteClaudeSubagent(ctx.rt.generation);
       else {
         if (ctx.tracker.getTurnUsage().output > previousOutput) {
@@ -2343,7 +2314,7 @@ function handleStreamEvent(
           cacheCreateTokens: dCacheCreate,
           ...(dCacheCreate1h !== undefined ? { cacheCreate1hTokens: dCacheCreate1h } : {}),
           complete: false,
-        });
+        }, { updateContext: !parentToolUseId });
       }
     }
 
@@ -2655,6 +2626,12 @@ function handleResult(
   // it does not depend on `reliable`, which covers the legacy counters: those fail closed when
   // the turn's aggregate includes subagent output (a quarter of real Claude turns lost the chart).
   const generationTrace = liveGeneration.tokenSpeed.trace();
+  // message_start is optional. Full assistant envelopes and proxy-only requests
+  // also contribute to the billing aggregate, including child-agent requests.
+  const resultCanDescribeParentPrompt =
+    ctx.turn.apiCalls <= 1 && (msg.num_turns ?? 1) <= 1 &&
+    turnUsageSegments.length <= 1 && !ctx.rt.generation.sawSubagent &&
+    !ctx.turn.sawCompactBoundary && !isEmptyResponseTurn && !isContextOverflowTurn;
   const endSnapshot = ctx.tracker.endTurn(
     resultUsage
       ? {
@@ -2663,13 +2640,10 @@ function handleResult(
           cacheReadTokens: resultUsage.cacheReadTokens,
           cacheCreateTokens: resultUsage.cacheCreateTokens,
           costUsd: msg.total_cost_usd,
-          // 空响应轮不 replaceLastApi: 否则用本轮 0 增量覆盖 lastApi, 丢掉上一轮真实 context。
-          // 超限轮同理: markContextOverflow 刚锁上的满载值不能被失败轮的 0 增量冲掉。
-          replaceLastApi:
-            ctx.turn.apiCalls === 1 &&
-            !ctx.turn.sawCompactBoundary &&
-            !isEmptyResponseTurn &&
-            !isContextOverflowTurn,
+          // With no observed request, retain the legacy fallback for an unknown context.
+          replaceLastApi: resultCanDescribeParentPrompt
+            ? (ctx.turn.apiCalls === 1 || undefined)
+            : false,
         }
       : undefined,
   );

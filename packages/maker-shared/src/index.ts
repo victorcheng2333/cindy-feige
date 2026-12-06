@@ -12,6 +12,7 @@ export * from './cindyMakeFeature.js';
 export * from './composerPalette.js';
 export * from './dataUrl.js';
 export * from './deviceList.js';
+export * from './deviceIcons.js';
 export * from './fileBrowser.js';
 export * from './fileBrowserGrid.js';
 export * from './filePreview.js';
@@ -69,6 +70,7 @@ export * from './workActivityProjection.js';
 export * from './worktreePaths.js';
 export * from './sessionPrRefs.js';
 export * from './githubRead.js';
+export * from './prDetails.js';
 export * from './externalLink.js';
 export * from './taskTags';
 

@@ -1,3 +1,4 @@
+import { compactMobileToolInput } from '@cindy/maker-shared/tool-use-descriptor';
 import { isAgentTaskToolName } from '@cindy/maker-shared/agent-task';
 import { isAgentPlanToolName } from '@cindy/maker-shared/message-render';
 import { isOrcaCommunicationTool } from '@cindy/maker-shared/message-normalize';
@@ -133,8 +134,7 @@ export function projectMobileToolMessage(message: unknown): unknown {
       || meta?.remoteContentTruncated === true || !exceedsInputBudget(content.input)) return base;
     return {
       ...row,
-      content: { ...content, input: /(?:^|:|__)ghost_call$/.test(toolName)
-        ? pluginCallIdentity(content.input) : null, mobilePayloadProjected: true },
+      content: { ...content, input: compactMobileToolInput(toolName, content.input, content), mobilePayloadProjected: true },
       mobileToolInputProjection: {
         projected: true,
         version: 1,
@@ -174,7 +174,7 @@ export function projectMobileToolPush(channel: string, payload: unknown): unknow
     const slimInput = withoutDesktopOnlyInput(data.input);
     if (slimInput !== data.input) projectedData = { ...data, input: slimInput };
     if (canProjectInput(data.toolName) && exceedsInputBudget(projectedData.input)) {
-      projectedData = { ...projectedData, input: null };
+      projectedData = { ...projectedData, input: compactMobileToolInput(data.toolName, projectedData.input, data) };
     }
   } else {
     for (const key of ['fullText', 'summary']) {
@@ -211,13 +211,4 @@ export function projectMobileMessagePage(messages: unknown[], options: unknown):
       agentMeta: { ...record(value.agentMeta), remoteRowsTrimmed: true, remoteOriginalRowCount: rows.length },
     } : row;
   });
-}
-
-
-function pluginCallIdentity(value: unknown): Record<string, unknown> {
-  const input = record(value);
-  return Object.fromEntries(['ghost_id', 'tool', 'grant_only'].flatMap((key) => {
-    const value = input?.[key];
-    return typeof value === 'boolean' || (typeof value === 'string' && value.length <= 256) ? [[key, value]] : [];
-  }));
 }

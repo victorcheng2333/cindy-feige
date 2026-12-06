@@ -196,7 +196,7 @@ describe('Claude Code translator is_error result guard', () => {
     }, queue, ctx);
     translateSdkMessage({ type: 'result', is_error: true, result: '' }, queue, ctx);
     const events = await drain(queue);
-    expect(events.find((event) => event.type === 'error')?.data).toMatchObject({
+    expect(events.findLast((event) => event.type === 'error')?.data).toMatchObject({
       reason: 'user_model_access_denied', errorStatus: 403,
     });
     expect(JSON.stringify(events)).not.toContain('fake-never-valid-key');
@@ -539,7 +539,7 @@ describe('Claude Code translator is_error result guard', () => {
       ctx,
     );
 
-    expect(queue.pending, 'retryable envelope must not close the turn').toBe(0);
+    expect(queue.pending, 'the SDK retry reports progress').toBe(1);
 
     translateSdkMessage(
       {
@@ -556,7 +556,9 @@ describe('Claude Code translator is_error result guard', () => {
     );
 
     const events = await drain(queue);
-    expect(events.some((e) => e.type === 'error')).toBe(false);
+    expect(events.filter(e => e.type === 'error').map(e => e.data)).toEqual([
+      expect.objectContaining({ isTerminal: false, willRetry: true, retryAttempt: 1 }),
+    ]);
     expect(events.some((e) => e.type === 'text' && (e.data as { text?: string }).text === 'Recovered after retry.')).toBe(true);
     expect(events.some((e) => e.type === 'done')).toBe(true);
     expect(ctx.turn.pendingApiError).toBeNull();
@@ -622,7 +624,7 @@ describe('Claude Code translator is_error result guard', () => {
     );
 
     const events = await drain(queue);
-    const errors = events.filter((e) => e.type === 'error');
+    const errors = events.filter((e) => e.type === 'error' && (e.data as { isTerminal?: boolean }).isTerminal === true);
     expect(errors, 'exactly one terminal error (at result)').toHaveLength(1);
     expect(errors[0]?.data).toMatchObject({
       message: 'Rate limited — retry later.',
@@ -670,9 +672,8 @@ describe('Claude Code translator is_error result guard', () => {
 
     const events = await drain(queue);
     const errors = events.filter((e) => e.type === 'error');
-    // Progress is nonterminal; the eventual failure still carries the full error.
     expect(errors).toHaveLength(2);
-    expect(errors[0]?.data).toMatchObject({ message: 'Reconnecting... 3/3', isTerminal: false, willRetry: true });
+    expect(errors[0]?.data).toMatchObject({ isTerminal: false, willRetry: true, retryAttempt: 3, maxRetries: 3 });
     expect(errors[1]?.data).toMatchObject({
       message: 'SDK API request failed: unknown (connection error, retry 3/3)',
       sdkError: 'unknown',
@@ -688,7 +689,7 @@ describe('Claude Code translator is_error result guard', () => {
   // SDK 自带退避重试（529 overloaded / 429 / 连接错误都走它）。这组用例锁住
   // "透出进度但绝不自己重投"：客户端再叠一层重试会把一次上游过载放大成指数级
   // 请求，而失败请求照扣额度。
-  it('does not surface the first api_retry (single blip would only flicker)', async () => {
+  it('reports the first SDK retry as progress while the turn remains active', async () => {
     const tracker = new UsageTracker();
     const queue = createAsyncQueue<AgentEvent>();
     const ctx = createCtx(tracker);
@@ -708,14 +709,13 @@ describe('Claude Code translator is_error result guard', () => {
     );
 
     const events = await drain(queue);
-    expect(events.filter((e) => e.type === 'error')).toHaveLength(0);
+    expect(events.map(e => e.data)).toEqual([expect.objectContaining({ isTerminal: false, willRetry: true, retryAttempt: 1, maxRetries: 10 })]);
   });
 
   it.each([
-    { label: 'unclassified HTTP status', error_status: 501, error: 'api_error' },
-  ])('does not surface non-overload retry progress ($label)', async ({ error_status, error }) => {
-    // 这些类别的 message 不会被 ErrorBanner 本地化，透出等于给所有语言的用户
-    // 一段裸英文；改动前它们是静默的，必须保持静默（review #844 P1）。
+    { label: '429 rate limit', error_status: 429, error: 'rate_limit_error' },
+    { label: 'connection error', error_status: null, error: 'unknown' },
+  ])('reports non-overload SDK retry progress ($label)', async ({ error_status, error }) => {
     const tracker = new UsageTracker();
     const queue = createAsyncQueue<AgentEvent>();
     const ctx = createCtx(tracker);
@@ -735,25 +735,26 @@ describe('Claude Code translator is_error result guard', () => {
     );
 
     const events = await drain(queue);
-    expect(events.filter((e) => e.type === 'error')).toHaveLength(0);
+    expect(events.map(e => e.data)).toEqual([expect.objectContaining({ isTerminal: false, willRetry: true, retryAttempt: 3, maxRetries: 10 })]);
   });
 
   // Unit regression: SDK retries used to produce zero UI events, even after a
   // first-byte timeout. Exercise the real translator; do not initiate another request.
   it.each([
     { attempt: 1, max_retries: 1, error_status: null, error: 'unknown',
-      no_response: { waited_ms: 60_000, retry_wait_ms: 120_000 }, marker: 'Reconnecting... 1/1' },
-    { attempt: 3, max_retries: 10, error_status: null, error: 'unknown', marker: 'Reconnecting... 3/10' },
-    { attempt: 2, max_retries: 5, error_status: 429, error: 'rate_limit_error', marker: '(rate-limit-retry 2/5)' },
-  ])('shows nonterminal SDK retry progress: $marker', async ({ marker, ...retry }) => {
+      no_response: { waited_ms: 60_000, retry_wait_ms: 120_000 } },
+    { attempt: 3, max_retries: 10, error_status: null, error: 'unknown' },
+    { attempt: 2, max_retries: 5, error_status: 429, error: 'rate_limit_error' },
+  ])('shows nonterminal SDK retry progress ($attempt/$max_retries)', async (retry) => {
     const queue = createAsyncQueue<AgentEvent>();
     translateSdkMessage({ type: 'system', subtype: 'api_retry', retry_delay_ms: 1000, ...retry },
       queue, createCtx(new UsageTracker()));
     const events = await drain(queue);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: 'error', data: {
-      message: expect.stringContaining(marker), isTerminal: false, willRetry: true,
-      ...(retry.error_status === 429 ? { reason: 'upstream-rate-limit-retry' } : {}),
+      isTerminal: false, willRetry: true,
+      retryAttempt: retry.attempt, maxRetries: retry.max_retries,
+      ...(retry.error_status != null ? { errorStatus: retry.error_status } : {}),
     } });
   });
 
@@ -768,14 +769,14 @@ describe('Claude Code translator is_error result guard', () => {
         max_retries: 10, retry_delay_ms: 1_000, error_status: errorStatus,
         error: 'api_error Authorization: Bearer secret-token',
       }, queue, ctx);
-      expect(queue.pending).toBe(Math.max(0, attempt - 1));
+      expect(queue.pending).toBe(attempt);
     }
     translateSdkMessage({ type: 'result', is_error: false, result: 'Recovered.',
       stop_reason: 'end_turn', total_cost_usd: 0,
     }, queue, ctx);
     const events = await drain(queue);
     const errors = events.filter((event) => event.type === 'error');
-    expect(errors.map((event) => event.data)).toEqual([2, 3].map((attempt) => expect.objectContaining({
+    expect(errors.map((event) => event.data)).toEqual([1, 2, 3].map((attempt) => expect.objectContaining({
       message: expect.stringContaining(`Reconnecting... ${attempt}/10`),
       errorStatus, isTerminal: false, willRetry: true,
     })));

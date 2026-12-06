@@ -3463,44 +3463,6 @@ export class AgentInputCoordinator {
       return false;
     }
 
-    // Older clients may still request native steering even when the live
-    // harness advertises queue-only delivery. Keep an already accepted row
-    // in place and admit fresh input through the normal queue path.
-    if (this.deps.supportsSameTurnSteer?.(sessionId) === false) {
-      if (opts?.fallbackToTurn === false) return false;
-      const generation = state.generation;
-      const beforeMutation = combineInputGuards(
-        opts?.beforeMutation,
-        hasTaskActionAuthorization() ? assertTaskActionCurrent : undefined,
-      );
-      if (beforeMutation) {
-        await beforeMutation();
-        const current = this.getState(sessionId);
-        if (current.generation !== generation || !matchesExpectedTurn() ||
-            current.queueAbortPending || current.queueInteractionLocks.length > 0 ||
-            current.steeringQueueClientIds.length > 0) return false;
-      }
-      // Same user-send bookkeeping as the steer path below: user input outranks a
-      // prepared auto-resume, and only a user action releases a stopped report queue.
-      if (!isSchedulerOriginItem(item)) this.cancelPreparedAutoResume(sessionId, state);
-      if (opts?.touchUserSend) state.orcaReportsStopped = false;
-      if (storedItem) {
-        const index = state.pendingQueue.indexOf(storedItem);
-        if (index < 0) return false;
-        if (storedItem !== item) {
-          // Keep a validated reference snapshot recovered from the controller.
-          state.pendingQueue[index] = item;
-          this.emit(sessionId);
-        }
-        if (!opts?.controlInput && state.queuePaused) this.resume(sessionId);
-        else this.scheduleDrain(sessionId, 'steer-unsupported-follow-up');
-        if (opts?.touchUserSend) this.touchUserSend(sessionId);
-      } else {
-        this.enqueue(sessionId, item, { resumeRestorePausedQueue: opts?.touchUserSend === true });
-      }
-      return true;
-    }
-
     if (!isSchedulerOriginItem(item)) {
       this.cancelPreparedAutoResume(sessionId, state);
     }
@@ -3511,6 +3473,17 @@ export class AgentInputCoordinator {
 
     if (!this.isTurnSteerable(sessionId, state)) {
       if (opts?.fallbackToTurn === false) return false;
+      this.fallbackPreparedAsTurn(sessionId, item, opts?.removeFromQueue === true);
+      if (opts?.touchUserSend) this.touchUserSend(sessionId);
+      return true;
+    }
+
+    // An engine without same-turn input (a plugin engine whose agent does not offer
+    // steering) sends it after this turn instead of failing. Clients that know show a
+    // notice and no steer action; older clients still reach this path.
+    if (this.deps.supportsSameTurnSteer?.(sessionId) === false) {
+      if (opts?.fallbackToTurn === false) return false;
+      log.info('steer unsupported by engine; queued for after this turn', { sessionId, clientId: item.clientId });
       this.fallbackPreparedAsTurn(sessionId, item, opts?.removeFromQueue === true);
       if (opts?.touchUserSend) this.touchUserSend(sessionId);
       return true;

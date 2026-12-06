@@ -6,6 +6,9 @@ import { beforeEach, afterEach, it, expect, vi } from "vitest";
 vi.mock("@/session/messageActions", () => ({
   writeClipboardText: vi.fn(),
 }));
+vi.mock("@/session/SessionContextHeader", () => ({
+  SessionContextHeader: () => null,
+}));
 const h = vi.hoisted(() => ({
   invoke: vi.fn(),
   compact: null as any,
