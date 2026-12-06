@@ -9957,6 +9957,8 @@ export function ChatInput({
               actionLabel={voiceInput.canRetryRecognition ? t('voiceInputOverlay.retryRecognition') : undefined}
               onAction={voiceInput.canRetryRecognition ? () => { voiceInput.retryRecognition(); } : undefined}
               actionDisabled={voiceInput.isBusy}
+              onDismiss={voiceInput.dismissError}
+              dismissLabel={t('voiceInputOverlay.close')}
             />
           ) : showSpeakerFilteredNotice ? (
             <VoiceInputStatusNotice tone="info" message={t('voiceInputOverlay.speakerFiltered')} />

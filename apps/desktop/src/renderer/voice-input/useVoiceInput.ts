@@ -178,7 +178,9 @@ const STOP_WAIT_RAW_TIMEOUT_MS = 1_000;
 const STOP_WAIT_REFINEMENT_FAILSAFE_MS = 90_000;
 const START_READY_STOP_TIMEOUT_MS = 10_000;
 const INLINE_ERROR_AUTO_DISMISS_MS = 8_000;
-const INLINE_RETRYABLE_ERROR_AUTO_DISMISS_MS = 60_000;
+// Retryable failures stay a bit longer so "Retry recognition" is reachable, but
+// a full minute read as "stuck"; the notice also has a close button now.
+const INLINE_RETRYABLE_ERROR_AUTO_DISMISS_MS = 15_000;
 
 // Only the latest recording may issue a delayed mute. Restoration always carries
 // that recording's ID so main can release an old lease while preserving its successor.
@@ -195,6 +197,8 @@ export type UseVoiceInputResult = {
   draftSource: VoiceInputDraftSource | null;
   draftRange: EditorTextRange | null;
   lastError: string | null;
+  /** Hides the inline error notice now instead of waiting for its auto-dismiss timer. */
+  dismissError: () => void;
   /** Whether locally retained voiced audio from the last failed take can be re-recognized. */
   canRetryRecognition: boolean;
   isListening: boolean;
@@ -2757,6 +2761,7 @@ export function useVoiceInput(
     draftSource,
     draftRange: draftDisplayRangeRef.current ?? insertionRangeRef.current,
     lastError,
+    dismissError: dismissInlineError,
     canRetryRecognition,
     isListening: state === 'listening',
     isCaptureReady: state === 'listening' && captureReady,
