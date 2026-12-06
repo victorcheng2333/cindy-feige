@@ -38,7 +38,7 @@ import { HomeSectionOptionsSheet, type HomeSectionOptionItem, type HomeSectionOp
 import { PinnedOptionsSheet } from './PinnedOptionsSheet';
 import { useRetainedHomeState, getHomeViewSession } from './homeViewSession';
 import { rememberRecentTask } from './recentTasks';
-import { homeListStyles, MobilePluginSessionCatalog, SESSION_ROW_LONG_PRESS_MS, SessionStatusMark, SessionStatusPulse, useMobilePluginSessionIdentity } from '@/session/HomeListVisuals';
+import { HOME_GROUP_CHEVRON_SIZE, HOME_GROUP_ICON_SIZE, HOME_PROJECT_ROW_MIN_HEIGHT, homeListStyles, MobilePluginSessionCatalog, SESSION_ROW_LONG_PRESS_MS, SessionStatusMark, SessionStatusPulse, useMobilePluginSessionIdentity } from '@/session/HomeListVisuals';
 import { AnimationVisibilityProvider } from '@/hooks/useLoopingAnimation';
 import { useOptionalHeaderHeight } from '@/session/useOptionalHeaderHeight';
 import { rememberComposerEntry } from './composerMorph';
@@ -434,7 +434,7 @@ const HOME_LIST_INITIAL_RENDER_COUNT = 12;
 const HomeListCell = createDisclosureListCell();
 const HOME_LIST_RENDER_BATCH_SIZE = 12;
 const HOME_LIST_WINDOW_SIZE = 5;
-const HOME_PROJECT_HEADER_HEIGHT = 56;
+const HOME_PROJECT_HEADER_HEIGHT = HOME_PROJECT_ROW_MIN_HEIGHT;
 const HOME_AUTOMATION_VIEW_ALL_ROW_HEIGHT = 54;
 const HOME_SESSION_ROW_HEIGHT = 70;
 const HOME_SESSION_SINGLE_LINE_ROW_HEIGHT = 52;
@@ -4490,7 +4490,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
             style={({ pressed }) => [styles.projectRow, pressed && styles.pressed]}
             testID="home.sharedHeader"
           >
-            <DisclosureChevron open={!sharedCollapsed} color={colors.textSecondary} size={iconSize.xl} />
+            <DisclosureChevron open={!sharedCollapsed} color={colors.textTertiary} size={HOME_GROUP_CHEVRON_SIZE} cellSize={iconSize.xl} />
             <Text style={styles.projectTitle} numberOfLines={1}>{t('sharedTask.title')}</Text>
             <Text style={styles.projectCount} numberOfLines={1}>{sharedRows.length}</Text>
           </Pressable>
@@ -4622,7 +4622,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
                 {/* 箭头与设备图标各占一个与项目行同宽的图标列:小一号的字形居中落在同一条
                     竖线上,设备名与下方项目名左对齐,段头和内容读起来是同一张网格。 */}
                 <View style={styles.deviceSectionGlyphCell}>
-                  <DisclosureChevron open={!closed} color={colors.textTertiary} size={iconSize.sm} />
+                  <DisclosureChevron open={!closed} color={colors.textTertiary} size={HOME_GROUP_CHEVRON_SIZE} />
                 </View>
                 {deviceId ? (
                   <View style={styles.deviceSectionGlyphCell}>
@@ -4688,7 +4688,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
                 }));
               }}
               style={({ pressed }) => [styles.projectRow, pressed && styles.pressed]}>
-              <DisclosureChevron open={!closed} color={colors.textSecondary} size={iconSize.xl} />
+              <DisclosureChevron open={!closed} color={colors.textTertiary} size={HOME_GROUP_CHEVRON_SIZE} cellSize={iconSize.xl} />
               <Text style={styles.projectTitle}>{section.title}</Text>
               <Text style={styles.projectCount}>{section.count}</Text>
             </Pressable>;
@@ -4717,7 +4717,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
                 style={({ pressed }) => [styles.projectRow, pressed && styles.pressed]}
                 testID="home.pinnedHeader"
               >
-                <DisclosureChevron open={!pinnedCollapsed} color={colors.textSecondary} size={iconSize.xl} />
+                <DisclosureChevron open={!pinnedCollapsed} color={colors.textTertiary} size={HOME_GROUP_CHEVRON_SIZE} cellSize={iconSize.xl} />
                 <Text style={styles.projectTitle} numberOfLines={1}>{section.title}</Text>
                 <Text style={styles.projectCount} numberOfLines={1}>{filteredHome.pinned.length}</Text>
               </Pressable>
@@ -6023,22 +6023,24 @@ function ProjectRow({
       ]}
       testID={rowTestID}
     >
-      <DisclosureChevron open={!collapsed} color={colors.textSecondary} size={iconSize.xl} />
+      <DisclosureChevron open={!collapsed} color={colors.textTertiary} size={HOME_GROUP_CHEVRON_SIZE} cellSize={iconSize.xl} />
+      <View style={styles.groupGlyphCell}>
       <SessionStatusPulse running={!!collapsedStatus?.running}>
         {kind === 'dialogue' ? (
-          <MessagesSquare color={groupIconColor} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <MessagesSquare color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : kind === 'cindy-make' ? (
-          <Hammer color={groupIconColor} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <Hammer color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : kind === 'automation' ? (
-          <Timer color={groupIconColor} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <Timer color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : kind === 'im' ? (
-          <MessageCircle color={groupIconColor} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <MessageCircle color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : collapsed ? (
-          <Folder color={groupIconColor} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <Folder color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : (
-          <FolderOpen color={colors.textSecondary} size={iconSize.xl} strokeWidth={iconStroke.thin} />
+          <FolderOpen color={colors.textSecondary} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         )}
       </SessionStatusPulse>
+      </View>
       <View style={styles.projectLabel}>
         <Text style={[styles.projectTitle, styles.projectFolderTitle]} numberOfLines={1}>{project.title}</Text>
         {projectMuted ? (
@@ -7405,7 +7407,7 @@ const makeStyles = (colors: ThemeColors, listSurface: string = colors.surface) =
     backgroundColor: listSurface,
     flexDirection: 'row',
     gap: spacing.sm,
-    minHeight: 36,
+    minHeight: 44,
     paddingLeft: spacing.md,
     paddingRight: spacing.lg,
     paddingVertical: spacing.xs,
@@ -7419,12 +7421,13 @@ const makeStyles = (colors: ThemeColors, listSurface: string = colors.surface) =
     justifyContent: 'center',
     width: iconSize.xl,
   },
+  // 设备段头与下方项目名同为 15pt Medium,只用次级灰区分层级:展开时字号不再跳档。
   deviceSectionTitle: {
     color: colors.textSecondary,
     flex: 1,
-    fontSize: typeScale.footnote,
+    fontSize: typeScale.bodySmall,
     fontWeight: fontWeight.medium,
-    lineHeight: lineHeight.caption,
+    lineHeight: lineHeight.bodySmall,
     minWidth: 0,
   },
   deviceSectionOfflineBadge: {
@@ -7495,7 +7498,7 @@ const makeStyles = (colors: ThemeColors, listSurface: string = colors.surface) =
     paddingTop: 0,
   },
   // 置顶区收尾线:回 XD-Maker 原版 hairline(换肤卡片化曾置 0,通栏回退一并恢复)。
-  pinnedCardPreview: { height: 2 * lineHeight.subtitle },
+  pinnedCardPreview: { height: 2 * lineHeight.caption },
   pinnedCard: {
     height: 'auto',
     marginHorizontal: spacing.md,
@@ -7578,9 +7581,9 @@ const makeStyles = (colors: ThemeColors, listSurface: string = colors.surface) =
   projectViewAllText: {
     color: colors.textSecondary,
     flex: 1,
-    fontSize: typeScale.body,
-    fontWeight: fontWeight.medium,
-    lineHeight: lineHeight.body,
+    fontSize: typeScale.bodySmall,
+    fontWeight: fontWeight.regular,
+    lineHeight: lineHeight.bodySmall,
   },
 
   automationGroupBlock: {

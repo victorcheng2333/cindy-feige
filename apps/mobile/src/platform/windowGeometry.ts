@@ -120,7 +120,10 @@ export function sharedStatusRowTrailingReserve(g: WindowGeometry, nativeHeaderHe
   // The measured header includes the safe-area top. A full toolbar below that area
   // does not share its horizontal space; subtracting it again can collapse a phone title.
   if (!(nativeHeaderHeight > 0) || nativeHeaderHeight >= g.insets.top + navigationChrome.target) return 0;
-  if (!g.reservedRegionsSupported || g.barEdge !== 'none') return 0;
+  // Like floatingTopRow, only a regular-width window shares its status row. A compact phone's
+  // bar always sits below the status area, whatever header height arrives first: a short or
+  // transient reading here pinned the iPhone home title against the trailing menu.
+  if (!g.regularWidth || !g.reservedRegionsSupported || g.barEdge !== 'none') return 0;
   const status = trailingStatusRegions(g);
   if (!status.length) return 0;
   return Math.max(0, g.width - Math.min(...status.map(r => r.x)) + spacing.lg);

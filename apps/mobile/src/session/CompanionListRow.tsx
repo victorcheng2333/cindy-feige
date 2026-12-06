@@ -113,15 +113,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   body: { flex: 1, minWidth: 0, alignSelf: 'stretch', justifyContent: 'center', paddingRight: spacing.lg },
   divider: { borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, height: lineHeight.listTitle },
-  // Home list rhythm exception (mobile guide §3): 18/28 title, 15/26 preview, 13/22 metadata.
-  title: { flexShrink: 1, color: colors.textPrimary, fontSize: typeScale.subtitle, lineHeight: lineHeight.listTitle, fontWeight: fontWeight.medium },
+  // Home list rhythm (personal build 2026-12-06): 16 title like task rows, 13 preview and metadata.
+  title: { flexShrink: 1, color: colors.textPrimary, fontSize: typeScale.body, lineHeight: lineHeight.listTitle, fontWeight: fontWeight.medium },
   // Aligned to the title line (alignment exception): the name keeps its width, the computer name truncates first.
-  device: { flexShrink: 3, color: colors.textTertiary, fontSize: typeScale.bodySmall, lineHeight: lineHeight.listTitle, fontWeight: fontWeight.regular },
+  device: { flexShrink: 3, color: colors.textTertiary, fontSize: typeScale.footnote, lineHeight: lineHeight.listTitle, fontWeight: fontWeight.regular },
   spacer: { flexGrow: 1, minWidth: spacing.sm },
   trailing: { minWidth: COMPANION_ROW_DOT_SIZE, alignItems: 'flex-end', justifyContent: 'center' },
   time: { color: colors.textTertiary, fontSize: typeScale.footnote, lineHeight: lineHeight.body, fontWeight: fontWeight.regular, fontVariant: ['tabular-nums'] },
   previewRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, height: lineHeight.subtitle },
-  preview: { flex: 1, minWidth: 0, color: colors.textSecondary, fontSize: typeScale.bodySmall, lineHeight: lineHeight.subtitle, fontWeight: fontWeight.regular },
+  preview: { flex: 1, minWidth: 0, color: colors.textSecondary, fontSize: typeScale.footnote, lineHeight: lineHeight.subtitle, fontWeight: fontWeight.regular },
   previewQuiet: { color: colors.textTertiary },
   previewSlot: { flex: 1, minWidth: 0, flexDirection: 'row' },
   prefix: { color: colors.textPrimary, fontSize: typeScale.bodySmall, lineHeight: lineHeight.subtitle, fontWeight: fontWeight.medium },

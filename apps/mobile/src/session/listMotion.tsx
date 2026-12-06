@@ -23,11 +23,14 @@ export function DisclosureChevron({
   open,
   color,
   size,
+  cellSize,
   strokeWidth = iconStroke.regular,
 }: {
   open: boolean;
   color: string;
   size: number;
+  /** 可选的方形格子尺寸:小号箭头居中落在与分组图标同宽的列里,旋转中心不变。 */
+  cellSize?: number;
   strokeWidth?: number;
 }) {
   // 读缓存而不是订阅:标题每次切换都会重渲染,届时拿到的就是最新偏好。
@@ -35,6 +38,7 @@ export function DisclosureChevron({
   return (
     <Reanimated.View
       style={{
+        ...(cellSize ? { alignItems: 'center', height: cellSize, justifyContent: 'center', width: cellSize } as const : null),
         transform: [{ rotate: open ? '90deg' : '0deg' }],
         transitionProperty: 'transform',
         transitionDuration: animate ? listDisclosureMotion.duration : 0,

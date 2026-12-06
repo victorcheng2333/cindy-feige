@@ -70,6 +70,11 @@ function PluginSessionMark({ item, color }: { item: RemoteSessionListItem; color
 }
 export const HOME_SESSION_ROW_HEIGHT = 70;
 export const HOME_SESSION_SINGLE_LINE_ROW_HEIGHT = 52;
+/** 分组行(项目 / 伙伴 / 置顶 / 对话)的最小行高;与 15pt 分组名配套,比任务行矮一档。 */
+export const HOME_PROJECT_ROW_MIN_HEIGHT = 48;
+/** 分组行展开箭头与图标的统一字形尺寸(设备段头同款)。 */
+export const HOME_GROUP_CHEVRON_SIZE = iconSize.md;
+export const HOME_GROUP_ICON_SIZE = iconSize.lg;
 /**
  * 任务行长按唤起选项的时长(ms)。首页、设备页任务列表都经 HomeSessionRow 消费,
  * 新增任务行长按入口一律引用这里,不要回落到 RN Pressable 默认 500ms。
@@ -437,28 +442,29 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     gap: spacing.sm,
     minWidth: 0,
   },
-  // 个人版(2026-12-06 用户裁决)：任务标题用 Regular。18pt 苹方 Medium 比 Medium 的项目名(16pt、多为拉丁字母)
-  // 重得多，层级倒挂、看着割裂；任务行靠字号和主色区分于灰色预览行，项目名保留 Medium 作分组标题。
+  // 个人版(2026-12-06 用户裁决)：任务标题用 Regular、16pt。原 18pt 比项目名(15pt Medium)和设备段头大两三档，
+  // 一展开电脑字号就跳一级、整列显得拥挤；改为 设备/项目 15 → 任务 16 → 预览与时间 13 灰 的平缓阶梯
+  // (与常见中文列表 17/14 的比例一致)，项目名保留 Medium 作分组标题。
   sessionTitle: {
     color: colors.textPrimary,
     flexShrink: 1,
-    fontSize: typeScale.subtitle,
+    fontSize: typeScale.body,
     fontWeight: fontWeight.regular,
-    lineHeight: lineHeight.listTitle,
+    lineHeight: lineHeight.body,
     minWidth: 0,
   },
   sessionPreviewRow: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.sm,
-    height: lineHeight.bodySmall,
+    height: lineHeight.caption,
   },
   sessionPreview: {
     color: colors.textSecondary,
     flex: 1,
-    fontSize: typeScale.bodySmall,
+    fontSize: typeScale.footnote,
     fontWeight: fontWeight.regular,
-    lineHeight: lineHeight.bodySmall,
+    lineHeight: lineHeight.caption,
     minWidth: 0,
   },
   sessionTrailingIcons: {
@@ -466,7 +472,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     flexDirection: 'row',
     gap: spacing.sm,
     justifyContent: 'flex-end',
-    minHeight: lineHeight.bodySmall,
+    minHeight: lineHeight.caption,
   },
   /** 文字形态(单行)下并到标题行尾的定时 / 置顶标记。 */
   sessionInlineIcons: {
@@ -487,7 +493,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     backgroundColor: listSurface,
     flexDirection: 'row',
     gap: spacing.sm,
-    minHeight: 56,
+    minHeight: HOME_PROJECT_ROW_MIN_HEIGHT,
     paddingLeft: spacing.md,
     paddingRight: spacing.lg,
     paddingVertical: spacing.sm,
@@ -502,9 +508,9 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
   projectTitle: {
     color: colors.textPrimary,
     flex: 1,
-    fontSize: typeScale.body,
+    fontSize: typeScale.bodySmall,
     fontWeight: fontWeight.medium,
-    lineHeight: lineHeight.listTitle,
+    lineHeight: lineHeight.bodySmall,
     minWidth: 0,
   },
   projectFolderTitle: {
@@ -514,8 +520,16 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
   projectCount: {
     color: colors.textTertiary,
     fontSize: typeScale.footnote,
+    fontVariant: ['tabular-nums'],
     fontWeight: fontWeight.regular,
-    lineHeight: lineHeight.subtitle,
+    lineHeight: lineHeight.caption,
+  },
+  /** 分组行(设备 / 项目 / 伙伴 / 置顶)的图标列:箭头与图标都落在同宽的格子里居中,名字左缘对齐。 */
+  groupGlyphCell: {
+    alignItems: 'center',
+    flexShrink: 0,
+    justifyContent: 'center',
+    width: iconSize.xl,
   },
 });
 const makeStyles = homeListStyles;

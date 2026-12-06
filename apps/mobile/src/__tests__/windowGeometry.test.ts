@@ -186,6 +186,16 @@ describe('native bar trailing reserve beside the Duo status area', () => {
       insets: { top: 62, left: 0, right: 0, bottom: 34 },
       regions: [{ kind: 'occlusion', x: 260, y: 0, width: 142, height: 54 }] }), 116)).toBe(0);
   });
+  // Regression: iPhone home「所有任务」sat against the trailing menu, chevron under it (2026-12-06).
+  // A header height read below insets.top + 44 let the trailing status corner reserve width on a
+  // compact phone; the title was then sized and right-aligned as if the bar shared the status row.
+  it('reserves nothing on a compact-width phone even when the header height reads short', () => {
+    const phone = window({ width: 402, height: 874, barEdge: 'none', regularWidth: false,
+      insets: { top: 62, left: 0, right: 0, bottom: 34 },
+      regions: [{ kind: 'occlusion', x: 260, y: 0, width: 142, height: 54 }] });
+    expect(sharedStatusRowTrailingReserve(phone, 98)).toBe(0);
+    expect(sharedStatusRowTrailingReserve(phone, 54)).toBe(0);
+  });
   // Unit regression for the A. title: existing cases omit full-width top occlusions.
   // A 402pt phone with a bar below its 62pt status area must keep its title width.
   it('does not subtract the status area from a native bar below it or before measurement', () => {
