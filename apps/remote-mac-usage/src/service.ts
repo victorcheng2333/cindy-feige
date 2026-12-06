@@ -3,7 +3,9 @@ import { DeviceLinkClient, PROTOCOL_VERSION, DEVICE_LINK_CAPABILITY_BACKGROUND_L
 import WebSocket from 'ws';
 import endpoints from '../../../config/endpoint.json';
 import manifest from '../package.json';
-import { emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, type Command, type Snapshot } from './model';
+import { execFileSync } from 'node:child_process';
+import { hostname } from 'node:os';
+import { composeViewerName, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, type Command, type Snapshot } from './model';
 import { loginSso } from './sso';
 import type { SessionStore } from './storage';
 
@@ -17,6 +19,15 @@ const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, lo
 // Existing remote quota scope: older hosts ignore it; pooled hosts keep these
 // account cards independent of whether the default account accepts new work.
 const DEFAULT_ACCOUNT_USAGE_SCOPE = 'default-subscription-account';
+// 与 Cindy 一致：系统「电脑名称」，取不到退回主机名；进程内只取一次。
+let viewerNameCache: string | null = null;
+function viewerName(): string {
+  if (viewerNameCache) return viewerNameCache;
+  let computer = '';
+  try { computer = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 3000 }).trim(); }
+  catch { /* 取不到时退回主机名 */ }
+  return viewerNameCache = composeViewerName(computer || hostname().replace(/\.local$/, ''));
+}
 export class UsageService {
   private state = initial();
   private tokens: AuthTokenPair | null = null;
@@ -86,7 +97,7 @@ export class UsageService {
       this.link = this.deps.createLink?.(getToken) ?? new DeviceLinkClient({
         getWsUrl: () => endpoints.deviceLinkApiBaseUrl.replace('https:', 'wss:') + '/api/device-link/ws',
         getToken, createWebSocket: (url, headers) => new WebSocket(url, { headers }),
-        getHello: () => ({ deviceName: '猫猫 Mac', platform: 'darwin', appVersion: manifest.version, remoteControlEnabled: false, busy: false }),
+        getHello: () => ({ deviceName: viewerName(), platform: 'darwin', appVersion: manifest.version, remoteControlEnabled: false, busy: false }),
       });
       this.link.start();
     }
@@ -121,7 +132,7 @@ export class UsageService {
           this.check(epoch);
           await Promise.all(targets.slice(offset, offset + 3).map(async device => {
             try {
-              const accepted = await link.openLink(device.deviceId, { controllerName: '猫猫 Mac', protocolVersion: PROTOCOL_VERSION,
+              const accepted = await link.openLink(device.deviceId, { controllerName: viewerName(), protocolVersion: PROTOCOL_VERSION,
                 appVersion: manifest.version, capabilities: [DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1] }, 15000);
               this.check(epoch);
               if (!accepted.capabilities?.includes(DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1)) {

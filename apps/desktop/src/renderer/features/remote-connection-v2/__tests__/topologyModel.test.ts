@@ -78,6 +78,23 @@ it.each([undefined, 'cindy', 'cindy-friend', 'other-app'])('classifies app=%s wi
   expect(peer.isMobile).toBe(false);
 });
 
+// 猫猫查看端曾被画成「要处理」并计入在线数(用户反馈 2026-12-06):拓扑不显示它,其余设备照常。
+it('leaves quota-cat viewers out of the topology and its counts', () => {
+  const cat = 'quota-cat-3d483db9-231f-49bd-86d3-6b1006ff87d5';
+  const model = buildTopology({
+    ...base,
+    devices: [
+      device({ deviceId: 'self', isSelf: true }),
+      device({ deviceId: cat, name: '猫猫 Mac', remoteControlEnabled: false }),
+      device({ deviceId: 'mac', remoteControlEnabled: false }),
+    ],
+    links: [link(cat, 'relay', 61)],
+  });
+  expect(model.nodes.map(n => n.id)).toEqual(['mac']);
+  expect(model.stats).toMatchObject({ total: 1, online: 1, attention: 1, relay: 0 });
+  expect(model.groups.flatMap(g => g.ids)).toEqual(['mac']);
+});
+
 describe('buildTopology:状态五档', () => {
   it('直连 / 经中转 / 未建链 / 要处理 / 离线各归一档,本机不在节点里', () => {
     const model = buildTopology({

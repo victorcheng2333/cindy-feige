@@ -39,6 +39,17 @@ export function record(value: unknown): Record<string, unknown> {
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const text = (s: unknown, fallback = '') => typeof s === 'string' ? s.slice(0, 200) : fallback;
 const timestamp = (n: unknown) => finite(n) && n > 0 ? n : null;
+/** 上报给同账号电脑的名字带上本机电脑名，多台猫猫才分得清；与 Rust 版 compose_viewer_name 一致。 */
+export function composeViewerName(computer: string | null | undefined): string {
+  const clean = (computer ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
+  if (!clean) return '猫猫 Mac';
+  let name = '猫猫 · ';
+  for (const ch of clean) {
+    if (name.length + ch.length > 64) break;
+    name += ch;
+  }
+  return name.trimEnd();
+}
 export function parseDevices(raw: unknown, selfId: string): Device[] {
   const list = record(raw).devices;
   if (!Array.isArray(list)) throw Error('电脑列表格式不正确');

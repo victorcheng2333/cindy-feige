@@ -264,9 +264,19 @@ export function assignSides(groups: readonly { rows: string[] }[]): TopologySide
   });
 }
 
+/**
+ * 猫猫 Mac(apps/remote-mac-usage)是同账号旁路登录的额度查看端:不提供能力、不能被控,
+ * 画进拓扑只会被当成「没开被控」误报要处理,也会算进在线数。拓扑里不显示它;
+ * 设备列表照常保留,便于查看和移除。设备标识前缀由猫猫生成,见其 storage.rs。
+ */
+export const QUOTA_CAT_DEVICE_PREFIX = 'quota-cat-';
+export function isQuotaCatViewer(deviceId: string): boolean {
+  return deviceId.startsWith(QUOTA_CAT_DEVICE_PREFIX);
+}
+
 export function buildTopology(input: BuildTopologyInput): TopologyModel {
   const self = input.devices.find((d) => d.isSelf) ?? null;
-  const others = input.devices.filter((d) => !d.isSelf);
+  const others = input.devices.filter((d) => !d.isSelf && !isQuotaCatViewer(d.deviceId));
   const linkById = new Map(input.links.map((l) => [l.deviceId, l] as const));
   const routeById = new Map(input.agentNetRoutes?.map((route) => [route.deviceId, route] as const));
   const controlledBy = new Set(input.controlledBy);

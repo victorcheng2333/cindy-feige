@@ -23,6 +23,61 @@ const TRANSPORT_SKIP_MARKER: &str = "__cindyDeviceLinkTransportSkip";
 const TRANSPORT_ACK_CHANNEL: &str = "__cindy/device-link/transport-ack";
 const MAX_TRANSPORT_CHUNK_BYTES: usize = 128 * 1024;
 const MAX_TRANSPORT_REASSEMBLY_BYTES: usize = 16 * 1024 * 1024;
+const VIEWER_NAME_FALLBACK: &str = "猫猫 Mac";
+/// 与 Cindy 设备名上限一致（按 UTF-16 计，同 JS 的 length）。
+const VIEWER_NAME_MAX_UTF16: usize = 64;
+
+/// 上报给同账号电脑的名字。带上本机电脑名，多台猫猫在设备列表里才分得清；
+/// 取法与 Cindy 一致：系统「电脑名称」，取不到退回主机名。整个进程只取一次。
+fn viewer_name() -> &'static str {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| compose_viewer_name(local_computer_name().as_deref()))
+}
+
+pub(crate) fn compose_viewer_name(computer: Option<&str>) -> String {
+    let clean: String = computer
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return VIEWER_NAME_FALLBACK.to_string();
+    }
+    let mut name = String::from("猫猫 · ");
+    let mut used: usize = name.chars().map(char::len_utf16).sum();
+    for c in clean.chars() {
+        used += c.len_utf16();
+        if used > VIEWER_NAME_MAX_UTF16 {
+            break;
+        }
+        name.push(c);
+    }
+    name.trim_end().to_string()
+}
+
+fn local_computer_name() -> Option<String> {
+    let scutil = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "ComputerName"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    scutil.or_else(|| {
+        let mut buf = [0u8; 256];
+        // SAFETY: buf is writable for its full length; gethostname NUL-terminates on success.
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+        if rc != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        let host = String::from_utf8_lossy(&buf[..end]).into_owned();
+        let host = host.strip_suffix(".local").unwrap_or(&host).trim().to_string();
+        (!host.is_empty()).then_some(host)
+    })
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -389,7 +444,7 @@ async fn run_actor(
             src: None,
             dst: None,
             payload: Some(json!({
-                "deviceName": "猫猫 Mac",
+                "deviceName": viewer_name(),
                 "platform": "darwin",
                 "appVersion": APP_VERSION,
                 "remoteControlEnabled": false,
@@ -496,7 +551,7 @@ async fn run_actor(
                                 src: None,
                                 dst: Some(dst.clone()),
                                 payload: Some(json!({
-                                    "controllerName": "猫猫 Mac",
+                                    "controllerName": viewer_name(),
                                     "protocolVersion": PROTOCOL_VERSION,
                                     "appVersion": APP_VERSION,
                                     "capabilities": [

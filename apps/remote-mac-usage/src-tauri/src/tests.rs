@@ -733,3 +733,19 @@ async fn service_discovers_antigravity_and_keeps_stale_quota_on_error() {
     assert_eq!(agy_stale.updated_at, agy.updated_at);
     assert_eq!(agy_stale.error.as_deref(), Some("本次刷新失败，显示上次读取的额度。"));
 }
+
+// 两台猫猫都上报「猫猫 Mac」，设备列表里分不清（用户反馈 2026-12-06）。
+// Unit: pure name composition; the ComputerName lookup itself is a system call.
+#[test]
+fn viewer_name_carries_the_computer_name_within_the_device_name_cap() {
+    use crate::device_link::compose_viewer_name;
+    assert_eq!(compose_viewer_name(Some("M5-Mac (2313)")), "猫猫 · M5-Mac (2313)");
+    assert_eq!(compose_viewer_name(Some("  M1Max\n")), "猫猫 · M1Max");
+    assert_eq!(compose_viewer_name(Some(" \t ")), "猫猫 Mac");
+    assert_eq!(compose_viewer_name(None), "猫猫 Mac");
+    let long = compose_viewer_name(Some(&"界".repeat(100)));
+    assert_eq!(long.encode_utf16().count(), 64);
+    let emoji = compose_viewer_name(Some(&"😺".repeat(40)));
+    assert!(emoji.encode_utf16().count() <= 64);
+    assert!(emoji.ends_with('😺'));
+}

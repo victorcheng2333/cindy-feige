@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { UsageService } from './service';
-import { poolPercent, parseAccount, parseDevices, currentQuota, missingResetText, validateCommand } from './model';
+import { composeViewerName, poolPercent, parseAccount, parseDevices, currentQuota, missingResetText, validateCommand } from './model';
 import { createProof, loginSso } from './sso';
 import { trayWindowPosition } from './windowPosition';
 import { CindyAuthClient, AuthApiError, type AuthTokenPair } from '../../../packages/auth-client/src/index';
@@ -267,4 +267,16 @@ it('keeps sub-percent usage visible without claiming a full or empty window', ()
   expect(poolPercent(0.02)).toBe('<0.1');
   expect(poolPercent(100)).toBe('100');
   expect(poolPercent(0)).toBe('0');
+});
+
+// 两台猫猫都上报「猫猫 Mac」，设备列表里分不清（用户反馈 2026-12-06）；与 Rust 版同规则。
+it('reports the viewer with its computer name within the device name cap', () => {
+  expect(composeViewerName('M5-Mac (2313)')).toBe('猫猫 · M5-Mac (2313)');
+  expect(composeViewerName('  M1Max\n')).toBe('猫猫 · M1Max');
+  expect(composeViewerName(' ')).toBe('猫猫 Mac');
+  expect(composeViewerName(null)).toBe('猫猫 Mac');
+  expect(composeViewerName('界'.repeat(100))).toHaveLength(64);
+  const emoji = composeViewerName('😺'.repeat(40));
+  expect(emoji.length).toBeLessThanOrEqual(64);
+  expect(emoji.endsWith('😺')).toBe(true);
 });
