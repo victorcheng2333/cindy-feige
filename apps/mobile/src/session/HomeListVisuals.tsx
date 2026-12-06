@@ -437,11 +437,13 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     gap: spacing.sm,
     minWidth: 0,
   },
+  // 个人版(2026-12-06 用户裁决)：任务标题用 Regular。18pt 苹方 Medium 比 Medium 的项目名(16pt、多为拉丁字母)
+  // 重得多，层级倒挂、看着割裂；任务行靠字号和主色区分于灰色预览行，项目名保留 Medium 作分组标题。
   sessionTitle: {
     color: colors.textPrimary,
     flexShrink: 1,
     fontSize: typeScale.subtitle,
-    fontWeight: fontWeight.medium,
+    fontWeight: fontWeight.regular,
     lineHeight: lineHeight.listTitle,
     minWidth: 0,
   },

@@ -370,7 +370,11 @@ it.each([
   expect(byId(dot)).not.toBeNull();
   expect(byId(disclosure)?.getAttribute('aria-label')).toContain('devices.companions.awaiting');
   if (collapsed || viewMode === 'icons') {
-    expect(byId('home.teammatesStrip')).not.toBeNull();
+    if (collapsed) {
+      expect(byId('home.teammatesStrip')).toBeNull();
+    } else {
+      expect(byId('home.teammatesStrip')).not.toBeNull();
+    }
     expect(byId('home.teammatesShowAll')).toBeNull();
     return;
   }
@@ -382,27 +386,28 @@ it.each([
 });
 
 // Unit: teammates display mode (list vs avatars) belongs inside the section's own options sheet,
-// and “Show avatars when collapsed” is shown and applied only while in list mode.
-it('switches between list and avatar modes inside header options and gates collapsed avatars to list mode', async () => {
+// List and avatar modes remain switchable in header options, while collapsing always hides
+// the avatar strip (including when legacy showCollapsedAvatars is stored true).
+it('switches between list and avatar modes inside header options while keeping collapsed header-only', async () => {
   const onChangeViewMode = vi.fn();
   const onChangeShowCollapsedAvatars = vi.fn();
   const openSheet = () => act(async () => {
     byId('home.teammatesHeader')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   });
 
-  // Expanded list mode shows List/Avatars plus Show avatars when collapsed.
+  // Expanded list mode shows List/Avatars without exposing the removed collapsed-avatars toggle.
   await render(0, { viewMode: 'list', onChangeViewMode, onChangeShowCollapsedAvatars });
   expect(byId('row.bot')).not.toBeNull();
   expect(byId('home.teammatesStrip')).toBeNull();
   await openSheet();
   expect(byId('home.teammatesOptions.view.list')).not.toBeNull();
   expect(byId('home.teammatesOptions.view.icons')).not.toBeNull();
-  expect(byId('home.teammatesOptions.showCollapsedAvatars')).not.toBeNull();
+  expect(byId('home.teammatesOptions.showCollapsedAvatars')).toBeNull();
   await act(async () => byId('home.teammatesOptions.view.icons')!.click());
   expect(onChangeViewMode).toHaveBeenCalledWith('icons');
   expect(h.setTeammatesCollapsed).not.toHaveBeenCalled();
 
-  // Expanded avatar mode renders the horizontal strip and hides Show avatars when collapsed.
+  // Expanded avatar mode renders the horizontal strip and keeps collapsed-avatars toggle removed.
   await render(0, { viewMode: 'icons', onChangeViewMode, onChangeShowCollapsedAvatars });
   expect(byId('home.teammatesStrip')).not.toBeNull();
   expect(byId('row.bot')).toBeNull();
@@ -420,14 +425,12 @@ it('switches between list and avatar modes inside header options and gates colla
   await render(0, { viewMode: 'icons', onChangeViewMode, onChangeShowCollapsedAvatars });
   expect(byId('home.teammatesStrip')).toBeNull();
 
-  // Switching from collapsed list-with-avatars to Avatars expands so the strip does not vanish.
+  // Collapsed list mode stays header-only even when legacy showCollapsedAvatars is true.
   h.collapsed = true;
   h.showAvatars = true;
   onChangeViewMode.mockClear();
   h.setTeammatesCollapsed.mockClear();
   await render(0, { viewMode: 'list', showCollapsedAvatars: true, onChangeViewMode, onChangeShowCollapsedAvatars });
-  await openSheet();
-  await act(async () => byId('home.teammatesOptions.view.icons')!.click());
-  expect(onChangeViewMode).toHaveBeenCalledWith('icons');
-  expect(h.setTeammatesCollapsed).toHaveBeenCalledWith(false);
+  expect(byId('home.teammatesStrip')).toBeNull();
+  expect(byId('row.bot')).toBeNull();
 });

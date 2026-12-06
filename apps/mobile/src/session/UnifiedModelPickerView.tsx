@@ -31,11 +31,9 @@ import { Pressable, FlatList, Platform, ScrollView, StyleSheet, View, useWindowD
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import { Text } from "@/components/AppText";
-import { MainWindowOptionButton } from "@/components/MobilePrimitives";
 import { MobileAgentMark } from "@/components/MobileAgentMark";
 import {
   NativePullDownMenu,
-  NativeSwitch,
   usesNativePullDownMenu,
   type NativePullDownAction,
 } from "@/platform/chrome";
@@ -229,7 +227,6 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
     [p.groups],
   );
   const otherModels = p.otherModels;
-  const quick = p.quick;
   const modelItems = useMemo(
     () => [
       // 收藏区恒置顶(混排内置模型与插件引擎收藏)。
@@ -377,15 +374,14 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
       icon(LayoutGrid)
     );
 
-  const choices = (label: string, values: readonly string[], selected: string, onChange: (value: string) => void, labelOf: (value: string) => string) => (
-    <View accessibilityRole="tablist" accessibilityLabel={label} style={styles.quickChoices}>
-      {values.map(value => (
-        <MainWindowOptionButton key={value} label={labelOf(value)} accessibilityLabel={`${label}, ${labelOf(value)}`}
-          accessibilityRole="tab" selected={value === selected} disabled={p.busy} onPress={() => onChange(value)}
-          style={styles.quickChoice} variant="segmented" />
-      ))}
-    </View>
+  const sourceChoices = p.filters.filter(
+    (item) => item.id !== "all" && item.id !== "favorites",
   );
+  const showSourceFilter =
+    p.filter !== "all" ||
+    (!p.sourceFilterRedundant &&
+      (sourceChoices.length > 1 ||
+        sourceChoices.some((item) => (item.quota?.members?.length ?? 0) > 0)));
   const searchHeader = (
     <View style={styles.pickerHeader}>
       {(p.agents?.length ?? 0) > 1 ? (
@@ -403,49 +399,31 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           ))}
         </View>
       ) : null}
-      <View style={styles.sourceToolbar}>
-      <Pressable
-        accessibilityLabel={t("models.unified.source")}
-        accessibilityRole="button"
-        accessibilityValue={{ text: currentFilter?.label ?? "" }}
-        onPress={() => setPage("sources")}
-        style={({ pressed }) => [
-          styles.sourceButton,
-          pressed && styles.pressed,
-        ]}
-        testID={`${p.testID}.filter`}
-      >
-        <View style={styles.markBox}>{filterMark()}</View>
-        <Text numberOfLines={1} style={styles.sourceLabel}>
-          {currentFilter?.label ?? ""}
-        </Text>
-        <ChevronRight
-          color={colors.textTertiary}
-          size={iconSize.sm}
-          strokeWidth={iconStroke.regular}
-        />
-      </Pressable>
-      {quick && <Pressable accessibilityRole="button" accessibilityState={{ expanded: quick.active, disabled: p.busy }}
-        disabled={p.busy} onPress={() => { if (!quick.active) setSnap("full"); quick.onToggle(); }} style={styles.quickPanelButton} testID={`${p.testID}.quick.toggle`}>
-        <Text style={styles.sourceLabel}>{t(quick.active ? "devices.common.cancel" : "models.picker.adjust")}</Text>
-      </Pressable>}
-      </View>
-      {quick?.active && <View style={styles.quickPanel}>
-        <View style={styles.quickLine}>
-          <Text numberOfLines={1} style={[styles.rowTitle, styles.rowMain]}>{quick.row?.entry.displayName ?? t("models.picker.chooseToAdjust")}</Text>
-          {quick.row && <Pressable accessibilityRole="button" disabled={p.busy || quick.row.disabled} onPress={quick.onApply}
-            style={styles.quickPanelButton} testID={`${p.testID}.quick.apply`}><Text style={styles.rowTitle}>{t("models.picker.useModel")}</Text></Pressable>}
+      {showSourceFilter ? (
+        <View style={styles.sourceToolbar}>
+          <Pressable
+            accessibilityLabel={t("models.unified.source")}
+            accessibilityRole="button"
+            accessibilityValue={{ text: currentFilter?.label ?? "" }}
+            onPress={() => setPage("sources")}
+            style={({ pressed }) => [
+              styles.sourceButton,
+              pressed && styles.pressed,
+            ]}
+            testID={`${p.testID}.filter`}
+          >
+            <View style={styles.markBox}>{filterMark()}</View>
+            <Text numberOfLines={1} style={styles.sourceLabel}>
+              {currentFilter?.label ?? ""}
+            </Text>
+            <ChevronRight
+              color={colors.textTertiary}
+              size={iconSize.sm}
+              strokeWidth={iconStroke.regular}
+            />
+          </Pressable>
         </View>
-        {quick.row && quick.efforts.length > 1 && choices(t("models.options.reasoningEffort"), quick.efforts, quick.row.config.effort, quick.onEffort, level)}
-        {quick.row && (quick.ultrafastCapable ? choices(t("models.options.speed.label"), ["standard", "fast", "ultrafast"],
-          quick.row.config.fast === "ultrafast" ? "ultrafast" : quick.row.config.fast ? "fast" : "standard",
-          value => quick.onFast(value === "ultrafast" ? "ultrafast" : value === "fast"), value => t(`models.options.speed.${value}`))
-          : quick.fastCapable ? <View style={styles.quickLine}>
-            <Text style={styles.rowTitle}>{t("models.options.fastMode")}</Text>
-            <NativeSwitch accessibilityLabel={t("models.options.fastMode")} disabled={p.busy} onValueChange={quick.onFast}
-              seedColor={colors.cta} testID={`${p.testID}.quick.fast`} value={!!quick.row.config.fast}/>
-          </View> : null)}
-      </View>}
+      ) : null}
     </View>
   );
 
@@ -1010,6 +988,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
   // 选中且该模型有档位时，下面多一行思考深度选择(只改档位，不关闭选择器)；行尾入口打开配置与收藏页。
   const pluginEngineRow = (row: UnifiedMobilePluginEngineRow) => {
     const disabled = p.busy || row.disabled;
+    // Android 保留行尾配置入口：收藏的新增、编辑与恢复推荐都在配置页里(iOS 个人版已关闭收藏，不给这个入口)。
     const onPluginOptions = !row.disabled ? p.pluginEngines?.onOptions : undefined;
     // 行尾的强度按钮：插件引擎的模型只有强度；至少两档、不是收藏那一行才给。
     const onQuickEffort = !row.disabled && !row.favorite && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
@@ -1175,7 +1154,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
 
   const modelRow = (row: UnifiedMobileRow) => {
     const agentLabel = mobileAgentLabel(row.config.agent);
-    const marked = p.quick?.active ? p.quick.row?.key === row.key : row.selected;
+    const marked = row.selected;
     const disabled = p.busy || row.disabled;
     const quick = p.rowQuick?.optionsOf(row) ?? null;
     const rowSubtitle = quick ? subtitleWithoutEffort(row.subtitle, row.effortLabel) : row.subtitle;

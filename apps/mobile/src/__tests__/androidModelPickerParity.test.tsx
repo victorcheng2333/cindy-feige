@@ -409,6 +409,11 @@ function unifiedProps(overrides: AnyProps = {}): AnyProps {
         providerMark: { providerId: "p1", name: "Provider One" },
         quota: { remaining: 40, label: "Week · 40% left" },
       },
+      {
+        id: "p2",
+        label: "Provider Two",
+        providerMark: { providerId: "p2", name: "Provider Two" },
+      },
     ],
     groups: [
       {

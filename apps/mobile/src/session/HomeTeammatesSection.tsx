@@ -146,9 +146,9 @@ function SectionContent({ shared, active, refreshKey, visible, query, viewMode, 
   // Search results are always rows; the stored fold and display mode return when search clears.
   const effectiveViewMode: HomeTeammatesViewMode = search ? 'list' : viewMode;
   const collapsed = stored && !search;
-  const collapsedAvatars = effectiveViewMode === 'list' && collapsed && showCollapsedAvatars;
-  const showStrip = (effectiveViewMode === 'icons' && !collapsed) || collapsedAvatars;
-  const headerOnly = collapsed && !collapsedAvatars;
+  // 个人版：收起即只剩标题行，不再按旧偏好在收起时显示头像条。
+  const showStrip = effectiveViewMode === 'icons' && !collapsed;
+  const headerOnly = collapsed;
   const [showAll, setShowAll] = useRetainedHomeState(getHomeViewSession(), 'teammatesShowAll', false);
   const preview = search ? entries : entries.slice(0, HOME_TEAMMATE_PREVIEW_LIMIT);
   const extra = useMemo(() => search ? [] : entries.slice(HOME_TEAMMATE_PREVIEW_LIMIT), [entries, search]);
@@ -213,14 +213,8 @@ function SectionContent({ shared, active, refreshKey, visible, query, viewMode, 
   const groupTargetsList = creator.orderedGroupTargets ?? [];
   const selectViewMode = useCallback((mode: HomeTeammatesViewMode) => {
     if (!onChangeViewMode) return;
-    if (mode === 'icons' && stored && showCollapsedAvatars) {
-      // Previously viewing the collapsed avatar strip: promote to expanded avatar
-      // mode so switching to Avatars does not collapse the strip out of view.
-      runDisclosure(() => { setLocal({ owner, collapsed: false }); });
-      void setTeammatesCollapsed(false);
-    }
     onChangeViewMode(mode);
-  }, [onChangeViewMode, owner, runDisclosure, setTeammatesCollapsed, showCollapsedAvatars, stored]);
+  }, [onChangeViewMode]);
   const optionSections = useMemo<readonly HomeSectionOptionsGroup[]>(() => {
     const sections: HomeSectionOptionsGroup[] = [];
     if (showCreate) {
@@ -280,19 +274,6 @@ function SectionContent({ shared, active, refreshKey, visible, query, viewMode, 
         })),
       });
     }
-    if (viewMode === 'list' && onChangeShowCollapsedAvatars) {
-      sections.push({
-        id: 'collapsedDisplay',
-        title: onChangeViewMode ? undefined : t('devices.list.menu.displayHeading'),
-        items: [{
-          id: 'showCollapsedAvatars',
-          title: t('devices.list.menu.showCollapsedTeammateAvatars'),
-          selected: showCollapsedAvatars,
-          testID: 'home.teammatesOptions.showCollapsedAvatars',
-          onPress: () => onChangeShowCollapsedAvatars(!showCollapsedAvatars),
-        }],
-      });
-    }
     if (error) {
       sections.push({
         id: 'retry',
@@ -319,13 +300,11 @@ function SectionContent({ shared, active, refreshKey, visible, query, viewMode, 
     error,
     errorKey,
     groupTargetsList,
-    onChangeShowCollapsedAvatars,
     onChangeViewMode,
     retry,
     retrying,
     runAfterOptionsClose,
     selectViewMode,
-    showCollapsedAvatars,
     showCreate,
     t,
     viewMode,

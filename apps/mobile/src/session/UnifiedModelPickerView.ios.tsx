@@ -1,6 +1,5 @@
 import { NativeErrorNotice } from "@/components/NativeErrorNotice.ios";
 import { ModelSpeedIcon } from "./ModelSpeedIcon";
-import { ModelQuotaBar } from "./ModelQuotaBar";
 import { QuotaLeftPie } from "./QuotaLeftPie";
 import { quickSpeedFast, quickSpeedOf, subtitleWithoutEffort } from "./modelQuickConfig";
 import {
@@ -11,7 +10,6 @@ import {
   Picker,
   RNHostView,
   Spacer,
-  Toggle,
   VStack,
   Text,
 } from "@expo/ui/swift-ui";
@@ -36,24 +34,20 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  SlidersHorizontal,
   Star,
   X,
-  LayoutGrid,
   Sparkles,
   Waypoints,
 } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
-import { iconSize, radius, useTheme } from "@/theme";
+import { iconSize, useTheme } from "@/theme";
 import { MobileAgentMark } from "@/components/MobileAgentMark";
 import { ComposerSheet } from "./ComposerSheet";
 import { ComposerNativeSection as Section } from "./ComposerNativeSection";
 import { ComposerNativeRow } from "./ComposerNativeRow";
-import { MobileModelIconMark, MobileProviderMark } from "./MobileProviderMark";
-import { groupSourceFilters } from "./remoteSourceFilters";
+import { MobileModelIconMark } from "./MobileProviderMark";
 import { mobileAgentLabel } from "./sessionAgentSwitch";
 import type {
   UnifiedMobileGroup,
@@ -61,7 +55,6 @@ import type {
   UnifiedMobilePluginEngineRow,
   UnifiedMobileRow,
 } from "./UnifiedModelPickerSheet";
-import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
 import { PluginEngineMark } from "./PluginEngineMark";
 
 /** 行尾两枚按钮(强度胶囊、配置)看得见的高度；点按范围另算，都是 44。 */
@@ -84,37 +77,9 @@ function NativeMark({ children }: { children: ReactNode }) {
   );
 }
 
-/** 来源格的供应商 mark;另一台电脑上的供应商带远程标记(右上角一道波纹加一个点)。 */
-function ProviderSourceMark({
-  filter,
-}: {
-  filter: UnifiedMobilePickerViewProps["filters"][number] | undefined;
-}) {
-  if (filter?.pluginEngineMark) {
-    return (
-      <PluginEngineMark
-        iconDataUrl={filter.pluginEngineMark.iconDataUrl}
-        remote={filter.remote != null}
-        size={iconSize.action}
-      />
-    );
-  }
-  return (
-    <MobileProviderMark
-      {...filter?.providerMark}
-      name={filter?.providerMark?.name ?? ""}
-      remote={filter?.remote != null}
-    />
-  );
-}
-
 export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const [page, setPage] = useState<"sources" | null>(null);
-  useEffect(() => {
-    setPage(null);
-  }, [p.visible, p.options?.row.key, p.pluginEngineOptions?.row.key]);
   const mark = (Icon: typeof Check, filled = false) => (
     <NativeMark>
       <Icon
@@ -124,25 +89,6 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
       />
     </NativeMark>
   );
-  // 行尾的配置按钮：和强度胶囊同一种浅色底、同一个高度，两枚并排是一组(2026-12-01 用户反馈：一枚胶囊挨着一个
-  // 裸图标，像两种按钮)。点按范围仍是外面那个 44 见方。
-  const optionsChip = (
-    <RNHostView matchContents>
-      <View
-        pointerEvents="none"
-        style={{
-          width: ROW_END_CHIP,
-          height: ROW_END_CHIP,
-          borderRadius: radius.pill,
-          backgroundColor: colors.surfaceChip,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <SlidersHorizontal size={iconSize.md} color={colors.textPrimary} />
-      </View>
-    </RNHostView>
-  );
   const options = p.options;
   const pluginOptions = p.pluginEngineOptions;
   const config = options?.row.config;
@@ -150,7 +96,14 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
   const otherGroups = p.groups.filter((group) => group.key !== "favorites");
   const level = (id: string) =>
     t(`models.options.effortLevels.${id}`, { defaultValue: id });
-  const quick = p.quick;
+  const visibleSubTabs =
+    p.subTabs &&
+    !(
+      p.subTabs.tabs.length === 2 &&
+      p.subTabs.tabs.some((tab) => tab.key === "favorites")
+    )
+      ? p.subTabs
+      : undefined;
   const listHeader = (
     <VStack spacing={8} modifiers={[padding({ horizontal: 20, bottom: 8 })]}>
       {(p.agents?.length ?? 0) > 0 ? (
@@ -164,74 +117,11 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           {p.agents.map(agent => <Text key={agent} modifiers={[tag(agent)]}>{agent === 'claude-code' ? 'Claude' : mobileAgentLabel(agent)}</Text>)}
         </Picker>
       ) : null}
-      <HStack modifiers={[frame({ maxWidth: Infinity, alignment: "trailing" })]}>
-      <Button
-        onPress={() => setPage("sources")}
-        modifiers={[
-          buttonStyle("plain"),
-          frame({ maxWidth: 120, minHeight: 44 }),
-          accessibilityLabel(t("models.unified.source")),
-        ]}
-        testID={`${p.testID}.filter`}
-      >
-        <HStack>
-          {p.filter === "all" ? (
-            mark(LayoutGrid)
-          ) : p.filter === MODEL_GROUPS_FILTER_ID ? (
-            mark(Sparkles)
-          ) : (
-            <NativeMark>
-              <ProviderSourceMark
-                filter={p.filters.find((item) => item.id === p.filter)}
-              />
-            </NativeMark>
-          )}
-          <Text modifiers={[lineLimit(1)]}>
-            {p.filters.find((item) => item.id === p.filter)?.label}
-          </Text>
-        </HStack>
-      </Button>
-      {quick && (
-        <Button onPress={quick.onToggle} modifiers={[buttonStyle("borderless"), disabled(p.busy), frame({ minWidth: 44, minHeight: 44 })]}
-          testID={`${p.testID}.quick.toggle`}>
-          <Text>{t(quick.active ? "devices.common.cancel" : "models.picker.adjust")}</Text>
-        </Button>
-      )}
-      </HStack>
-      {quick?.active && (
-        <VStack alignment="leading" spacing={4} modifiers={[padding({ horizontal: 0, bottom: 4 })]}>
-          <HStack>
-            <Text modifiers={[font({ textStyle: "subheadline", weight: "semibold" }), lineLimit(1)]}>
-              {quick.row?.entry.displayName ?? t("models.picker.chooseToAdjust")}
-            </Text>
-            <Spacer />
-            {quick.row && <Button onPress={quick.onApply} label={t("models.picker.useModel")}
-              modifiers={[buttonStyle("borderless"), disabled(p.busy || quick.row.disabled), frame({ minHeight: 44 })]}
-              testID={`${p.testID}.quick.apply`} />}
-          </HStack>
-          {quick.row && quick.efforts.length > 1 && (
-            <Picker label={t("models.options.reasoningEffort")} selection={quick.row.config.effort}
-              onSelectionChange={quick.onEffort} testID={`${p.testID}.quick.effort`}
-              modifiers={[pickerStyle(quick.efforts.length > 4 ? "menu" : "segmented"), disabled(p.busy)]}>
-              {quick.efforts.map(effort => <Text key={effort} modifiers={[tag(effort)]}>{level(effort)}</Text>)}
-            </Picker>
-          )}
-          {quick.row && (quick.ultrafastCapable ? (
-            <Picker label={t("models.options.speed.label")} selection={quick.row.config.fast === "ultrafast" ? "ultrafast" : quick.row.config.fast ? "fast" : "standard"}
-              onSelectionChange={(value: string) => quick.onFast(value === "ultrafast" ? "ultrafast" : value === "fast")}
-              modifiers={[pickerStyle("segmented"), disabled(p.busy)]} testID={`${p.testID}.quick.speed`}>
-              {(["standard", "fast", "ultrafast"] as const).map(speed => <Text key={speed} modifiers={[tag(speed)]}>{t(`models.options.speed.${speed}`)}</Text>)}
-            </Picker>
-          ) : quick.fastCapable ? (
-            <Toggle label={t("models.options.fastMode")} isOn={!!quick.row.config.fast} onIsOnChange={quick.onFast}
-              modifiers={[disabled(p.busy), tint(colors.inputCaret)]} testID={`${p.testID}.quick.fast`} />
-          ) : null)}
-        </VStack>
-      )}
+      {/* iOS 个人版不提供来源筛选(「全部模型」入口)和来源页：列表始终按来源分组列出全部模型，
+          额度只读显示在分组标题里。 */}
     </VStack>
   );
   const renderPluginEngineRow = (groupKey: string, row: UnifiedMobilePluginEngineRow) => {
-    const onPluginOptions = !row.disabled ? p.pluginEngines?.onOptions : undefined;
     // 行尾的强度按钮：插件引擎的模型只有强度；至少两档、不是收藏那一行才给。
     const onQuickEffort = !row.disabled && !row.favorite && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
     return (
@@ -310,15 +200,10 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
             </View>
           </RNHostView>
         }
-        optionsIcon={onPluginOptions ? optionsChip : undefined}
         selectionIcon={mark(Check)}
         selected={row.selected}
         disabled={p.busy || row.disabled}
         onPress={() => p.pluginEngines?.onSelect(row)}
-        onOptions={onPluginOptions ? () => onPluginOptions(row) : undefined}
-        optionsLabel={t("models.picker.configureAccessibility", {
-          model: row.title,
-        })}
         testID={`${p.testID}.pluginEngine.${row.key}`}
       />
     );
@@ -436,7 +321,6 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           </View>
         </RNHostView>
       }
-      optionsIcon={optionsChip}
       selectionIcon={mark(Check)}
       accessory={row.favorite ? mark(Star, true) : undefined}
       // 行尾的强度按钮：系统菜单里就地调推理强度和速度，不选中这一行、不收面板。
@@ -512,13 +396,9 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           ) : null}
         </Menu>
       ) : undefined}
-      selected={p.quick?.active ? p.quick.row?.key === row.key : row.selected}
+      selected={row.selected}
       disabled={p.busy || row.disabled}
       onPress={() => p.onSelect(row)}
-      onOptions={() => p.onOptions(row)}
-      optionsLabel={t("models.picker.configureAccessibility", {
-        model: row.entry.displayName,
-      })}
       testID={`${p.testID}.model.${row.key}`}
     />
     );
@@ -528,8 +408,8 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
       <HStack spacing={8}>
         <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(colors.textTertiary)]}>{group.title}</Text>
         <Spacer/>
-        <Button onPress={() => setPage('sources')} testID={`${p.testID}.group.${group.key}.quota`}
-          modifiers={[buttonStyle('plain'), accessibilityLabel([group.quota.sourceName, group.quota.summary, group.quota.resetSoon ? t('models.unified.quotaResetSoon') : null, group.quota.resetDescription].filter(Boolean).join(' · '))]}>
+        <HStack spacing={0} testID={`${p.testID}.group.${group.key}.quota`}
+          modifiers={[accessibilityLabel([group.quota.sourceName, group.quota.summary, group.quota.resetSoon ? t('models.unified.quotaResetSoon') : null, group.quota.resetDescription].filter(Boolean).join(' · '))]}>
           <HStack spacing={4}>
             {!!group.quota.sourceName && <Text modifiers={[font({ textStyle: 'caption' }), foregroundStyle(colors.textSecondary), lineLimit(1)]}>{group.quota.sourceName}</Text>}
             <Text modifiers={[font({ textStyle: 'caption' }), foregroundStyle(colors.textSecondary)]}>{typeof group.quota.remaining === 'number' ? `${group.quota.remaining}%` : group.quota.summary}</Text>
@@ -545,7 +425,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
               {!!group.quota.resetParts?.[1] && <Text modifiers={[font({ textStyle: 'caption' }), foregroundStyle(colors.textSecondary)]}>{group.quota.resetParts[1]}</Text>}
             </HStack>}
           </HStack>
-        </Button>
+        </HStack>
       </HStack>
     ) : undefined}>
       {(group.items ?? group.rows.map((row) => ({ kind: "model" as const, row }))).map((item) =>
@@ -562,17 +442,17 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           <NativeErrorNotice message={p.error} />
         </Section>
       ) : null}
-      {/* 「全部」下的全部/收藏(≤3项)用系统分段页签一键切；某来源下按厂商分(多项)用系统菜单选。 */}
-      {p.subTabs ? (
+      {/* 某来源下按厂商分的一层(iOS 个人版不展示「全部模型 | 收藏」分段条)。 */}
+      {visibleSubTabs ? (
         <Section>
           <Picker
-            label={p.subTabs.label}
-            selection={p.subTabs.active}
-            onSelectionChange={(key: string) => p.subTabs?.onSelect(key)}
-            modifiers={[pickerStyle(p.subTabs.tabs.length <= 3 ? "segmented" : "menu"), disabled(p.busy)]}
+            label={visibleSubTabs.label}
+            selection={visibleSubTabs.active}
+            onSelectionChange={(key: string) => visibleSubTabs.onSelect(key)}
+            modifiers={[pickerStyle(visibleSubTabs.tabs.length <= 3 ? "segmented" : "menu"), disabled(p.busy)]}
             testID={`${p.testID}.subTabs`}
           >
-            {p.subTabs.tabs.map((tab) => (
+            {visibleSubTabs.tabs.map((tab) => (
               <Text key={tab.key} modifiers={[tag(tab.key)]}>
                 {tab.label}
               </Text>
@@ -698,10 +578,10 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
                 {group.title}
               </Text>
               <Spacer />
-              <Button
-                onPress={() => setPage("sources")}
+              <HStack
+                spacing={0}
                 testID={`${p.testID}.group.${group.key}.quota`}
-                modifiers={[buttonStyle("plain"), accessibilityLabel(group.quota.accessibilityLabel)]}
+                modifiers={[accessibilityLabel(group.quota.accessibilityLabel)]}
               >
                 <HStack spacing={4}>
                   {group.quota.groups.map((item, index) => (
@@ -742,7 +622,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
                     </HStack>
                   ))}
                 </HStack>
-              </Button>
+              </HStack>
             </HStack>
           ) : group.quota?.summary ? (
             <HStack spacing={8}>
@@ -750,13 +630,10 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
                 {group.title}
               </Text>
               <Spacer />
-              <Button
-                onPress={() => setPage("sources")}
+              <HStack
+                spacing={0}
                 testID={`${p.testID}.group.${group.key}.quota`}
-                modifiers={[
-                  buttonStyle("plain"),
-                  accessibilityLabel(group.quota.accessibilityLabel),
-                ]}
+                modifiers={[accessibilityLabel(group.quota.accessibilityLabel)]}
               >
                 <HStack spacing={4}>
                   <Text
@@ -806,14 +683,14 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
                     </HStack>
                   ) : null}
                 </HStack>
-              </Button>
+              </HStack>
             </HStack>
           ) : undefined}
         >
           {group.rows.flatMap((row) => [
             renderPluginEngineRow(group.key, row),
             // 有行尾的强度按钮时不再在已选中那一行下面重复一个强度菜单。
-            !p.pluginEngines?.onOptions && !(p.pluginEngines?.onQuickEffort && row.efforts.length >= 2) && row.selected && !row.favorite && row.efforts.length ? (
+            !p.pluginEngines?.onQuickEffort && !row.disabled && row.selected && !row.favorite && row.efforts.length >= 2 ? (
               <Picker
                 key={`${row.key}:effort`}
                 label={t("models.options.reasoningEffort")}
@@ -853,63 +730,6 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
       ) : null}
     </>
   );
-  const sourceRow = (item: (typeof p.filters)[number]) => (
-    <ComposerNativeRow
-      key={item.id}
-      title={item.remote?.providerLabel ?? item.label}
-      subtitle={[item.quota?.label, item.sourceUnavailableReason].filter(Boolean).join(" · ")}
-      subtitleContent={item.sourceUnavailableReason ? (
-        <VStack alignment="leading" spacing={2}>
-          {item.quota?.label ? (
-            <Text modifiers={[font({ textStyle: "caption" }), foregroundStyle(colors.textSecondary)]}>{item.quota.label}</Text>
-          ) : null}
-          <Text modifiers={[font({ textStyle: "footnote" }), foregroundStyle(colors.textSecondary)]}>
-            {item.sourceUnavailableReason}
-          </Text>
-        </VStack>
-      ) : undefined}
-      testID={`${p.testID}.source.${item.id}`}
-      selected={p.filter === item.id}
-      selectionIcon={mark(Check)}
-      leading={
-        item.providerMark || item.pluginEngineMark ? (
-          <VStack spacing={2}>
-            <NativeMark>
-              <ProviderSourceMark filter={item} />
-            </NativeMark>
-            {typeof item.quota?.remaining === 'number' ? (
-              <RNHostView matchContents>
-                <ModelQuotaBar
-                  remaining={item.quota.remaining}
-                  cycleRemaining={item.quota.cycleRemaining ?? item.quota.mixed?.cycleRemaining}
-                  label={item.quota.label}
-                  expiringLeft={item.quota.mixed?.expiringLeft}
-                  testID={`${p.testID}.source.${item.id}.quota`}
-                />
-              </RNHostView>
-            ) : null}
-            {item.quota?.members?.map((member, index) => typeof member.remaining === 'number' ? (
-              <RNHostView matchContents key={index}>
-                <ModelQuotaBar remaining={member.remaining} cycleRemaining={member.cycleRemaining} label={member.label}
-                  testID={`${p.testID}.source.${item.id}.quota.${index}`} />
-              </RNHostView>
-            ) : null)}
-          </VStack>
-        ) : (
-          mark(
-            item.id === "favorites" ? Star : item.id === MODEL_GROUPS_FILTER_ID ? Sparkles : LayoutGrid,
-            item.id === "favorites" && p.filter === "favorites",
-          )
-        )
-      }
-      onPress={() => {
-        p.onFilter(item.id);
-        setPage(null);
-      }}
-    />
-  );
-  // 来源页分块:被控电脑自己的格一块,其他电脑每台一块。
-  const sourceGroups = groupSourceFilters(p.filters);
   return (
     <ComposerSheet
       nativeContent
@@ -917,16 +737,12 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
       visible={p.visible}
       onClosed={p.onClosed}
       onClose={p.onClose}
-      onBack={page ? () => setPage(null) : p.onBack}
+      onBack={p.onBack}
       headerTrailing={<Button onPress={p.onClose} modifiers={[buttonStyle("plain"), accessibilityLabel(t("shared.closePanel"))]}>
         <HStack modifiers={[frame({ width: 44, height: 44 })]}>{mark(X)}</HStack>
       </Button>}
       backLabel={t("models.picker.backToModels")}
-      title={
-        page === "sources"
-          ? t("models.unified.source")
-          : p.title
-      }
+      title={p.title}
       testID={p.testID}
       footer={options && !options.row.selected ? (
         <Button onPress={() => options.onUse ? options.onUse() : p.onSelect(options.row)}
@@ -936,7 +752,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
         </Button>
       ) : undefined}
       nativeRoot={{
-        active: !options && !pluginOptions && !page,
+        active: !options && !pluginOptions,
         header: listHeader,
         content: listContent,
         initialScrollTargetId:
@@ -953,22 +769,7 @@ export function UnifiedModelPickerView(p: UnifiedMobilePickerViewProps) {
           <NativeErrorNotice message={p.error} />
         </Section>
       ) : null}
-      {page === "sources" ? (
-        <>
-          <Section>{sourceGroups.pinned.map(sourceRow)}</Section>
-          {/* 「智能路由」一块：模型组和各个合并后的供应商；合并进去的成员照常列在下面那一块。 */}
-          {sourceGroups.routes.length > 0 ? (
-            <Section title={p.routesTitle ?? ""}>{sourceGroups.routes.map(sourceRow)}</Section>
-          ) : null}
-          {sourceGroups.local.length > 0 ? <Section>{sourceGroups.local.map(sourceRow)}</Section> : null}
-          {/* 其他电脑的供应商:每台电脑单独一块,块标题是电脑名。 */}
-          {sourceGroups.devices.map((device) => (
-            <Section key={device.deviceId} title={device.name}>
-              {device.filters.map(sourceRow)}
-            </Section>
-          ))}
-        </>
-      ) : options && config ? (
+      {options && config ? (
         <>
           <Section>
             <Text

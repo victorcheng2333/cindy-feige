@@ -177,8 +177,8 @@ it('shows both available providers and two folded Studio models in the new-task 
   })));
   expect(host.textContent).toContain('Anthropic');
   expect(host.textContent).toContain('Sonnet 4.6');
-  await act(async () => host.querySelector<HTMLElement>('[data-testid="visualPicker.filter"]')!.click());
-  await act(async () => host.querySelector<HTMLElement>('[data-testid="visualPicker.source.all"]')!.click());
+  // iOS 个人版没有来源筛选入口：列表始终是全部来源。
+  expect(host.querySelector('[data-testid="visualPicker.filter"]')).toBeNull();
   expect(host.textContent).toContain('Anthropic');
   expect(host.textContent).toContain('Sonnet 4.6');
   await act(async () => host.querySelector<HTMLElement>('[data-testid="visualPicker.agentSwitcher.codex"]')!.click());
@@ -191,36 +191,39 @@ it('shows both available providers and two folded Studio models in the new-task 
   expect(host.textContent).toContain('Studio Reasoning');
   expect(host.textContent).toContain('Studio Code');
 
-  await act(async () => host.querySelector<HTMLElement>('[data-testid="visualPicker.quick.toggle"]')!.click());
-  const studio = Array.from(host.querySelectorAll<HTMLElement>('[data-testid^="visualPicker.model."]'))
-    .find(row => row.textContent?.includes('Studio Reasoning'))!;
-  await act(async () => studio.click());
-  const effort = host.querySelector('[data-testid="visualPicker.quick.effort"]');
-  for (const level of ['low', 'medium', 'high', 'max']) expect(effort?.textContent).toContain(`models.options.effortLevels.${level}`);
-  expect(host.querySelector('[data-testid="visualPicker.quick.fast"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="visualPicker.quick.toggle"]')).toBeNull();
+  const studioQuick = host.querySelector('[data-testid^="visualPicker.model."][data-testid$=".quick"]');
+  expect(studioQuick).not.toBeNull();
+  expect(studioQuick?.textContent).toContain('models.options.effortLevels.');
 });
-// Unit: both native and virtualized lists expose the same inline controls and folded rows.
+// Unit: both native and virtualized lists expose row-end quick effort/speed pills without duplicate top Adjust or row sliders buttons.
 it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as const)(
-  'exposes the disclosure and applies inline settings from the model list on %s', async (_platform, Component) => {
+  'exposes disclosure and row-end quick controls without the duplicate Adjust panel on %s', async (_platform, Component) => {
     const row = { key: 'studio', entry: { displayName: 'Studio Reasoning', modelId: 'studio-reasoning' },
-      config: { agent: 'codex', effort: 'medium', fast: true }, providerMark: {} };
-    const onToggle = vi.fn(), onApply = vi.fn();
+      config: { agent: 'codex', effort: 'medium', fast: true }, subtitle: 'Studio', effortLabel: 'models.options.effortLevels.medium', providerMark: {} };
+    const onToggle = vi.fn();
     await act(async () => root.render(createElement(Component, {
       visible: true, title: 'Models', testID: 'picker', query: '', filter: 'all', filters: [], groups: [],
       otherModels: { count: 1, expanded: true, groups: [{ key: 'folded', title: 'Studio', rows: [row] }], onToggle },
-      quick: { active: true, row, efforts: ['low', 'medium', 'high', 'max'], fastCapable: true, onApply },
+      rowQuick: {
+        optionsOf: () => ({ efforts: ['low', 'medium', 'high', 'max'], recommendedEffort: 'medium', speeds: ['standard', 'fast'] }),
+        onChange: vi.fn(),
+      },
+      quick: { active: true, row, efforts: ['low', 'medium', 'high', 'max'], fastCapable: true, onApply: vi.fn(), onToggle: vi.fn() },
     } as any)));
     expect(host.querySelector('[data-testid="picker.model.studio"]')).toBeTruthy();
-    expect(host.textContent).toContain('models.options.effortLevels.max');
+    expect(host.querySelector('[data-testid="picker.model.studio.quick"]')).toBeTruthy();
+    expect(host.querySelector('[data-testid="picker.quick.toggle"]')).toBeNull();
+    expect(host.querySelector('[data-testid="picker.quick.apply"]')).toBeNull();
+    // Android keeps the row settings entry (favorites live there); iOS personal build has no favorites and no entry.
+    if (_platform === 'iOS') expect(host.querySelector('[data-testid="picker.model.studio.optionsButton"]')).toBeNull();
     await act(async () => (host.querySelector('[data-testid="picker.otherModels"]') as HTMLElement).click());
-    await act(async () => (host.querySelector('[data-testid="picker.quick.apply"]') as HTMLElement).click());
     expect(onToggle).toHaveBeenCalledOnce();
-    expect(onApply).toHaveBeenCalledOnce();
   },
 );
 // A pool is not one synthetic progress bar. Exercise both platform renderers,
 // including the native iOS source row, with separate known and unknown quotas.
-it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as const)(
+it.each([['Android', UnifiedModelPickerView]] as const)(
   'renders independent account quota bars before allocation on %s', async (_platform, Component) => {
     const members = [{ remaining: 34, label: 'first@example.test · 34%' },
       { remaining: 80, label: 'second@example.test · 80%' }, { label: 'unknown@example.test · —' }];
@@ -340,6 +343,11 @@ it.each([
     expect(virtualList.scrollToOffset).not.toHaveBeenCalled();
     expect(list.closest('[aria-hidden="true"]')).toBeNull();
   }
+  if (_platform === 'iOS') {
+    // iOS 个人版没有来源页。
+    expect(host.querySelector('button[aria-label="models.unified.source"]')).toBeNull();
+    return;
+  }
   const sources = host.querySelector('button[aria-label="models.unified.source"]') as HTMLButtonElement;
   await act(async () => sources.click());
   expect(host.querySelector(`[data-testid="${hiddenListId}"]`)).toBe(list);
@@ -396,7 +404,6 @@ it('offers effort and speed in a menu at the row end on Android without selectin
 // for a single remote copy on both the source and model rows.
 it.each([
   ['Android', UnifiedModelPickerView],
-  ['iOS', IosModelPickerView],
 ] as const)('lists each other computer as its own source block on %s', async (_platform, Component) => {
   const remote = (deviceId: string, deviceName: string, providerLabel: string) => ({
     id: `remote:${deviceId}:${providerLabel}`,
@@ -542,7 +549,18 @@ it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as co
       filters:[{id:'anthropic',label:'Anthropic',providerMark:{providerId:'anthropic'},quota}],
       groups:[{key:'anthropic',title:'Anthropic',quota,rows:[]}],
     } as any)));
-    const button=host.querySelector('button[aria-label="Average 57% · models.unified.quotaResetSoon · Resets in 6h · Remaining 80%"]') as HTMLButtonElement;
+    const label='Average 57% · models.unified.quotaResetSoon · Resets in 6h · Remaining 80%';
+    if (_platform === 'iOS') {
+      // iOS 个人版：额度只读展示在分组标题里，不再进入来源页。
+      const summary=host.querySelector('[data-testid="modelSheet.group.anthropic.quota"]') as HTMLElement;
+      expect(summary).not.toBeNull();
+      expect(summary.tagName).not.toBe('BUTTON');
+      expect(JSON.parse(summary.getAttribute('data-modifiers') || '[]')).toContainEqual({ accessibilityLabel: label });
+      expect(summary.textContent).toContain('57%');
+      expect(summary.textContent).toContain('80%6h 后重置');
+      return;
+    }
+    const button=host.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
     expect(button).not.toBeNull();
     expect(button.textContent).toContain('80%6h 后重置');
     expect(button.textContent).not.toContain('models.unified.quotaResetSoon');
@@ -613,7 +631,7 @@ function mountUnmeasuredModelTarget() {
   }));
   const props = {
     visible: true, groups: [{ key: 'provider', title: 'Provider', rows }],
-    testID: 'picker', filters: [{ id: 'other', label: 'Other source' }],
+    testID: 'picker', filters: [{ id: 'provider', label: 'Provider' }, { id: 'other', label: 'Other source' }],
     filter: 'all', onFilter: vi.fn(),
   };
   const render = (visible = true) => act(() => root.render(createElement(UnifiedModelPickerView, { ...props, visible } as any)));
@@ -1008,10 +1026,115 @@ it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as co
       ?? [...host.querySelectorAll('button')].find((node) => node.getAttribute('aria-label')?.includes('Anthropic · 41%'));
     expect(recBtn?.textContent).toContain('Anthropic');
     expect(recBtn?.textContent).toContain('41%');
-    expect(recBtn?.getAttribute('aria-label')).toContain('Anthropic · 41%');
+    const a11yLabel = (node: Element | null | undefined) => node?.getAttribute('aria-label')
+      ?? JSON.parse(node?.getAttribute('data-modifiers') || '[]').find((m: any) => m?.accessibilityLabel)?.accessibilityLabel;
+    expect(a11yLabel(recBtn)).toContain('Anthropic · 41%');
     const openaiBtn = host.querySelector('[data-testid="picker.group.openai.quota"]')
       ?? [...host.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === '82%');
     expect(openaiBtn?.textContent).toContain('82%');
     expect(openaiBtn?.textContent).not.toContain('OpenAI');
   },
 );
+
+it('hides the favorites subTabs bar on iOS and hides the source filter row for single-source engines', async () => {
+  const row = {
+    key: 'agy-neon',
+    entry: { displayName: 'Gemini 4 Neon', capabilities: { antigravity: { efforts: ['medium', 'high'] } } },
+    config: { agent: 'antigravity', effort: 'high', fast: false },
+    subtitle: 'Agy',
+    effortLabel: 'High',
+    providerMark: {},
+  };
+  await act(async () => root.render(createElement(IosModelPickerView, {
+    visible: true,
+    testID: 'agyPicker',
+    title: 'Models',
+    filter: 'all',
+    filters: [
+      { id: 'all', label: 'All' },
+      { id: 'antigravity', label: 'Agy' },
+    ],
+    subTabs: {
+      label: 'All',
+      active: 'all',
+      tabs: [
+        { key: 'all', label: 'All' },
+        { key: 'favorites', label: 'Favorites' },
+      ],
+      onSelect: vi.fn(),
+    },
+    groups: [{ key: 'antigravity', title: 'Agy', rows: [row] }],
+  } as any)));
+  expect(host.querySelector('[data-testid="agyPicker.filter"]')).toBeNull();
+  expect(host.querySelector('[data-testid="agyPicker.subTabs"]')).toBeNull();
+
+  // Extra source entries without models for this engine (e.g. an offline shared provider)
+  // do not bring the source filter back when the sheet marks it redundant.
+  await act(async () => root.render(createElement(IosModelPickerView, {
+    visible: true,
+    testID: 'agyShared',
+    title: 'Models',
+    filter: 'all',
+    filters: [
+      { id: 'all', label: 'All' },
+      { id: 'plugin-engine:antigravity', label: 'Agy' },
+      { id: 'remote:mac:anthropic', label: 'Anthropic · Mac', remote: { deviceId: 'mac', deviceName: 'Mac', providerLabel: 'Anthropic' } },
+    ],
+    sourceFilterRedundant: true,
+    groups: [{ key: 'antigravity', title: 'Agy', rows: [row] }],
+  } as any)));
+  expect(host.querySelector('[data-testid="agyShared.filter"]')).toBeNull();
+
+  // iOS has no source filter for any harness; brand subTabs (only reachable from a source) still render if given.
+  await act(async () => root.render(createElement(IosModelPickerView, {
+    visible: true,
+    testID: 'multiPicker',
+    title: 'Models',
+    filter: 'all',
+    filters: [
+      { id: 'all', label: 'All' },
+      { id: 'anthropic', label: 'Anthropic' },
+      { id: 'openrouter', label: 'OpenRouter' },
+    ],
+    subTabs: {
+      label: 'Brands',
+      active: 'all',
+      tabs: [
+        { key: 'all', label: 'All' },
+        { key: 'anthropic', label: 'Anthropic' },
+        { key: 'openai', label: 'OpenAI' },
+      ],
+      onSelect: vi.fn(),
+    },
+    groups: [{ key: 'anthropic', title: 'Anthropic', rows: [row] }],
+  } as any)));
+  expect(host.querySelector('[data-testid="multiPicker.filter"]')).toBeNull();
+  expect(host.querySelector('[data-testid="multiPicker.subTabs"]')).not.toBeNull();
+});
+
+// Unit: Android hides the source filter only while "all" lists models from a single source,
+// and always keeps it when another source is active so the user can switch back.
+it('hides the Android source filter when the sheet marks it redundant but keeps it off "all"', async () => {
+  const row = {
+    key: 'agy-neon',
+    entry: { displayName: 'Gemini 4 Neon', capabilities: { antigravity: { efforts: [] } } },
+    config: { agent: 'antigravity' },
+    subtitle: 'Agy',
+    providerMark: {},
+  };
+  const filters = [
+    { id: 'all', label: 'All' },
+    { id: 'plugin-engine:antigravity', label: 'Agy' },
+    { id: 'remote:mac:anthropic', label: 'Anthropic · Mac', remote: { deviceId: 'mac', deviceName: 'Mac', providerLabel: 'Anthropic' } },
+  ];
+  const render = (filter: string, sourceFilterRedundant: boolean) => root.render(createElement(UnifiedModelPickerView, {
+    visible: true, testID: 'androidAgy', title: 'Models', query: '', filter, filters, sourceFilterRedundant,
+    groups: [{ key: 'antigravity', title: 'Agy', rows: [row] }],
+  } as any));
+  await act(async () => render('all', true));
+  expect(host.querySelector('[data-testid="androidAgy.filter"]')).toBeNull();
+  await act(async () => render('all', false));
+  expect(host.querySelector('[data-testid="androidAgy.filter"]')).not.toBeNull();
+  await act(async () => render('plugin-engine:antigravity', true));
+  expect(host.querySelector('[data-testid="androidAgy.filter"]')).not.toBeNull();
+});

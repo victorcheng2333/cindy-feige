@@ -399,6 +399,11 @@ export interface UnifiedMobilePickerViewProps {
   }[];
   /** 来源页「智能路由」那一块的标题。 */
   routesTitle?: string;
+  /**
+   * 「全部」视图里实际只有一个来源有模型(如单账号 Agy)：来源筛选没有可换的内容，列表顶上不再放「全部模型」入口。
+   * 来源列表里仍可能有别的项(其他电脑分享来的离线供应商、对本引擎没有模型的来源)，它们不构成可切换的选择。
+   */
+  sourceFilterRedundant?: boolean;
   groups: UnifiedMobileGroup[];
   otherModels?: {
     count: number;
@@ -2775,8 +2780,18 @@ export function UnifiedModelPickerSheet(
     fast: quickFast && (quick.fast !== "ultrafast" || quickCap?.supportsUltrafastMode)
       ? quick.fast ?? quickRow.config.fast : false,
   } : null;
+  // 「全部」视图下真正列出模型的来源：本机/远程供应商分组、插件引擎分组、模型组(自动)。
+  const contentSourceIds = new Set<string>();
+  if (shownFilter === "all" && !query.trim()) {
+    for (const group of groups)
+      if (group.key !== "favorites" && group.key !== "recommended" && group.rows.length) contentSourceIds.add(group.key);
+    for (const group of pluginEngineGroups)
+      if (group.rows.length) contentSourceIds.add(pluginEngineFilterId(group.providerId, group.deviceId));
+    if (modelGroupRows.length || modelGroupOptions?.managedMeta) contentSourceIds.add(MODEL_GROUPS_FILTER_ID);
+  }
+  const sourceFilterRedundant = shownFilter === "all" && !query.trim() && contentSourceIds.size <= 1;
   const allSubTabs: UnifiedMobilePickerViewProps["subTabs"] | undefined =
-    !query.trim() && shownFilter === "all" && prefs.favoritesReady
+    favoritesEnabled && !query.trim() && shownFilter === "all" && prefs.favoritesReady
       ? {
           label: t("models.unified.all"),
           tabs: [
@@ -2867,6 +2882,7 @@ export function UnifiedModelPickerSheet(
         setOtherExpanded(null);
       }}
       routesTitle={t("models.modelGroups.routing")}
+      sourceFilterRedundant={sourceFilterRedundant}
       filters={[
         ...localFilters,
         ...sourceFilters,
