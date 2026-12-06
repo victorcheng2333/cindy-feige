@@ -1966,7 +1966,8 @@ function computeMerged(codexModels: readonly CatalogModel[] = discoveredCodex, c
   // One working-default projection after discovery, Registry, custom/organization
   // connections and local additions. Never persist it as discovery or a user edit.
   const OPENAI_DEFAULT_CONTEXT_WINDOW = 272_000;
-  const CLAUDE_DEFAULT_CONTEXT_WINDOW = 400_000;
+  // Claude 1M models default to their full 1M window; users may still lower it per model.
+  const CLAUDE_DEFAULT_CONTEXT_WINDOW = 1_000_000;
   providers = providers.map(provider => ({
     ...provider,
     models: Object.fromEntries(Object.entries(provider.models).map(([agent, models]) => [
@@ -2007,7 +2008,7 @@ function computeMerged(codexModels: readonly CatalogModel[] = discoveredCodex, c
               provider.id, model.id, agent as AgentKind, metadataProviderId))) return model;
         // Subscription working budgets are server-maintained per-agent defaults,
         // separate from public model capacity. Other connections retain the
-        // daily fallback (272K for OpenAI, 400K for Claude). Pi follows the
+        // daily fallback (272K for OpenAI, 1M for Claude). Pi follows the
         // native subscription harness budget; route defaults and baseModels
         // may contain capacity rather than a working budget.
         const declaredWindow = openAiModel && isOpenAiSubscriptionProvider(provider)
