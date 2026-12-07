@@ -750,6 +750,7 @@ async function prepareAndStartRemoteAgentSession(
   let effort = opts.effort;
   let fastMode = opts.fastMode;
   let thinkingEnabled = opts.thinkingEnabled;
+  /** 任务预算：换模型时按目标路由重新下发过就用新值，不退回启动时的旧值。 */
   let contextWindowBudget = opts.contextWindowBudget;
   const toolApproval = (kind === 'claude-code' || kind === 'antigravity') && deps.claudeApproval ? new ClaudeToolApproval({
     ...deps.claudeApproval,
@@ -1774,8 +1775,8 @@ async function prepareAndStartRemoteAgentSession(
           model = next;
           if (modelOpts?.providerId !== undefined) providerId = modelOpts.providerId;
           if (modelOpts?.effort) effort = modelOpts.effort;
-          // 换模型时随之下发的新档位：连回时按它打开，不退回启动时的旧值。
-          if (typeof modelOpts?.contextWindowBudget === 'number') contextWindowBudget = modelOpts.contextWindowBudget;
+          // null = 目标路由不带预算(回到默认窗口)。
+          if (modelOpts?.contextWindowBudget !== undefined) contextWindowBudget = modelOpts.contextWindowBudget ?? undefined;
         },
         onEffort: (next) => {
           effort = next;

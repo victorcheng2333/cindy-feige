@@ -114,11 +114,6 @@ export interface RemoteAgentWireStartOptions {
   effort?: string;
   fastMode?: boolean | 'ultrafast';
   thinkingEnabled?: boolean;
-  /**
-   * 本任务保存的工作上下文档位(tokens)。线路在被控端，被控端按自己的目录与模型级上限收敛后
-   * 才交给引擎；旧控制端不带，旧被控端解码时丢弃(引擎用被控端默认窗口)。
-   */
-  contextWindowBudget?: number;
   userPrompt?: string;
   botProfilePrompt?: string;
   botProfileContextPrompt?: string;
@@ -140,6 +135,11 @@ export interface RemoteAgentWireStartOptions {
   vendorOptions?: Record<string, unknown>;
   /** 控制端注入了 invalid-resume CAS 回调。 */
   invalidResumeCallback?: boolean;
+  /**
+   * 任务的工作上下文预算(tokens)。控制端收敛不出值时带的是保存值，执行端启动内置引擎前按本机线路
+   * 再收敛一次(host/hostedStartOptions.ts)。旧执行端解码时丢弃，旧控制端不带，两个方向都兼容。
+   */
+  contextWindowBudget?: number;
 }
 
 /** 项目上级目录里的说明文件(相对工作目录向上 up 级)。 */
@@ -379,8 +379,6 @@ export function encodeStartOptions(opts: StartSessionOptions): RemoteAgentWireSt
     storageKey: createHash('sha256').update(client.storageDirectory ?? opts.sessionId!).digest('hex'),
   };
   if (opts.providerId !== undefined) wire.providerId = opts.providerId;
-  const contextWindowBudget = normalizeContextWindowBudget(opts.contextWindowBudget);
-  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   for (const key of START_STRING_FIELDS) {
     const value = record[key];
     if (typeof value === 'string') (wire as unknown as Record<string, unknown>)[key] = value;
@@ -397,6 +395,8 @@ export function encodeStartOptions(opts: StartSessionOptions): RemoteAgentWireSt
     if (Object.keys(vendor).length) wire.vendorOptions = vendor;
   }
   if (opts.onInvalidResumeSession) wire.invalidResumeCallback = true;
+  const contextWindowBudget = normalizeContextWindowBudget(opts.contextWindowBudget);
+  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   return wire;
 }
 
@@ -413,8 +413,6 @@ export function decodeStartOptions(value: unknown): RemoteAgentWireStartOptions 
     wire.localApplication = { mcpName: client.mcpName, hostToolsOnly: client.hostToolsOnly, storageKey: client.storageKey };
   }
   if (value.providerId === null || typeof value.providerId === 'string') wire.providerId = value.providerId as string | null;
-  const contextWindowBudget = normalizeContextWindowBudget(value.contextWindowBudget);
-  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   for (const key of START_STRING_FIELDS) {
     const item = optString(value[key]);
     if (item !== undefined) (wire as unknown as Record<string, unknown>)[key] = item;
@@ -431,6 +429,8 @@ export function decodeStartOptions(value: unknown): RemoteAgentWireStartOptions 
     if (Object.keys(vendor).length) wire.vendorOptions = vendor;
   }
   if (value.invalidResumeCallback === true) wire.invalidResumeCallback = true;
+  const contextWindowBudget = normalizeContextWindowBudget(value.contextWindowBudget);
+  if (contextWindowBudget !== null) wire.contextWindowBudget = contextWindowBudget;
   return wire;
 }
 

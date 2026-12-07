@@ -137,6 +137,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
     expect(JSON.parse(store.get(__testing.storageKey) ?? '{}')).toEqual({
@@ -168,6 +169,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
 
@@ -181,6 +183,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
 
@@ -196,6 +199,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
   });
@@ -228,6 +232,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
 
@@ -251,6 +256,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: {},
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
   });
@@ -281,6 +287,7 @@ describe('newSessionPreferenceStore', () => {
       workspaceKindByDevice: { devA: 'project', devB: 'project', devC: 'project' },
       remoteAgentByDevice: {},
       pluginEngineByDevice: {},
+      runtimeByDevice: {},
       modelGroupByDevice: {},
     });
     expect(JSON.parse(store.get(__testing.storageKey) ?? '{}')).toEqual({
