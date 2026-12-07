@@ -15,6 +15,9 @@ Claude / ChatGPT 按来源实际返回的周期显示：有 5 小时与每周额
 不为来源未返回的周期画空栏；其他周期也直接显示。模型专项额度仍放在详情中。
 agy 从提供额度的 Cindy 使用官方 CLI 的 `/usage` 查询。各模型组分别显示五小时和每周的剩余、已用和重置时间；只显示实际返回的窗口。
 电脑筛选、模型专项额度、重置时间均可直接查看。相同订阅在不同电脑共享额度，不作相加。
+账号池（Claude／OpenAI 多账号、内置 Agy 的多个 Google 账号）有两个及以上账号时，按账号逐张显示，
+标题为「Claude · 账号名」「Agy · 邮箱」；同一账号的重复登录只显示一次，需要重新登录或暂时读不到的账号单独提示。
+已并入账号池的旧来源不再单独显示。远端是不支持账号池读取的旧版 Cindy 或只有一个账号时，仍按供应商显示一张卡片。
 
 关闭窗口会保留菜单栏猫猫图标，点击即可再次打开；右键菜单可刷新或退出应用。
 窗口显示时再次单击图标隐藏，不依赖点击时的焦点状态；窗口隐藏或已最小化时，点击图标恢复并唤到前台。
@@ -68,7 +71,10 @@ pnpm --dir apps/remote-mac-usage package
 - 不读取 Cindy 的 userData、登录文件或 Claude / ChatGPT 凭证。Renderer 不接收 token 或授权 ticket。
   只暴露固定登录／查看命令，Main 校验参数和窗口来源；页面无 Node、无网络能力，导航和下载关闭。
 - 复用 `@cindy/auth-client`、`@cindy/device-link` 与共享 Codex 限额桶选择逻辑，沿用现有加密 invoke 协议，不修改服务端或中转。
-  额度查询仅使用 `maker:provider:list`、`maker:usage:claude-subscription`、`maker:usage:codex-rate-limits`、`maker:usage:antigravity-subscription`。
+  额度查询仅使用 `maker:provider:list`、`maker:usage:claude-subscription`、`maker:usage:codex-rate-limits`、`maker:usage:antigravity-subscription`，
+  以及账号池的只读 `maker:subscription-accounts`（仅 `action: read`，与 Cindy 手机端读远端账号池相同）。
+  账号池读取只对供应商列表标为账号池的 Claude／OpenAI 来源和内置 Agy 发起；读到两个及以上账号时替代该来源的
+  单份读取，否则退回原读取。不发送任何写操作。
   内置 Claude / OpenAI 卡片使用既有 `default-subscription-account` 可选作用域，读取默认账号自身额度；
   暂停任务分配不影响查看，不借用账号池中其他账号的额度。旧 Cindy 忽略附加作用域，仍读取原默认账号。
   独立账号必须收到匹配的 providerId；旧端忽略账号参数时不借用默认账号额度。
@@ -79,6 +85,11 @@ pnpm --dir apps/remote-mac-usage package
 - 不持久化额度历史、日志或完整网络响应。演示使用虚构数据；`--demo` 使用独立临时 profile，退出后回收。
 
 ## 验证记录
+
+- 2026-12-07 / 0.2.0：用户反馈账号池里只看得到一个账号。改为对账号池读取整池、按账号显示，覆盖 Claude／OpenAI
+  账号池与内置 Agy 账号池（Cindy 5833186ba3），跳过已并入账号池的旧来源；旧版 Cindy 或单账号时退回原读取。
+  新增回归经生产刷新路径，用旧逻辑复现失败、修复后通过；Rust 16 项、TS 42 项与类型检查通过。
+  未改 Cindy 端、wire 协议或中转，`maker:subscription-accounts` 已在远程只读允许清单中。
 
 - 2026-11-16 / 0.2.0：修复打包脚本忽略 `CARGO_TARGET_DIR`、从默认目录复制旧二进制的问题；
   改为读取本次 Cargo 构建返回的 executable 路径，未返回时拒绝打包，兼容重定向与构建目标配置。

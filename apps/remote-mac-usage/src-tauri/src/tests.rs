@@ -16,6 +16,7 @@ use crate::storage::{
 };
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -748,4 +749,159 @@ fn viewer_name_carries_the_computer_name_within_the_device_name_cap() {
     let emoji = compose_viewer_name(Some(&"😺".repeat(40)));
     assert!(emoji.encode_utf16().count() <= 64);
     assert!(emoji.ends_with('😺'));
+}
+
+struct PoolMockLink {
+    old_host: AtomicBool,
+    calls: StdMutex<Vec<(String, Vec<Value>)>>,
+}
+
+#[async_trait]
+impl DeviceLinkSession for PoolMockLink {
+    async fn wait_until_online(&self, _timeout: Duration) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_link(&self, _dst: &str, _timeout: Duration) -> Result<LinkAccept, String> {
+        Ok(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        })
+    }
+    async fn invoke(
+        &self,
+        _dst: &str,
+        channel: &str,
+        args: Vec<Value>,
+        _timeout: Duration,
+    ) -> Result<InvokeOutcome, String> {
+        self.calls.lock().unwrap().push((channel.to_string(), args.clone()));
+        let five_hour = |used: i64| json!({ "fiveHour": { "utilization": used, "resetsAt": 4_000_000_000_i64 } });
+        match channel {
+            "maker:provider:list" => Ok(InvokeOutcome::Ok(json!({
+                "providers": [
+                    { "id": "anthropic", "name": "Claude", "connected": true, "subscriptionAccountPool": "anthropic",
+                      "auth": { "native": "claude", "method": "oauth" } },
+                    // A source merged into the pool: its account is listed under the pool.
+                    { "id": "anthropic-merged1", "name": "Claude old", "connected": true, "subscriptionPoolAlias": true,
+                      "auth": { "native": "claude", "method": "oauth" } }
+                ]
+            }))),
+            "maker:subscription-accounts" if self.old_host.load(Ordering::SeqCst) => Ok(InvokeOutcome::Err {
+                code: "CHANNEL_NOT_ALLOWED".to_string(),
+                message: "not allowed".to_string(),
+            }),
+            "maker:subscription-accounts" => {
+                let provider = args[0]["providerId"].as_str().unwrap_or_default();
+                let mut usage_a = five_hour(30);
+                usage_a["subscriptionType"] = json!("max");
+                Ok(InvokeOutcome::Ok(if provider == "anthropic" {
+                    json!({ "providerId": "anthropic", "kind": "anthropic", "configured": true, "accounts": [
+                        { "id": "default", "identity": "a@example.com", "accountKey": "k1", "status": "ready", "usage": { "claude": usage_a } },
+                        { "id": "acct-2", "identity": "a-again@example.com", "accountKey": "k1", "status": "ready", "usage": { "claude": five_hour(30) } },
+                        { "id": "acct-3", "label": "工作号", "identity": "b@example.com", "status": "ready", "usage": { "claude": five_hour(90) } },
+                        { "id": "acct-4", "identity": "c@example.com", "status": "signed-out" }
+                    ]})
+                } else {
+                    json!({ "providerId": "antigravity", "configured": true, "accounts": [
+                        { "id": "default", "identity": "g1@gmail.com", "status": "ready", "usage": { "plugin": {
+                            "updatedAt": 1_793_750_400_000_i64,
+                            "windows": [
+                                { "label": "Gemini Models · 5h", "remainingPercent": 56.0, "resetsAt": 4_102_444_800_000_i64, "windowMinutes": 300 },
+                                { "label": "Gemini Models · 7d", "remainingPercent": 80.0, "windowMinutes": 10080 }
+                            ] } } },
+                        { "id": "acct-g2", "identity": "g2@gmail.com", "status": "limited", "usage": { "plugin": {
+                            "updatedAt": 1_793_750_400_000_i64,
+                            "windows": [{ "label": "Claude and GPT models · 7d", "remainingPercent": 0.0, "windowMinutes": 10080 }] } } }
+                    ]})
+                }))
+            }
+            "maker:usage:antigravity-subscription" => Ok(InvokeOutcome::Ok(json!({
+                "providerId": "antigravity", "connected": true, "status": "ready",
+                "snapshot": { "fetchedAtMs": 1_793_750_400_000.0,
+                    "windows": [{ "group": "Gemini Models", "minutes": 300, "remaining": 40.0 }] }
+            }))),
+            _ => {
+                let mut payload = five_hour(10);
+                payload["providerId"] = json!("anthropic");
+                Ok(InvokeOutcome::Ok(payload))
+            }
+        }
+    }
+    fn close_link(&self, _dst: &str, _reason: &str) {}
+    fn stop(&self) {}
+}
+
+// 用户反馈 2026-12-07：猫猫只读每个供应商的一份额度，Claude / OpenAI 账号池与内置 Agy 账号池
+// （Cindy 5833186ba3）里的其他账号都看不到。Unit: the production refresh path against a fake peer.
+// Minimal input: a provider list with a pooled `anthropic`, plus a two-account Agy pool.
+#[tokio::test]
+async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cindy() {
+    let store = Arc::new(MockStore {
+        tokens: StdMutex::new(Some(fake_tokens("fake-member"))),
+        view: StdMutex::new(None),
+    });
+    let auth = Arc::new(MockAuth {
+        devices: StdMutex::new(json!({
+            "devices": [
+                { "deviceId": "a", "name": "Mac A", "online": true, "remoteControlEnabled": true, "platform": "darwin" }
+            ]
+        })),
+        offline_once: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+    });
+    let link = Arc::new(PoolMockLink { old_host: AtomicBool::new(false), calls: StdMutex::new(Vec::new()) });
+    let link_for_factory = link.clone();
+    let svc = UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store,
+        auth,
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(move |_| link_for_factory.clone())),
+    });
+    svc.restore().await;
+    svc.refresh().await;
+
+    let accounts = svc.snapshot().await.devices[0].accounts.clone();
+    let names: Vec<&str> = accounts.iter().map(|a| a.name.as_str()).collect();
+    // Same accountKey shows once; the merged alias is not read again; Agy lists both Google accounts.
+    assert_eq!(names, vec![
+        "Claude · a@example.com", "Claude · 工作号", "Claude · c@example.com",
+        "Agy · g1@gmail.com", "Agy · g2@gmail.com",
+    ]);
+    let ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids.len(), accounts.len(), "each card needs its own key");
+    assert_eq!(accounts[0].windows[0].remaining, 70.0);
+    assert_eq!(accounts[0].plan, "max");
+    assert_eq!(accounts[1].windows[0].remaining, 10.0);
+    assert!(accounts[2].failed);
+    assert_eq!(accounts[2].error.as_deref(), Some("这个账号需要在远端 Cindy 重新登录。"));
+    assert_eq!(accounts[3].service, ServiceKind::Antigravity);
+    assert_eq!(accounts[3].windows[0].label.as_deref(), Some("Gemini Models"));
+    assert_eq!(accounts[3].windows[0].minutes, Some(300));
+    assert_eq!(accounts[3].windows[0].remaining, 56.0);
+    assert_eq!(accounts[3].windows[0].resets_at, Some(4_102_444_800.0));
+    assert_eq!(accounts[4].windows[0].label.as_deref(), Some("Claude and GPT models"));
+    assert_eq!(accounts[4].windows[0].remaining, 0.0);
+    let calls = link.calls.lock().unwrap().clone();
+    // A pool read replaces the provider-level reads; nothing reads the merged alias.
+    assert!(!calls.iter().any(|(channel, _)| channel == "maker:usage:antigravity-subscription"
+        || channel == "maker:usage:claude-subscription"));
+    assert!(!calls.iter().any(|(_, args)| args.iter().any(|arg| arg.to_string().contains("anthropic-merged1"))));
+
+    // An older Cindy without the pool read keeps the provider-level cards.
+    link.old_host.store(true, Ordering::SeqCst);
+    link.calls.lock().unwrap().clear();
+    svc.refresh().await;
+    let accounts = svc.snapshot().await.devices[0].accounts.clone();
+    assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Claude", "Agy"]);
+    assert_eq!(accounts[0].windows[0].remaining, 90.0);
+    assert_eq!(accounts[1].windows[0].remaining, 40.0);
+    let calls = link.calls.lock().unwrap().clone();
+    assert!(calls.contains(&(
+        "maker:usage:claude-subscription".to_string(),
+        vec![json!("anthropic"), json!(false), json!("default-subscription-account")]
+    )));
 }

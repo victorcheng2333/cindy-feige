@@ -3,8 +3,8 @@ use crate::device_link::{
     DeviceLinkSession, InvokeOutcome, TokenProvider, WsDeviceLinkClient, CAPABILITY_BACKGROUND_LINK_V1,
 };
 use crate::model::{
-    empty_account, now_ms, parse_account, parse_devices, subscription_providers, Account, Command,
-    LoginChoice, LoginView, ServiceKind, Snapshot,
+    empty_account, now_ms, parse_account, parse_devices, parse_pool_accounts, subscription_pool_kind,
+    subscription_providers, Account, Command, LoginChoice, LoginView, ServiceKind, Snapshot,
 };
 use crate::storage::{AuthTokenPair, SavedView, SessionStore};
 use serde_json::{json, Map, Value};
@@ -16,6 +16,8 @@ use std::time::Duration;
 use tokio::sync::{watch, Mutex};
 
 const DEFAULT_ACCOUNT_USAGE_SCOPE: &str = "default-subscription-account";
+/// A provider's account pool, read-only; the same read Cindy's phone app uses for remote pools.
+const SUBSCRIPTION_ACCOUNTS_CHANNEL: &str = "maker:subscription-accounts";
 const TOKEN_FRESH_MS: f64 = 5.0 * 60.0 * 1000.0;
 
 pub type LinkFactory = Box<dyn Fn(TokenProvider) -> Arc<dyn DeviceLinkSession> + Send + Sync>;
@@ -447,15 +449,32 @@ impl UsageService {
                 .map_err(|e| e.message)?;
             let providers = subscription_providers(&raw_providers)?;
 
-            let antigravity_read =
-                invoke_read("maker:usage:antigravity-subscription", Vec::new()).await;
+            // The built-in Agy keeps several Google accounts in one pool (Cindy 2026-12-06); an
+            // older Cindy or a single login falls back to the provider-level read.
+            let agy = Map::from_iter([("id".to_string(), json!("antigravity"))]);
+            let agy_pool = match invoke_read(
+                SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                vec![json!({ "action": "read", "providerId": "antigravity" })],
+            ).await {
+                Ok(pool) => parse_pool_accounts(&agy, &pool, now_ms()),
+                Err(_) => None,
+            };
+            let antigravity_read = if agy_pool.is_none() {
+                Some(invoke_read("maker:usage:antigravity-subscription", Vec::new()).await)
+            } else {
+                None
+            };
 
             let mut accounts = Vec::with_capacity(providers.len());
-            let mut tasks: Vec<Pin<Box<dyn Future<Output = Account> + Send + '_>>> =
+            let mut tasks: Vec<Pin<Box<dyn Future<Output = Vec<Account>> + Send + '_>>> =
                 Vec::with_capacity(providers.len());
 
             for p in providers {
                 let base = empty_account(&p);
+                let pool_read = subscription_pool_kind(&p).map(|_| invoke_read(
+                    SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                    vec![json!({ "action": "read", "providerId": base.id })],
+                ));
                 let builtin = match base.service {
                     ServiceKind::Claude => "anthropic",
                     ServiceKind::ChatGPT => "openai",
@@ -475,7 +494,14 @@ impl UsageService {
                 };
                 let fut = invoke_read(channel, args);
                 tasks.push(Box::pin(async move {
-                    match fut.await {
+                    // A pool of several accounts shows each account; otherwise the provider's own read.
+                    if let Some(pool_read) = pool_read {
+                        if let Some(members) = pool_read.await.ok()
+                            .and_then(|pool| parse_pool_accounts(&p, &pool, now_ms())) {
+                            return members;
+                        }
+                    }
+                    vec![match fut.await {
                         Ok(payload) => parse_account(&p, &payload, now_ms()).unwrap_or(Account {
                             failed: true,
                             ..base
@@ -484,22 +510,27 @@ impl UsageService {
                             failed: true,
                             ..base
                         },
-                    }
+                    }]
                 }));
             }
 
             for t in tasks {
-                accounts.push(t.await);
+                accounts.extend(t.await);
             }
-            let mut agy_refresh_failed = antigravity_read.as_ref().err()
-                .is_some_and(|err| err.code.as_deref() != Some("CHANNEL_NOT_ALLOWED"));
-            if let Ok(payload) = antigravity_read {
-                if payload.get("providerId").and_then(Value::as_str) == Some("antigravity") &&
-                    payload.get("connected").and_then(Value::as_bool) == Some(true) {
-                    let p = Map::from_iter([("id".to_string(), json!("antigravity"))]);
-                    if let Ok(account) = parse_account(&p, &payload, now_ms()) {
-                        agy_refresh_failed = account.failed;
-                        accounts.push(account);
+            let mut agy_refresh_failed = false;
+            if let Some(members) = agy_pool {
+                agy_refresh_failed = members.iter().all(|account| account.failed);
+                accounts.extend(members);
+            } else if let Some(antigravity_read) = antigravity_read {
+                agy_refresh_failed = antigravity_read.as_ref().err()
+                    .is_some_and(|err| err.code.as_deref() != Some("CHANNEL_NOT_ALLOWED"));
+                if let Ok(payload) = antigravity_read {
+                    if payload.get("providerId").and_then(Value::as_str) == Some("antigravity") &&
+                        payload.get("connected").and_then(Value::as_bool) == Some(true) {
+                        if let Ok(account) = parse_account(&agy, &payload, now_ms()) {
+                            agy_refresh_failed = account.failed;
+                            accounts.push(account);
+                        }
                     }
                 }
             }
@@ -527,13 +558,16 @@ impl UsageService {
                 match outcome {
                     Ok((mut accounts, agy_refresh_failed)) => {
                         if agy_refresh_failed {
-                            if let Some(previous) = dev.accounts.iter().find(|a| {
+                            // Every Agy account read last time stays visible, marked stale.
+                            let previous: Vec<Account> = dev.accounts.iter().filter(|a| {
                                 a.service == ServiceKind::Antigravity && !a.failed && !a.windows.is_empty()
-                            }) {
+                            }).cloned().collect();
+                            if !previous.is_empty() {
                                 accounts.retain(|a| a.service != ServiceKind::Antigravity);
-                                let mut stale = previous.clone();
-                                stale.error = Some("本次刷新失败，显示上次读取的额度。".to_string());
-                                accounts.push(stale);
+                                for mut stale in previous {
+                                    stale.error = Some("本次刷新失败，显示上次读取的额度。".to_string());
+                                    accounts.push(stale);
+                                }
                             }
                         }
                         dev.accounts = accounts;
