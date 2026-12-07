@@ -744,15 +744,19 @@ function applyMacPackagedDisplayName(buildPath: string, platform: string): void 
   }
 }
 
-function readMacExecutableEntitlements(exePath: string): Buffer | undefined {
+function readMacExecutableSignature(
+  exePath: string,
+): { signed: false } | { signed: true; entitlements: Buffer | undefined } {
   const result = spawnSync('codesign', ['--display', '--entitlements', '-', '--xml', exePath], {
     env: { ...process.env, LC_ALL: 'C' },
   });
   if (result.error) throw result.error;
-  if (result.status === 0) return result.stdout.length > 0 ? result.stdout : undefined;
+  if (result.status === 0) {
+    return { signed: true, entitlements: result.stdout.length > 0 ? result.stdout : undefined };
+  }
 
   const stderr = result.stderr.toString().trim();
-  if (result.status === 1 && stderr.endsWith(': code object is not signed at all')) return undefined;
+  if (result.status === 1 && stderr.endsWith(': code object is not signed at all')) return { signed: false };
   throw new Error(
     `[forge:postPackage] Failed to read macOS entitlements (${exePath}): ${stderr || result.signal || result.status}`,
   );
@@ -781,10 +785,14 @@ async function applyMacUniqueExecutableUuid(buildPath: string, platform: string)
       throw new Error(`[forge:postPackage] macOS executable missing at ${exePath}`);
     }
     // Patching LC_UUID invalidates the signature that carries the original entitlements.
-    const entitlements = shouldResign ? readMacExecutableEntitlements(exePath) : undefined;
+    // Stock x64 Electron ships unsigned nested frameworks, so there is no
+    // signature to refresh and sealing the bundle here would fail; the final
+    // ad-hoc or Developer ID pass signs every layer instead.
+    const signature = shouldResign ? readMacExecutableSignature(exePath) : undefined;
+    const entitlements = signature?.signed ? signature.entitlements : undefined;
     const nextUuid = deriveMacAppMachoUuid(CINDY_APP_ID, electronVersion);
     const { previous, uuid } = patchMachoUuid(exePath, nextUuid);
-    if (shouldResign) {
+    if (signature?.signed) {
       // Refresh the local ad-hoc signature so unsigned `forge package` outputs
       // stay launchable on Apple silicon; external release signing seals it again.
       const args = ['--force', '--sign', '-'];
