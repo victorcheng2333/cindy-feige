@@ -550,6 +550,32 @@ describe('subscription management boundary', () => {
     expect(h.execute).toHaveBeenLastCalledWith(read);
   });
 
+  // 2026-12-07 user report, unit: the built-in Agy pool (5833186ba3) sends its Google sign-in method
+  // for `antigravity`, but the parser only accepted sign-in fields for `acp-plugin:` ids, so
+  // "Add account" / "Sign in again" failed as INVALID_PARAMS with the generic "check the CLI login"
+  // toast. Minimal input: `add` for `antigravity` with a `methodId`.
+  it('accepts engine sign-in fields for the built-in Agy pool and still rejects them elsewhere', async () => {
+    const methodId = 'google';
+    for (const providerId of ['antigravity', 'antigravity-abcd1234']) {
+      for (const command of [
+        { action: 'add', providerId, loginKey: 'login', methodId },
+        { action: 'login', providerId, accountId: 'default', loginKey: 'login', methodId },
+        { action: 'read', providerId, retryStatus: true },
+        { action: 'place', providerId, accountId: 'default', target: null },
+      ]) {
+        await invoke(command);
+        expect(h.execute).toHaveBeenLastCalledWith(command);
+      }
+    }
+    const create = { action: 'create', providerId: 'antigravity', loginKey: 'login', methodId };
+    await invoke(create);
+    expect(h.execute).toHaveBeenLastCalledWith(create);
+    h.execute.mockClear();
+    await expect(invoke({ action: 'add', providerId: 'openai', loginKey: 'login', methodId }))
+      .rejects.toThrow('INVALID_PARAMS');
+    expect(h.execute).not.toHaveBeenCalled();
+  });
+
   // Unit: the optional query is additive and owner-only, including named pools;
   // old quota and availability replies were covered, anonymous scheduling was not.
   it('scopes anonymous scheduling to the owner and never accepts a path as a pool', async () => {

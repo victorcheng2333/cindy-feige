@@ -1,5 +1,6 @@
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
+  isAccountEngineProviderIdShape,
   isAccountProviderIdShape,
   isPluginEngineProviderIdShape,
   isSubscriptionPoolProviderIdShape,
@@ -12,11 +13,14 @@ import { knownRouteStrategy } from '../../shared/routeStrategy.js';
 import { accountIdValid } from './store.js';
 import { GHOST_HARNESS_ACCOUNT_SECRET_MAX } from '@cindy/plugin-protocol';
 
-/** A plugin engine sign-in choice; secrets only for plugin engines (the caller restricts origins). */
+/**
+ * An engine pool sign-in choice (a plugin engine's or the built-in Agy's, 2026-12-06); secrets only
+ * for engine pools (the caller restricts origins).
+ */
 function pluginLoginFields(value: Record<string, unknown>, providerId: string): { methodId?: string; secret?: string } {
   const { methodId, secret } = value;
   if (methodId === undefined && secret === undefined) return {};
-  if (!isPluginEngineProviderIdShape(providerId)) throwIpcError('INVALID_PARAMS', 'Invalid account command');
+  if (!isAccountEngineProviderIdShape(providerId)) throwIpcError('INVALID_PARAMS', 'Invalid account command');
   if (methodId !== undefined && (typeof methodId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(methodId)))
     throwIpcError('INVALID_PARAMS', 'Invalid sign-in method');
   if (secret !== undefined && (typeof secret !== 'string' || !secret.trim() || secret.length > GHOST_HARNESS_ACCOUNT_SECRET_MAX))
@@ -102,7 +106,7 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
     return { action: 'read', providerId, taskId: value.taskId };
   }
   if (value.action === 'read') {
-    if (localSettings && isPluginEngineProviderIdShape(providerId)
+    if (localSettings && isAccountEngineProviderIdShape(providerId)
       && (value.retryStatus === true || accountIdValid(value.retryStatus))) {
       return { action: 'read', providerId, retryStatus: value.retryStatus };
     }
@@ -116,11 +120,12 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
     (value.target === 'default' || value.target === 'new')
   )
     return { action: 'connect', providerId, loginKey, target: value.target };
-  if (value.action === 'create' && (isSubscriptionProvider(providerId) || isPluginEngineProviderIdShape(providerId)) && validLoginKey)
+  if (value.action === 'create' && (isSubscriptionProvider(providerId) || isAccountEngineProviderIdShape(providerId)) && validLoginKey)
     return { action: 'create', providerId, loginKey, ...pluginLoginFields(value, providerId) };
-  // Plugin engines may move their original login too: it is an ordinary account there.
+  // Engine pools (plugin engines, the built-in Agy) may move their original login too: it is an
+  // ordinary account there.
   if (value.action === 'place' && accountIdValid(accountId)
-    && (accountId !== 'default' || isPluginEngineProviderIdShape(providerId))
+    && (accountId !== 'default' || isAccountEngineProviderIdShape(providerId))
     && (value.target === null || isAccountProviderIdShape(value.target)))
     return { action: 'place', providerId, accountId, target: value.target };
   if (value.action === 'merge' && isAccountProviderIdShape(value.target) && value.target !== providerId)
