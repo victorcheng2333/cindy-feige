@@ -251,10 +251,11 @@ export interface UseAvailableAgentsResult {
 
 /**
  * @param deviceId 省略/undefined = 本机;传值 = 该被控端(device-link)。
+ * @param enabled false = 暂停该消费者的读取/订阅，不回退到本机或其他设备。
  */
-export function useAvailableAgents(deviceId?: string | null): UseAvailableAgentsResult {
+export function useAvailableAgents(deviceId?: string | null, enabled = true): UseAvailableAgentsResult {
   const selectedKey = cacheKeyOf(deviceId);
-  const cached = agentsCache.get(selectedKey);
+  const cached = enabled ? agentsCache.get(selectedKey) : undefined;
   const [ownerKey, setOwnerKey] = useState(selectedKey);
   // 初值取缓存:同一 deviceId 已经查过时,新实例挂载即出值,不再走一遍「空集合 → loaded」
   // 的闪帧。useState 的 lazy 初值只在首次 render 取一次,后续由下面的 effect 维护。
@@ -262,9 +263,10 @@ export function useAvailableAgents(deviceId?: string | null): UseAvailableAgents
     () => cached?.vendors ?? new Set(),
   );
   const [loaded, setLoaded] = useState(() => cached !== undefined);
-  const [loading, setLoading] = useState(() => cached === undefined);
+  const [loading, setLoading] = useState(() => enabled && cached === undefined);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     const hit = agentsCache.get(cacheKeyOf(deviceId));
     setOwnerKey(cacheKeyOf(deviceId));
@@ -315,7 +317,7 @@ export function useAvailableAgents(deviceId?: string | null): UseAvailableAgents
       window.removeEventListener('focus', onFocus);
       offRosterChanged();
     };
-  }, [deviceId]);
+  }, [deviceId, enabled]);
 
   // 模型目录来源不代表任务归属。本机任务借用共享供应商时,目录可以来自其他电脑,
   // 选择器仍须按本机偏好隐藏 Harness。空结果也不能恢复已关闭的候选;
@@ -335,7 +337,9 @@ export function useAvailableAgents(deviceId?: string | null): UseAvailableAgents
     return kept.length < selectedVendors.size ? new Set(kept) : selectedVendors;
   }, [deviceId, localDisabled, selectedVendors]);
 
-  return { availableVendors: effectiveVendors, loaded: selectedLoaded, loading: selectedLoading };
+  return enabled
+    ? { availableVendors: effectiveVendors, loaded: selectedLoaded, loading: selectedLoading }
+    : { availableVendors: EMPTY_VENDORS, loaded: false, loading: false };
 }
 
 /** 测试用 —— 清进程内缓存与在途请求(其它代码不应调用)。 */
@@ -356,12 +360,14 @@ export function __resetAvailableAgentsCacheForTest(): void {
 export function useModelPickerAgents(
   current: RuntimeAgentKind,
   deviceId?: string | null,
-  options?: { includeAntigravity?: boolean },
+  options?: boolean | { includeAntigravity?: boolean; enabled?: boolean },
 ): readonly RuntimeAgentKind[] | undefined {
-  const { availableVendors, loaded } = useAvailableAgents(deviceId);
+  const enabled = typeof options === 'boolean' ? options : (options?.enabled ?? true);
+  const includeAntigravity = typeof options === 'object' ? options?.includeAntigravity : false;
+  const { availableVendors, loaded } = useAvailableAgents(deviceId, enabled);
   if (!loaded) return undefined;
   // Secondary pickers feed scheduler, IM, Orca and plugin tasks.
-  const candidates: readonly RuntimeAgentKind[] = options?.includeAntigravity
+  const candidates: readonly RuntimeAgentKind[] = includeAntigravity
     ? ['claude-code', 'codex', 'pi', 'antigravity']
     : ['claude-code', 'codex', 'pi'];
   return candidates.filter(

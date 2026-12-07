@@ -2599,7 +2599,7 @@ export function writeAutoUpdatePolicyForPeer(patch: {
   void evaluateAutoRelaunch('peer-settings-set');
 }
 
-export function initUpdateService(): void {
+export function initUpdateService({ hostClientMode = false } = {}): void {
   // Observe the successful old-updater receipt before existing cleanup removes
   // it. Async and metadata-only; no effect on download/apply/rollback decisions.
   if (process.platform === 'win32' && app.isPackaged && !isDev() && !isCindyPersonalRuntime()) {
@@ -2796,6 +2796,7 @@ export function initUpdateService(): void {
   const preparedHarnessVersions = new Map<'claude-code' | 'codex', string>();
   ipcMain.handle('update-harness-prepare', async (event, kind: unknown, expectedVersion: unknown) => {
     assertTrustedAppRendererEvent(event);
+    if (hostClientMode) throwIpcError('PRECONDITION_FAILED', 'Harness updates are managed by the Host');
     if ((kind !== 'claude-code' && kind !== 'codex') || typeof expectedVersion !== 'string'
       || expectedVersion.length === 0 || expectedVersion.length > 128) {
       throwIpcError('INVALID_PARAMS', 'kind and expectedVersion required');
@@ -2820,6 +2821,7 @@ export function initUpdateService(): void {
   // update to download again in Splash. Pi has its own kernel manager.
   ipcMain.handle('update-harness-relaunch', (event, kind: unknown, preparedVersion?: unknown) => {
     assertTrustedAppRendererEvent(event);
+    if (hostClientMode) throwIpcError('PRECONDITION_FAILED', 'Harness updates are managed by the Host');
     if (kind !== 'claude-code' && kind !== 'codex') {
       throwIpcError('INVALID_PARAMS', 'kind required (claude-code | codex)');
     }

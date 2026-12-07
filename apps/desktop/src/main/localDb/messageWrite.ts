@@ -20,6 +20,7 @@ export interface MessageWriteOptions {
   expectedClearBoundaryMs?: number | null;
   beforePublish?: () => Promise<void>;
   requireNoUserMessage?: boolean;
+  assertCommit?: () => void;
 }
 
 /** The single durable insert transaction for every runtime. Presentation,
@@ -79,10 +80,13 @@ export async function writeMessageRow(
     ...(opts?.requireNoUserMessage ? { requireNoUserMessage: true } : {}),
   };
   try {
-    const inserted = await dbClient.tx('message.insert', {
+    const insert = {
       ...insertArgs,
       ...(opts?.beforePublish ? { publication: 'stage' as const } : {}),
-    });
+    };
+    const inserted = opts?.assertCommit
+      ? await dbClient.tx('message.insert', insert, undefined, opts.assertCommit)
+      : await dbClient.tx('message.insert', insert);
     if (opts?.beforePublish) {
       await opts.beforePublish();
       try {

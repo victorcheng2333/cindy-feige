@@ -30,7 +30,7 @@ import businessOwnershipPrompt from './business-ownership-prompt.md?raw';
 import skillSourcePrecedencePrompt from './skill-source-precedence-prompt.md?raw';
 import piSystemPrompt from './pi-system-prompt.md?raw';
 import { DEFAULT_MODEL_COMPACTION_PCT } from '../../shared/modelContextLimit.js';
-import { readMemorySettings } from './memory-settings-store.js';
+import type { MemorySettings } from './memory-settings-store.js';
 import { readUserPrompt } from './user-prompt-settings-store.js';
 import { readSubagentModelSettings } from './subagent-model-settings-store.js';
 import { auxiliaryRouteRefId } from '../../shared/auxiliaryModelChain.js';
@@ -44,6 +44,7 @@ import {
 
 /** Reads that differ between the Electron app and the Node Host. */
 export interface AgentRuntimeConfigPorts {
+  readMemorySettings(): MemorySettings;
   /** Availability of a named managed Claude CLI connection, when supported by this host. */
   claudeAccountAuthenticated?(providerId: string): boolean;
   /** Absolute user-data root handed to maker-core. Desktop: app.getPath('userData'). */
@@ -74,13 +75,6 @@ function platformKey(): string {
 
 function ripgrepBinaryName(): string {
   return process.platform === 'win32' ? 'rg.exe' : 'rg';
-}
-
-// memorySettings 在 main 启动期已 ready (userData 同步可访问)。
-// 原生 auto-memory 与 Maker Memory 都从持久化 store 读, 重启后用户上次设置 100% 恢复。
-// 默认值由 memory-settings-store.ts 维护 (maker=false / claudeCode=true / codex=true)。
-function readMakerMemoryEnabled(): boolean {
-  return readMemorySettings().maker;
 }
 
 // behaviorFlags 拆到 claude-behavior-flags.ts(零依赖,可单测)。attribution 归因块
@@ -184,6 +178,7 @@ export function composePiSystemPrompt(hostPrompt: string, agentPrompt: string): 
 
 /** What the Pi runtime config reads from its host (Desktop: pi-host.ts). */
 export interface PiRuntimeConfigHost {
+  readMemorySettings(): MemorySettings;
   /** Absolute path of the bundled ripgrep, resolved once when the config is built. */
   ripgrepPath: string;
   /** Absolute user-data root handed to maker-core. */
@@ -230,11 +225,11 @@ export function buildPiRuntimeConfig(host: PiRuntimeConfigHost): AgentRuntimeCon
   });
   Object.defineProperties(config, {
     memoryEnabled: {
-      get: () => readMemorySettings().pi,
+      get: () => host.readMemorySettings().pi,
       enumerable: true,
     },
     makerMemoryEnabled: {
-      get: () => readMemorySettings().maker,
+      get: () => host.readMemorySettings().maker,
       enumerable: true,
     },
     userPrompt: {
@@ -349,12 +344,12 @@ export function createAgentRuntimeConfigs(ports: AgentRuntimeConfigPorts) {
       // Maker Memory 需要的 user-data 绝对路径 (maker-core 没 Electron 依赖, 必须 host 注入)。
       userDataPath: ports.userDataPath(),
       get memoryEnabled() {
-        return readMemorySettings().claudeCode;
+        return ports.readMemorySettings().claudeCode;
       },
       // main-side session starts can omit per-session makerMemoryEnabled. Keep the fallback live
       // so settings changed after app startup apply without requiring a restart.
       get makerMemoryEnabled() {
-        return readMakerMemoryEnabled();
+        return ports.readMemorySettings().maker;
       },
       // main-side session starts (scheduled tasks, IM, hooks) can omit per-session userPrompt.
       get userPrompt() {
@@ -439,11 +434,11 @@ export function createAgentRuntimeConfigs(ports: AgentRuntimeConfigPorts) {
       },
       userDataPath: ports.userDataPath(),
       get memoryEnabled() {
-        return readMemorySettings().codex;
+        return ports.readMemorySettings().codex;
       },
       // Keep this fallback live for main-side session starts that do not pass CreateOpts.makerMemoryEnabled.
       get makerMemoryEnabled() {
-        return readMakerMemoryEnabled();
+        return ports.readMemorySettings().maker;
       },
       // Keep this fallback live for main-side session starts that do not pass CreateOpts.userPrompt.
       get userPrompt() {

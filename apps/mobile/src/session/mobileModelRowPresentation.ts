@@ -139,10 +139,9 @@ export function mobileWeeklyQuota(
         ? shortResets
         : null;
     if (shortResetsAt === null || shortResetsAt * 1000 > now) {
-      const shortRemaining = Math.round(Math.max(0, Math.min(100, 100 - shortUsed)));
-      if (shortRemaining < weeklyRemaining) {
+      if (shortUsed >= 100 && weeklyRemaining > 0) {
         return {
-          remaining: shortRemaining,
+          remaining: 0,
           resetsAt: shortResetsAt ?? resetsAt,
           windowMinutes: shortWindowMinutes ?? windowMinutes,
           cycleRemaining: weeklyRemaining,
@@ -178,6 +177,30 @@ export function quotaCountdown(reset: number, now: number, unitLabel: (unit: Quo
   return `${Math.max(1, Math.ceil(remaining / 1000))}${unitLabel("second")}`;
 }
 
+const GENERATED_SUBSCRIPTION_BRANDS = ['OpenAI', 'Anthropic', 'Claude', 'xAI', 'Grok'] as const;
+const CANONICAL_BRAND_BY_LOWER: Readonly<Record<string, (typeof GENERATED_SUBSCRIPTION_BRANDS)[number]>> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  claude: 'Claude',
+  xai: 'xAI',
+  grok: 'Grok',
+};
+const GENERATED_EMAIL_NAME_PATTERN = /^(openai|anthropic|claude|xai|grok)\s*·\s*\S+@\S+(?:\s*\((?:[2-9]|[1-9]\d+)\))?$/i;
+
+/** Collapse an auto-generated `"Brand · stale@email"` provider name back to its clean brand prefix (#15663). */
+export function subscriptionProviderContainerName(
+  provider: Pick<ProviderView, 'id' | 'name' | 'customName' | 'openAiAccount' | 'subscriptionAccount'>,
+): string {
+  const trimmed = provider.name?.trim() || provider.id || '';
+  if (!trimmed) return '';
+  if (provider.customName === true && provider.id !== 'xd') return trimmed;
+  const emailMatch = GENERATED_EMAIL_NAME_PATTERN.exec(trimmed);
+  if (emailMatch) {
+    return CANONICAL_BRAND_BY_LOWER[emailMatch[1]!.toLowerCase()] ?? trimmed;
+  }
+  return trimmed;
+}
+
 /** Model rows keep the connection title; source filters explicitly supply identity. */
 export function mobileProviderAccountTitle(provider: ProviderView, accountIdentity?: string): string {
   const name = providerDisplayTitle(provider);
@@ -187,5 +210,7 @@ export function mobileProviderAccountTitle(provider: ProviderView, accountIdenti
   if (base.endsWith(` · ${identity}`)) return name;
   const separator = base.indexOf(' · ');
   if (separator >= 0 && base.length === 50 && `${base.slice(0, separator)} · ${identity}`.slice(0, 50) === base) return name;
-  return `${name} · ${identity}`;
+  const container = subscriptionProviderContainerName(provider);
+  if (!container || identity === container) return identity;
+  return `${container} · ${identity}`;
 }

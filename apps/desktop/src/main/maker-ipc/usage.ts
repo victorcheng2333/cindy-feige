@@ -53,7 +53,8 @@ import {
   CodexWebUsageUnauthorizedError,
   fetchCodexWebUsageSnapshot,
 } from '../usage/codexWebUsage.js';
-import { app, powerMonitor } from 'electron';
+import { app } from 'electron';
+import { onPowerMonitorEvent } from '../powerMonitorHub.js';
 import { requireAppCapability } from '../appCapabilities.js';
 import { emptyUsageHistoryPayload, readUsageHistory } from '../usage/usageHistory.js';
 import { createUsageTaskDeltaCache, readUsageDeviceRows } from '../usage/usageDeviceRows.js';
@@ -548,7 +549,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
     automatic.resetFailureBackoff();
     checkEnabled();
   };
-  powerMonitor.on('resume', onResume);
+  const stopResume = onPowerMonitorEvent('resume', onResume);
   const unobserveAntigravityQuota = subscribeAntigravityQuotaChanged(({ connected, snapshot }) => {
     if (isAppSessionBoundaryPending()) return;
     broadcastAntigravitySubscriptionUsage({
@@ -558,7 +559,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
       snapshot: connected ? snapshot : null,
     });
   });
-  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); powerMonitor.removeListener('resume', onResume); flushSubscriptionCapacityStore(); });
+  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); stopResume(); flushSubscriptionCapacityStore(); });
   checkEnabled();
 
   const usageTaskDeltaCache = createUsageTaskDeltaCache();

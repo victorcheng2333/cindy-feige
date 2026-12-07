@@ -75,8 +75,6 @@ void bootstrapChatEmbeddingFromMain();
 void bootstrapLspModeFromMain();
 
 const view = new URLSearchParams(window.location.search).get('view');
-const isVoiceInputOverlay = view === 'voice-input-overlay';
-const isVoiceInputDictionaryToast = view === 'voice-input-dictionary-toast';
 const isComputerPermissionGuide = view === 'computer-permission-guide';
 const isComputerPermissionBackdrop = view === 'computer-permission-backdrop';
 const isComputerPermissionView = isComputerPermissionGuide || isComputerPermissionBackdrop;
@@ -91,19 +89,15 @@ const disposeWindowBackdropMaterialChanged =
     document.documentElement.dataset.windowBackdropMaterial = material;
   }) ?? (() => {});
 import.meta.hot?.dispose(disposeWindowBackdropMaterialChanged);
-if (isVoiceInputOverlay || isVoiceInputDictionaryToast) {
-  document.documentElement.dataset.voiceInputOverlay = 'true';
-}
 if (isComputerPermissionView) {
   document.documentElement.dataset.computerPermissionOverlay = 'true';
 }
 
 // Windows-only: emulate macOS `acceptFirstMouse: false` so a click that
 // activates the window from background doesn't fall through to any in-page
-// target. Skip on voice-input overlay windows — those are click-through
-// popups (focusable:false, acceptFirstMouse:true by design).
+// target. Skip on computer-permission overlay windows.
 const disposeSwallowActivationClick =
-  !isVoiceInputOverlay && !isVoiceInputDictionaryToast && !isComputerPermissionView
+  !isComputerPermissionView
     ? installSwallowActivationClick({
         window,
         platform: window.electronAPI?.platform ?? '',
@@ -123,9 +117,8 @@ const disposeSwallowActivationClick =
 // 录制期间临时把这段注释掉即可。
 if (import.meta.env.DEV) {
   const disposePerformanceTimelineCleanupInterval = installPerformanceTimelineCleanupInterval();
-  // 交互卡顿探针(诊断用):longtask + Event Timing,只在主视图装,浮窗窗口没有交互归因价值。
-  const disposeInteractionJankProbe =
-    !isVoiceInputOverlay && !isVoiceInputDictionaryToast ? installInteractionJankProbe() : (): void => {};
+  // 交互卡顿探针(诊断用):longtask + Event Timing。
+  const disposeInteractionJankProbe = installInteractionJankProbe();
   import.meta.hot?.dispose(() => {
     disposeForegroundRecoveryDiagnostics();
     disposeRenderLoopWatchdog();
@@ -149,7 +142,7 @@ const root = createRoot(rootElement);
 
 void (async () => {
   const disposeAppearancePresenter = installAppearancePresenter(applyFontSettings,
-    isComputerPermissionView || isVoiceInputOverlay || isVoiceInputDictionaryToast);
+    isComputerPermissionView);
   import.meta.hot?.dispose(disposeAppearancePresenter);
   if (isComputerPermissionBackdrop) {
     const { ComputerPermissionBackdrop } = await import(
@@ -171,32 +164,6 @@ void (async () => {
       <ThemeProvider syncWindowVibrancy={false}>
         <LocaleProvider syncHost={false}>
           <ComputerPermissionGuideWindow />
-        </LocaleProvider>
-      </ThemeProvider>,
-    );
-    return;
-  }
-
-  if (isVoiceInputDictionaryToast) {
-    const { VoiceInputDictionaryToast } = await import('./voice-input/VoiceInputDictionaryToast');
-    root.render(
-      <ThemeProvider syncWindowVibrancy={false}>
-        <LocaleProvider syncHost={false}>
-          <VoiceInputDictionaryToast />
-        </LocaleProvider>
-      </ThemeProvider>,
-    );
-    return;
-  }
-
-  if (isVoiceInputOverlay) {
-    const { VoiceInputOverlay } = await import('./voice-input/VoiceInputOverlay');
-    root.render(
-      <ThemeProvider syncWindowVibrancy={false}>
-        <LocaleProvider syncHost={false}>
-          <ConfirmDialogProvider>
-            <VoiceInputOverlay />
-          </ConfirmDialogProvider>
         </LocaleProvider>
       </ThemeProvider>,
     );

@@ -1062,6 +1062,8 @@ final class MenubarStore: ObservableObject {
   @Published var showingExpiring = false
   /// Optional model-pool id to preselect when opening a grouped `DetailPage` (e.g. from an expiring item).
   @Published var detailGroupId: String? = nil
+  /// Incremented on every `openDetail` so reopening the same account resets any previous manual tab pick.
+  @Published var detailOpenToken: Int = 0
   /// `routeScope` was set to keep the open panel where it was, not by the user; the next opening drops it.
   var routeScopeHeld = false
   /// Pooled providers listed open on the All models tab; every opening of the panel folds them again.
@@ -1236,6 +1238,7 @@ final class MenubarStore: ObservableObject {
 
   func openDetail(_ id: String, groupId: String? = nil) {
     detailGroupId = groupId
+    detailOpenToken += 1
     go(.detail(id))
   }
 
@@ -1969,7 +1972,7 @@ struct PanelRoot: View {
           ))
       }
       if case .detail(let id) = store.page, let detail = view.details[id] {
-        DetailPage(store: store, detail: detail, initialGroupId: store.detailGroupId, controller: controller)
+        DetailPage(store: store, detail: detail, initialGroupId: store.detailGroupId, openToken: store.detailOpenToken, controller: controller)
           .frame(width: store.narrowWidth)
           .transition(.move(edge: .trailing).combined(with: .opacity))
       }
@@ -5540,6 +5543,7 @@ struct DetailPage: View {
   @ObservedObject var store: MenubarStore
   let detail: MBDetail
   var initialGroupId: String? = nil
+  var openToken: Int = 0
   let controller: StatusController
   @State private var offset: CGFloat = 0
   @State private var contentHeight: CGFloat = 0
@@ -5690,6 +5694,8 @@ struct DetailPage: View {
     .frame(maxHeight: .infinity, alignment: .top)
     .onChange(of: detail.id) { selectedGroupId = initialGroupId ?? detail.defaultGroupId }
     .onChange(of: initialGroupId) { _, next in selectedGroupId = next ?? detail.defaultGroupId }
+    .onChange(of: openToken) { selectedGroupId = initialGroupId ?? detail.defaultGroupId }
+    .onDisappear { selectedGroupId = nil }
     .onChange(of: contentHeight) { report() }
     .onChange(of: headerHeight) { report() }
     .onChange(of: footerHeight) { report() }
@@ -6101,7 +6107,7 @@ struct UsagePage: View {
       ForEach(plans) { plan in
         UsagePlanRow(plan: plan, maxFull: maxFull) {
           if view.details[plan.sourceId] != nil {
-            store.go(.detail(plan.sourceId))
+            store.openDetail(plan.sourceId)
           }
         }
       }

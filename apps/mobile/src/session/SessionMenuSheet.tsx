@@ -38,6 +38,7 @@ import {
   Copy,
   Folder,
   Link2,
+  List,
   LogOut,
   Pencil,
   Pin,
@@ -107,6 +108,8 @@ import {
 } from '@/session/sessionMenu';
 import { SheetModal } from '@/session/SheetModal';
 import { SheetSurface } from '@/session/SheetSurface';
+import { useQuestionFilterPreference, setQuestionFilterPreference } from "./questionFilterPreference";
+import { MyQuestionsList, MyQuestionsCount, type MyQuestionsMenu } from "./MyQuestionsList";
 import { SessionDetailsNative, SessionDetailsNativeActions } from './SessionDetailsNative';
 import type { RemoteSession } from '@/session/types';
 import { iconSize, iconStroke, monoFont, useTheme, useThemedStyles, type ThemeColors } from '@/theme';
@@ -153,6 +156,7 @@ export interface SessionMenuSheetProps {
   modelLabel?: string | null;
   messageOnly?: boolean;
   onOpenSearch?: () => void;
+  myQuestions?: MyQuestionsMenu;
   onOpenSideChats?: () => void;
   /** 关闭当前未提升的侧边追问（含本地未落库草稿）；确认弹窗在面板仍展开时弹出，确认后由 onConfirmed 收起面板。 */
   onCloseSideChat?: (onConfirmed: () => void) => void;
@@ -218,6 +222,7 @@ export function SessionMenuSheet({
   modelLabel,
   messageOnly = false,
   onOpenSearch,
+  myQuestions,
   onOpenSideChats,
   onCloseSideChat,
   sideChatClosing = false,
@@ -299,6 +304,8 @@ export function SessionMenuSheet({
   const insets = useSafeAreaInsets();
 
   // 'rename' 只是打开位置(落在一级菜单的重命名编辑态),视图本身仍是 menu / info 两级。
+  const [currentQuestionIds, setCurrentQuestionIds] = useState<{ all?: string; mine?: string }>({});
+  const preferMine = useQuestionFilterPreference();
   const [view, setView] = useState<SessionMenuView>(initialView === 'info' ? 'info' : 'menu');
   const [opening, setOpening] = useState({ visible, initialView });
   // Reset before effects: reopening the primary menu must not inspect the old info view.
@@ -447,7 +454,8 @@ export function SessionMenuSheet({
       onClose();
       return;
     }
-    backToMenu();
+    if (view === 'questions') setView('menu');
+    else backToMenu();
   }, [view, onClose, backToMenu]);
 
   const markCopied = useCallback((key: string) => {
@@ -703,6 +711,15 @@ export function SessionMenuSheet({
   }, [codexRateLimits, codexResetBusy, onResetCodexRateLimits, resetSummary, t]);
 
   const tagsSheet = useTaskTagsSheet(visible, handleClosed);
+  const ownQuestions = useMemo(() => myQuestions?.questions.filter(question => question.isOwn) ?? [], [myQuestions?.questions]);
+  const questionsVisible = ownQuestions.length > 0 && session.orcaRole !== 'worker';
+  const mixedQuestions = questionsVisible && ownQuestions.length !== myQuestions?.questions.length;
+  const filteredQuestions = mixedQuestions && preferMine;
+  const visibleQuestions = filteredQuestions ? ownQuestions : myQuestions?.questions ?? [];
+  const showingQuestions = view === 'questions' && !!myQuestions;
+  const questionTitle = t('session.questions.title');
+  const questionHeader = showingQuestions ? <MyQuestionsCount count={visibleQuestions.length} mixed={mixedQuestions} filtered={filteredQuestions} onChange={setQuestionFilterPreference} /> : undefined;
+  const questionList = showingQuestions ? (scrollProps: Parameters<typeof MyQuestionsList>[0]['scrollProps']) => <MyQuestionsList key={filteredQuestions ? "mine" : "all"} model={{ ...myQuestions!, questions: visibleQuestions }} currentId={filteredQuestions ? currentQuestionIds.mine : currentQuestionIds.all} scrollProps={scrollProps} /> : undefined;
   const menuContent = (
     <View style={styles.menuBody} testID="session.menuSheetBody">
       {renaming ? (
@@ -779,6 +796,26 @@ export function SessionMenuSheet({
             </View>
                 )}
 
+          {(questionsVisible || (onOpenSearch && !workerMode)) ? (
+            <View style={styles.topActions}>
+              {questionsVisible ? (
+                <Pressable accessibilityRole="button"
+                  accessibilityLabel={questionTitle + ' · ' + t('session.questions.count', { count: myQuestions!.questions.length })}
+                  onPress={() => { setCurrentQuestionIds({ all: myQuestions!.current(myQuestions!.questions), mine: myQuestions!.current(ownQuestions) }); setView('questions'); }}
+                  testID="session.myQuestions.entry" style={({ pressed }) => [styles.topAction, pressed && styles.topActionPressed]}>
+                  <List size={iconSize.xl} color={colors.textPrimary} />
+                  <Text style={styles.topActionText}>{questionTitle}</Text>
+                  <Text style={styles.topActionCount}>{t('session.questions.count', { count: myQuestions!.questions.length })}</Text>
+                </Pressable>
+              ) : null}
+              {onOpenSearch && !workerMode ? (
+                <Pressable accessibilityRole="button" testID="session.detailsSearch" onPress={onOpenSearch} style={({ pressed }) => [styles.topAction, pressed && styles.topActionPressed]}>
+                  <Search size={iconSize.xl} color={colors.textPrimary} />
+                  <Text style={styles.topActionText}>{t('session.presentation.overview.actions.search.label')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
           {!messageOnly && !workerMode && !sharedGuest && (tagDeviceId ?? session.deviceLinkDeviceId) ? (
             <SessionMenuPrLinks
               deviceId={(tagDeviceId ?? session.deviceLinkDeviceId)!}
@@ -879,15 +916,6 @@ export function SessionMenuSheet({
             </View>
           ) : null}
 
-          {onOpenSearch && !workerMode ? (
-            Platform.OS === 'ios' ? <SessionDetailsNativeActions actions={[{
-              label: t('session.presentation.overview.actions.search.label'),
-              onPress: onOpenSearch,
-              testID: 'session.detailsSearch',
-            }]} /> : <View style={styles.actionGroup}>
-              <MenuActionRow icon={Search} label={t('session.presentation.overview.actions.search.label')} onPress={onOpenSearch} testID="session.detailsSearch" />
-            </View>
-          ) : null}
 
           {!messageOnly && !workerMode && (
             <TaskTagsPanel
@@ -1236,15 +1264,17 @@ export function SessionMenuSheet({
       <>
         <SessionDetailsNative
         visible={tagsSheet.parentVisible}
-        title={showingInfo ? t('session.menu.sessionInfo') : header.title}
+        title={showingQuestions ? questionTitle : showingInfo ? t('session.menu.sessionInfo') : header.title}
           contentPaddingTop={showingInfo ? undefined : spacing.xs}
           backLabel={t('session.menu.backToMenu')}
-          onBack={showingInfo ? () => setView('menu') : undefined}
+          onBack={showingInfo || showingQuestions ? () => setView('menu') : undefined}
         onClose={onClose}
         onClosed={tagsSheet.parentClosed}
-        footer={renameFooter}
+        footer={showingQuestions ? undefined : renameFooter}
+        pinnedTop={questionHeader}
+        renderScrollContent={questionList}
       >
-        {showingInfo ? infoContent : menuContent}
+        {showingQuestions ? null : showingInfo ? infoContent : menuContent}
       </SessionDetailsNative>
         {tagEditor}
         {projectMove.sheet}
@@ -1267,16 +1297,20 @@ export function SessionMenuSheet({
       <SheetSurface
         bottomInset={insets.bottom}
         // 确认对统一规则:重命名编辑态的确定/取消走 footer 插槽置底(满宽纵排,确定在上取消居底)。
-        footer={renameFooter}
+        footer={showingQuestions ? undefined : renameFooter}
+        pinnedTop={questionHeader}
+        renderScrollContent={questionList}
+        onBack={showingQuestions ? () => setView("menu") : undefined}
+        backAccessibilityLabel={t("session.menu.backToMenu")}
         heights={heights}
         onClose={onClose}
         onSnapChange={setPrimarySnap}
         snap={primarySnap}
         testID="session.menuSheet"
-        title={header.title}
+        title={showingQuestions ? questionTitle : header.title}
         variant="tasksheet"
       >
-        {menuContent}
+        {showingQuestions ? null : menuContent}
       </SheetSurface>
       {!messageOnly && view === 'info' ? (
         <Animated.View
@@ -1492,6 +1526,15 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     backgroundColor: colors.overlay,
     flex: 1,
   },
+  topActions: { flexDirection: 'row', gap: spacing.sm },
+  topAction: { flex: 1, minHeight: 68, backgroundColor: colors.surfaceTranslucent,
+    borderRadius: radius.container, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border,
+    alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.xs, padding: spacing.md },
+  topActionPressed: { backgroundColor: colors.surfaceElevated },
+  topActionText: { fontSize: typeScale.bodySmall, lineHeight: lineHeight.bodySmall,
+    fontWeight: fontWeight.medium, color: colors.textPrimary, flexShrink: 1 },
+  topActionCount: { position: "absolute", right: spacing.md, top: spacing.md, fontSize: typeScale.caption, lineHeight: lineHeight.caption,
+    fontWeight: fontWeight.regular, color: colors.textTertiary },
   menuBody: {
     gap: spacing.md,
     paddingBottom: spacing.lg,

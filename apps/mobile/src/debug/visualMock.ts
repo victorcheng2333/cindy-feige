@@ -3,13 +3,17 @@ import type { CatalogModel } from '@cindy/model-providers/types';
 import { DEVICE_LINK_USAGE_WIDGET_SNAPSHOT_CHANNEL, type MobileUsageWidgetSnapshotResult } from '@cindy/maker-shared/device-link-contract';
 import {
   visualPickerAccountPool,
+  visualPickerBindRoute,
   visualPickerClaudeUsage,
   visualPickerModelGroups,
   visualPickerPluginEngines,
   visualPickerPluginEngineUsage,
   visualPickerProviders,
+  visualPickerRouteBinding,
   visualPickerRouteResolve,
   visualPickerSessionOverlay,
+  visualPickerSetPendingRouteEffort,
+  visualPickerUnbindRoute,
 } from './modelPickerVisualFixture';
 import { findRemoteHistoryView } from '@/session/remoteHistoryViews';
 import { pluginPreviewFixture } from './pluginPreviewFixture';
@@ -91,6 +95,7 @@ import type {
   RemoteTextFilePreviewResult,
 } from '@/device-link/mobileMakerTransport';
 import { remoteSessionStore } from '@/session/remoteSessionStore';
+import { sessionAgentSwitchIntentPatch } from '@/session/sessionAgentSwitch';
 import { readRemoteCollectionCache } from '@/device-link/remoteResourceAvailability';
 import { pluginVisualFixture } from '@/debug/pluginVisualFixture';
 import { PLUGIN_MARKET_VISUAL_SECOND_DEVICE_ID, pluginMarketVisualDeviceScenario, withPluginManagementManifest } from '@/debug/pluginMarketVisualFixture';
@@ -221,8 +226,6 @@ const taskMetaOverrides = new Map<string, Partial<RemoteSession>>();
 const renamedDevices = new Map<string, string>();
 const modelSelectionPatches = new Map<string, Partial<RemoteSession>>();
 // 本进程内的发送写入:运行中任务的入队留在队列里,插话或空闲任务的发送进消息列表。
-const mockWorktreeBranches = new Map<string, { baseRepo: string; sourceBranch: string; revision: number }>();
-let mockWorktreeEnabled = false;
 const mockQueued = new Map<string, InputProjection['pendingQueue']>();
 const mockSent = new Map<string, RemoteMessage[]>();
 function mockDeliver(sessionId: string, item: InputProjection['pendingQueue'][number]) {
@@ -746,6 +749,32 @@ export function createVisualMockDeviceLinkContext(): DeviceLinkContextValue {
   };
 }
 
+/**
+ * 示例任务「下一条消息换成哪个模型」，按被控电脑回给 App 的原样记着(`maker:get-session-agent-switch-intent`)：
+ * 内置引擎和插件引擎(targetAgentKind = 'acp')是同一份。
+ */
+const visualAgentSwitchIntents = new Map<string, Record<string, unknown>>();
+
+/** 记下(或撤掉)那份待生效的换模型，并像 App 一样拆成任务上的两个字段；留在 taskMetaOverrides，重新读取任务时还在。 */
+function setVisualAgentSwitchIntent(sessionId: string, intent: Record<string, unknown> | null): void {
+  if (!sessionId) return;
+  if (intent) visualAgentSwitchIntents.set(sessionId, intent);
+  else visualAgentSwitchIntents.delete(sessionId);
+  taskMetaOverrides.set(sessionId, { ...taskMetaOverrides.get(sessionId), ...sessionAgentSwitchIntentPatch(intent) });
+}
+
+/**
+ * 把示例任务此刻的模型选择(绑着的路由、待生效的换模型)写进界面的任务状态。真实电脑靠任务状态推送做到这一点，
+ * 示例里没有推送。
+ */
+function pushVisualModelChoice(deviceId: string, sessionId: string): void {
+  if (!sessionId) return;
+  remoteSessionStore.applySessionPatch(deviceId, sessionId, {
+    modelGroupBinding: visualPickerRouteBinding(sessionId),
+    ...sessionAgentSwitchIntentPatch(visualAgentSwitchIntents.get(sessionId) ?? null),
+  } as Partial<RemoteSession>);
+}
+
 async function visualMockInvoke<T = unknown>(
   _deviceId: string,
   channel: string,
@@ -1246,7 +1275,17 @@ async function visualMockInvoke<T = unknown>(
     }
     case 'local-db:messages:view': {
       const sessionId = String(args[0] ?? VISUAL_MOCK_SESSION_ID);
-      return { version: 1, items: projectHistoryView([...visualMockMessages(sessionId), ...(mockSent.get(sessionId) ?? [])],
+      const rows = [...visualMockMessages(sessionId), ...(mockSent.get(sessionId) ?? [])];
+      // Only this long-chat fixture pages. The cursor uses an actual row identity,
+      // preserving the normal history-controller prepend path.
+      if (sessionId === 'ui-mock-my-questions') {
+        const before = (args[1] as { before?: string } | undefined)?.before;
+        const end = before ? rows.findIndex(row => row.id === before) : rows.length;
+        const start = Math.max(0, end - 34);
+        return { version: 1, items: projectHistoryView(rows.slice(start, end), false),
+          hasMore: start > 0, nextCursor: start > 0 ? rows[start].id : null } as T;
+      }
+      return { version: 1, items: projectHistoryView(rows,
         sessionId.includes('running')), hasMore: false, nextCursor: null } as T;
     }
     case 'maker:get-pending-interactions':
@@ -1282,33 +1321,6 @@ async function visualMockInvoke<T = unknown>(
         { sessionId: 'visual-running', agentKind: 'cc', isTurnRunning: true },
         { sessionId: 'visual-automation-running', agentKind: 'cc', isTurnRunning: true },
       ] as T;
-    case 'maker:get-new-maker-defaults':
-      return { worktreeEnabled: mockWorktreeEnabled } as T;
-    case 'maker:apply-new-maker-worktree-pref':
-      mockWorktreeEnabled = (args[0] as { worktreeEnabled: boolean }).worktreeEnabled;
-      return { worktreeEnabled: mockWorktreeEnabled } as T;
-    case 'maker:get-new-maker-worktree-branch-pref': {
-      const { baseRepo } = args[0] as { baseRepo: string };
-      return (mockWorktreeBranches.get(baseRepo) ?? { baseRepo, sourceBranch: 'main', revision: 0 }) as T;
-    }
-    case 'maker:apply-new-maker-worktree-branch-pref': {
-      const { baseRepo, sourceBranch } = args[0] as { baseRepo: string; sourceBranch: string };
-      const snapshot = { baseRepo, sourceBranch, revision: (mockWorktreeBranches.get(baseRepo)?.revision ?? 0) + 1 };
-      mockWorktreeBranches.set(baseRepo, snapshot);
-      return snapshot as T;
-    }
-    case 'worktree:detect-cwd': {
-      const { cwd } = args[0] as { cwd: string };
-      // Exercise both new-task directory layouts through the normal Git probe.
-      const isGitRepo = !cwd.endsWith('/no-git');
-      return { gitInstalled: true, isGitRepo, isInsideWorktree: false,
-        currentBranch: isGitRepo ? 'main' : undefined,
-        repoRoot: isGitRepo ? cwd : undefined, supportsRecoveryKeyDiscard: true } as T;
-    }
-    case 'worktree:list-branches':
-      return { branches: ['main', 'feature/long-branch-name-for-layout-preview'], current: 'main' } as T;
-    case 'maker:list-available-agents':
-      return ['claude-code', 'codex', 'pi'] as T;
     case 'maker:get-capabilities':
       return visualMockCapabilities() as T;
     // 示例电脑上三种引擎都装着：选择器里列出各家供应商的模型(否则只看得到 Claude Code 那几家)。
@@ -1325,31 +1337,9 @@ async function visualMockInvoke<T = unknown>(
           ...shared.filter((entry) => !listed.some((provider) => provider.id === entry.id)),
         ] } as T;
       }
-    case 'maker:get-session-agent-switch-intent':
-      return (modelSelectionPatches.get(String(args[0]))?.agentSwitchIntent ?? null) as T;
-    case 'maker:switch-session-agent': {
-      const id = String(args[0]);
-      const session = visualMockSession(id);
-      const current = session.agentKind === 'cc' ? 'claude-code' : session.agentKind;
-      const intent = args[1] === current ? null : {
-        targetAgentKind: args[1], model: args[2], providerId: args[3] ?? null,
-        effort: args[4] ?? '', fastMode: args[5] ?? false,
-      } as RemoteSession['agentSwitchIntent'];
-      modelSelectionPatches.set(id, { ...modelSelectionPatches.get(id), agentSwitchIntent: intent });
-      return { deferred: intent !== null } as T;
-    }
-    case 'maker:set-model': {
-      const id = String(args[0]);
-      const runtime = args[4] as { effort?: string; fastMode?: boolean | 'ultrafast' } | undefined;
-      modelSelectionPatches.set(id, { ...modelSelectionPatches.get(id), model: String(args[1]),
-        providerId: typeof args[2] === 'string' ? args[2] : null, ...runtime, agentSwitchIntent: null });
-      return {} as T;
-    }
-    case 'maker:set-effort':
     case 'maker:set-fast-mode': {
       const id = String(args[0]);
-      modelSelectionPatches.set(id, { ...modelSelectionPatches.get(id),
-        ...(channel === 'maker:set-effort' ? { effort: String(args[1]) } : { fastMode: args[1] as boolean | 'ultrafast' }) });
+      modelSelectionPatches.set(id, { ...modelSelectionPatches.get(id), fastMode: args[1] as boolean | 'ultrafast' });
       return undefined as T;
     }
     case 'maker:usage:codex-rate-limits':
@@ -1359,6 +1349,73 @@ async function visualMockInvoke<T = unknown>(
       return visualPickerModelGroups() as T;
     case 'model-groups:resolve':
       return visualPickerRouteResolve(args[0]) as T;
+    // 任务绑着哪条路由。被控电脑改了绑定会把任务的新状态推过来；示例里没有推送，这里直接写进任务状态。
+    case 'model-groups:bind-session': {
+      const sessionId = String((args[0] as { sessionId?: unknown } | undefined)?.sessionId ?? '');
+      const bound = visualPickerBindRoute(args[0]);
+      if (bound.changed) {
+        // 路由接管后，之前登记的「下一条消息换成某个模型」作废。
+        setVisualAgentSwitchIntent(sessionId, null);
+        pushVisualModelChoice(_deviceId, sessionId);
+      }
+      return bound.response as T;
+    }
+    case 'model-groups:get-session-binding':
+      return visualPickerRouteBinding(String((args[0] as { sessionId?: unknown } | undefined)?.sessionId ?? '')) as T;
+    case 'model-groups:unbind-session': {
+      const sessionId = String((args[0] as { sessionId?: unknown } | undefined)?.sessionId ?? '');
+      const unbound = visualPickerUnbindRoute(sessionId);
+      if (unbound) pushVisualModelChoice(_deviceId, sessionId);
+      return { ok: true, unbound } as T;
+    }
+    // 手动选了具体模型(或换了引擎)就不再由路由托管，与被控电脑相同。
+    case 'maker:set-model': {
+      const sessionId = String(args[0] ?? '');
+      const runtime = args[4] as { effort?: string; fastMode?: boolean | 'ultrafast' } | undefined;
+      modelSelectionPatches.set(sessionId, { ...modelSelectionPatches.get(sessionId), model: String(args[1]),
+        providerId: typeof args[2] === 'string' ? args[2] : null, ...runtime, agentSwitchIntent: null });
+      visualPickerUnbindRoute(sessionId);
+      setVisualAgentSwitchIntent(sessionId, null);
+      pushVisualModelChoice(_deviceId, sessionId);
+      return {} as T;
+    }
+    // 换模型登记成「下一条消息起生效」(示例声明了 supportsRemoteModelWindowRebuild，App 换模型都走这里)。
+    // 示例不运行 Agent，所以它一直停在待生效；选回任务正在用的那个 = 撤掉待生效，回 `{}`(被控电脑视作没有变化)。
+    case 'maker:switch-session-agent': {
+      const sessionId = String(args[0] ?? '');
+      const [, targetAgentKind, model, providerId, effort, fastMode, options] = args as [
+        unknown, string, string, string | null | undefined, string | null | undefined,
+        boolean | 'ultrafast' | null | undefined, { agentDeviceId?: string | null } | undefined,
+      ];
+      const current = visualMockSessions('all').find((session) => session.id === sessionId);
+      const sameAsRunning = !!current
+        && (current.agentKind === 'cc' ? 'claude-code' : current.agentKind) === targetAgentKind
+        && current.model === model
+        && (current.providerId ?? null) === (providerId ?? null)
+        && (options?.agentDeviceId === undefined || (current.agentDeviceId ?? null) === options.agentDeviceId);
+      visualPickerUnbindRoute(sessionId);
+      setVisualAgentSwitchIntent(sessionId, sameAsRunning ? null : {
+        targetAgentKind,
+        model,
+        providerId: providerId ?? null,
+        ...(typeof effort === 'string' && effort ? { effort } : {}),
+        ...(fastMode === true || fastMode === 'ultrafast' ? { fastMode } : {}),
+        ...(options?.agentDeviceId !== undefined ? { agentDeviceId: options.agentDeviceId } : {}),
+      });
+      pushVisualModelChoice(_deviceId, sessionId);
+      return (sameAsRunning ? {} : { deferred: true }) as T;
+    }
+    case 'maker:get-session-agent-switch-intent':
+      return (visualAgentSwitchIntents.get(String(args[0] ?? '')) ?? null) as T;
+    case 'maker:set-effort': {
+      const sessionId = String(args[0] ?? '');
+      modelSelectionPatches.set(sessionId, { ...modelSelectionPatches.get(sessionId), effort: String(args[1]) });
+      if ((args[2] as { taskChoice?: unknown } | undefined)?.taskChoice === true
+        && visualPickerSetPendingRouteEffort(sessionId, String(args[1] ?? ''))) {
+        pushVisualModelChoice(_deviceId, sessionId);
+      }
+      return {} as T;
+    }
     case 'maker:set-plan-mode': {
       const id = String(args[0] ?? '');
       const enabled = args[1] === true;
@@ -1510,9 +1567,6 @@ async function visualMockInvoke<T = unknown>(
           { label: 'weekly', used: 180, limit: 500 },
         ],
       } as T;
-    case 'maker:usage:codex-rate-limits':
-      return { account: {}, rateLimits: {}, rateLimitsByLimitId: null,
-        rateLimitResetCredits: null, resetOffer: null } as T;
     case 'maker:schedule:list':
       return getVisualMockSchedules() as T;
     case 'maker:schedule:get':

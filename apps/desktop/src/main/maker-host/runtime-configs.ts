@@ -1,4 +1,5 @@
 import { claudeAccountState } from './claude-account-auth.js';
+import { readMemorySettings } from './memory-settings-store.js';
 import { createAgentRuntimeConfigs } from './runtimeConfigsCore.js';
 /**
  * Desktop AgentRuntimeConfig 实现。
@@ -35,6 +36,7 @@ function desktopRipgrepCandidates(key: string): string[] {
 }
 
 export const desktopRuntimeConfigs = createAgentRuntimeConfigs({
+  readMemorySettings,
   userDataPath: () => (typeof app?.getPath === 'function' ? app.getPath('userData') : os.tmpdir()),
   claudeAccountAuthenticated: providerId => claudeAccountState(providerId).authenticated,
   ripgrepCandidates: desktopRipgrepCandidates,
