@@ -18,6 +18,7 @@ import {
   readStructuredUsageResetAt,
 } from './usageLimit';
 import { parseVerdict, type GoalVerdict } from './verdict';
+import { isQuitMarked, withQuitMark, withoutQuitMark } from './types';
 import {
   TERMINAL_GOAL_STATUSES,
   type GoalControllerDeps,
@@ -332,6 +333,7 @@ function freshTurn(
 
 export class GoalController {
   private readonly unsubscribers = new Map<string, () => void>();
+  private readonly dormantGoals = new Set<string>();
   private readonly listenerSessions = new Map<string, SessionLike>();
   private readonly turns = new Map<string, TurnAccumulator>();
   private readonly unpersistedDispatchFailures = new Map<
@@ -1223,7 +1225,10 @@ export class GoalController {
       this.scheduleDeferredManualResume(sessionId);
       return;
     }
-    if (!this.unsubscribers.has(sessionId)) return;
+    if (!this.unsubscribers.has(sessionId)) {
+      await this.adoptDormantGoal(sessionId);
+      return;
+    }
     if (this.firing.has(sessionId)) return;
     const turn = this.turns.get(sessionId);
     if (turn?.reservation && !turn.finalized) return;
@@ -1281,6 +1286,7 @@ export class GoalController {
       return;
     }
     if (this.unsubscribers.has(sessionId) || this.turns.has(sessionId)) return;
+    this.dormantGoals.delete(sessionId);
     const lifecycleBoundary = freshTurn();
     this.turns.set(sessionId, lifecycleBoundary);
     let state: GoalState | null;
@@ -1295,6 +1301,10 @@ export class GoalController {
     if (!state || state.status !== 'active') {
       if (this.turns.get(sessionId) === lifecycleBoundary) this.turns.delete(sessionId);
       return;
+    }
+    if (isQuitMarked(state.lastReason)) {
+      state = await this.clearQuitMark(state);
+      if (this.disposed || this.disposing || this.turns.get(sessionId) !== lifecycleBoundary) return;
     }
     let releaseAgentSwitchLock = (): void => {};
     let session: SessionLike | undefined;
@@ -1372,6 +1382,7 @@ export class GoalController {
     const active = await this.deps.storage.listActive();
     if (this.disposed || this.disposing) return;
     let resumed = 0;
+    const cutOffByQuit: string[] = [];
     for (const snapshot of active) {
       if (this.disposed || this.disposing) return;
       if (this.turns.has(snapshot.sessionId)) continue;
@@ -1380,14 +1391,21 @@ export class GoalController {
       if (!state || state.status !== 'active' || this.turns.has(snapshot.sessionId)) continue;
       const session = this.deps.getSession(state.sessionId);
       if (!session) {
+        if (isQuitMarked(state.lastReason)) {
+          cutOffByQuit.push(state.sessionId);
+          continue;
+        }
         this.deps.logger.info('[goal] active goal session not live; dormant until next /goal', {
           sessionId: state.sessionId,
         });
+        this.dormantGoals.add(state.sessionId);
         continue;
       }
+      const unmarked = isQuitMarked(state.lastReason) ? await this.clearQuitMark(state) : state;
+      if (this.disposed || this.disposing || this.turns.has(state.sessionId)) continue;
       this.turns.set(state.sessionId, freshTurn());
       this.attachListener(state.sessionId);
-      this.emit(state);
+      this.emit(unmarked);
       resumed += 1;
       if (!this.isBusy(state.sessionId)) {
         void this.fireTurn(state.sessionId).catch((error) => {
@@ -1398,8 +1416,15 @@ export class GoalController {
         });
       }
     }
+    for (const sessionId of cutOffByQuit) {
+      if (this.disposed || this.disposing) return;
+      resumed += 1;
+      void this.resumeOnOpen(sessionId, { waitForDispatch: false }).catch((error) => {
+        this.deps.logger.warn('[goal] resume after quit failed', { sessionId, error: String(error) });
+      });
+    }
     if (active.length > 0) {
-      this.deps.logger.info('[goal] resumed active goals', { total: active.length, resumed });
+      this.deps.logger.info('[goal] resumed active goals', { total: active.length, resumed, afterQuit: cutOffByQuit.length });
     }
 
     if (this.disposed || this.disposing) return;
@@ -1424,6 +1449,59 @@ export class GoalController {
     if (limited.length > 0) {
       this.deps.logger.info('[goal] rescheduled usage-limited goals', { total: limited.length, rescheduled });
     }
+  }
+
+  markDrivenGoalsForQuit(): void {
+    if (this.disposed || !this.deps.storage.markQuitSync) return;
+    for (const sessionId of this.turns.keys()) {
+      try {
+        this.deps.storage.markQuitSync(sessionId);
+      } catch (error) {
+        this.deps.logger.warn('[goal] could not mark the goal for restart', { sessionId, error: String(error) });
+      }
+    }
+  }
+
+  private async adoptDormantGoal(sessionId: string): Promise<void> {
+    if (!this.dormantGoals.has(sessionId) || this.disposing || this.turns.has(sessionId)) return;
+    if (this.deps.isShuttingDown?.() || !this.deps.getSession(sessionId)) return;
+    let state: GoalState | null;
+    try {
+      state = await this.deps.storage.get(sessionId);
+    } catch (error) {
+      this.deps.logger.warn('[goal] could not read a dormant goal', { sessionId, error: String(error) });
+      return;
+    }
+    if (this.disposed || this.disposing || state?.status !== 'active') return;
+    if (this.unsubscribers.has(sessionId) || this.turns.has(sessionId) || !this.deps.getSession(sessionId)) return;
+    this.dormantGoals.delete(sessionId);
+    this.deps.logger.info('[goal] task came back without its goal attached; resuming the goal', { sessionId });
+    void this.resumeOnOpen(sessionId, { waitForDispatch: false }).catch((error) => {
+      this.deps.logger.warn('[goal] adopting a dormant goal failed', { sessionId, error: String(error) });
+    });
+  }
+
+  private async keepActiveAcrossQuit(sessionId: string, kind: string): Promise<void> {
+    this.deps.logger.info('[goal] next turn cut off by app quit; resumes after restart', { sessionId, kind });
+    try {
+      const state = await this.deps.storage.get(sessionId);
+      if (state?.status === 'active' && !isQuitMarked(state.lastReason)) {
+        await this.deps.storage.update(sessionId, { lastReason: withQuitMark(state.lastReason) });
+      }
+    } catch (error) {
+      this.deps.logger.warn('[goal] could not mark the goal cut off by app quit', { sessionId, error: String(error) });
+    }
+  }
+
+  private async clearQuitMark(state: GoalState): Promise<GoalState> {
+    const lastReason = withoutQuitMark(state.lastReason);
+    try {
+      const current = await this.deps.storage.get(state.sessionId);
+      if (current && isQuitMarked(current.lastReason)) await this.deps.storage.update(state.sessionId, { lastReason });
+    } catch (error) {
+      this.deps.logger.warn('[goal] could not clear the app quit mark', { sessionId: state.sessionId, error: String(error) });
+    }
+    return { ...state, lastReason };
   }
 
   async dispose(): Promise<void> {
@@ -2038,6 +2116,10 @@ export class GoalController {
     isCurrent: () => boolean,
   ): Promise<boolean> {
     if (!isCurrent()) return true;
+    if (this.deps.isShuttingDown?.()) {
+      await this.keepActiveAcrossQuit(sessionId, 'dispatch');
+      return true;
+    }
     try {
       const blocked = await this.trackPersistence(
         boundary,
@@ -2680,6 +2762,10 @@ export class GoalController {
       }
       this.deps.logger.warn('[goal] fireTurn send failed', { sessionId, kind, error: String(e) });
       if (!isCurrentFailure()) return;
+      if (this.deps.isShuttingDown?.()) {
+        await this.keepActiveAcrossQuit(sessionId, kind);
+        return;
+      }
 
       if ((e as { code?: unknown } | null)?.code === 'SESSION_RUNNING') {
         this.scheduleContinuation(sessionId);
@@ -2760,7 +2846,7 @@ export function toPayload(state: GoalState): GoalStatusPayload {
     budgetTokens: state.budgetTokens,
     usageResetAt: state.usageResetAt,
     startedAt: state.startedAt,
-    lastReason: state.lastReason,
+    lastReason: withoutQuitMark(state.lastReason),
   };
 }
 

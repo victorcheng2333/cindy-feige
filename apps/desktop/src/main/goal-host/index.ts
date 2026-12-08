@@ -35,6 +35,8 @@ import { GoalController, GoalControllerDisposedError } from './controller';
 import { createMakerStartupGate } from '../maker-host/startup-gate.js';
 import { readTurnUsageResetAt } from './usageLimit.js';
 import { restoreSessionForGoal } from './sessionRestore.js';
+import { markGoalsForQuit, setGoalQuitMarker } from './quitMark.js';
+import { onQuit } from '../lifecycle.js';
 import { GoalStorage, type GoalDrizzleDb } from './storage';
 import { agentHandoffPending } from '../maker-ipc/agentHandoffPendingSingleton.js';
 import { onUiSessionIntervention } from '../maker-ipc/uiContinuationSignal.js';
@@ -47,6 +49,7 @@ export interface StartGoalControllerDeps {
   broadcastStatus: (update: GoalStatusUpdate) => void;
   beforeDispatchUserTurn?: (sessionId: string, signal?: AbortSignal) => void | Promise<void>;
   onUndispatchedUserTurn?: (sessionId: string) => void;
+  isAppQuitting?: () => boolean;
 }
 
 let _controller: GoalController | null = null;
@@ -56,6 +59,7 @@ onCodexAutoResetRestored(async providerId => {
 });
 
 let _teardownGeneration = 0;
+let _quitMarkRegistered = false;
 
 export function startGoalController(deps: StartGoalControllerDeps): GoalController {
   if (_controller) return _controller;
@@ -155,6 +159,7 @@ export function startGoalController(deps: StartGoalControllerDeps): GoalControll
     isSessionShared: (sessionId) => isSessionSharedTaskActive(sessionId),
     tryModelGroupRecovery: (sessionId, signals) => tryGoalModelGroupRecovery(sessionId, signals),
     probeConnectivity: probeWaitingHostConnectivity,
+    isShuttingDown: deps.isAppQuitting,
     persistGoalNotice: async (sessionId, kind) => {
       await createMessage(sessionId, {
         clientId: randomUUID(),
@@ -165,6 +170,11 @@ export function startGoalController(deps: StartGoalControllerDeps): GoalControll
     },
   });
   _controller = controller;
+  setGoalQuitMarker(() => controller.markDrivenGoalsForQuit());
+  if (!_quitMarkRegistered) {
+    _quitMarkRegistered = true;
+    onQuit('goal-host:mark-for-restart', markGoalsForQuit, 'sync');
+  }
   _controllerReady.complete();
   logger.info('[goal-host] started');
   void controller.resumeActiveGoals().catch((err) => {
@@ -192,6 +202,7 @@ export function notifyGoalConnectivityRecovered(): void {
 export async function resetGoalController(): Promise<void> {
   const controller = _controller;
   _controller = null;
+  setGoalQuitMarker(null);
   _teardownGeneration++;
   _controllerReady.complete();
   _controllerReady = createMakerStartupGate();

@@ -106,6 +106,13 @@ export interface SessionLike {
   abort(): Promise<void>;
 }
 
+export const APP_QUIT_MARK = 'app-quit-resume:';
+export const isQuitMarked = (reason: string | null | undefined): reason is string =>
+  typeof reason === 'string' && reason.startsWith(APP_QUIT_MARK);
+export const withQuitMark = (reason: string | null): string => (isQuitMarked(reason) ? reason : APP_QUIT_MARK + (reason ?? ''));
+export const withoutQuitMark = (reason: string | null): string | null =>
+  isQuitMarked(reason) ? reason.slice(APP_QUIT_MARK.length) || null : reason;
+
 export interface GoalStorageLike {
   get(sessionId: string): Promise<GoalState | null>;
   upsert(state: GoalState): Promise<void>;
@@ -113,6 +120,7 @@ export interface GoalStorageLike {
   clear(sessionId: string): Promise<void>;
   listActive(): Promise<GoalState[]>;
   listUsageLimited(): Promise<GoalState[]>;
+  markQuitSync?(sessionId: string): void;
 }
 
 export interface GoalTurnReservation {
@@ -176,4 +184,5 @@ export interface GoalControllerDeps {
     kind: 'usage-resumed' | 'capacity-resumed' | 'network-resumed',
   ) => Promise<void>;
   probeConnectivity?: () => Promise<boolean>;
+  isShuttingDown?: () => boolean;
 }

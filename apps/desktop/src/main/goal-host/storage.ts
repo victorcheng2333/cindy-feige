@@ -1,9 +1,9 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 
 import * as schema from '../localDb/schema';
 import { sessionGoals } from '../localDb/schema';
-import type { GoalState, GoalStorageLike } from './types';
+import { APP_QUIT_MARK, type GoalState, type GoalStorageLike } from './types';
 
 export type GoalDrizzleDb = BetterSQLite3Database<typeof schema>;
 
@@ -102,6 +102,18 @@ export class GoalStorage implements GoalStorageLike {
     if (Object.keys(set).length === 0) return this.get(sessionId);
     await this.write(this.getDb().update(sessionGoals).set(set).where(eq(sessionGoals.sessionId, sessionId)));
     return this.get(sessionId);
+  }
+
+  markQuitSync(sessionId: string): void {
+    this.getDb()
+      .update(sessionGoals)
+      .set({ lastReason: sql`${APP_QUIT_MARK} || coalesce(${sessionGoals.lastReason}, '')` })
+      .where(and(
+        eq(sessionGoals.sessionId, sessionId),
+        eq(sessionGoals.status, 'active'),
+        or(isNull(sessionGoals.lastReason), sql`substr(${sessionGoals.lastReason}, 1, ${APP_QUIT_MARK.length}) <> ${APP_QUIT_MARK}`),
+      ))
+      .run();
   }
 
   async clear(sessionId: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { withoutQuitMark } from './types.js';
 import type { GoalVerdictStatus } from './verdict.js';
 
 function buildVerdictContract(includeRefinedObjective: boolean): string {
@@ -67,8 +68,9 @@ export function buildFirstTurnDirective(
 }
 
 export function buildContinuationDirective(objective: string, lastReason?: string | null): string {
-  const reasonLine = lastReason && lastReason.trim()
-    ? `\nLast status note: ${lastReason.trim()}`
+  const note = withoutQuitMark(lastReason ?? null)?.trim();
+  const reasonLine = note
+    ? `\nLast status note: ${note}`
     : '';
   return [
     `[Goal] Continue working toward this goal:`,

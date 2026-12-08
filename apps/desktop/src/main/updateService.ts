@@ -91,6 +91,7 @@ import {
   WINDOWS_UPDATER_RUNTIME_FILES,
   WINDOWS_UPDATER_RUNTIME_MISSING_ERROR_CODE,
 } from './windowsUpdaterPrerequisites';
+import { markGoalsForQuit } from './goal-host/quitMark.js';
 
 const log = createLogger('updateService');
 let cancelStartupBinaryUpdateCheck: (() => void) | undefined;
@@ -1385,6 +1386,7 @@ function executeUpdateWindows(zipPath: string, theme: 'light' | 'dark'): void {
 
 function forceQuit(): void {
   log.info('forceQuit() — destroying windows and exiting');
+  try { markGoalsForQuit(); } catch { }
   noteExpectedExit('update-relaunch');
   disposeAndroidAdb();
   requestStopAllPiSubagentRunsSync(path.join(app.getPath('userData'), 'pi-agent-home'), {

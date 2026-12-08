@@ -661,7 +661,7 @@ import {
   stopAllPiSubagentRunsForExit,
 } from '@cindy/maker-core/pi-subagent-runs';
 
-import { onQuit, installQuitHandler, trackMainWindow } from './lifecycle';
+import { onQuit, installQuitHandler, isAppDisposing, trackMainWindow } from './lifecycle';
 import { initStartupDiagnostics, noteSystemResume, noteSystemSuspend } from './startup-diagnostics';
 import { isRunningUnderArm64Translation } from './arm64Translation';
 import { createStartupGateStallReporter } from './startupGateStallReport';
@@ -2439,6 +2439,7 @@ async function attemptStartSchedulerOnce(): Promise<void> {
       },
       getDb: () => getDbClient().drizzle,
       broadcastStatus: broadcastGoalStatus,
+      isAppQuitting: () => isQuitting || isAppDisposing(),
       ...automationGitBaselineHooks,
     });
   } catch (err) {
@@ -2877,6 +2878,7 @@ async function teardownAuthAccountBoundary(reason: string): Promise<void> {
         },
         getDb: () => getDbClient().drizzle,
         broadcastStatus: broadcastGoalStatus,
+        isAppQuitting: () => isQuitting || isAppDisposing(),
         ...automationGitBaselineHooks,
       });
       void attemptStartScheduler();

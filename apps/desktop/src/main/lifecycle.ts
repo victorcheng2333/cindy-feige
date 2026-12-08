@@ -322,6 +322,9 @@ export function armShutdownHardKillWatchdog(
 
 let _installed = false;
 let _isDisposing = false;
+export function isAppDisposing(): boolean {
+  return _isDisposing;
+}
 let _disposeStarted: Promise<void> | null = null;
 
 type FatalShutdownListener = (reason: string) => void;
