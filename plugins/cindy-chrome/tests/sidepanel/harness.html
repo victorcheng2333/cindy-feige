@@ -30,7 +30,9 @@ window.fakeChrome={
       log.push(m.type+':'+(m.request?.op||m.id||''));
       if(m.type==='cindy-cancel')return {ok:true};
       const op=m.request?.op;
-      if(op==='config')return {ok:true,locale:'zh-CN',features:['webpage-chat-v1']};
+      if(op==='config')return {ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1']};
+      if(op==='models')return {ok:true,preferences:'ok',favorites:[],recents:[{providerId:'anthropic',modelId:'claude-sonnet-5-5',agent:'cc'}],
+        models:['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}}))};
       if(op==='conversation'){
         setTimeout(()=>listeners.message.forEach(f=>f({type:'cindy-learning-progress',id:m.id,progress:{stage:'generating',text:'partial…'}})),300);
         await new Promise(r=>setTimeout(r,answerDelay));
@@ -53,6 +55,8 @@ const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+
   try{
     let f=await mount();await wait(400);
     const d=()=>f.contentDocument;
+    check('starts on the model used last in Cindy',d().getElementById('model').textContent.includes('Sonnet 5.5'),d().getElementById('model').textContent);
+    check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
     d().getElementById('question').value='What is page A about?';
     d().getElementById('question').dispatchEvent(new Event('input'));
     d().getElementById('composer').requestSubmit();

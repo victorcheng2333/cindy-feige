@@ -67,7 +67,7 @@ function readChatPage() {
   // Model picker state. selection = a configuration copy ({providerId,modelId,agent,effort?,fast?,favoriteUid?});
   // null = follow the plugin's model setting in Cindy.
   let selection=null,modelData={state:'idle',models:[],favorites:[],recents:[],preferences:'unsupported'},memory={},picker=null;
-  let translationSel=null,translationPicker=null,defaultModelName='';
+  let translationSel=null,translationPicker=null,defaultModelName='',followDefault=false,autoPicked=false;
   $('new-chat').append(icon('pen',17));
   // One-click page translation on every page; video subtitles stay in the video player itself.
   // Page translation runs in the page without opening its panel; the button shows the state.
@@ -159,17 +159,25 @@ function readChatPage() {
       // An older Cindy does not relay the model list yet: say so instead of showing an empty list.
       catch(error){if(modelData.state!=='ready'||error?.message==='INVALID_OPERATION')modelData={...modelData,state:'failed',error:error?.message};}
       picker?.refresh();translationPicker?.refresh();
-      if(selection&&modelData.state==='ready'&&!picker.resolveName(selection))setSelection(null);
+      if(selection&&modelData.state==='ready'&&!picker.resolveName(selection))setSelection(null,{remember:false});
+      if(modelData.state==='ready')pickLastUsed();
       if(modelData.state==='ready'&&features.includes('translation-model-v1'))refreshDefaultModelName();
       if(selection?.favoriteUid&&modelData.preferences==='ok'&&!modelData.favorites.some(f=>f.uid===selection.favoriteUid)){const {favoriteUid,...rest}=selection;setSelection(rest);}
     })().finally(()=>{if(modelsPromise===run)modelsPromise=null;});
     modelsPromise=run;return run;
   }
-  function setSelection(next){
+  // remember:false changes only this panel's choice; a pick by the user is saved ('follow' = the user picked Default).
+  function setSelection(next,{remember=true}={}){
     const label=next&&(picker?.resolveName(next)||next.label);
-    selection=next?{...next,...(label?{label}:{})}:null;
-    if(store)(selection?store.set({sidepanelModel:selection}):store.remove('sidepanelModel')).catch(()=>{});
+    selection=next?{...next,...(label?{label}:{})}:null;autoPicked=false;
+    if(remember){followDefault=!selection;if(store)store.set({sidepanelModel:selection||'follow'}).catch(()=>{});}
     picker?.paintTrigger();
+  }
+  // Like a new task in the app: without a pick of its own, the panel starts on the model you used last in Cindy.
+  function pickLastUsed(){
+    if(followDefault||(selection&&!autoPicked))return;
+    const recent=(modelData.recents||[]).map(r=>({providerId:r.providerId,modelId:r.modelId,agent:r.agent,...(r.effort?{effort:r.effort}:{}),...(r.fast?{fast:r.fast}:{})})).find(c=>picker.resolveName(c));
+    if(!recent)return;setSelection(recent,{remember:false});autoPicked=true;
   }
   // The exact route Cindy runs: the picked engine, effort (or the model's recommended one) and Fast.
   function routeFor(cfg){
@@ -338,7 +346,7 @@ function readChatPage() {
   chrome.tabs.onRemoved?.addListener(id=>{cancelTab(id);let gone=false;for(const [k,c] of chats)if(c.tabId===id){chats.delete(k);gone=true;}if(gone)persistChats();});
   chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='loading')cancelTab(id);if(id!==activeTabId)return;if(change.status==='loading')revision++;if(change.url||change.title||change.status==='complete')refresh(change.status==='complete').catch(()=>{});});
   windowId=(await chrome.windows.getCurrent()).id;
-  try{const saved=await store?.get(['sidepanelModel','sidepanelModelMemory']);const c=saved?.sidepanelModel;if(c&&typeof c==='object'&&typeof c.modelId==='string')selection=c;if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;}catch{}
+  try{const saved=await store?.get(['sidepanelModel','sidepanelModelMemory']);const c=saved?.sidepanelModel;if(c==='follow')followDefault=true;else if(c&&typeof c==='object'&&typeof c.modelId==='string')selection=c;if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;}catch{}
   await restoreChats();labels();await refresh();
   try{await configure();}catch(error){setStatus(U.error(error.message,locale),true);ready=true;controls();render();}
   if(features.includes('webpage-chat-models-v1'))loadModels();

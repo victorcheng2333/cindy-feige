@@ -24,22 +24,31 @@ if (!chrome) {
   console.error('No Chrome found. Set CHROME_BIN to a Chrome or chrome-headless-shell binary.');
   process.exit(1);
 }
-const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));
-try {
-  const run = spawnSync(chrome, [
-    '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files',
-    `--user-data-dir=${profile}`, '--virtual-time-budget=20000', '--dump-dom',
-    pathToFileURL(join(here, 'sidepanel/harness.html')).href,
-  ], {encoding: 'utf8', timeout: 60000});
-  const match = /<pre id="result">([\s\S]*?)<\/pre>/.exec(run.stdout || '');
-  const report = (match?.[1] || '').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
-  if (!report.startsWith('DONE')) {
-    console.error('Harness did not finish.', run.stderr?.slice(-2000) || '', report);
-    process.exit(1);
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote']];
+let n = 0, failed = false;
+for (const [name, page] of pages) {
+  const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));
+  try {
+    const run = spawnSync(chrome, [
+      '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
+      `--user-data-dir=${profile}`, '--virtual-time-budget=20000', '--dump-dom',
+      pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : ''),
+    ], {encoding: 'utf8', timeout: 60000});
+    const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');
+    const report = (match?.[1] || '').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+    if (!report.startsWith('DONE')) {
+      console.error(`[${name}] harness did not finish.`, run.stderr?.slice(-2000) || '', report);
+      failed = true;
+      continue;
+    }
+    const lines = report.split('\n').slice(1);
+    if (!lines.length) failed = true;
+    for (const line of lines) {
+      console.log(`${++n} [${name}] ${line}`);
+      if (!line.startsWith('ok ')) failed = true;
+    }
+  } finally {
+    rmSync(profile, {recursive: true, force: true});
   }
-  const lines = report.split('\n').slice(1);
-  lines.forEach((line, i) => console.log(`${i + 1} ${line}`));
-  process.exit(lines.length && lines.every(l => l.startsWith('ok ')) ? 0 : 1);
-} finally {
-  rmSync(profile, {recursive: true, force: true});
 }
+process.exit(failed ? 1 : 0);

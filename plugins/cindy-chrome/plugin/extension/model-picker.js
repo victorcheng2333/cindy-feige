@@ -1,7 +1,8 @@
 'use strict';
-// The side panel's model picker, rebuilt after the Cindy app's composer picker
-// (UnifiedModelPanel / UnifiedModelRow / ModelConfigFlyout): rail of views, search,
-// favorites and recents as configuration copies, effort slider, Fast and engine.
+// The side panel's model picker, laid out like the Cindy app's composer picker on the Mac
+// (UnifiedModelPanel / UnifiedModelRail / PickerSubTabs / ModelConfigFlyout): a rail with All,
+// this computer's providers, then each remote computer's providers with the remote mark; All
+// has All / Recent / Favorites tabs; opens on the selected model's provider; effort, Fast, engine.
 // Data comes only from what Cindy gives plugins; nothing here calls a model.
 (()=>{
   const NS='http://www.w3.org/2000/svg',MARKS=()=>globalThis.CindyModelMarks||{};
@@ -23,13 +24,14 @@
 
   // ---- Brand and engine marks (same data and rules as the app's ModelIconMark/ProviderMark) ----
   function providerMark(model,size=13){
-    const m=MARKS(),kind=(m.logos?.[model.logoKind]||['anthropic','openai','openai-spectrum','cindy','xd'].includes(model.logoKind))?model.logoKind:m.byId?.[model.providerId];
+    const base=String(model.providerId||'').startsWith('remote~')?String(model.providerId).split('~').slice(2).join('~'):model.providerId;
+    const m=MARKS(),kind=(m.logos?.[model.logoKind]||['anthropic','openai','openai-spectrum','cindy','xd'].includes(model.logoKind))?model.logoKind:(m.byId?.[model.providerId]||m.byId?.[base]);
     if(kind==='anthropic')return single(m.anthropic,size);
     if(kind==='openai'||kind==='openai-spectrum')return single(m.openai,size);
     if(kind==='cindy')return cindyMark(size);
     if(kind==='xd'){const s=svg(size,m.xd.viewBox);s.setAttribute('width',15);s.setAttribute('height',9);for(const d of m.xd.paths)path(s,d);return s;}
     if(kind&&m.logos?.[kind])return single(m.logos[kind],size);
-    const name=(model.provider||model.providerId||'').trim();if(!name)return el('span');
+    const name=(model.remote?.provider||model.provider||base||'').trim();if(!name)return el('span');
     return el('span','monogram',Array.from(name)[0].toUpperCase());
   }
   function modelMark(model,size=13){
@@ -48,6 +50,18 @@
     else for(const d of ['M3.6 6.6h16.8','M8.4 6.6v11.8','M15.6 6.6v9.6c0 1.5.9 2.2 2.4 2.2'])path(s,d,{fill:'none',stroke:'currentColor','stroke-width':2.4,'stroke-linecap':'round','stroke-linejoin':'round'});
     return s;
   }
+  // Remote models arrive as providerId remote~<device>~<provider> and provider "<name> · <computer>".
+  function placeOf(providerId,label){
+    if(!String(providerId).startsWith('remote~'))return null;
+    const rest=providerId.slice(7),cut=rest.indexOf('~'),deviceId=cut>0?rest.slice(0,cut):rest,text=label||'',i=text.lastIndexOf(' · ');
+    return {deviceId,device:i>=0?text.slice(i+3):deviceId.slice(0,12),provider:i>=0?text.slice(0,i):(text||rest.slice(cut+1))};
+  }
+  function remoteSignal(markSize){
+    const unit=markSize/12.5,size=unit*16,s=svg(size,'0 0 16 16');s.classList.add('mp-remote-signal');
+    Object.assign(s.style,{width:size+'px',height:size+'px',right:-3.5*unit+'px',top:-3.5*unit+'px',display:'block'});
+    path(s,'M12 1.4A2.6 2.6 0 0 1 14.6 4',{fill:'none',stroke:'currentColor','stroke-width':1.4,'stroke-linecap':'round'});
+    const c=document.createElementNS(NS,'circle');for(const [k,v] of Object.entries({cx:12.6,cy:3.4,r:.95,fill:'currentColor'}))c.setAttribute(k,v);s.append(c);return s;
+  }
   const formatContext=t=>t>=1e6?`${Number.isInteger(t/1e6)?t/1e6:Number((t/1e6).toFixed(1))}M`:t>=1000?`${Number.isInteger(t/1000)?t/1000:Number((t/1000).toFixed(0))}K`:String(t);
 
   // ---- Catalog: one row per provider+model, engines as candidates ----
@@ -56,7 +70,7 @@
     for(const m of list||[]){
       const key=m.route.providerId+'\n'+m.route.model;
       let row=rows.get(key);
-      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:m.name,provider:m.provider,description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
+      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:m.name,provider:m.provider,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
       row.visible||=m.visible!==false;
       row.engines.push({agent:m.route.agentKind,efforts:(m.efforts||[]).filter(e=>EFFORT_ORDER.includes(e)).sort((a,b)=>EFFORT_ORDER.indexOf(a)-EFFORT_ORDER.indexOf(b)),defaultEffort:m.defaultEffort||m.route.effort||'',supportsFastMode:m.supportsFastMode===true,route:m.route});
     }
@@ -66,7 +80,7 @@
   const configOf=c=>({providerId:c.providerId,modelId:c.modelId,agent:c.agent,...(c.effort?{effort:c.effort}:{}),...(c.fast?{fast:c.fast}:{})});
 
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
-    let copy=COPY.en,host=null,panel=null,inner=null,list=null,rail=null,search=null,flyout=null,view='all',query='',rows=[],flash=null;
+    let copy=COPY.en,host=null,panel=null,inner=null,list=null,rail=null,tabs=null,search=null,flyout=null,view='all',sub='all',query='',rows=[],flash=null;
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
     // Effective configuration of a model row: the live selection, then the row's memory, then recommended.
     function rowConfig(row){
@@ -103,12 +117,15 @@
 
     // ---- Panel ----
     function open(){
-      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;view='all';query='';rows=catalog(data().models);
+      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;query='';sub='all';rows=catalog(data().models);
+      // Like the app: open on the selected model's provider (this computer's or a remote one), otherwise All.
+      const picked=selected(),pickedRow=picked&&resolve(picked);view=pickedRow&&pickedRow.visible?'p:'+pickedRow.providerId:'all';
       host=el('div','mp-host');host.setAttribute('role','dialog');panel=el('div','mp-panel');inner=el('div','mp-inner');
       const searchRow=el('div','mp-search');searchRow.append(lucide('search',14));search=el('input');search.type='text';search.placeholder=copy.search;search.setAttribute('aria-label',copy.search);searchRow.append(search);
-      const body=el('div','mp-body');rail=el('div','mp-rail');list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);body.append(rail,list);
+      const body=el('div','mp-body'),col=el('div','mp-col');rail=el('div','mp-rail');tabs=el('div','mp-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',copy.all);
+      list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);col.append(tabs,searchRow,list);body.append(rail,col);
       const footer=el('div','mp-footer'),cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
-      inner.append(searchRow,body,footer);panel.append(inner);host.append(panel);document.body.append(host);
+      inner.append(body,footer);panel.append(inner);host.append(panel);document.body.append(host);
       search.addEventListener('input',()=>{query=search.value;draw();});
       paintTrigger();draw(true);place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
@@ -127,9 +144,9 @@
     // Fit the list to its content (capped). Measured when the panel opens or the catalog first
     // arrives, not on view switches, so moving between Recent/Favorites/All does not jump.
     function fit(){
-      const t=trigger.getBoundingClientRect(),body=inner.children[1];
-      body.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight,rail.scrollHeight))+'px';
-      return Math.min(Math.min(inner.firstChild.offsetHeight+body.offsetHeight+inner.lastChild.offsetHeight,560,innerHeight-120)+2,t.top-6-8);
+      const t=trigger.getBoundingClientRect(),body=inner.firstChild,head=list.offsetTop-list.parentElement.offsetTop;
+      body.style.height=Math.max(Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+head,Math.min(rail.scrollHeight,LIST_MAX+head))+'px';
+      return Math.min(Math.min(body.offsetHeight+inner.lastChild.offsetHeight,560,innerHeight-120)+2,t.top-6-8);
     }
     function settle(){search?.focus({preventScroll:true});scrollToSelected();}
     function close(){
@@ -148,13 +165,30 @@
       else if(e.key==='ArrowLeft'&&row.dataset.custom){e.preventDefault();row.querySelector('.mp-customize')?.click();}
     }
 
-    // ---- Rail ----
+    // ---- Rail: All, this computer's providers, then one block per remote computer ----
     function drawRail(){
       hideTooltip();rail.replaceChildren();
-      const cell=(id,label,content)=>{const b=el('button','mp-cell');b.type='button';b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(view===id&&!(query&&id!=='all')));if(query?id==='all':view===id)b.classList.add('active');b.append(content);b.onclick=()=>{view=id;if(query){query='';search.value='';}draw();};tooltip(b,label);rail.append(b);};
-      cell('recent',copy.recent,lucide('history',16));cell('favorites',copy.favorites,lucide('star',16,{fill:view==='favorites'&&!query}));
-      rail.append(el('div','mp-sep'));cell('all',copy.all,lucide('grid',16));
-      const seen=new Set();for(const r of rows.filter(r=>r.visible)){if(seen.has(r.providerId))continue;seen.add(r.providerId);const box=el('span','mp-cell-mark');box.append(providerMark(r,13));cell('p:'+r.providerId,r.provider||r.providerId,box);}
+      const cell=(id,label,content)=>{const on=query?id==='all':view===id,b=el('button','mp-cell'+(on?' active':''));b.type='button';b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(on));b.append(content);
+        b.onclick=()=>{view=id;if(query){query='';search.value='';}draw();};tooltip(b,label);rail.append(b);};
+      const mark=(row,remote)=>{const box=el('span','mp-cell-mark');const wrap=el('span','mp-mark-wrap');wrap.append(providerMark(row,13));if(remote)wrap.append(remoteSignal(13));box.append(wrap);return box;};
+      cell('all',copy.all,lucide('grid',16));
+      const local=new Map(),remote=new Map();
+      for(const r of rows.filter(r=>r.visible)){
+        if(!r.remote){if(!local.has(r.providerId))local.set(r.providerId,r);continue;}
+        if(!remote.has(r.remote.deviceId))remote.set(r.remote.deviceId,new Map());
+        const providers=remote.get(r.remote.deviceId);if(!providers.has(r.providerId))providers.set(r.providerId,r);
+      }
+      for(const r of local.values())cell('p:'+r.providerId,r.provider||r.providerId,mark(r,false));
+      for(const providers of remote.values()){rail.append(el('div','mp-sep'));for(const r of providers.values())cell('p:'+r.providerId,r.remote.provider+' · '+r.remote.device,mark(r,true));}
+    }
+    // ---- All / Recent / Favorites tabs on the All cell (the app's PickerSubTabs) ----
+    function drawTabs(){
+      tabs.replaceChildren();tabs.hidden=view!=='all'||!!query.trim();if(tabs.hidden)return;
+      for(const [id,label,icon] of [['all',copy.all,'grid'],['recent',copy.recent,'history'],['favorites',copy.favorites,'star']]){
+        const on=sub===id,b=el('button','mp-tab');b.type='button';b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',label);
+        const i=el('span','mp-tab-icon');i.append(lucide(icon,14,{fill:icon==='star'&&on}));b.append(i);if(on)b.append(el('span','mp-tab-label',label));else tooltip(b,label);
+        b.onclick=()=>{if(sub===id)return;sub=id;draw();};tabs.append(b);
+      }
     }
     let tip=null,tipTimer=0;
     function hideTooltip(){clearTimeout(tipTimer);tip?.remove();tip=null;}
@@ -166,12 +200,12 @@
     // ---- List ----
     function matches(row){if(!query.trim())return true;const hay=[row.modelId,row.name,row.description,row.provider].join(' ').toLowerCase().replace(/\s+/g,'');return query.toLowerCase().split(/\s+/).filter(Boolean).every(w=>hay.includes(w));}
     function draw(initial){
-      if(!host)return;drawRail();list.replaceChildren();glide=null;
+      if(!host)return;drawRail();drawTabs();list.replaceChildren();glide=null;
       const d=data(),sections=[];
       if(d.state==='loading'){const n=el('div','mp-empty');n.append(el('span','mp-spinner'),el('span',undefined,copy.loading));list.append(n);return;}
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
-      const prefsOk=d.preferences==='ok',effective=query.trim()?'all':view;
+      const searching=!!query.trim(),prefsOk=d.preferences==='ok',effective=searching?'all':view==='all'?sub:view;
       const favRows=(d.favorites||[]).map(f=>({fav:f,row:resolve(f)})).filter(x=>x.row&&matches(x.row));
       if(effective==='recent'){
         if(!prefsOk)return note(d.preferences);
@@ -186,12 +220,13 @@
         const provider=effective.startsWith('p:')?effective.slice(2):null;
         const favs=favRows.filter(x=>!provider||x.row.providerId===provider);
         if(favs.length)sections.push({title:copy.favorites,items:favs.map(x=>({kind:'favorite',cfg:configOf(x.fav),uid:x.fav.uid,row:x.row}))});
-        const groups=new Map();for(const r of rows.filter(r=>r.visible&&matches(r)&&(!provider||r.providerId===provider))){if(!groups.has(r.providerId))groups.set(r.providerId,[]);groups.get(r.providerId).push(r);}
+        // All lists this computer's models; a remote computer's models are under its own rail cells. Search covers both.
+        const groups=new Map();for(const r of rows.filter(r=>r.visible&&matches(r)&&(provider?r.providerId===provider:searching||!r.remote))){if(!groups.has(r.providerId))groups.set(r.providerId,[]);groups.get(r.providerId).push(r);}
         for(const items of groups.values())sections.push({title:items[0].provider||items[0].providerId,items:items.map(row=>({kind:'model',cfg:rowConfig(row),row}))});
         if(!sections.length)return empty(copy.noMatch);
       }
       // "Default" follows Cindy Chrome's own model setting; the only way back after picking a model.
-      if(effective==='all'&&!query.trim())list.append(defaultRow());
+      if(effective==='all'&&!searching)list.append(defaultRow());
       for(const s of sections){list.append(el('div','mp-section',s.title));for(const item of s.items)list.append(rowEl(item,effective));}
       const hl=el('span','mp-glide');list.prepend(hl);glide=hl;
       if(flyout?.anchor){flyout.row=[...list.querySelectorAll('.mp-row')].find(r=>r.dataset.anchor===flyout.anchor)||null;if(flyout.row)moveGlide(flyout.row);}
@@ -207,7 +242,7 @@
       if(!row){glide.classList.remove('on');return;}
       row.classList.add('glided');glide.style.transform=`translateY(${row.offsetTop}px)`;glide.style.height=row.offsetHeight+'px';glide.style.left=row.offsetLeft+'px';glide.style.width=row.offsetWidth+'px';glide.classList.add('on');
     }
-    function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
+    function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r&&list.clientHeight>=r.offsetHeight*3)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
 
     function defaultRow(){
       const on=!selected(),r=el('div','mp-row'+(on?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(on));r.dataset.anchor='default';

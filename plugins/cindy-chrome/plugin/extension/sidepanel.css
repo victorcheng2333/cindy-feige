@@ -110,10 +110,21 @@ textarea:disabled{opacity:.6}
 .mp-panel.open .mp-inner{transition:opacity .14s cubic-bezier(.16,1,.3,1) 50ms,transform .14s cubic-bezier(.16,1,.3,1) 50ms}
 .mp-panel.open.settled .mp-inner,.mp-panel.settled .mp-inner{opacity:1;transform:none}
 @media(prefers-reduced-motion:reduce){.mp-panel,.mp-inner{transition:none!important}}
-.mp-search{display:flex;align-items:center;gap:8px;flex:none;padding:12px 14px;border-bottom:1px solid var(--sp-border);color:var(--sp-tertiary)}
+.mp-search{display:flex;align-items:center;gap:8px;flex:none;margin:8px 8px 0;padding:6px 10px;border:1px solid var(--sp-border);border-radius:8px;color:var(--sp-tertiary)}
+.mp-search:focus-within{border-color:var(--sp-scroll-hover,var(--sp-border))}
 .mp-search input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--sp-text);font:inherit;font-size:13px;line-height:20px;padding:0}
 .mp-search input::placeholder{color:var(--sp-input-placeholder)}
 .mp-body{display:flex;flex:0 1 auto;min-height:0;height:264px}
+.mp-col{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.mp-tabs{display:flex;align-items:center;gap:2px;flex:none;padding:8px 10px;border-bottom:1px solid var(--sp-border);overflow-x:auto;scrollbar-width:none}
+.mp-tabs[hidden]{display:none}
+.mp-tab{display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;height:28px;min-width:28px;padding:0 6px;border-radius:999px;color:var(--sp-tertiary);font-size:12px;line-height:16px;transition:background-color .15s,color .15s}
+.mp-tab:hover{background:var(--sp-hover);color:var(--sp-text)}
+.mp-tab[aria-pressed="true"]{padding:0 10px 0 8px;background:var(--sp-hover);color:var(--sp-text);font-weight:500}
+.mp-tab-icon{display:grid;place-items:center;width:16px;height:16px}
+.mp-tab-label{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-mark-wrap{position:relative;display:inline-grid;place-items:center}
+.mp-remote-signal{position:absolute;pointer-events:none;overflow:visible}
 .mp-rail{display:flex;flex-direction:column;align-items:center;gap:2px;flex:none;width:48px;padding:8px 6px;overflow-y:auto;scrollbar-width:none;border-right:1px solid var(--sp-border)}
 .mp-rail::-webkit-scrollbar{display:none}
 .mp-cell{display:grid;place-items:center;flex:none;width:34px;height:38px;border-radius:9px;color:var(--sp-tertiary);transition:background-color .15s,color .15s}
