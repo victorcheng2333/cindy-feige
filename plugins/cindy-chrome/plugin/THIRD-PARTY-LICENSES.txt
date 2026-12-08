@@ -8,7 +8,8 @@ Source: https://github.com/markedjs/marked
 License: MIT; full text: extension/vendor/marked-LICENSE.md
 
 --------------------------------------------------------------------------------
-Lucide (https://lucide.dev) — the outline icons in the side panel and model picker.
+Lucide (https://lucide.dev) — the "dog" icon used for the extension icons (extension/icons/*.png
+and the inlined copy in extension/brand-icon.js), and the outline icons in the side panel and model picker.
 
 ISC License
 
@@ -27,13 +28,3 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
---------------------------------------------------------------------------------
-OpenMoji (https://openmoji.org) — emoji 1F436 "dog face", black line version, used for
-the extension icons (extension/icons/*.png and the inlined copy in extension/brand-icon.js).
-Adapted: recoloured to a single grey and drawn with thicker lines at small sizes.
-Source SVG and render script: scripts/make-icons.sh (in the Cindy fork's plugins/cindy-chrome).
-
-License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
-https://creativecommons.org/licenses/by-sa/4.0/
-Attribution: All emojis designed by OpenMoji – the open-source emoji and icon project.
-The adapted icons are shared under the same license.
