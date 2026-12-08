@@ -425,6 +425,26 @@ describe('精简任务列表跨 harness 切换', () => {
   });
 });
 
+describe('引擎切换栏下不显示切换提示小字', () => {
+  it.each([
+    ['cc', 'Codex'],
+    ['cc', 'Pi'],
+    ['cc', 'Agy'],
+    ['codex', 'Claude'],
+  ] as const)('当前引擎 %s，点到 %s 标签后只切换列表，不出现提示', async (currentVendor, tabName) => {
+    renderPanel({ devices: [], selectedDeviceId: null }, {
+      unifiedPanel: false, compactProviderList: true, onUnifiedSelect: undefined,
+      vendorKey: currentVendor,
+      unifiedAgents: ['claude-code', 'codex', 'pi', 'antigravity'],
+      agentSwitch: { currentVendor, onSwitch: vi.fn(async () => true) },
+    });
+    const tab = screen.getByRole('tab', { name: tabName });
+    await act(async () => { fireEvent.click(tab); });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByText(/agentSwitch\.hint/)).toBeNull();
+  });
+});
+
 describe('新任务引擎标签', () => {
   it('切引擎恢复草稿选择，继续选模型提交完整配置，并隐藏关闭的 Pi', async () => {
     const originalLocal = catalogs.local;
