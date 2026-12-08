@@ -2,7 +2,7 @@
 // The side panel's model picker, laid out like the Cindy app's composer picker on the Mac
 // (ModelSelector with the engine bar): pick the engine first (Claude Code / Codex / Pi), then one
 // list with this computer's providers and, below, each remote computer's providers under its name;
-// search; per-model effort and Fast in the configuration card.
+// per-model effort and Fast in the configuration card.
 // Data comes only from what Cindy gives plugins; nothing here calls a model.
 (()=>{
   const NS='http://www.w3.org/2000/svg',MARKS=()=>globalThis.CindyModelMarks||{};
@@ -76,7 +76,7 @@
   // Engines in the order the app's engine bar shows them.
   const ENGINE_ORDER=['cc','codex','pi'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
-    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,searchRow=null,search=null,footer=null,flyout=null,engine='cc',query='',rows=[];
+    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',query='',rows=[];
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
     const engines=()=>{const all=new Set(rows.filter(r=>r.visible).flatMap(r=>r.engines.map(e=>e.agent)));return [...ENGINE_ORDER.filter(a=>all.has(a)),...[...all].filter(a=>!ENGINE_ORDER.includes(a))];};
     const isPicked=(row,sel=selected())=>!!sel&&sel.agent===engine&&sel.providerId===row.providerId&&sel.modelId===row.modelId;
@@ -106,17 +106,15 @@
       box.setAttribute('aria-expanded',String(!!host));
     }
 
-    // ---- Panel: engine bar, search, one list (this computer, then each remote computer), configure ----
+    // ---- Panel: engine bar, one list (this computer, then each remote computer), configure ----
     function open(){
       if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;query='';rows=catalog(data().models);
       const sel=selected(),available=engines();engine=sel&&available.includes(sel.agent)?sel.agent:(available.includes('cc')?'cc':available[0]||'cc');
       host=el('div','mp-host');host.setAttribute('role','dialog');panel=el('div','mp-panel');inner=el('div','mp-inner');
       bar=el('div','mp-engines');bar.setAttribute('role','tablist');bar.setAttribute('aria-label',copy.engine);
-      searchRow=el('div','mp-search');searchRow.append(lucide('search',14));search=el('input');search.type='text';search.placeholder=copy.search;search.setAttribute('aria-label',copy.search);searchRow.append(search);
       list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
       footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
-      inner.append(bar,searchRow,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
-      search.addEventListener('input',()=>{query=search.value;closeFlyout();draw();});
+      inner.append(bar,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
       paintTrigger();draw();place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
     }
@@ -135,10 +133,10 @@
     function fit(){
       const t=trigger.getBoundingClientRect();list.style.height='auto';
       list.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+'px';
-      const gaps=[bar,searchRow].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
-      return Math.min(Math.min(bar.offsetHeight+searchRow.offsetHeight+list.offsetHeight+footer.offsetHeight+gaps,560,innerHeight-120)+2,t.top-6-8);
+      const gaps=[bar].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
+      return Math.min(Math.min(bar.offsetHeight+list.offsetHeight+footer.offsetHeight+gaps,560,innerHeight-120)+2,t.top-6-8);
     }
-    function settle(){search?.focus({preventScroll:true});scrollToSelected();}
+    function settle(){(list.querySelector('.mp-row.selected')||bar.querySelector('.mp-engine-tab.active'))?.focus({preventScroll:true});scrollToSelected();}
     function close(){
       if(!host)return;closeFlyout();
       document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',keys,true);window.removeEventListener('resize',close);
@@ -174,8 +172,6 @@
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
       const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine)&&matches(r));
-      // "Default" follows Cindy Chrome's own model setting; the only way back after picking a model.
-      if(!searching)list.append(defaultRow());
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
       const divider=()=>{if(list.querySelector('.mp-row,.mp-section,.mp-device'))list.append(el('div','mp-divider'));};
       for(const items of byProvider(shown.filter(r=>!r.remote))){divider();list.append(el('div','mp-section',items[0].provider||items[0].providerId));for(const row of items)list.append(rowEl(row));}
@@ -199,11 +195,6 @@
     }
     function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r&&list.clientHeight>=r.offsetHeight*3)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
 
-    function defaultRow(){
-      const on=!selected(),r=el('div','mp-row'+(on?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(on));r.dataset.anchor='default';
-      const line=el('div','mp-line');line.append(el('span','mp-icon'),el('span','mp-name',status.defaultLabel()));r.append(line);
-      r.onclick=()=>{select(null);close();status.done();};return r;
-    }
     function rowEl(row){
       const cfg=rowConfig(row),picked=isPicked(row),e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
       const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=row.key;
