@@ -41,7 +41,7 @@ function portPair(name){
 let panelPorts=[];
 window.fakeChrome={
   tabs:{
-    query:async()=>Object.values(tabs).filter(t=>t.active).map(t=>({...t})),
+    query:async q=>Object.values(tabs).filter(t=>q?.active?t.active:true).map(t=>({...t})),
     sendMessage:async()=>({ok:true,translated:false}),
     create:async()=>({}),
     onActivated:{addListener:f=>listeners.activated.push(f)},
@@ -82,6 +82,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('starts on the model used last in Cindy',$('model').textContent.includes('Sonnet 5.5'),$('model').textContent);
     check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
     check('the page goes with questions without a page chip above the box',!d().querySelector('.chip')&&$('context').hidden&&$('question').placeholder.includes('网页'),d().getElementById('context').textContent);
+    check('an empty box keeps its resting height however narrow the panel was when it opened',(()=>{const q=$('question');const before=q.offsetHeight;f.style.width='24px';q.dispatchEvent(new Event('input'));const narrow=q.style.height;f.style.width='400px';return before<=60&&(narrow===''||narrow==='auto');})(),$('question').style.height+' '+$('question').offsetHeight);
     check('privacy note only in the empty state, not under the box',!!d().querySelector('.empty .privacy')&&!d().querySelector('footer .privacy'),'');
     await submit(f,'What is page A about?');
     await wait(300);
@@ -147,15 +148,60 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('history lists earlier chats',rows.length>=1&&rows[0].textContent.includes('a.example'),d().getElementById('history-view').textContent.slice(0,200));
     rows[0].querySelector('.history-open').click();await wait(200);
     check('opening a history chat shows it',texts(f).length>=6&&service._chats.get(oldChat)?.tabId===1,JSON.stringify(texts(f)));
-    // Enter while answering does not send a second question.
+    // Enter while answering queues the next question; it is sent when the answer is done.
     await submit(f,'One more');const before=requests.length;
     await type(f,'typed while answering');
-    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(50);
-    check('Enter waits for the answer',requests.length===before&&$('question').value==='typed while answering',String(requests.length-before));
+    check('send stays available next to stop while answering',!$('send').hidden&&!$('stop').hidden&&$('send').dataset.glyph==='clock',$('send').dataset.glyph);
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
+    check('Enter queues while answering',requests.length===before&&$('question').value===''&&d().querySelector('.queued-text')?.textContent==='typed while answering',String(requests.length-before)+' '+$('question').value);
+    await wait(answerDelay+300);
+    check('the queued question is sent after the answer',requests.at(-1).request.instruction==='typed while answering'&&!d().querySelector('.queued'),requests.at(-1).request.instruction);
+    await type(f,'queued then stopped');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
-    check('Esc stops the answer',!d().querySelector('.assistant-live')&&$('stop').hidden,'still running');
+    check('Esc stops the answer and returns queued questions to the box',!d().querySelector('.assistant-live')&&$('stop').hidden&&$('question').value==='queued then stopped'&&!d().querySelector('.queued'),$('question').value);
+    await type(f,'');
+    // The last question can be taken back and edited.
+    const turns=texts(f).length;
+    [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
+    check('editing takes the last question back into the box',$('question').value==='typed while answering'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
+    await submit(f,'typed while answering, revised');
+    check('the revised question says it replaces the earlier one',JSON.parse(requests.at(-1).request.context).revised===true,requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    // Up arrow in an empty box recalls earlier questions.
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true}));
+    check('up arrow recalls the last question',$('question').value==='typed while answering, revised',$('question').value);
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+    check('down arrow returns to the empty box',$('question').value==='',$('question').value);
+    // "/" opens quick prompts; picking one fills the box.
+    await type(f,'/');
+    check('typing / lists quick prompts',!$('menu').hidden&&d().querySelectorAll('.menu-item').length===6,String(d().querySelectorAll('.menu-item').length));
+    await type(f,'/要点');
+    check('the list filters as you type',d().querySelectorAll('.menu-item').length===1&&d().querySelector('.menu-label').textContent==='要点',String(d().querySelectorAll('.menu-item').length));
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(50);
+    check('Enter picks the prompt instead of sending',$('menu').hidden&&$('question').value==='用列表列出这个网页的关键要点。'&&requests.at(-1).request.instruction!=='/要点',$('question').value);
+    await type(f,'');
+    // The + button adds other open tabs to the question.
+    $('attach').click();await wait(50);
+    check('the + button offers tabs and prompts',d().querySelectorAll('.menu-item').length===2,String(d().querySelectorAll('.menu-item').length));
+    d().querySelector('.menu-item').click();await wait(100);
+    check('only other webpages are offered',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='Page B',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
+    d().querySelector('.menu-item').click();await wait(100);
+    check('a picked tab shows as a chip',d().querySelector('.chip.tab .chip-text')?.textContent==='Page B',$('context').textContent);
+    await submit(f,'Compare the two pages');
+    last=requests.at(-1);
+    check('the added tab rides along in the page text',last.request.text.includes('## Other tab: Page B (https://b.example/page)')&&last.request.text.includes('Readable text of Page B')&&JSON.parse(last.request.context).tabs===1&&!!d().querySelector('.user-tabs'),last.request.text.slice(0,200));
+    await wait(answerDelay+200);
+    // A selection on the page becomes the quote while the panel shows that tab, and leaves with it.
+    await service.selection(1,'live selected text');await wait(80);
+    check('the page selection shows as a quote',d().querySelector('.chip.quote .chip-text')?.textContent==='live selected text',$('context').textContent);
+    await service.selection(1,'');await wait(80);
+    check('clearing the selection removes the quote',!d().querySelector('.chip.quote'),$('context').textContent);
+    await service.selection(1,'again selected');await wait(80);
+    d().querySelector('.chip.quote .chip-close').click();await wait(80);
+    await service.selection(1,'again selected');await wait(80);
+    check('a removed quote does not come straight back',!d().querySelector('.chip.quote'),$('context').textContent);
     // Closing a tab stops its question; the chat stays in history.
-    await submit(f,'Before closing');
+    await type(f,'');await submit(f,'Before closing');
     await service.tabClosed(1);await wait(100);
     check('closed tab stops its question',!service._chats.get(oldChat)?.pending&&service.history().some(h=>h.id===oldChat),JSON.stringify(service.history()).slice(0,200));
     // Picker: Pi is left out.

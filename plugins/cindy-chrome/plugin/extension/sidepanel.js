@@ -21,6 +21,10 @@
     trash:['M3 6h18','M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6','M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'],
     refresh:['M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8','M21 3v5h-5','M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16','M8 16H3v5'],
     quote:['M17 6H3','M21 12H8','M21 18H8','M3 12v6'],
+    arrowDown:['M12 5v14','m19 12-7 7-7-7'],
+    window:['M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z','M2 10h20'],
+    zap:['M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z'],
+    clock:['M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20','M12 6v6l4 2'],
   };
   function icon(name,size=16,stroke=1.75){
     const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
@@ -33,11 +37,17 @@
   const en={defaultModel:'Default model',chooseModel:'Choose model',newChat:'New chat',history:'Chats',continueInCindy:'Continue in Cindy',opening:'Opening in Cindy…',translatePage:'Translate',showOriginal:'Original',reloadPage:'Refresh this page, then try again.',translateHint:'Translate this page into your language',originalHint:'Remove the translations',settings:'Settings',back:'Back',target:'Translate to',webMode:'Display',bilingual:'Bilingual',translationOnly:'Translation only',autoSite:'Translate this site automatically',autoSiteHint:'Applies to {{site}}',selectionButton:'Show Cindy button when selecting text',autoVideo:'Turn on subtitles automatically for videos',translationModel:'Model for translation and subtitles',translationModelHint:'Used for page translation and video subtitles',translationDefault:'Follow Cindy',translationSaved:'Saved. New translations use this model.',stagePreparing:'Preparing…',stageQueued:'Waiting for the model…',stageSending:'Sending to {{model}}…',stageThinking:'{{model}} is thinking…',changeInCindy:'Change in Cindy',tabGroups:'Group the tabs Cindy opens',tabGroupsHint:'When Cindy operates your browser, the tabs it opens go into a red "Cindy automation" group. Your own tabs are never moved.',
     ask:'Ask about this page…',askAny:'Ask Cindy anything…',emptyTitle:'Ask about this page',emptyTitleAny:'What can I help with?',emptyBody:'Cindy reads the page you are viewing when you send.',emptyBodyAny:'No webpage is attached. Ask anything.',
     suggest:{article:['Summarize this page','List the key points','Explain the hard parts in simple words'],video:['Summarize this video','List the main points in order','What are the key takeaways?'],code:['Summarize this page','Explain the key concepts and how to use them','Show an example']},
-    privacy:'Page text is sent to your AI when you send.',partial:'Only part of this page was read.',noText:'This page has no readable text, so Cindy answered without it.',upgrade:'Update Cindy Chrome in Cindy to use webpage chat.',stopped:'Stopped',send:'Send',stop:'Stop',thinking:'Reading the page…',copy:'Copy',copied:'Copied',regenerate:'Regenerate',removeQuote:'Remove quote',historyEmpty:'No chats yet.',deleteChat:'Delete chat',answering:'Answering…',noTask:'Ask something first, then continue in Cindy.',openFailed:'Could not open this chat in Cindy. Check that Cindy is running.',justNow:'just now',chatFailed:'Cindy ran into a problem answering this question. Try again or pick another model.'};
+    privacy:'Page text is sent to your AI when you send.',partial:'Only part of this page was read.',noText:'This page has no readable text, so Cindy answered without it.',upgrade:'Update Cindy Chrome in Cindy to use webpage chat.',stopped:'Stopped',send:'Send',stop:'Stop',thinking:'Reading the page…',copy:'Copy',copied:'Copied',regenerate:'Regenerate',removeQuote:'Remove quote',historyEmpty:'No chats yet.',deleteChat:'Delete chat',answering:'Answering…',noTask:'Ask something first, then continue in Cindy.',openFailed:'Could not open this chat in Cindy. Check that Cindy is running.',justNow:'just now',chatFailed:'Cindy ran into a problem answering this question. Try again or pick another model.',
+    queueSend:'Send after this answer',askMore:'Ask a follow-up…',attach:'Add',addTabs:'Add tabs',addTabsHint:'Use other open pages in this question',prompts:'Quick prompts',promptsHint:'Type / in the box to open these',noTabs:'No other webpages are open in this window.',tabsLimit:'Up to 3 tabs',removeTab:'Remove tab',queued:'Queued',removeQueued:'Remove from queue',edit:'Edit and resend',toBottom:'Jump to latest',today:'Today',yesterday:'Yesterday',earlier:'Earlier',withTabs:'{{n}} more tabs',
+    myPrompts:'My prompts',builtinPrompts:'Built-in',noPromptMatch:'No matching prompt. Keep typing to ask it as is.',promptsSetting:'Quick prompts',promptsSettingHint:'Type / in the box to use them',promptName:'Name',promptText:'What Cindy should do',addPrompt:'Add',deletePrompt:'Delete prompt',
+    builtins:[['Summarize','Summarize this page in a few short paragraphs.'],['Key points','List the key points of this page as bullets.'],['Explain simply','Explain the hard parts of this page in simple words.'],['Translate','Translate the main content of this page into Chinese, keeping its structure.'],['Action items','List the action items and decisions on this page, with who and when if stated.'],['Extract data','Extract the main data on this page into a table.']]};
   const zh={defaultModel:'默认模型',chooseModel:'选择模型',newChat:'新聊天',history:'历史对话',continueInCindy:'在 Cindy 中继续',opening:'正在 Cindy 中打开…',translatePage:'翻译',showOriginal:'原文',reloadPage:'请刷新这个网页后再试。',translateHint:'把这个网页翻译成你的语言',originalHint:'去掉译文',settings:'设置',back:'返回',target:'翻译为',webMode:'显示方式',bilingual:'双语',translationOnly:'仅译文',autoSite:'此网站自动翻译',autoSiteHint:'适用于 {{site}}',selectionButton:'选中文字时显示 Cindy 按钮',autoVideo:'打开视频时自动开启字幕',translationModel:'翻译和字幕使用的模型',translationModelHint:'网页翻译和视频字幕都用它',translationDefault:'跟随 Cindy',translationSaved:'已保存，之后的翻译使用这个模型。',stagePreparing:'正在准备…',stageQueued:'正在等待模型…',stageSending:'正在发送给 {{model}}…',stageThinking:'{{model}} 正在思考…',changeInCindy:'在 Cindy 中更改',tabGroups:'把 Cindy 打开的标签页放进分组',tabGroupsHint:'Cindy 自动操作浏览器时，它打开的标签页会归入红色的「Cindy 自动操作」分组。你自己的标签页不会被移动。',
     ask:'问问当前网页…',askAny:'问 Cindy 任何问题…',emptyTitle:'问问这个网页',emptyTitleAny:'有什么可以帮你？',emptyBody:'发送时，Cindy 会读取你正在看的网页。',emptyBodyAny:'这次没有附带网页，直接提问即可。',
     suggest:{article:['总结这个网页','列出关键要点','用简单的话解释难懂的部分'],video:['总结这个视频','按顺序列出主要内容','有哪些关键结论？'],code:['总结这个页面','解释关键概念和用法','给一个示例']},
-    privacy:'发送时会把网页文字交给你配置的 AI。',partial:'本次只读取了部分网页内容。',noText:'当前网页没有可读取的文字，这次没有附带网页回答。',upgrade:'请在 Cindy 中更新 Cindy Chrome 插件后使用网页聊天。',stopped:'已停止',send:'发送',stop:'停止',thinking:'正在阅读网页…',copy:'复制',copied:'已复制',regenerate:'重新生成',removeQuote:'去掉引用',historyEmpty:'还没有历史对话。',deleteChat:'删除对话',answering:'回答中…',noTask:'先问一个问题，再到 Cindy 中继续。',openFailed:'没能在 Cindy 中打开这个对话，请确认 Cindy 正在运行。',justNow:'刚刚',chatFailed:'Cindy 回答这个问题时出错了，请重试或换一个模型。'};
+    privacy:'发送时会把网页文字交给你配置的 AI。',partial:'本次只读取了部分网页内容。',noText:'当前网页没有可读取的文字，这次没有附带网页回答。',upgrade:'请在 Cindy 中更新 Cindy Chrome 插件后使用网页聊天。',stopped:'已停止',send:'发送',stop:'停止',thinking:'正在阅读网页…',copy:'复制',copied:'已复制',regenerate:'重新生成',removeQuote:'去掉引用',historyEmpty:'还没有历史对话。',deleteChat:'删除对话',answering:'回答中…',noTask:'先问一个问题，再到 Cindy 中继续。',openFailed:'没能在 Cindy 中打开这个对话，请确认 Cindy 正在运行。',justNow:'刚刚',chatFailed:'Cindy 回答这个问题时出错了，请重试或换一个模型。',
+    queueSend:'这条回答完成后发送',askMore:'继续聊一聊…',attach:'添加',addTabs:'添加标签页',addTabsHint:'把其他打开的网页一起带进这次提问',prompts:'快捷指令',promptsHint:'在输入框里输入 / 也能打开',noTabs:'这个窗口里没有其他可添加的网页。',tabsLimit:'最多添加 3 个',removeTab:'移除标签页',queued:'排队中',removeQueued:'取消排队',edit:'修改后重发',toBottom:'回到最新',today:'今天',yesterday:'昨天',earlier:'更早',withTabs:'另附 {{n}} 个标签页',
+    myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
+    builtins:[['总结','用几段话总结这个网页。'],['要点','用列表列出这个网页的关键要点。'],['通俗解释','用简单的话解释这个网页里难懂的部分。'],['翻译','把这个网页的主要内容翻译成中文，保留原有结构。'],['行动项','列出这个网页里的待办事项和决定，写明负责人和时间（如果有）。'],['提取数据','把这个网页里的主要数据整理成表格。']]};
   let locale='en',copy=en,tab=null,windowId,lookup=0,ready=false,configured=false,features=[],chat=null,shownChatId=null;
   const pageable=t=>!!t&&/^https?:/.test(t.url||'');
   const attached=()=>!!chat&&pageable(tab)&&!chat.detached;
@@ -100,7 +110,11 @@
   function labels(){copy=locale==='zh-CN'?zh:en;document.documentElement.lang=locale;
     for(const [id,label] of [['new-chat',copy.newChat],['history',copy.history],['continue',copy.continueInCindy],['settings',copy.settings],['send',copy.send],['stop',copy.stop]]){$(id).setAttribute('aria-label',label);$(id).title=label;}
     paintTools();paintContext();$('model').title=copy.chooseModel;picker?.paintTrigger();}
-  function grow(){const q=$('question');q.style.height='auto';q.style.height=Math.min(Math.max(q.scrollHeight,48),220)+'px';paintCount();}
+  // An empty box keeps its resting height: while the panel is still sliding open it is a few pixels
+  // wide, and measuring then counts the placeholder wrapped one character per line.
+  function grow(){const q=$('question');q.style.height='auto';if(q.value)q.style.height=Math.min(Math.max(q.scrollHeight,48),220)+'px';paintCount();}
+  // A draft is measured again once the panel has its real width.
+  if(typeof ResizeObserver==='function'){let width=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==width){width=w;grow();}}).observe($('question'));}
   function paintCount(){const n=$('question').value.length,max=Number($('question').maxLength)||4000,c=$('count');c.hidden=n<max*.8;c.textContent=n.toLocaleString()+' / '+max.toLocaleString();c.classList.toggle('full',n>=max);}
 
   // ---- Composer context: the page (removable) and a quoted passage ----
@@ -110,20 +124,42 @@
       const q=el('div','chip quote');q.title=chat.quote;q.append(el('span','chip-icon'),el('span','chip-text',chat.quote));q.firstChild.append(icon('quote',13));
       const x=iconButton('chip-close','x',copy.removeQuote,12);x.onclick=()=>{send({type:'quote',chatId:chat.id,quote:null});};q.append(x);row.append(q);
     }
+    for(const t of chat?.tabs||[]){
+      const c=el('div','chip tab');c.title=t.url;const mark=el('span','chip-icon');
+      if(/^(https?:|data:image\/)/.test(t.favicon||'')){const img=el('img','favicon');img.alt='';img.src=t.favicon;img.onerror=()=>mark.replaceChildren(icon('window',13));mark.append(img);}else mark.append(icon('window',13));
+      c.append(mark,el('span','chip-text',t.title));
+      const x=iconButton('chip-close','x',copy.removeTab,12);x.onclick=()=>send({type:'tabs',chatId:chat.id,tabs:chat.tabs.filter(o=>o.id!==t.id)});c.append(x);row.append(c);
+    }
     // The page always goes with a question asked on a webpage, so it is not shown; a chat left
     // without it by an earlier version gets it back.
     if(chat?.detached)send({type:'detach',chatId:chat.id,detached:false});
     row.hidden=!row.childElementCount;
-    $('question').placeholder=attached()?copy.ask:copy.askAny;$('question').setAttribute('aria-label',$('question').placeholder);
+    $('question').placeholder=chat?.messages.length||chat?.pending?copy.askMore:attached()?copy.ask:copy.askAny;$('question').setAttribute('aria-label',$('question').placeholder);
+    paintQueue();
+  }
+  // Questions sent while an answer is being written wait here, in order.
+  function paintQueue(){
+    const box=$('queue');box.replaceChildren();
+    (chat?.queue||[]).forEach((item,index)=>{
+      const row=el('div','queued');row.append(el('span','queued-label',copy.queued),el('span','queued-text',item.question));
+      const x=iconButton('chip-close','x',copy.removeQueued,12);x.onclick=()=>send({type:'unqueue',chatId:chat.id,index});row.append(x);box.append(row);
+    });
+    box.hidden=!box.childElementCount;
   }
 
   // ---- Messages ----
   const markdownOptions=()=>({copyLabel:copy.copy,copiedLabel:copy.copied,icon:name=>icon(name,14)});
   const markdown=text=>globalThis.CindyMarkdown.render(text,markdownOptions());
   let streamNode=null;
+  function copyButton(text){
+    const c=iconButton('icon-button','copy',copy.copy,14);
+    c.onclick=async()=>{try{await navigator.clipboard.writeText(text);c.replaceChildren(icon('check',14));c.title=copy.copied;c.classList.add('done');setTimeout(()=>{c.replaceChildren(icon('copy',14));c.title=copy.copy;c.classList.remove('done');},1500);}catch{}};
+    return c;
+  }
   function render(){
     const list=$('messages'),atEnd=list.scrollHeight-list.scrollTop-list.clientHeight<48||!list.childElementCount;list.replaceChildren();streamNode=null;
     if(!chat?.messages.length&&!chat?.pending){
+      shownCount=0;shownFor=chat?.id??null;$('to-bottom').hidden=true;
       const withPage=attached(),box=el('div','empty');
       box.append(el('h1',undefined,withPage?copy.emptyTitle:copy.emptyTitleAny),el('p',undefined,withPage?copy.emptyBody:copy.emptyBodyAny));
       if(withPage){
@@ -133,25 +169,44 @@
       }
       list.append(box);return;
     }
-    const messages=chat.messages,lastAnswer=chat.pending?-1:messages.findLastIndex(m=>m.role==='assistant');
+    const messages=chat.messages,lastAnswer=chat.pending?-1:messages.findLastIndex(m=>m.role==='assistant'),lastQuestion=messages.findLastIndex(m=>m.role==='user');
     messages.forEach((item,index)=>{
       if(item.role==='user'){
-        const p=el('div','message user');
+        const row=el('div','turn user'+(index>=shownCount&&shownFor===chat.id?' fresh':'')),p=el('div','message user');
         if(item.quote){const q=el('div','user-quote',item.quote);p.append(q);}
-        p.append(el('div','user-text',item.text));list.append(p);return;
+        const body=el('div','user-text',item.text);p.append(body);
+        // A long question shows its first ten lines; the rest opens in place.
+        if(item.text.length>600||item.text.split('\n').length>10){
+          body.classList.add('clamped');const more=el('button','show-more');more.type='button';more.append(icon('down',12));
+          more.onclick=()=>{body.classList.remove('clamped');more.remove();};p.append(more);
+        }
+        if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
+        const actions=el('div','turn-actions');actions.append(copyButton(item.text));
+        if(index===lastQuestion&&!chat.pending){const e=iconButton('icon-button','pen',copy.edit,14);e.onclick=()=>{send({type:'edit',chatId:chat.id});$('question').focus();};actions.append(e);}
+        row.append(p,actions);list.append(row);return;
       }
       const p=el('div','message assistant');p.append(markdown(item.text));
-      const meta=el('div','meta'),c=iconButton('icon-button','copy',copy.copy,14);
-      c.onclick=async()=>{try{await navigator.clipboard.writeText(item.text);c.replaceChildren(icon('check',14));c.title=copy.copied;setTimeout(()=>{c.replaceChildren(icon('copy',14));c.title=copy.copy;},1500);}catch{}};
-      meta.append(c);
+      const meta=el('div','meta');meta.append(copyButton(item.text));
       if(index===lastAnswer&&messages[index-1]?.role==='user'){const r=iconButton('icon-button','refresh',copy.regenerate,14);r.disabled=!ready;r.onclick=()=>ask({regenerate:true});meta.append(r);}
       if(item.stopped)meta.append(el('span','tag',copy.stopped));
+      if(item.at){const t=el('span','time',relative(item.at));t.title=new Date(item.at).toLocaleString(locale);meta.append(t);}
       const label=[item.model,item.source?.title||item.source?.url].filter(Boolean).join(' · ');if(label)meta.append(el('span','source',label));
       p.append(meta);list.append(p);
     });
     if(chat.pending){streamNode=el('div','message assistant-live');list.append(streamNode);paintStream(true);}
     if(atEnd||chat.pending)list.scrollTop=list.scrollHeight;
+    shownCount=messages.length;shownFor=chat.id;
+    paintToBottom();
   }
+  let shownCount=0,shownFor=null;
+  // While scrolled up, a button brings the latest message back; new text does not pull the view down.
+  function paintToBottom(){const list=$('messages');$('to-bottom').hidden=list.hidden||list.scrollHeight-list.scrollTop-list.clientHeight<160;}
+  $('to-bottom').append(icon('arrowDown',15));
+  $('to-bottom').onclick=()=>{const list=$('messages');list.scrollTo({top:list.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};
+  $('messages').addEventListener('scroll',paintToBottom,{passive:true});
+  // Seconds since the question was sent, next to the stage, until the answer starts.
+  let elapsedTimer=null;
+  const elapsed=p=>{const s=Math.max(0,Math.floor((Date.now()-(p.started||Date.now()))/1000));return s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';};
   function stageLabel(p){
     const model=p.model||defaultModelName||copy.defaultModel,fill=t=>t.replace('{{model}}',model);
     if(p.stage==='opening-task')return copy.stagePreparing;
@@ -163,32 +218,93 @@
   function paintStream(force=false){
     const p=chat?.pending;if(!streamNode||!p)return;const list=$('messages'),atEnd=force||list.scrollHeight-list.scrollTop-list.clientHeight<48;
     if(p.text){if(!streamNode.classList.contains('md-live'))streamNode.replaceChildren();globalThis.CindyMarkdown.update(streamNode,p.text,markdownOptions());}
-    else{streamNode.classList.remove('md','md-live');streamNode.replaceChildren(el('span','thinking',stageLabel(p)));}
+    else{
+      streamNode.classList.remove('md','md-live');const time=el('span','elapsed',elapsed(p));
+      streamNode.replaceChildren(el('span','thinking',stageLabel(p)),time);
+      clearInterval(elapsedTimer);elapsedTimer=setInterval(()=>{if(!time.isConnected||chat?.pending!==p){clearInterval(elapsedTimer);return;}time.textContent=elapsed(p);},1000);
+    }
     if(atEnd)list.scrollTop=list.scrollHeight;
+    paintToBottom();
   }
   function controls(){
     const busy=!!chat?.pending,text=$('question').value.trim();
-    $('stop').hidden=!busy;$('send').hidden=busy;$('send').disabled=!chat||!ready||!text;
+    $('stop').hidden=!busy;$('send').hidden=busy&&!text;$('send').disabled=!chat||!ready||!text;
+    if($('send').dataset.glyph!==(busy?'clock':'up')){$('send').dataset.glyph=busy?'clock':'up';$('send').replaceChildren(busy?icon('clock',15,2):icon('up',15,2.25));$('send').title=busy?copy.queueSend:copy.send;$('send').setAttribute('aria-label',$('send').title);}
+    $('attach').disabled=!chat||!ready;
     $('new-chat').hidden=!chat?.messages.length&&!busy;$('continue').hidden=!chat?.canContinue;
     $('tools').disabled=!pageable(tab)||pageState==='busy';$('question').disabled=!chat;
   }
 
   // ---- Asking ----
   function ask({question,regenerate=false}={}){
-    if(!chat||chat.pending||!ready)return;
+    if(!chat||!ready||(chat.pending&&regenerate))return;
     const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
     send({type:'ask',chatId:chat.id,question,regenerate,...(model?{route:model}:{}),modelName});
   }
   $('composer').addEventListener('submit',event=>{
     event.preventDefault();const question=$('question').value.trim();
-    if(!question||!chat||chat.pending||!ready)return;
-    picker.close();ask({question});$('question').value='';grow();controls();
+    if(!question||!chat||!ready)return;
+    picker.close();menu.close();ask({question});$('question').value='';grow();controls();
   });
   let draftTimer=null;
-  $('question').addEventListener('input',()=>{grow();controls();clearTimeout(draftTimer);const id=chat?.id;draftTimer=setTimeout(()=>{if(id&&chat?.id===id&&!chat.pending)send({type:'draft',chatId:id,draft:$('question').value});},250);});
-  // The box stays usable while an answer is written; Enter sends once it is done. Esc stops.
-  $('question').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();if(!chat?.pending)$('composer').requestSubmit();}});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&chat?.pending&&!picker.isOpen&&!event.defaultPrevented){event.preventDefault();stop();}});
+  $('question').addEventListener('input',()=>{grow();controls();slashMenu();clearTimeout(draftTimer);const id=chat?.id;draftTimer=setTimeout(()=>{if(id&&chat?.id===id&&!chat.pending)send({type:'draft',chatId:id,draft:$('question').value});},250);});
+  // Enter sends; while an answer is being written it queues the next question. Esc stops.
+  $('question').addEventListener('keydown',event=>{
+    if(menu.isOpen&&menu.key(event)){event.preventDefault();event.stopPropagation();return;}
+    if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229){event.preventDefault();$('composer').requestSubmit();}
+    // An empty box and the up arrow recall earlier questions, like the app; down walks back to the empty box.
+    else if((event.key==='ArrowUp'||event.key==='ArrowDown')&&chat&&(recall>=0||!$('question').value)){
+      const asked=chat.messages.filter(m=>m.role==='user').map(m=>m.text).reverse();
+      if(event.key==='ArrowUp'&&recall+1>=asked.length||event.key==='ArrowDown'&&recall<0)return;
+      event.preventDefault();recall+=event.key==='ArrowUp'?1:-1;recalling=true;
+      const box=$('question');box.value=recall<0?'':asked[recall];grow();controls();box.setSelectionRange(box.value.length,box.value.length);recalling=false;
+    }
+  });
+  let recall=-1,recalling=false;
+  $('question').addEventListener('input',()=>{if(!recalling)recall=-1;});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&chat?.pending&&!picker.isOpen&&!menu.isOpen&&!event.defaultPrevented){event.preventDefault();stop();}});
+
+  // ---- The list above the box: quick prompts ("/" or the + button) and tabs to add ----
+  const menu=globalThis.CindyComposerMenu.create({host:$('menu'),anchor:$('attach')});
+  $('attach').append(icon('plus',17));
+  let customPrompts=[];
+  const promptStore=chrome.storage?.local;
+  async function loadPrompts(){try{const saved=(await promptStore?.get('cindyPrompts'))?.cindyPrompts;customPrompts=(Array.isArray(saved)?saved:[]).filter(p=>p&&typeof p.name==='string'&&typeof p.text==='string').slice(0,30);}catch{}}
+  const savePrompts=()=>promptStore?.set({cindyPrompts:customPrompts}).catch(()=>{});
+  function promptItems(filter=''){
+    const q=filter.trim().toLowerCase(),match=(name,text)=>!q||name.toLowerCase().includes(q)||text.toLowerCase().includes(q);
+    const use=text=>()=>{const box=$('question');box.value=text;menu.close();grow();controls();box.focus();box.setSelectionRange(text.length,text.length);box.dispatchEvent(new Event('input'));};
+    const mine=customPrompts.filter(p=>match(p.name,p.text)).map(p=>({label:p.name,hint:p.text,icon:()=>icon('zap',14),run:use(p.text)}));
+    const built=copy.builtins.filter(([name,text])=>match(name,text)).map(([name,text])=>({label:name,hint:text,icon:()=>icon('sparkle',14),run:use(text)}));
+    return [...(mine.length?[{heading:copy.myPrompts},...mine]:[]),...(built.length?[{heading:mine.length?copy.builtinPrompts:copy.prompts},...built]:[])];
+  }
+  let slashOpen=false;
+  function slashMenu(){
+    const value=$('question').value;
+    if(value.startsWith('/')&&!value.includes('\n')&&!/\s/.test(value)){slashOpen=true;menu.show({items:promptItems(value.slice(1)),empty:copy.noPromptMatch});}
+    else if(slashOpen){slashOpen=false;menu.close();}
+  }
+  async function tabsMenu(){
+    const all=await chrome.tabs.query({windowId}).catch(()=>[]),picked=new Set((chat?.tabs||[]).map(t=>t.id));
+    const others=all.filter(t=>t.id!==tab?.id&&pageable(t));
+    const toggle=t=>()=>{
+      const now=chat.tabs||[],next=picked.has(t.id)?now.filter(o=>o.id!==t.id):[...now,tabInfo(t)].slice(0,3);
+      send({type:'tabs',chatId:chat.id,tabs:next.map(o=>({id:o.id,url:o.url,title:o.title,favIconUrl:o.favIconUrl||o.favicon||''}))});menu.close();$('question').focus();
+    };
+    menu.show({title:copy.addTabs+' · '+copy.tabsLimit,empty:copy.noTabs,items:others.map(t=>({label:t.title||t.url,hint:(()=>{try{return new URL(t.url).hostname;}catch{return '';}})(),checked:picked.has(t.id),disabled:!picked.has(t.id)&&picked.size>=3,
+      icon:()=>{if(/^(https?:|data:image\/)/.test(t.favIconUrl||'')){const img=el('img','favicon');img.alt='';img.src=t.favIconUrl;return img;}return icon('window',14);},
+      trailing:()=>picked.has(t.id)?icon('check',14):el('span'),run:toggle(t)}))});
+  }
+  $('attach').addEventListener('mousedown',e=>e.preventDefault());
+  $('attach').onclick=()=>{
+    if(menu.isOpen){menu.close();return;}
+    if(!chat||!ready)return;slashOpen=false;
+    menu.show({items:[
+      {label:copy.addTabs,hint:copy.addTabsHint,icon:()=>icon('window',14),run:()=>{tabsMenu();}},
+      {label:copy.prompts,hint:copy.promptsHint,icon:()=>icon('zap',14),run:()=>{menu.show({items:promptItems()});}},
+    ]});
+    $('question').focus();
+  };
   function stop(){if(chat?.pending)send({type:'stop',chatId:chat.id});}
   $('stop').onclick=stop;
   $('new-chat').onclick=()=>{if(!tab)return;hideHistory();send({type:'new',tab:tabInfo(tab)});setStatus('');$('question').focus();};
@@ -202,7 +318,10 @@
     const head=el('div','settings-head'),back=iconButton('icon-button','back',copy.back,17);back.onclick=hideHistory;head.append(back,el('h2',undefined,copy.history));view.append(head);
     if(!items.length){view.append(el('p','history-empty',copy.historyEmpty));return;}
     const list=el('div','history-list');
+    const startOfToday=new Date().setHours(0,0,0,0),dayOf=at=>at>=startOfToday?copy.today:at>=startOfToday-864e5?copy.yesterday:copy.earlier;
+    let group='';
     for(const item of items){
+      const day=dayOf(item.updated);if(day!==group){group=day;list.append(el('div','history-day',day));}
       const row=el('div','history-row'+(item.id===chat?.id?' current':''));
       const open=el('button','history-open');open.type='button';
       const meta=[item.site,relative(item.updated)].filter(Boolean).join(' · ');
@@ -223,6 +342,9 @@
     tab=next||null;
     if(changed||forcePageState)readPageState();else paintTools();
     if(changed||retitled)watch();
+    // Text already selected on the page when the panel turns to it is offered as the quote.
+    if(changed&&pageable(tab)){const asked=tab;chrome.tabs.sendMessage(asked.id,{type:'cindy-page',action:'selection'}).then(r=>{if(tab===asked&&typeof r?.text==='string'&&r.text)send({type:'selection',tabId:asked.id,text:r.text});}).catch(()=>{});}
+    if(changed)menu.close();
     if(changed&&!$('settings-view').hidden)showSettings().catch(()=>{});
     paintContext();controls();
   }
@@ -346,7 +468,24 @@
       model.onclick=()=>chrome.tabs.create({url:'cindy://plugins/my-browser'}).catch(()=>{});group2.append(model);
     }
     view.append(group,group2);if(group3.childElementCount)view.append(group3);
+    view.append(promptSettings());
     view.hidden=false;$('messages').hidden=true;document.querySelector('footer').hidden=true;$('settings').setAttribute('aria-pressed','true');
+  }
+  // Quick prompts of the user's own, used from the "/" list. Kept in this browser.
+  function promptSettings(){
+    const group=el('div','setting-group'),head=el('div','setting-row'),text=el('span','setting-text');
+    text.append(el('span',undefined,copy.promptsSetting),el('small',undefined,copy.promptsSettingHint));head.append(text);head.style.cursor='default';
+    const list=el('div','prompt-list'),form=el('form','prompt-form'),name=el('input'),body=el('textarea'),add=el('button',undefined,copy.addPrompt);
+    name.placeholder=copy.promptName;name.maxLength=40;name.setAttribute('aria-label',copy.promptName);
+    body.placeholder=copy.promptText;body.maxLength=2000;body.setAttribute('aria-label',copy.promptText);add.type='submit';add.disabled=true;
+    const paint=()=>{list.replaceChildren();for(const p of customPrompts){
+      const row=el('div','prompt-row'),t=el('span','setting-text');t.append(el('span',undefined,p.name),el('small',undefined,p.text));
+      const del=iconButton('icon-button','trash',copy.deletePrompt,15);del.onclick=()=>{customPrompts=customPrompts.filter(x=>x!==p);savePrompts();paint();};
+      row.append(t,del);list.append(row);}};
+    const check=()=>{add.disabled=!name.value.trim()||!body.value.trim()||customPrompts.length>=30;};
+    name.oninput=body.oninput=check;
+    form.onsubmit=event=>{event.preventDefault();if(add.disabled)return;customPrompts=[...customPrompts,{id:crypto.randomUUID(),name:name.value.trim(),text:body.value.trim()}];savePrompts();name.value='';body.value='';check();paint();};
+    form.append(name,body,add);paint();group.append(head,list,form);return group;
   }
   const configOfRoute=r=>r&&{providerId:r.providerId,modelId:r.model,agent:r.agentKind,...(r.effort?{effort:r.effort}:{}),...(r.fastMode?{fast:r.fastMode}:{})};
   async function translationModelRequest(extra={}){
@@ -396,7 +535,7 @@
   chrome.tabs.onUpdated.addListener((id,change)=>{if(id!==tab?.id)return;if(change.url||change.title||change.favIconUrl||change.status==='complete')refresh(change.status==='complete').catch(()=>{});});
   windowId=(await chrome.windows.getCurrent()).id;
   try{const saved=await store?.get(['sidepanelModel','sidepanelModelMemory']);const c=saved?.sidepanelModel;if(c==='follow')followDefault=true;else if(c&&typeof c==='object'&&typeof c.modelId==='string')selection=c;if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;}catch{}
-  connect();labels();await refresh();
+  await loadPrompts();connect();labels();await refresh();
   try{await configure();}catch(error){setStatus(U.error(error.message,locale),true);ready=true;controls();render();}
   if(features.includes('webpage-chat-models-v1'))loadModels();
   $('question').focus();

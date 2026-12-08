@@ -13,18 +13,22 @@
 <section id="history-view" class="settings history" hidden></section>
 <main id="messages" aria-live="polite" aria-relevant="additions text"></main>
 <footer>
+  <button id="to-bottom" class="to-bottom" type="button" hidden></button>
   <p id="status" role="status"></p>
+  <div id="queue" class="queue" hidden></div>
   <form id="composer" class="composer">
+    <div id="menu" class="menu" role="listbox" hidden></div>
     <div id="context" class="context" hidden></div>
     <textarea id="question" rows="2" maxlength="4000"></textarea>
     <div class="toolbar">
-      <button id="model" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false"></button>
+      <button id="attach" class="icon-button" type="button" aria-haspopup="menu" aria-expanded="false"></button>
       <span id="count" class="count" hidden></span>
+      <button id="model" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false"></button>
       <button id="send" class="send" type="submit"></button>
       <button id="stop" class="send" type="button" hidden><span class="stop-square"></span></button>
     </div>
   </form>
 </footer>
 <script>window.chrome=parent.fakeChrome;</script>
-<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/ui.js"></script><script src="../../plugin/extension/model-marks.js"></script><script src="../../plugin/extension/model-picker.js"></script><script src="../../plugin/extension/vendor/marked.umd.js"></script><script src="../../plugin/extension/markdown.js"></script><script src="../../plugin/extension/tab-group-art.js"></script><script src="../../plugin/extension/sidepanel.js"></script>
+<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/ui.js"></script><script src="../../plugin/extension/model-marks.js"></script><script src="../../plugin/extension/model-picker.js"></script><script src="../../plugin/extension/vendor/marked.umd.js"></script><script src="../../plugin/extension/markdown.js"></script><script src="../../plugin/extension/tab-group-art.js"></script><script src="../../plugin/extension/composer-menu.js"></script><script src="../../plugin/extension/sidepanel.js"></script>
 </body></html>

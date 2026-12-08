@@ -2074,6 +2074,11 @@ chrome.runtime.onConnect?.addListener(port=>{if(port.sender?.id===chrome.runtime
 chrome.tabs.onRemoved?.addListener(id=>{chatService.tabClosed(id).catch(()=>{});});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
+  if(message?.type==='cindy-selection'&&sender.tab?.id!=null&&sender.frameId===0) {
+    // Only a tab whose side panel is open has its selection passed on.
+    if(panelTabs.has(sender.tab.id))chatService.selection(sender.tab.id,typeof message.text==='string'?message.text:'').catch(()=>{});
+    reply({ok:true});return;
+  }
   if(message?.type==='cindy-ask-selection'&&sender.tab?.id!=null&&chrome.sidePanel) {
     // Open first, while the click still counts as the user gesture Chrome requires.
     const opened=openPanel(sender.tab.id);

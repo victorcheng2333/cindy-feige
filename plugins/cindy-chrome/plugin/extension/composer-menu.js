@@ -1,0 +1,53 @@
+'use strict';
+// The list that opens above the side panel's composer: quick prompts (typed "/" or picked from the
+// + button) and the tabs that can be added to a question. One list at a time, driven by the keyboard
+// from the text box or by the pointer. It only renders what it is given; the panel owns the data.
+(()=>{
+  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
+  function create({host,anchor,onClose=()=>{}}){
+    let items=[],active=-1,title='',open=false,emptyText='';
+    function paint(){
+      host.replaceChildren();
+      if(title)host.append(el('div','menu-title',title));
+      if(!items.length&&emptyText)host.append(el('div','menu-empty',emptyText));
+      items.forEach((item,index)=>{
+        if(item.heading){host.append(el('div','menu-title',item.heading));return;}
+        const row=el('button','menu-item'+(index===active?' active':'')+(item.checked?' checked':''));row.type='button';row.dataset.index=String(index);row.setAttribute('role','option');
+        row.setAttribute('aria-selected',String(index===active));if(item.disabled)row.disabled=true;
+        const mark=el('span','menu-icon');if(item.icon)mark.append(item.icon());
+        const text=el('span','menu-text');text.append(el('span','menu-label',item.label));if(item.hint)text.append(el('span','menu-hint',item.hint));
+        row.append(mark,text);if(item.trailing)row.append(item.trailing());
+        // Keep the text box focused: the list is an extension of it.
+        row.addEventListener('mousedown',e=>e.preventDefault());
+        row.onclick=()=>choose(index);
+        row.onpointermove=()=>{if(active!==index&&!item.disabled){active=index;markActive();}};
+        host.append(row);
+      });
+      host.hidden=!open;
+    }
+    function markActive(){
+      for(const row of host.querySelectorAll('.menu-item')){const on=Number(row.dataset.index)===active;row.classList.toggle('active',on);row.setAttribute('aria-selected',String(on));if(on)row.scrollIntoView?.({block:'nearest'});}
+    }
+    const selectable=()=>items.map((item,index)=>item.heading||item.disabled?-1:index).filter(i=>i>=0);
+    function show(next){
+      items=next.items||[];title=next.title||'';emptyText=next.empty||'';open=true;
+      const list=selectable();active=list.includes(next.active)?next.active:list[0]??-1;
+      anchor?.setAttribute('aria-expanded','true');paint();
+    }
+    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();anchor?.setAttribute('aria-expanded','false');onClose();}
+    function move(step){const list=selectable();if(!list.length)return;const at=list.indexOf(active);active=list[(at+step+list.length)%list.length];markActive();}
+    function choose(index=active){const item=items[index];if(!item||item.heading||item.disabled)return false;item.run();return true;}
+    // Keys from the text box while the list is open; true means the key was used.
+    function key(event){
+      if(!open)return false;
+      if(event.key==='ArrowDown'){move(1);return true;}
+      if(event.key==='ArrowUp'){move(-1);return true;}
+      if(event.key==='Escape'){close();return true;}
+      if((event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229)||event.key==='Tab')return choose();
+      return false;
+    }
+    document.addEventListener('pointerdown',e=>{if(open&&!host.contains(e.target)&&!anchor?.contains(e.target))close();},true);
+    return {show,close,key,get isOpen(){return open;}};
+  }
+  globalThis.CindyComposerMenu={create};
+})();

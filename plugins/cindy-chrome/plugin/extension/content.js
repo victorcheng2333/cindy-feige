@@ -886,6 +886,21 @@
     if(!selectionStart||selectionDragged)return;
     selectionDragged=Math.abs(e.clientX-selectionStart.x)>4||Math.abs(e.clientY-selectionStart.y)>4;
   },{passive:true,signal:lifecycle.signal});
+  // The side panel quotes the current selection while it is open on this tab. The text stays inside
+  // the extension until the user sends a question; nothing is reported when nothing changed.
+  const pageSelectionText=()=>{
+    const s=window.getSelection(),node=s?.anchorNode?.parentElement;
+    if(!s||s.isCollapsed||!node||node.closest('input,textarea,[contenteditable],[data-cindy]'))return '';
+    return s.toString().replace(/\s+/g,' ').trim().slice(0,1500);
+  };
+  let reportedSelection='',selectionReportTimer;
+  if(!inFrame)document.addEventListener('selectionchange',()=>{
+    clearTimeout(selectionReportTimer);
+    selectionReportTimer=setTimeout(()=>{
+      const text=pageSelectionText();if(text===reportedSelection||!runtimeReady())return;
+      reportedSelection=text;api.runtime.sendMessage({type:'cindy-selection',text}).catch(()=>{});
+    },350);
+  },{passive:true,signal:lifecycle.signal});
   document.addEventListener('mouseup',e=>{
     const dragged=selectionDragged;selectionStart=null;selectionDragged=false;
     if(!e.isTrusted||selectionEventIsOurs(e))return;
@@ -1011,6 +1026,7 @@
     agentMarkTimer=setTimeout(endAgentMark,Number.isFinite(ms)&&ms>0?Math.min(ms,AGENT_MARK_MS):AGENT_MARK_MS);
   }
   function onRuntimeMessage(m,_sender,reply){if(!runtimeReady())return;if(m?.type==='cindy-agent-mark'&&_sender.id===api.runtime.id){markAgent(m.hidden===true,m.clear===true,m.opened===true,m.ms,m.task===true).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}if(m?.type==='cindy-learning-progress'){if(_sender.id===api.runtime.id)progressHandlers.get(m.id)?.(m.progress);return;}// Side panel page commands use their own type: older page scripts open their panel for any unknown cindy-ui action.
+    if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='selection'){reply({text:pageSelectionText()});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&['state','translate'].includes(m.action)){pageCommand(m.action).then(r=>{if(!disposed)reply(r);},e=>{if(!disposed)reply({ok:false,error:e?.message||String(e)});});return true;}
     if(m?.type!=='cindy-ui')return;if(inFrame?!m.frame||!allMedia().length:m.frame)return;open(m.action).then(()=>{if(!disposed)reply({ok:true});},e=>{report(e);if(!disposed)reply({ok:false,error:e.message});}).catch(()=>{});return true;}
   api.runtime.onMessage.addListener(onRuntimeMessage);

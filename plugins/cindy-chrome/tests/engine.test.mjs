@@ -198,3 +198,16 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok((await chat({scope:'r15',source:{url:'https://j.com'},purpose:'webpage-chat',question:'q',prompt:'P'})).ok);
   console.log('14 ok frozen host tasks object');
 }
+// 15. a chat task raised past the plugin's permission is replaced by a new task once
+{
+  const h=fakeHost({runMs:20}),st=mkStore();
+  const send=h.tasks.send;let refused=0;
+  h.tasks.send=async a=>{if(a.taskId===firstTask&&!refused++)throw Error('Task permission exceeds plugin dispatch policy');return send(a);};
+  let firstTask=null;
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const ask=()=>chat({scope:'r16',source:{url:'https://k.com'},purpose:'webpage-chat',question:'q',prompt:'P',followUp:'F',page:'x'});
+  firstTask=(await ask()).taskId;refused=0;
+  const again=await ask();
+  assert.ok(again.ok&&again.taskId!==firstTask,'moved to a new task');
+  console.log('15 ok over-permissioned chat task replaced');
+}

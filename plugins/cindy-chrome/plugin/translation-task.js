@@ -12,6 +12,7 @@ const RECENT_KEYS=40,SENDS_PER_TASK=100,RECENT_SCOPES=8,RULES_EVERY=20,STATE_VER
 const HOST_CODES=[
   [/^Task configuration changed$/,'REVISION_CONFLICT'],
   [/^(Task settings changed|任务配置已变化，请刷新后重试|插件模型设置已变化，请重试以使用当前设置)$/,'STALE_REVISION'],
+  [/^Task permission exceeds plugin dispatch policy$/,'TASK_PERMISSION_EXCEEDED'],
 ];
 export function withHostCodes(tasks){
   if(!tasks)return tasks;
@@ -327,7 +328,14 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       await active();
       const caps=await capabilities();
       const key=keyFor(args,caps);if(!key)fail('INVALID_INPUT');
-      return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));
+      try{return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));}
+      catch(e){
+        // A chat task whose permission was raised past what the plugin may use (for example by an
+        // engine switch) is left behind: the chat continues in a new task, which gets the earlier turns.
+        if(args?.purpose!=='webpage-chat'||(e.code||e.message)!=='TASK_PERMISSION_EXCEEDED')throw e;
+        const s=await state();delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);await persist();
+        return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));
+      }
     }catch(e){
       throw Object.assign(Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'TASK_TRANSLATION_ERROR')),{detail:e?.detail||detailOf(e)});
     }
