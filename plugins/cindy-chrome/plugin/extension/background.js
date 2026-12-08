@@ -2030,12 +2030,12 @@ async function learningRequest(message,sender) {
 }
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
-  if(message?.type==='cindy-open-sidepanel'&&sender.tab?.windowId!=null&&chrome.sidePanel) {
+  if(message?.type==='cindy-open-sidepanel'&&sender.tab?.id!=null&&chrome.sidePanel) {
     // Open first, while the page click still counts as the user gesture Chrome requires.
     const view=message.view==='settings'?'settings':null;
     // A panel that is about to load reads the requested view; one already open gets the message.
     chrome.storage.session?.set({sidepanelView:view}).catch(()=>{});
-    chrome.sidePanel.open({windowId:sender.tab.windowId}).then(()=>{
+    openPanel(sender.tab.id).then(()=>{
       chrome.runtime.sendMessage({type:'cindy-sidepanel-view',view}).catch(()=>{});reply({ok:true});
     },()=>reply({ok:false}));return true;
   }
@@ -2102,9 +2102,35 @@ if(chrome.contextMenus) {
   });
   chrome.contextMenus.onClicked.addListener((info,tab)=>{if(tab?.id)openOnTab(tab.id,info.menuItemId==='cindy-selection'?'selection':'translate-page');});
 }
-// Native Chrome panel; page tools remain available from the panel and context menu.
-chrome.sidePanel?.setPanelBehavior({openPanelOnActionClick:true}).catch(()=>{});
-chrome.action.onClicked?.addListener(tab=>{if(!chrome.sidePanel&&tab?.id)openOnTab(tab.id);});
+// Native Chrome panel, opened per tab: it belongs to the tab it was opened on, so other tabs and new
+// tabs start without it, and clicking the toolbar icon (or the shortcut) again closes it.
+// Page tools remain available from the panel and context menu.
+const panelTabs=new Set();
+const savePanelTabs=()=>chrome.storage.session?.set({sidepanelTabs:[...panelTabs]}).catch(()=>{});
+chrome.storage.session?.get('sidepanelTabs').then(r=>{for(const id of r?.sidepanelTabs||[])if(Number.isInteger(id))panelTabs.add(id);}).catch(()=>{});
+if(chrome.sidePanel){
+  chrome.sidePanel.setPanelBehavior?.({openPanelOnActionClick:false}).catch(()=>{});
+  chrome.sidePanel.setOptions?.({enabled:false}).catch(()=>{});
+  chrome.sidePanel.onOpened?.addListener(info=>{if(info?.tabId!=null){panelTabs.add(info.tabId);savePanelTabs();}});
+  chrome.sidePanel.onClosed?.addListener(info=>{if(info?.tabId!=null&&panelTabs.delete(info.tabId))savePanelTabs();});
+}
+chrome.tabs.onRemoved?.addListener(id=>{if(panelTabs.delete(id))savePanelTabs();});
+// Both calls start in the same turn, so the click still counts as the user gesture Chrome requires.
+function openPanel(tabId){
+  chrome.sidePanel.setOptions({tabId,path:'sidepanel.html',enabled:true}).catch(()=>{});
+  return chrome.sidePanel.open({tabId}).then(()=>{panelTabs.add(tabId);savePanelTabs();});
+}
+function togglePanel(tab){
+  if(tab?.id==null)return;
+  if(!chrome.sidePanel){openOnTab(tab.id);return;}
+  if(panelTabs.has(tab.id)&&chrome.sidePanel.close){
+    panelTabs.delete(tab.id);savePanelTabs();
+    chrome.sidePanel.close({tabId:tab.id}).catch(()=>chrome.sidePanel.setOptions({tabId:tab.id,enabled:false}).catch(()=>{}));
+    return;
+  }
+  openPanel(tab.id).catch(()=>{});
+}
+chrome.action.onClicked?.addListener(togglePanel);
 // Toolbar icon follows the browser's light or dark appearance, reported by open pages.
 let actionScheme=null; // unknown after a worker restart: the first report always applies
 chrome.runtime.onMessage.addListener((m,sender)=>{
@@ -2112,9 +2138,10 @@ chrome.runtime.onMessage.addListener((m,sender)=>{
   const scheme=m.dark?'dark':'light';if(scheme===actionScheme)return;actionScheme=scheme;
   chrome.action.setIcon?.({path:{16:`icons/action-${scheme}-16.png`,24:`icons/action-${scheme}-24.png`,32:`icons/action-${scheme}-32.png`}})?.catch?.(()=>{});
 });
-chrome.commands?.onCommand.addListener(async command=>{
+chrome.commands?.onCommand.addListener(async (command,given)=>{
+  if(command==='open-cindy'&&chrome.sidePanel&&given?.id!=null){togglePanel(given);return;}
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-  if(command==='open-cindy'&&chrome.sidePanel&&tab?.windowId!=null)await chrome.sidePanel.open({windowId:tab.windowId});
+  if(command==='open-cindy'&&chrome.sidePanel&&tab?.id!=null)togglePanel(tab);
   else if(tab?.id)openOnTab(tab.id,command==='translate-page'?'translate-page':'open');
 });
 
