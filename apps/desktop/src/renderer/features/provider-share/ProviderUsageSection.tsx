@@ -564,7 +564,7 @@ function ShareStrip({ items }: { items: Array<{ key: string; tokens: number; col
   );
 }
 
-const TOTAL_TD_CLASS = cn(TD_CLASS, 'border-b-0 font-medium text-[var(--text-primary)]');
+const TOTAL_TD_CLASS = cn(TD_CLASS, 'font-medium text-[var(--text-primary)]');
 
 function TotalRow({
   totals,
@@ -578,14 +578,14 @@ function TotalRow({
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
   return (
-    <tfoot>
+    <tbody>
       <tr data-testid="provider-usage-total">
         <td className={cn(TOTAL_TD_CLASS, FIRST_COL_CLASS, 'text-left', labelClassName)}>{t('providerGroup.usage.col.totalRow')}</td>
         <td className={TOTAL_TD_CLASS}>{totals.tokens > 0 ? formatShareTokens(totals.tokens) : NONE}</td>
         <td className={TOTAL_TD_CLASS} />
         {children}
       </tr>
-    </tfoot>
+    </tbody>
   );
 }
 
@@ -673,6 +673,14 @@ function PartyTable({
               {actionColumn && <th className={cn(TH_CLASS, 'w-10')} aria-label={t('providerGroup.usage.byParty.col.actions')} />}
             </tr>
           </thead>
+          {items.length > 1 && (
+            <TotalRow totals={grand} labelClassName="pl-14">
+              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
+              <TotalPriceCells totals={grand} />
+              {showComputers && <td className={TOTAL_TD_CLASS}>{grandComputers > 0 ? grandComputers : NONE}</td>}
+              {actionColumn && <td className={cn(TOTAL_TD_CLASS, 'w-10 pl-1')} />}
+            </TotalRow>
+          )}
           <tbody>
             {items.map(({ party, totals, today, computers, color }) => {
               const { member } = party;
@@ -784,14 +792,6 @@ function PartyTable({
               );
             })}
           </tbody>
-          {items.length > 1 && (
-            <TotalRow totals={grand} labelClassName="pl-14">
-              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
-              <TotalPriceCells totals={grand} />
-              {showComputers && <td className={TOTAL_TD_CLASS}>{grandComputers > 0 ? grandComputers : NONE}</td>}
-              {actionColumn && <td className={cn(TOTAL_TD_CLASS, 'w-10 pl-1')} />}
-            </TotalRow>
-          )}
         </table>
       </div>
     </>
@@ -860,6 +860,13 @@ function ComputerTable({
               <th className={TH_CLASS}>{t('providerGroup.usage.byComputer.col.parties')}</th>
             </tr>
           </thead>
+          {items.length > 1 && (
+            <TotalRow totals={grand} labelClassName="pl-[38px]">
+              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
+              <TotalPriceCells totals={grand} />
+              <td className={TOTAL_TD_CLASS}>{grandParties > 0 ? grandParties : NONE}</td>
+            </TotalRow>
+          )}
           <tbody>
             {items.map(({ key, totals, today, parties, color }) => {
               const label = labelOf(key);
@@ -918,13 +925,6 @@ function ComputerTable({
               );
             })}
           </tbody>
-          {items.length > 1 && (
-            <TotalRow totals={grand} labelClassName="pl-[38px]">
-              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
-              <TotalPriceCells totals={grand} />
-              <td className={TOTAL_TD_CLASS}>{grandParties > 0 ? grandParties : NONE}</td>
-            </TotalRow>
-          )}
         </table>
       </div>
     </>
@@ -970,6 +970,15 @@ function ModelTable({
             <th className={TH_CLASS} title={t('providerGroup.usage.col.unitPriceTooltip')}>{t('providerGroup.usage.col.unitPrice')}</th>
           </tr>
         </thead>
+        {items.length > 1 && (
+          <TotalRow totals={grand} labelClassName="pl-4">
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.inputTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.outputTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheReadTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheCreateTokens)}</td>
+            <TotalPriceCells totals={grand} />
+          </TotalRow>
+        )}
         <tbody>
           {items.map(({ key, kind, model, totals }) => {
             const color = colorOf(key);
@@ -998,15 +1007,6 @@ function ModelTable({
             );
           })}
         </tbody>
-        {items.length > 1 && (
-          <TotalRow totals={grand} labelClassName="pl-4">
-            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.inputTokens)}</td>
-            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.outputTokens)}</td>
-            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheReadTokens)}</td>
-            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheCreateTokens)}</td>
-            <TotalPriceCells totals={grand} />
-          </TotalRow>
-        )}
       </table>
     </div>
   );
