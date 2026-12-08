@@ -1,19 +1,19 @@
 'use strict';
 // The side panel's model picker, laid out like the Cindy app's composer picker on the Mac
-// (UnifiedModelPanel / UnifiedModelRail / PickerSubTabs / ModelConfigFlyout): a rail with All,
-// this computer's providers, then each remote computer's providers with the remote mark; All
-// has All / Recent / Favorites tabs; opens on the selected model's provider; effort, Fast, engine.
+// (ModelSelector with the engine bar): pick the engine first (Claude Code / Codex / Pi), then one
+// list with this computer's providers and, below, each remote computer's providers under its name;
+// search; per-model effort and Fast in the configuration card.
 // Data comes only from what Cindy gives plugins; nothing here calls a model.
 (()=>{
   const NS='http://www.w3.org/2000/svg',MARKS=()=>globalThis.CindyModelMarks||{};
-  const LIST_MIN=160,LIST_MAX=264;
+  const LIST_MIN=160,LIST_MAX=320;
   const EFFORT_ORDER=['none','minimal','low','medium','high','xhigh','max','ultra'];
   const TIER={none:'#a3a3a3',minimal:'#2AAE5B',low:'#2AAE5B',medium:'#14B8A6',high:'#3B82F6',xhigh:'#4F46E5',max:'#8B5CF6',ultra:'#8B5CF6'};
   const ENGINE={cc:{label:'Claude Code',short:'Claude',color:'#d97757'},codex:{label:'Codex',short:'Codex',color:'#7a9dff'},pi:{label:'Pi',short:'Pi',color:'#a78bfa'}};
   const COPY={
-    en:{search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
+    en:{engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
       efforts:{none:'Off',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum',ultra:'Ultra'},compact:{xhigh:'Extra',max:'Max'}},
-    'zh-CN':{search:'搜索模型…',recent:'最近',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
+    'zh-CN':{engine:'引擎',noEngineModels:'这个引擎下还没有可用的模型。',search:'搜索模型…',recent:'最近',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
       efforts:{none:'关闭',minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高',ultra:'极致'},compact:{}},
   };
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -56,12 +56,6 @@
     const rest=providerId.slice(7),cut=rest.indexOf('~'),deviceId=cut>0?rest.slice(0,cut):rest,text=label||'',i=text.lastIndexOf(' · ');
     return {deviceId,device:i>=0?text.slice(i+3):deviceId.slice(0,12),provider:i>=0?text.slice(0,i):(text||rest.slice(cut+1))};
   }
-  function remoteSignal(markSize){
-    const unit=markSize/12.5,size=unit*16,s=svg(size,'0 0 16 16');s.classList.add('mp-remote-signal');
-    Object.assign(s.style,{width:size+'px',height:size+'px',right:-3.5*unit+'px',top:-3.5*unit+'px',display:'block'});
-    path(s,'M12 1.4A2.6 2.6 0 0 1 14.6 4',{fill:'none',stroke:'currentColor','stroke-width':1.4,'stroke-linecap':'round'});
-    const c=document.createElementNS(NS,'circle');for(const [k,v] of Object.entries({cx:12.6,cy:3.4,r:.95,fill:'currentColor'}))c.setAttribute(k,v);s.append(c);return s;
-  }
   const formatContext=t=>t>=1e6?`${Number.isInteger(t/1e6)?t/1e6:Number((t/1e6).toFixed(1))}M`:t>=1000?`${Number.isInteger(t/1000)?t/1000:Number((t/1000).toFixed(0))}K`:String(t);
 
   // ---- Catalog: one row per provider+model, engines as candidates ----
@@ -79,78 +73,74 @@
   const sameConfig=(a,b)=>!!a&&!!b&&a.providerId===b.providerId&&a.modelId===b.modelId&&a.agent===b.agent&&(a.effort||'')===(b.effort||'')&&(a.fast||false)===(b.fast||false);
   const configOf=c=>({providerId:c.providerId,modelId:c.modelId,agent:c.agent,...(c.effort?{effort:c.effort}:{}),...(c.fast?{fast:c.fast}:{})});
 
+  // Engines in the order the app's engine bar shows them.
+  const ENGINE_ORDER=['cc','codex','pi'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
-    let copy=COPY.en,host=null,panel=null,inner=null,list=null,rail=null,tabs=null,search=null,flyout=null,view='all',sub='all',query='',rows=[],flash=null;
+    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,searchRow=null,search=null,footer=null,flyout=null,engine='cc',query='',rows=[];
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
-    // Effective configuration of a model row: the live selection, then the row's memory, then recommended.
+    const engines=()=>{const all=new Set(rows.filter(r=>r.visible).flatMap(r=>r.engines.map(e=>e.agent)));return [...ENGINE_ORDER.filter(a=>all.has(a)),...[...all].filter(a=>!ENGINE_ORDER.includes(a))];};
+    const isPicked=(row,sel=selected())=>!!sel&&sel.agent===engine&&sel.providerId===row.providerId&&sel.modelId===row.modelId;
+    // A row runs on the engine chosen in the bar: the live selection, then the row's memory for that engine, then recommended.
     function rowConfig(row){
-      const sel=selected();
-      if(sel&&!sel.favoriteUid&&sel.providerId===row.providerId&&sel.modelId===row.modelId&&row.engines.some(e=>e.agent===sel.agent))return configOf(sel);
-      const mem=memory.get(row.key);const engine=engineOf(row,mem);
-      return configOf({providerId:row.providerId,modelId:row.modelId,agent:engine.agent,effort:mem&&mem.agent===engine.agent&&engine.efforts.includes(mem.effort)?mem.effort:undefined,fast:mem&&mem.agent===engine.agent&&engine.supportsFastMode?mem.fast:undefined});
+      const sel=selected();if(isPicked(row,sel))return configOf(sel);
+      const e=row.engines.find(x=>x.agent===engine)||row.engines[0],mem=memory.get(row.key),own=mem&&mem.agent===e.agent?mem:null;
+      return configOf({providerId:row.providerId,modelId:row.modelId,agent:e.agent,effort:own&&e.efforts.includes(own.effort)?own.effort:undefined,fast:own&&e.supportsFastMode?own.fast:undefined});
     }
     const resolve=cfg=>{const row=rows.find(r=>r.providerId===cfg.providerId&&r.modelId===cfg.modelId);return row&&row.engines.some(e=>e.agent===cfg.agent)?row:null;};
     const label=(cfg,row)=>{const e=engineOf(row,cfg);const effort=cfg.effort||e.defaultEffort;return {engine:e,effort};};
-    function triple(cfg,row){
-      const {engine,effort}=label(cfg,row),box=el('span','triple');
-      const mark=engineMark(engine.agent,12);box.append(mark);
-      if(effort)box.append(el('span','effort',copy.efforts[effort]||effort));
-      if(cfg.fast){const z=lucide('zap',11,{fill:true,stroke:1.5});z.classList.add('bolt');box.append(z);}
-      box.title=[ENGINE[engine.agent]?.short,effort&&(copy.efforts[effort]||effort),cfg.fast&&(getLocale()==='zh-CN'?'快速':'Fast')].filter(Boolean).join(' · ');
-      return box;
-    }
+    const effortText=effort=>getLocale()==='zh-CN'?copy.efforts[effort]||effort:(copy.compact[effort]||copy.efforts[effort]||effort);
 
-    // ---- Trigger ----
+    // ---- Trigger: engine, model, computer, effort, Fast ----
     function paintTrigger(){
       copy=COPY[getLocale()]||COPY.en;const sel=selected(),row=sel&&resolve(sel);
       const box=trigger;box.replaceChildren();
       if(sel&&row){
-        const icon=el('span','trigger-icon');icon.append(modelMark(row,13));box.append(icon,el('span','trigger-name',row.name));
-        if(String(row.providerId).startsWith('remote~')&&row.provider){const place=row.provider.split(' · ').pop();box.append(el('span','trigger-remote',place));}
-        const {engine,effort}=label(sel,row);const em=el('span','trigger-engine');em.append(engineMark(engine.agent,12));box.append(em);
-        if(effort)box.append(el('span','trigger-effort',getLocale()==='zh-CN'?copy.efforts[effort]:(copy.compact[effort]||copy.efforts[effort]||effort)));
+        const {engine:e,effort}=label(sel,row);
+        const em=el('span','trigger-engine');em.style.color=ENGINE[e.agent]?.color||'';em.append(engineMark(e.agent,12));box.append(em,el('span','trigger-name',row.name));
+        if(row.remote)box.append(el('span','trigger-remote',row.remote.device));
+        if(effort)box.append(el('span','trigger-effort',effortText(effort)));
         if(sel.fast){const z=el('span','trigger-bolt');z.append(lucide('zap',13,{fill:true,stroke:1.5}));box.append(z);}
+        box.title=[ENGINE[e.agent]?.label,row.name,row.remote?.device].filter(Boolean).join(' · ');
       }else box.append(el('span','trigger-name',sel?.label||status.defaultLabel()));
       const chev=el('span','trigger-chevron');chev.append(lucide('down',14));box.append(chev);
       box.setAttribute('aria-expanded',String(!!host));
     }
 
-    // ---- Panel ----
+    // ---- Panel: engine bar, search, one list (this computer, then each remote computer), configure ----
     function open(){
-      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;query='';sub='all';rows=catalog(data().models);
-      // Like the app: open on the selected model's provider (this computer's or a remote one), otherwise All.
-      const picked=selected(),pickedRow=picked&&resolve(picked);view=pickedRow&&pickedRow.visible?'p:'+pickedRow.providerId:'all';
+      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;query='';rows=catalog(data().models);
+      const sel=selected(),available=engines();engine=sel&&available.includes(sel.agent)?sel.agent:(available.includes('cc')?'cc':available[0]||'cc');
       host=el('div','mp-host');host.setAttribute('role','dialog');panel=el('div','mp-panel');inner=el('div','mp-inner');
-      const searchRow=el('div','mp-search');searchRow.append(lucide('search',14));search=el('input');search.type='text';search.placeholder=copy.search;search.setAttribute('aria-label',copy.search);searchRow.append(search);
-      const body=el('div','mp-body'),col=el('div','mp-col');rail=el('div','mp-rail');tabs=el('div','mp-tabs');tabs.setAttribute('role','group');tabs.setAttribute('aria-label',copy.all);
-      list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);col.append(tabs,searchRow,list);body.append(rail,col);
-      const footer=el('div','mp-footer'),cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
-      inner.append(body,footer);panel.append(inner);host.append(panel);document.body.append(host);
-      search.addEventListener('input',()=>{query=search.value;draw();});
-      paintTrigger();draw(true);place(true);
+      bar=el('div','mp-engines');bar.setAttribute('role','tablist');bar.setAttribute('aria-label',copy.engine);
+      searchRow=el('div','mp-search');searchRow.append(lucide('search',14));search=el('input');search.type='text';search.placeholder=copy.search;search.setAttribute('aria-label',copy.search);searchRow.append(search);
+      list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
+      footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
+      inner.append(bar,searchRow,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
+      search.addEventListener('input',()=>{query=search.value;closeFlyout();draw();});
+      paintTrigger();draw();place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
     }
     function place(initial){
       const t=trigger.getBoundingClientRect(),vw=innerWidth,vh=innerHeight,edge=(trigger.closest('form')||trigger).getBoundingClientRect().right;
-      const width=Math.max(Math.min(Math.max(300,Math.min(460,vw-24)),vw-16,edge-8),t.width);
+      const width=Math.max(Math.min(Math.max(300,Math.min(420,vw-24)),vw-16,edge-8),t.width);
       const bottom=vh-t.top+6,right=Math.max(8,vw-edge);
-      const height=fit();
+      panel.style.width=width+'px';const height=fit();
       Object.assign(host.style,{right:right+'px',bottom:bottom+'px'});
       if(!initial||matchMedia('(prefers-reduced-motion: reduce)').matches){Object.assign(panel.style,{width:width+'px',height:height+'px'});panel.classList.add('settled');settle();return;}
       const p=panel;
       Object.assign(p.style,{width:t.width+'px',height:t.height+'px',borderRadius:t.height/2+'px',transform:`translateY(${t.height+6}px)`});
       requestAnimationFrame(()=>requestAnimationFrame(()=>{if(panel!==p)return;p.classList.add('open');Object.assign(p.style,{width:width+'px',height:height+'px',borderRadius:'12px',transform:'none'});setTimeout(()=>{if(panel!==p)return;p.classList.add('settled');settle();},220);}));
     }
-    // Fit the list to its content (capped). Measured when the panel opens or the catalog first
-    // arrives, not on view switches, so moving between Recent/Favorites/All does not jump.
+    // The list fits its content within limits; measured when the panel opens or the catalog arrives.
     function fit(){
-      const t=trigger.getBoundingClientRect(),body=inner.firstChild,head=list.offsetTop-list.parentElement.offsetTop;
-      body.style.height=Math.max(Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+head,Math.min(rail.scrollHeight,LIST_MAX+head))+'px';
-      return Math.min(Math.min(body.offsetHeight+inner.lastChild.offsetHeight,560,innerHeight-120)+2,t.top-6-8);
+      const t=trigger.getBoundingClientRect();list.style.height='auto';
+      list.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+'px';
+      const gaps=[bar,searchRow].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
+      return Math.min(Math.min(bar.offsetHeight+searchRow.offsetHeight+list.offsetHeight+footer.offsetHeight+gaps,560,innerHeight-120)+2,t.top-6-8);
     }
     function settle(){search?.focus({preventScroll:true});scrollToSelected();}
     function close(){
-      if(!host)return;closeFlyout();hideTooltip();
+      if(!host)return;closeFlyout();
       document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',keys,true);window.removeEventListener('resize',close);
       const h=host,p=panel,t=trigger.getBoundingClientRect();host=panel=null;
       p.classList.remove('settled');p.classList.add('closing');Object.assign(p.style,{width:t.width+'px',height:t.height+'px',borderRadius:t.height/2+'px',transform:`translateY(${t.height+6}px)`});
@@ -162,79 +152,44 @@
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(flyout){const row=flyout.row;closeFlyout();row?.focus();}else{close();trigger.focus();}return;}
       const row=e.target.closest?.('.mp-row');if(!row||e.target!==row)return;
       if(e.key==='Enter'||e.key===' '){e.preventDefault();row.click();}
-      else if(e.key==='ArrowLeft'&&row.dataset.custom){e.preventDefault();row.querySelector('.mp-customize')?.click();}
+      else if(e.key==='ArrowLeft'){e.preventDefault();row.querySelector('.mp-customize')?.click();}
     }
 
-    // ---- Rail: All, this computer's providers, then one block per remote computer ----
-    function drawRail(){
-      hideTooltip();rail.replaceChildren();
-      const cell=(id,label,content)=>{const on=query?id==='all':view===id,b=el('button','mp-cell'+(on?' active':''));b.type='button';b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(on));b.append(content);
-        b.onclick=()=>{view=id;if(query){query='';search.value='';}draw();};tooltip(b,label);rail.append(b);};
-      const mark=(row,remote)=>{const box=el('span','mp-cell-mark');const wrap=el('span','mp-mark-wrap');wrap.append(providerMark(row,13));if(remote)wrap.append(remoteSignal(13));box.append(wrap);return box;};
-      cell('all',copy.all,lucide('grid',16));
-      const local=new Map(),remote=new Map();
-      for(const r of rows.filter(r=>r.visible)){
-        if(!r.remote){if(!local.has(r.providerId))local.set(r.providerId,r);continue;}
-        if(!remote.has(r.remote.deviceId))remote.set(r.remote.deviceId,new Map());
-        const providers=remote.get(r.remote.deviceId);if(!providers.has(r.providerId))providers.set(r.providerId,r);
+    // ---- Engine bar (the app's VendorSegmentedSwitcher) ----
+    function drawBar(){
+      bar.replaceChildren();
+      for(const a of engines()){
+        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.label||a;
+        const m=el('span','mp-engine-mark');m.append(engineMark(a,13));b.append(m,el('span','mp-engine-label',ENGINE[a]?.label||a));
+        b.onclick=()=>{if(engine===a)return;engine=a;closeFlyout();draw();list.scrollTop=0;scrollToSelected();};bar.append(b);
       }
-      for(const r of local.values())cell('p:'+r.providerId,r.provider||r.providerId,mark(r,false));
-      for(const providers of remote.values()){rail.append(el('div','mp-sep'));for(const r of providers.values())cell('p:'+r.providerId,r.remote.provider+' · '+r.remote.device,mark(r,true));}
-    }
-    // ---- All / Recent / Favorites tabs on the All cell (the app's PickerSubTabs) ----
-    function drawTabs(){
-      tabs.replaceChildren();tabs.hidden=view!=='all'||!!query.trim();if(tabs.hidden)return;
-      for(const [id,label,icon] of [['all',copy.all,'grid'],['recent',copy.recent,'history'],['favorites',copy.favorites,'star']]){
-        const on=sub===id,b=el('button','mp-tab');b.type='button';b.setAttribute('aria-pressed',String(on));b.setAttribute('aria-label',label);
-        const i=el('span','mp-tab-icon');i.append(lucide(icon,14,{fill:icon==='star'&&on}));b.append(i);if(on)b.append(el('span','mp-tab-label',label));else tooltip(b,label);
-        b.onclick=()=>{if(sub===id)return;sub=id;draw();};tabs.append(b);
-      }
-    }
-    let tip=null,tipTimer=0;
-    function hideTooltip(){clearTimeout(tipTimer);tip?.remove();tip=null;}
-    function tooltip(target,text){
-      target.addEventListener('pointerenter',()=>{clearTimeout(tipTimer);tipTimer=setTimeout(()=>{if(!host)return;tip?.remove();tip=el('div','mp-tooltip',text);document.body.append(tip);const r=target.getBoundingClientRect();tip.style.left=r.right+6+'px';tip.style.top=Math.max(4,r.top+r.height/2-tip.offsetHeight/2)+'px';},500);});
-      target.addEventListener('pointerleave',hideTooltip);
     }
 
     // ---- List ----
     function matches(row){if(!query.trim())return true;const hay=[row.modelId,row.name,row.description,row.provider].join(' ').toLowerCase().replace(/\s+/g,'');return query.toLowerCase().split(/\s+/).filter(Boolean).every(w=>hay.includes(w));}
-    function draw(initial){
-      if(!host)return;drawRail();drawTabs();list.replaceChildren();glide=null;
-      const d=data(),sections=[];
+    function draw(){
+      if(!host)return;drawBar();list.replaceChildren();glide=null;
+      const d=data(),searching=!!query.trim();
       if(d.state==='loading'){const n=el('div','mp-empty');n.append(el('span','mp-spinner'),el('span',undefined,copy.loading));list.append(n);return;}
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
-      const searching=!!query.trim(),prefsOk=d.preferences==='ok',effective=searching?'all':view==='all'?sub:view;
-      const favRows=(d.favorites||[]).map(f=>({fav:f,row:resolve(f)})).filter(x=>x.row&&matches(x.row));
-      if(effective==='recent'){
-        if(!prefsOk)return note(d.preferences);
-        const recents=(d.recents||[]).map(r=>({cfg:configOf(r),row:resolve(r)})).filter(x=>x.row).slice(0,5);
-        if(!recents.length)return empty(copy.noRecent);
-        sections.push({title:copy.recent,items:recents.map(x=>({kind:'recent',...x}))});
-      }else if(effective==='favorites'){
-        if(!prefsOk)return note(d.preferences);
-        if(!favRows.length)return empty(copy.noFavorites);
-        sections.push({title:copy.favorites,items:favRows.map(x=>({kind:'favorite',cfg:configOf(x.fav),uid:x.fav.uid,row:x.row}))});
-      }else{
-        const provider=effective.startsWith('p:')?effective.slice(2):null;
-        const favs=favRows.filter(x=>!provider||x.row.providerId===provider);
-        if(favs.length)sections.push({title:copy.favorites,items:favs.map(x=>({kind:'favorite',cfg:configOf(x.fav),uid:x.fav.uid,row:x.row}))});
-        // All lists this computer's models; a remote computer's models are under its own rail cells. Search covers both.
-        const groups=new Map();for(const r of rows.filter(r=>r.visible&&matches(r)&&(provider?r.providerId===provider:searching||!r.remote))){if(!groups.has(r.providerId))groups.set(r.providerId,[]);groups.get(r.providerId).push(r);}
-        for(const items of groups.values())sections.push({title:items[0].provider||items[0].providerId,items:items.map(row=>({kind:'model',cfg:rowConfig(row),row}))});
-        if(!sections.length)return empty(copy.noMatch);
-      }
+      const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine)&&matches(r));
       // "Default" follows Cindy Chrome's own model setting; the only way back after picking a model.
-      if(effective==='all'&&!searching)list.append(defaultRow());
-      for(const s of sections){list.append(el('div','mp-section',s.title));for(const item of s.items)list.append(rowEl(item,effective));}
+      if(!searching)list.append(defaultRow());
+      const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
+      const divider=()=>{if(list.querySelector('.mp-row,.mp-section,.mp-device'))list.append(el('div','mp-divider'));};
+      for(const items of byProvider(shown.filter(r=>!r.remote))){divider();list.append(el('div','mp-section',items[0].provider||items[0].providerId));for(const row of items)list.append(rowEl(row));}
+      const devices=new Map();for(const r of shown.filter(r=>r.remote)){if(!devices.has(r.remote.deviceId))devices.set(r.remote.deviceId,{name:r.remote.device,rows:[]});devices.get(r.remote.deviceId).rows.push(r);}
+      for(const {name,rows:items} of devices.values()){
+        divider();list.append(el('div','mp-device',name));
+        byProvider(items).forEach((group,i)=>{if(i)list.append(el('div','mp-divider'));const h=el('div','mp-section');h.append(el('span','mp-section-title',group[0].remote.provider),el('span','mp-section-device',name));list.append(h);for(const row of group)list.append(rowEl(row));});
+      }
+      if(!shown.length)list.append(el('div','mp-empty',searching?copy.noMatch:copy.noEngineModels));
       const hl=el('span','mp-glide');list.prepend(hl);glide=hl;
       if(flyout?.anchor){flyout.row=[...list.querySelectorAll('.mp-row')].find(r=>r.dataset.anchor===flyout.anchor)||null;if(flyout.row)moveGlide(flyout.row);}
       list.onpointermove=e=>{const rs=[...list.querySelectorAll('.mp-row')];let best=null,dist=1e9;for(const r of rs){const b=r.getBoundingClientRect(),dd=e.clientY<b.top?b.top-e.clientY:e.clientY>b.bottom?e.clientY-b.bottom:0;if(dd<dist){dist=dd;best=r;}}moveGlide(best);};
       list.onpointerleave=()=>moveGlide(flyout?.row||null);
       list.onfocusin=e=>{const r=e.target.closest('.mp-row');if(r&&r.matches(':focus-visible'))moveGlide(r);};
-      function empty(text){list.append(el('div','mp-empty',text));}
-      function note(state){list.append(el('div','mp-empty',state==='denied'?copy.prefsDenied:state==='unsupported'?copy.prefsUnsupported:copy.prefsUnavailable));}
     }
     let glide=null,glideRow=null;
     function moveGlide(row){
@@ -246,34 +201,22 @@
 
     function defaultRow(){
       const on=!selected(),r=el('div','mp-row'+(on?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(on));r.dataset.anchor='default';
-      const line=el('div','mp-line'),name=el('span','mp-name',status.defaultLabel());line.append(el('span','mp-icon'),name);r.append(line);
+      const line=el('div','mp-line');line.append(el('span','mp-icon'),el('span','mp-name',status.defaultLabel()));r.append(line);
       r.onclick=()=>{select(null);close();status.done();};return r;
     }
-    function rowEl({kind,cfg,row,uid},effective){
-      const sel=selected(),d=data(),prefsOk=d.preferences==='ok';
-      const isSelected=kind==='favorite'?sel?.favoriteUid===uid:kind==='model'?!!sel&&!sel.favoriteUid&&sel.providerId===row.providerId&&sel.modelId===row.modelId:false;
-      const r=el('div','mp-row'+(isSelected?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(isSelected));r.dataset.anchor=kind+':'+(uid||row.key);
+    function rowEl(row){
+      const cfg=rowConfig(row),picked=isPicked(row),e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
+      const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=row.key;
       const line=el('div','mp-line'),icon=el('span','mp-icon');icon.append(modelMark(row,13));
       const name=el('span','mp-name',row.name);name.title=row.name;line.append(icon,name);
-      // Star: model rows on hover, favorite rows always filled, recent rows filled when saved.
-      const saved=kind==='favorite'?{uid}:kind==='recent'?(d.favorites||[]).find(f=>sameConfig(configOf(f),cfg)):null;
-      if(prefsOk){
-        const flashing=flash===r.dataset.anchor,filled=!!saved||flashing;
-        const star=el('button','mp-star'+(filled?' filled':'')+(kind==='model'||(kind==='recent'&&!filled)?' hover-only':''));star.type='button';star.title=filled&&!flashing?copy.unsave:copy.save;star.setAttribute('aria-label',star.title);star.append(lucide('star',14,{fill:filled}));
-        star.onclick=async e=>{e.stopPropagation();if(star.disabled)return;star.disabled=true;
-          try{
-            if(saved){await favorite({kind:'remove',expected:(d.favorites||[]).find(f=>f.uid===saved.uid)});}
-            else{await favorite({kind:'add',item:cfg});if(kind==='model'){flash=r.dataset.anchor;setTimeout(()=>{flash=null;draw();},700);}}
-          }catch{status.error(copy.favoriteFailed);}
-          finally{star.disabled=false;}
-          draw();};
-        line.append(star);
-      }
-      if(kind!=='recent'){r.dataset.custom='1';const c=el('button','mp-customize');c.type='button';c.title=copy.customize;c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=e=>{e.stopPropagation();openFlyout(r,{kind,cfg,row,uid});};line.append(c);}
-      line.append(triple(cfg,row));r.append(line);
-      if(kind!=='model'&&row.provider)r.append(el('div','mp-meta',row.provider));
-      r.onclick=()=>{select({...cfg,...(kind==='favorite'?{favoriteUid:uid}:{})});close();status.done();};
-      r.oncontextmenu=e=>{if(kind==='recent')return;e.preventDefault();openFlyout(r,{kind,cfg,row,uid});};
+      if(effort){const t=el('span','mp-effort',effortText(effort));t.title=copy.efforts[effort]||effort;line.append(t);}
+      if(cfg.fast){const z=el('span','mp-fast');z.append(lucide('zap',12,{fill:true,stroke:1.5}));line.append(z);}
+      line.append(el('span','mp-fill'));
+      if(e.efforts.length>=2||e.supportsFastMode){const c=el('button','mp-customize');c.type='button';c.title=copy.customize;c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=ev=>{ev.stopPropagation();openFlyout(r,{kind:'model',cfg,row});};line.append(c);}
+      if(picked)line.append(lucide('check',14));
+      r.append(line);
+      r.onclick=()=>{select(cfg);close();status.done();};
+      r.oncontextmenu=ev=>{ev.preventDefault();openFlyout(r,{kind:'model',cfg,row});};
       return r;
     }
 
@@ -302,12 +245,11 @@
         else controls.append(el('div','mf-spacer'));
         if(engine.supportsFastMode){const f=el('button','mf-fast'+(cfg.fast?' on':''));f.type='button';f.title=copy.fast;f.setAttribute('aria-label',copy.fast);f.setAttribute('aria-pressed',String(!!cfg.fast));f.append(lucide('zap',14,{fill:!!cfg.fast,stroke:1.75}));f.onclick=()=>apply({...cfg,fast:cfg.fast?undefined:true});controls.append(f);}
         card.append(controls);
-        if(row.engines.length>1){const list=el('div','mf-engines');for(const e of row.engines){const b=el('button','mf-engine'+(e.agent===cfg.agent?' active':''));b.type='button';const m=el('span','mf-engine-mark');m.style.color=ENGINE[e.agent]?.color;m.append(engineMark(e.agent,12));b.append(m,el('span',undefined,ENGINE[e.agent]?.label||e.agent));if(e.agent===cfg.agent)b.append(lucide('check',12));b.onclick=()=>apply({...cfg,agent:e.agent,effort:undefined,fast:undefined});list.append(b);}card.append(list);}
         const bar=el('div','mf-status');
-        const recommended=cfg.agent===row.engines[0].agent&&!cfg.effort&&!cfg.fast;
+        const recommended=!cfg.effort&&!cfg.fast;
         if(kind==='favorite'){bar.append(el('span',undefined,copy.savedSetup+' · '));const a=el('button','mp-link',copy.unsave);a.type='button';a.onclick=async()=>{if(a.disabled)return;a.disabled=true;const f=(data().favorites||[]).find(f=>f.uid===uid);try{if(f)await favorite({kind:'remove',expected:f});}catch{status.error(copy.favoriteFailed);}finally{a.disabled=false;}closeFlyout();draw();};bar.append(a);}
         else if(recommended)bar.append(el('span',undefined,copy.recommendedSetup));
-        else{bar.append(el('span',undefined,copy.customized+' · '));const a=el('button','mp-link',copy.reset);a.type='button';a.onclick=()=>{memory.delete(row.key);apply({providerId:row.providerId,modelId:row.modelId,agent:row.engines[0].agent});memory.delete(row.key);};bar.append(a);}
+        else{bar.append(el('span',undefined,copy.customized+' · '));const a=el('button','mp-link',copy.reset);a.type='button';a.onclick=()=>{memory.delete(row.key);apply({providerId:row.providerId,modelId:row.modelId,agent:cfg.agent});memory.delete(row.key);};bar.append(a);}
         card.append(bar);
         if(!card.contains(document.activeElement))card.querySelector('.mf-thumb,.mf-fast,.mf-engine,button')?.focus({preventScroll:true});
       }

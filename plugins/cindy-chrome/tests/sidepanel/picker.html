@@ -22,28 +22,35 @@ const data={state:'ready',models,favorites:[{uid:'f1',providerId:'anthropic',mod
 const picker=CindyModelPicker.create({trigger:document.getElementById('model'),locale:()=>'zh-CN',data:()=>data,selected:()=>selection,select:c=>{selection=c;},favorite:async()=>{},memory:{get(){},set(){},delete(){}},configure(){},status:{defaultLabel:()=>'默认模型',reload(){},error(){},done(){}}});
 picker.paintTrigger();
 const checks=[],check=(n,ok,d='')=>checks.push((ok?'ok ':'FAIL ')+n+(ok?'':' :: '+d));
-const railLabels=()=>[...document.querySelectorAll('.mp-rail > *')].map(n=>n.classList.contains('mp-sep')?'|':(n.classList.contains('active')?'*':'')+n.getAttribute('aria-label'));
-const sections=()=>[...document.querySelectorAll('.mp-section')].map(n=>n.textContent);
+const tabsOf=()=>[...document.querySelectorAll('.mp-engine-tab')].map(n=>(n.classList.contains('active')?'*':'')+n.textContent);
+const layout=()=>[...document.querySelectorAll('.mp-list > .mp-section, .mp-list > .mp-device')].map(n=>n.classList.contains('mp-device')?'['+n.textContent+']':[...n.children].length?n.firstChild.textContent:n.textContent).join('|');
+const sections=layout;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
   try{
     picker.open();await wait(400);
     if(params.get('sel')==='remote'){
-      check('opens on the selected remote provider',railLabels().includes('*Anthropic · M3Air'),railLabels().join(','));
-      check('remote cell lists that computer only',sections().join('|')==='Anthropic · M3Air',sections().join('|'));
-      check('no All tabs on a provider cell',document.querySelector('.mp-tabs').hidden,'tabs visible');
+      check('opens on the selected model\'s engine',tabsOf().join(',')==='*Claude Code,Codex',tabsOf().join(','));
+      const sel=document.querySelector('.mp-row.selected');
+      check('selected remote model is marked in its computer section',!!sel&&sel.textContent.includes('Sonnet 5.5')&&!!sel.querySelector('svg:last-child'),sel?.textContent||'none');
+      let prev=sel;while(prev&&!prev.classList.contains('mp-device'))prev=prev.previousElementSibling;
+      check('…under the M3Air header',prev?.textContent==='M3Air',prev?.textContent);
     }else{
-      check('rail: All, local providers, then a block per remote computer',railLabels().join(',')==='*全部,Anthropic,OpenAI,|,Anthropic · 硅谷,OpenAI · 硅谷,|,Anthropic · M3Air',railLabels().join(','));
-      check('remote cells show the provider logo, not a letter',!document.querySelector('.mp-rail .monogram'),'monogram');
-      check('remote cells carry the remote mark',document.querySelectorAll('.mp-rail .mp-remote-signal').length===3,String(document.querySelectorAll('.mp-rail .mp-remote-signal').length));
-      check('All shows All/Recent/Favorites tabs',!document.querySelector('.mp-tabs').hidden&&document.querySelectorAll('.mp-tab').length===3,'');
-      check('All lists only this computer',sections().join('|')==='收藏|Anthropic|OpenAI',sections().join('|'));
-      document.querySelectorAll('.mp-tab')[1].click();await wait(50);
-      check('Recent tab',sections().join('|')==='最近',sections().join('|'));
-      document.querySelectorAll('.mp-tab')[0].click();await wait(50);
+      check('engine bar lists engines with models, Claude Code first',tabsOf().join(',')==='*Claude Code,Codex',tabsOf().join(','));
+      check('no rail any more',!document.querySelector('.mp-rail'),'rail present');
+      check('this computer first, then each remote computer',layout()==='Anthropic|[硅谷]|Anthropic|[M3Air]|Anthropic',layout());
+      check('default row on top',document.querySelector('.mp-list .mp-row')?.textContent==='默认模型',document.querySelector('.mp-list .mp-row')?.textContent);
+      check('remote section names its computer',document.querySelector('.mp-section-device')?.textContent==='硅谷',document.querySelector('.mp-section-device')?.textContent);
+      document.querySelectorAll('.mp-engine-tab')[1].click();await wait(50);
+      check('Codex shows only Codex models',layout()==='OpenAI|[硅谷]|OpenAI',layout());
+      document.querySelectorAll('.mp-engine-tab')[0].click();await wait(50);
       const s=document.querySelector('.mp-search input');s.value='sonnet';s.dispatchEvent(new Event('input'));await wait(50);
-      check('search covers remote computers too',sections().join('|')==='Anthropic|Anthropic · 硅谷|Anthropic · M3Air',sections().join('|'));
+      check('search keeps the computer grouping',layout()==='Anthropic|[硅谷]|Anthropic|[M3Air]|Anthropic',layout());
       s.value='';s.dispatchEvent(new Event('input'));await wait(50);
+      [...document.querySelectorAll('.mp-row')].find(r=>r.textContent.startsWith('Opus 5.5')).click();await wait(50);
+      check('picking a row selects it on the chosen engine',selection?.agent==='cc'&&selection?.modelId==='claude-opus-5-5'&&selection?.providerId==='anthropic',JSON.stringify(selection));
+      picker.paintTrigger();
+      check('trigger shows engine and model',document.getElementById('model').textContent.includes('Opus 5.5'),document.getElementById('model').textContent);
     }
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   const r=document.getElementById('result');r.textContent='DONE\n'+checks.join('\n');

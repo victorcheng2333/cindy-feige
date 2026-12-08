@@ -6,3 +6,34 @@ No third-party Go modules. Built from native-host/ source with CGO disabled.
 marked 16.4.2 (Markdown parser for the side panel chat; extension/vendor/marked.umd.js, unmodified official build)
 Source: https://github.com/markedjs/marked
 License: MIT; full text: extension/vendor/marked-LICENSE.md
+
+--------------------------------------------------------------------------------
+Lucide (https://lucide.dev) — the outline icons in the side panel and model picker.
+
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of
+Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+--------------------------------------------------------------------------------
+OpenMoji (https://openmoji.org) — emoji 1F436 "dog face", black line version, used for
+the extension icons (extension/icons/*.png and the inlined copy in extension/brand-icon.js).
+Adapted: recoloured to a single grey and drawn with thicker lines at small sizes.
+Source SVG and render script: scripts/make-icons.sh (in the Cindy fork's plugins/cindy-chrome).
+
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+Attribution: All emojis designed by OpenMoji – the open-source emoji and icon project.
+The adapted icons are shared under the same license.

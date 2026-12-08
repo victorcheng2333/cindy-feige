@@ -233,3 +233,20 @@ textarea:disabled{opacity:.6}
 .trigger-remote{flex:none;max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;border-radius:999px;background:var(--sp-pill);color:var(--sp-secondary);font-size:11px;line-height:18px}
 .setting-model{flex:0 1 auto;max-width:58%;margin-left:0;border-color:var(--sp-border)}
 .setting-text small.error{color:var(--sp-danger);white-space:normal}
+
+/* Model picker laid out like the app's ModelSelector: engine bar, search, one grouped list. */
+.mp-engines{display:flex;gap:2px;flex:none;margin:8px 8px 0;padding:2px;border-radius:9px;background:var(--sp-pill)}
+.mp-engine-tab{display:flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;height:28px;padding:0 6px;border-radius:7px;color:var(--sp-secondary);font-size:12px;line-height:16px;white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s}
+.mp-engine-tab:hover:not(.active){color:var(--sp-text)}
+.mp-engine-tab.active{background:var(--sp-elevated);color:var(--sp-text);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.12),0 0 0 .5px rgba(0,0,0,.06)}
+.mp-engine-mark{display:grid;place-items:center;flex:none}
+.mp-engine-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mp-panel .mp-list{flex:none}
+.mp-divider{position:relative;z-index:1;height:1px;margin:4px 4px;background:var(--sp-border)}
+.mp-device{position:relative;z-index:1;padding:8px 12px 2px;color:var(--sp-text);font-size:12px;font-weight:600;line-height:1.33;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mp-section-title{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mp-section-device{margin-left:auto;max-width:50%;overflow:hidden;text-overflow:ellipsis;color:var(--sp-tertiary);font-size:11px;font-weight:400}
+.mp-effort{flex:none;color:var(--sp-tertiary);font-size:13px;line-height:20px}
+.mp-fast{display:grid;place-items:center;flex:none;color:var(--sp-tertiary)}
+.mp-fill{flex:1}
+.mp-line>svg{flex:none;color:var(--sp-text)}
