@@ -1,0 +1,5 @@
+{
+  "chrome": {"extensionId": "dmbhhhdijpeaibfeocdcjhfefkgpkeef", "storeUrl": "https://chromewebstore.google.com/detail/cindy/dmbhhhdijpeaibfeocdcjhfefkgpkeef"},
+  "edge": {"extensionId": null, "storeUrl": null},
+  "safari": {"appStoreUrl": null, "bundleIdentifier": "com.makecindy.mybrowser"}
+}
