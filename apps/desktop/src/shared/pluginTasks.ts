@@ -1,3 +1,4 @@
+import type { PluginCompanionAnswer } from './pluginCompanions.js';
 import type { CreatePluginPageTask, UpdatePluginPageTask } from '@cindy/plugin-protocol';
 export type { PluginPageTaskView } from '@cindy/plugin-protocol';
 import type { MessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
@@ -89,6 +90,7 @@ export interface PluginTaskRun {
   error?: string;
   usage: { status: 'unavailable'; reason: string };
   preview?: { text: string };
+  waitingForUser?: true;
   followUps?: { tasks: number; until?: number };
   followUpOf?: string;
 }
@@ -171,6 +173,8 @@ export type PluginTaskRequest = (
       followUps?: true;
     }
   | { type: 'tasks-request'; kind: 'getRun'; runId: string }
+  | { type: 'tasks-request'; kind: 'interaction'; runId: string }
+  | { type: 'tasks-request'; kind: 'answer'; runId: string; ref: string; answer: PluginCompanionAnswer }
   | { type: 'tasks-request'; kind: 'listRuns'; taskId: string; after?: string; limit?: number }
   | { type: 'tasks-request'; kind: 'cancel'; runId: string; requestKey: string }
 ) & { mobilePageId?: string };

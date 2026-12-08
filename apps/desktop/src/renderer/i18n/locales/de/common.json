@@ -25755,6 +25755,7 @@
       "tool": "{{companion}} erlauben, {{tool}} zu verwenden?"
     },
     "source": "Du hast im Plugin „{{plugin}}“ „Erlauben“ gewählt. {{appName}} fragt hier noch einmal nach; danach arbeitet der Freund weiter.",
+    "taskSource": "Diese Freigabe hat das Plugin „{{plugin}}“ für die Aufgabe „{{task}}“ angefragt. {{appName}} fragt hier noch einmal nach; danach läuft die Aufgabe weiter.",
     "allow": "Erlauben",
     "cancel": "Abbrechen"
   },

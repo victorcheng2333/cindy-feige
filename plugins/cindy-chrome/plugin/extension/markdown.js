@@ -16,6 +16,17 @@
     table(token){const head=token.header.map(c=>`<th>${this.parser.parseInline(c.tokens)}</th>`).join(''),rows=token.rows.map(r=>`<tr>${r.map(c=>`<td>${this.parser.parseInline(c.tokens)}</td>`).join('')}</tr>`).join('');
       return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;},
   }});
+  // CommonMark will not close **bold** that ends on punctuation right before a letter, which is how
+  // Chinese is written ("**注意：**这里"), nor open one that starts on punctuation after a letter. Like the
+  // app's CJK-friendly markdown, such a pair still reads as bold.
+  parser.use({extensions:[{name:'cjkStrong',level:'inline',
+    start(src){const i=src.indexOf('**');return i<0?undefined:i;},
+    tokenizer(src){
+      const m=/^\*\*(?!\s)([^*\n]*?[^\s*])\*\*/.exec(src);
+      // Only CJK text gets the relaxed rule, and code, links, escapes and HTML stay with marked's own.
+      if(!m||!/^[\p{P}\p{S}]|[\p{P}\p{S}]$/u.test(m[1])||!/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\u3000-\u303f\uff00-\uffef]/u.test(m[1])||/[`\\<]|\]\(/.test(m[1]))return;
+      return {type:'strong',raw:m[0],text:m[1],tokens:this.lexer.inlineTokens(m[1])};
+    }}]});
   function decorate(box,{copyLabel='Copy',copiedLabel='Copied',icon}={}){
     for(const block of box.querySelectorAll('.md-code')){
       if(block.querySelector('.md-copy'))continue;

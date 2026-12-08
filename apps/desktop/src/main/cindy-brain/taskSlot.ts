@@ -2,6 +2,7 @@ import { ghostDeclaresHiddenTasks, type InstalledGhost } from '../../shared/ghos
 import type { PluginTaskRequest, PluginTaskResult } from '../../shared/pluginTasks.js';
 import { isPluginTaskPermissionMode, isPluginTeamPlanWithinBudget, isPluginTeamWorkerPermissionMode, PLUGIN_IM_CONVERSATION_LABEL_MAX_CHARS } from '../../shared/pluginTasks.js';
 import { hasPluginTaskApproval, hasPluginTargetApproval } from './taskCapability.js';
+import { parsePluginCompanionAnswer } from './pluginCompanionSlot.js';
 import {
   PLUGIN_ATTACHMENT_KINDS,
   PLUGIN_ATTACHMENT_MAX_BYTES,
@@ -34,6 +35,8 @@ export const PLUGIN_TASK_OPERATIONS = [
   'get',
   'send',
   'getRun',
+  'interaction',
+  'answer',
   'listRuns',
   'cancel',
   'readMessages',
@@ -84,6 +87,8 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     releaseWorker: ['taskId', 'workerId', 'completedAt'],
     send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'context', 'attachments', 'contextAttachments', 'invocationId', 'relay', 'followUps'],
     getRun: ['runId'],
+    interaction: ['runId'],
+    answer: ['runId', 'ref', 'answer'],
     listRuns: ['taskId', 'after', 'limit'],
     readMessages: ['taskId', 'after', 'limit', 'progressForRun'],
     cancel: ['runId', 'requestKey'],
@@ -156,6 +161,8 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (value.relay !== undefined && !validPluginTaskRelay(value.relay)) return false;
   if (value.followUps !== undefined && value.followUps !== true) return false;
   if (value.progressForRun !== undefined && !requires('progressForRun')) return false;
+  if ((kind === 'interaction' || kind === 'answer') && !requires('runId')) return false;
+  if (kind === 'answer' && (!requires('ref') || !parsePluginCompanionAnswer(value.answer))) return false;
   if (value.after !== undefined && !text(value.after, 1024)) return false;
   if (
     value.limit !== undefined &&
@@ -261,6 +268,7 @@ export async function handlePluginTaskRequest(
         teamWorkerPermissions: true,
         fullAccessWriteRequest: true,
         runPreview: true,
+        runInteractions: true,
         runProgress: true,
         followUps: true,
         imProjects: true,

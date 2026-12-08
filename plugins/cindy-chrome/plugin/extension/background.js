@@ -775,11 +775,13 @@ async function discoverBridge() {
         if(r.capabilities?.includes('ws-v1')===true)wsCapable.add(base+'|'+r.session);
         const openTask=r.capabilities?.includes('open-task-v1')===true;
         const learningPush=r.capabilities?.includes('learning-push-v1')===true;
-        return {base,port,version,session:r.session,learning,openTask,learningPush,auth};
+        const learningImage=r.capabilities?.includes('learning-image-v1')===true;
+        const learningAnswer=r.capabilities?.includes('learning-answer-v1')===true;
+        return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningAnswer,auth};
       }catch{return null;}
     }));
     const found=candidates.find(Boolean);
-    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush};await connection({connected:true,port:found.port});return bridge;}
+    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});return bridge;}
   }
   wsCapable.clear();
   await connection({connected:false,error:diagnostic||'CINDY_DISCONNECTED'});
@@ -1978,7 +1980,7 @@ async function learningRequest(message,sender) {
   let target,page,boundDocument=sender.documentId,embeddedFrame=false;
   async function checkCurrent(){
     if(learningCalls.get(id)!==call||call.cancelled)throw Error('REQUEST_CANCELLED');
-    if(page && ((await chrome.tabs.get(page.id)).url!==page.url || await network.document(page.id)!==boundDocument))throw Error('PAGE_CHANGED');
+    if(page && (!globalThis.CindyChatService.samePage((await chrome.tabs.get(page.id)).url,page.url) || await network.document(page.id)!==boundDocument))throw Error('PAGE_CHANGED');
     // An embedded player can be removed or navigated while the top document stays put.
     if(embeddedFrame){const frame=await chrome.webNavigation.getFrame({tabId:page.id,frameId:sender.frameId}).catch(()=>null);if(!frame||frame.documentId!==sender.documentId||frame.errorOccurred)throw Error('PAGE_CHANGED');}
   }
@@ -2001,7 +2003,7 @@ async function learningRequest(message,sender) {
       else{
         if(!Number.isInteger(message.tabId) || typeof message.documentId!=='string')throw Error('INVALID_SOURCE');
         page=await chrome.tabs.get(message.tabId);boundDocument=message.documentId;
-        if(page.url!==request.source.url)throw Error('PAGE_CHANGED');
+        if(!globalThis.CindyChatService.samePage(page.url,request.source.url))throw Error('PAGE_CHANGED');
         await checkCurrent();
         request.source={url:page.url,title:(page.title||'').slice(0,500)};
       }
@@ -2011,6 +2013,11 @@ async function learningRequest(message,sender) {
     // "Continue in Cindy" shows that chat's own task in the app.
     if(internal && request.op==='task' && message.reveal===true) {
       if(!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
+      request.view='page-chat:'+message.chatId;
+    }
+    // An answer from the side panel goes to that chat's own task, and only from the side panel.
+    if(request.op==='answer'){
+      if(!internal||sender.url!==chrome.runtime.getURL('sidepanel.html')||!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       request.view='page-chat:'+message.chatId;
     }
     if(!internal) {
@@ -2056,17 +2063,49 @@ async function learningRequest(message,sender) {
 }
 // Side panel chats: run here so they outlive the panel. Requests carry the panel's identity.
 const chatSender=id=>({url:chrome.runtime.getURL('sidepanel.html'),documentId:'chat-'+id});
+// The visible part of the tab a side panel chat is on, only when the user asks for it: a JPEG
+// scaled down until it fits what Cindy accepts with a question.
+async function captureForChat(tabId){
+  const tab=await chrome.tabs.get(tabId);
+  if(!tab?.active||!/^https?:/.test(tab.url||''))throw Error('SCREENSHOT_UNAVAILABLE');
+  const win=await chrome.windows.get(tab.windowId);
+  if(win.state==='minimized')throw Error('SCREENSHOT_UNAVAILABLE');
+  const dataUrl=await chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
+  const bitmap=await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const max=globalThis.CindyLearning.imageMaxChars;
+  const encode=async(width,quality)=>{
+    const scale=Math.min(1,width/bitmap.width),w=Math.round(bitmap.width*scale),h=Math.round(bitmap.height*scale);
+    const canvas=new OffscreenCanvas(w,h);canvas.getContext('2d').drawImage(bitmap,0,0,w,h);
+    const bytes=new Uint8Array(await (await canvas.convertToBlob({type:'image/jpeg',quality})).arrayBuffer());
+    let binary='';for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+    return {base64:btoa(binary),width:w,height:h};
+  };
+  try{
+    let thumb='';
+    for(const [edge,quality] of [[240,.6],[200,.5],[160,.45],[120,.4]]){thumb=(await encode(Math.round(edge*bitmap.width/Math.max(bitmap.width,bitmap.height)),quality)).base64;if(thumb.length<=24000)break;}
+    for(const [width,quality] of [[1600,.75],[1400,.65],[1100,.6],[900,.5]]){
+      const image=await encode(width,quality);
+      if(image.base64.length<=max)return {...image,thumb,url:tab.url};
+    }
+  }finally{bitmap.close?.();}
+  throw Error('SCREENSHOT_TOO_LARGE');
+}
 let chatConfigCache=null;
 async function chatConfig(){
   if(chatConfigCache&&chatConfigCache.target===bridge&&bridge&&Date.now()-chatConfigCache.at<60000)return chatConfigCache.value;
-  const value=await learningRequest({id:crypto.randomUUID(),request:{op:'config'}},chatSender('config'));
-  chatConfigCache={target:bridge,at:Date.now(),value};return value;
+  const answer=await learningRequest({id:crypto.randomUUID(),request:{op:'config'}},chatSender('config'));
+  // A screenshot goes with a question only when this Cindy carries pictures to the plugin.
+  const extra=[...(bridge?.learningImage?['learning-image-v1']:[]),...(bridge?.learningAnswer?['learning-answer-v1']:[])];
+  const value=answer&&typeof answer==='object'&&Array.isArray(answer.features)&&extra.length?{...answer,features:[...answer.features,...extra]}:answer;
+  chatConfigCache={target:bridge,at:Date.now(),value};
+  if(typeof value?.locale==='string')localizeMenus(value.locale);
+  return value;
 }
 function cancelLearning(id){
   const call=learningCalls.get(id);if(!call)return;
   call.cancelled=true;if(call.target)learningFetch(call.target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
 }
-const chatService=globalThis.CindyChatService.create({chrome,
+const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
   cancel:cancelLearning,config:chatConfig,
   openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
@@ -2148,14 +2187,40 @@ chrome.tabs.onUpdated?.addListener((tabId,change)=>{
     }
   }
 });
+// Right-click entries, grouped by Chrome under "Cindy": ask in the side panel (the selection comes
+// along as a quote) or translate, in the browser's language.
+// They speak Cindy's language, like the side panel; before Cindy has said which, Chrome's.
+const menuTitles=zh=>({'cindy-ask-selection':zh?'问 Cindy：“%s”':'Ask Cindy about “%s”','cindy-ask-page':zh?'问问这个网页':'Ask Cindy about this page',
+  'cindy-selection':zh?'翻译选中文字':'Translate the selection','cindy-page':zh?'翻译此网页':'Translate this page'});
+let menuLocale=null;
+function localizeMenus(locale){
+  if(!chrome.contextMenus||typeof locale!=='string'||locale===menuLocale)return;
+  menuLocale=locale;chrome.storage.local.set({cindyMenuLocale:locale}).catch(()=>{});
+  for(const [id,title] of Object.entries(menuTitles(locale.startsWith('zh'))))chrome.contextMenus.update(id,{title}).catch?.(()=>{});
+}
 if(chrome.contextMenus) {
-  chrome.runtime.onInstalled.addListener(()=>{
+  chrome.runtime.onInstalled.addListener(async()=>{
+    const saved=(await chrome.storage.local.get('cindyMenuLocale').catch(()=>({}))).cindyMenuLocale;
+    const titles=menuTitles((typeof saved==='string'?saved:chrome.i18n?.getUILanguage?.()||'').toLowerCase().startsWith('zh'));
     chrome.contextMenus.removeAll(()=>{
-      chrome.contextMenus.create({id:'cindy-selection',title:'Cindy',contexts:['selection']});
-      chrome.contextMenus.create({id:'cindy-page',title:'Cindy · Translate page',contexts:['page']});
+      if(chrome.sidePanel){
+        chrome.contextMenus.create({id:'cindy-ask-selection',title:titles['cindy-ask-selection'],contexts:['selection']});
+        chrome.contextMenus.create({id:'cindy-ask-page',title:titles['cindy-ask-page'],contexts:['page']});
+      }
+      chrome.contextMenus.create({id:'cindy-selection',title:titles['cindy-selection'],contexts:['selection']});
+      chrome.contextMenus.create({id:'cindy-page',title:titles['cindy-page'],contexts:['page']});
     });
   });
-  chrome.contextMenus.onClicked.addListener((info,tab)=>{if(tab?.id)openOnTab(tab.id,info.menuItemId==='cindy-selection'?'selection':'translate-page');});
+  chrome.contextMenus.onClicked.addListener((info,tab)=>{
+    if(tab?.id==null)return;
+    if(info.menuItemId==='cindy-ask-selection'||info.menuItemId==='cindy-ask-page'){
+      // Open first, while the click still counts as the user gesture Chrome requires.
+      openPanel(tab.id).catch(()=>{});
+      if(info.menuItemId==='cindy-ask-selection'&&typeof info.selectionText==='string'&&info.selectionText.trim())chatService.quote(tab,info.selectionText).catch(()=>{});
+      return;
+    }
+    openOnTab(tab.id,info.menuItemId==='cindy-selection'?'selection':'translate-page');
+  });
 }
 // Native Chrome panel, opened per tab: it belongs to the tab it was opened on, so other tabs and new
 // tabs start without it, and clicking the toolbar icon (or the shortcut) again closes it.

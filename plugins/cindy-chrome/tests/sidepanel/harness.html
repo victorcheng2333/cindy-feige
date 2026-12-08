@@ -7,7 +7,7 @@
 'use strict';
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
-const sessionStore={},localStore={},log=[],requests=[],opened=[];
+const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[];let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
 let answerDelay=1500;
@@ -17,18 +17,44 @@ const service=CindyChatService.create({
   chrome:{
     storage:{local:storage(localStore),session:storage(sessionStore)},
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
-    scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
+    scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1']}),
+  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1']}),
+  capture:async tabId=>{captures.push(tabId);if(captureDelay)await new Promise(r=>setTimeout(r,captureDelay));if(captureFails)throw Error('SCREENSHOT_UNAVAILABLE');return {base64:'/9j/'+'B'.repeat(200),thumb:'/9j/'+'C'.repeat(40),url:tabs[tabId].url};},
   cancel:id=>{log.push('cancel:'+id);live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});},
   openTask:async taskId=>{opened.push(taskId);},
   request:(message,id)=>{
     const r=message.request;requests.push({...message,id});
     if(r.op==='task')return Promise.resolve({ok:true,taskId:'task-of-'+message.chatId});
+    if(r.op==='answer'){answers.push(r);return new Promise(resolve=>setTimeout(()=>resolve(answerReply),answerWait));}
     return new Promise(resolve=>{
       live.set(id,resolve);
-      setTimeout(()=>message.onProgress?.({stage:'generating',text:'**Partial** first paragraph.\n\nSecond'}),200);
-      setTimeout(()=>resolve({ok:true,text:'Answer to: '+r.instruction,model:'test-model'}),answerDelay);
+      // A question with WORK in it makes the fake agent call tools and stop for the user's OK.
+      // ASKS: the fake agent stops on a command, then on a question, and finishes once both are answered.
+      if(r.instruction?.includes('BREAKS')){setTimeout(()=>resolve({ok:false,error:'WEIRD_FAILURE'}),50);return;}
+      if(r.instruction?.includes('ASKS')){
+        const ref1='1'.repeat(32),ref2='2'.repeat(32);
+        const command={ref:ref1,kind:'permission',action:'command',tool:'Bash',subject:null,preview:'date',allowHere:true};
+        const question={ref:ref2,kind:'question',questions:[{question:'Which file?',header:'File',options:[{label:'a.txt',description:null},{label:'b.txt',description:null}],multiSelect:false}]};
+        let step=0;const base=answers.length;const tick=()=>{
+          if(!live.has(id))return;
+          if(step===0){message.onProgress?.({stage:'model',steps:[{kind:'run',detail:'date'}],waiting:true,interaction:command});if(answers.slice(base).some(a=>a.ref===ref1))step=1;}
+          else if(step===1){message.onProgress?.({stage:'model',steps:[{kind:'run',detail:'date'}],waiting:true,interaction:question});if(answers.slice(base).some(a=>a.ref===ref2))step=2;}
+          else{resolve({ok:true,text:'Done: '+r.instruction,model:'test-model'});return;}
+          setTimeout(tick,60);
+        };
+        setTimeout(tick,60);
+        return;
+      }
+      if(r.instruction?.includes('WORK')){
+        const steps=[{kind:'search',detail:'IANA operator'},{kind:'edit',detail:'note.txt'}];
+        setTimeout(()=>message.onProgress?.({stage:'model',steps:steps.slice(0,1)}),100);
+        setTimeout(()=>message.onProgress?.({stage:'model',steps,waiting:true}),250);
+        setTimeout(()=>resolve({ok:true,text:'Done: '+r.instruction,model:'test-model',steps}),answerDelay);
+      }else{
+        setTimeout(()=>message.onProgress?.({stage:'generating',text:'**Partial** first paragraph.\n\nSecond'}),200);
+        setTimeout(()=>resolve({ok:true,text:'Answer to: '+r.instruction,model:'test-model'}),answerDelay);
+      }
     }).finally(()=>live.delete(id));
   },
 });
@@ -40,6 +66,7 @@ function portPair(name){
 }
 let panelPorts=[];
 window.fakeChrome={
+  commands:{getAll:async()=>[{name:'translate-page',shortcut:'⌥⇧T'},{name:'open-cindy',shortcut:'⌥⇧C'}]},
   tabs:{
     query:async q=>Object.values(tabs).filter(t=>q?.active?t.active:true).map(t=>({...t})),
     sendMessage:async()=>({ok:true,translated:false}),
@@ -74,6 +101,8 @@ function unmount(f){const ports=panelPorts;f.remove();for(const p of ports)p.dis
 const texts=f=>[...f.contentDocument.querySelectorAll('#messages .message')].map(n=>n.className.replace('message ','')+'='+(n.querySelector('.user-text,.md')||n).textContent.trim().slice(0,60));
 const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+name+(ok?'':' :: '+detail));
 async function type(f,text){const q=f.contentDocument.getElementById('question');q.value=text;q.dispatchEvent(new Event('input'));await wait(20);}
+// real-wait: a picture is decoded and re-encoded off the page's clock, so the check polls for its result
+async function until(test,tries=1500){for(let i=0;i<tries&&!test();i++)await wait(10);return test();}
 async function submit(f,text){await type(f,text);f.contentDocument.getElementById('composer').requestSubmit();await wait(80);}
 (async()=>{
   try{
@@ -143,9 +172,34 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const oldChat=[...service._chats.values()].find(c=>c.messages.length>4)?.id;
     $('new-chat').click();await wait(200);
     check('new chat starts empty',!!d().querySelector('.empty'),JSON.stringify(texts(f)));
+    check('the empty panel shows the shortcut that opens Cindy',d().querySelector('.empty .shortcut-hint kbd')?.textContent==='⌥⇧C'&&d().querySelector('.empty .shortcut-hint').textContent.includes('打开或关闭'),d().querySelector('.empty')?.textContent.slice(-60));
     $('history').click();await wait(200);
     const rows=[...d().querySelectorAll('.history-row')];
     check('history lists earlier chats',rows.length>=1&&rows[0].textContent.includes('a.example'),d().getElementById('history-view').textContent.slice(0,200));
+    const search=d().querySelector('.history-search');
+    search.value='no-such-chat-xyz';search.dispatchEvent(new Event('input'));await wait(40);
+    check('searching chats filters the list',!d().querySelector('.history-row')&&d().querySelector('.history-empty')?.textContent==='没有匹配的对话。',d().getElementById('history-view').textContent.slice(0,120));
+    search.value='a.example';search.dispatchEvent(new Event('input'));await wait(40);
+    check('the search box keeps its text and focus target across repaints',d().querySelectorAll('.history-row').length>=1&&d().querySelector('.history-search')===search,'');
+    const askedOld=service._chats.get(oldChat).messages.filter(m=>m.role==='user').map(m=>m.text);
+    check('a chat is named by its first question',[...d().querySelectorAll('.history-title')].some(n=>n.textContent===askedOld[0]),[...d().querySelectorAll('.history-title')].map(n=>n.textContent).join('|'));
+    search.value=askedOld.at(-1);search.dispatchEvent(new Event('input'));await wait(40);
+    check('searching a later question finds the chat and shows that question',askedOld.length>1&&d().querySelector('.history-row .history-title')?.textContent===askedOld.at(-1),[...d().querySelectorAll('.history-title')].map(n=>n.textContent).join('|')+' / '+askedOld.join('|'));
+    search.value='';search.dispatchEvent(new Event('input'));await wait(40);
+    // Deleting a chat can be undone for a few seconds, and the chat returns to its place.
+    const order=()=>service.history().map(h=>h.id).join(','),orderBefore=order();
+    const spare=service.history().find(h=>h.id!==oldChat)||service.history()[0],victimTitle=spare.preview;
+    const victim=[...d().querySelectorAll('.history-row')].find(r=>r.querySelector('.history-title').textContent===victimTitle);
+    victim.querySelector('.history-delete').click();await wait(80);
+    check('deleting a chat offers to undo it, with focus on Undo',service.history().length===orderBefore.split(',').length-1&&d().querySelector('.history-undo .history-undo-text')?.textContent.startsWith('已删除')&&d().activeElement===d().querySelector('.history-undo-button'),d().querySelector('.history-undo')?.textContent);
+    d().querySelector('.history-undo-button').click();await wait(80);
+    check('undo brings the chat back to its place',order()===orderBefore&&!d().querySelector('.history-undo:not([hidden])')&&[...d().querySelectorAll('.history-title')].some(n=>n.textContent===victimTitle),order()+' vs '+orderBefore);
+    if(spare.id!==oldChat){
+      [...d().querySelectorAll('.history-row')].find(r=>r.querySelector('.history-title').textContent===victimTitle).querySelector('.history-delete').click();await wait(8300);
+      check('after a few seconds the delete is final',!d().querySelector('.history-undo:not([hidden])')&&service.history().length===orderBefore.split(',').length-1,String(service.history().length));
+      panelPorts.at(-1).postMessage({type:'undelete',chatId:spare.id});await wait(60);
+      check('a late undo does nothing',service.history().length===orderBefore.split(',').length-1,'');
+    }else check('a second chat exists for the final-delete check',false,order());
     rows[0].querySelector('.history-open').click();await wait(200);
     check('opening a history chat shows it',texts(f).length>=6&&service._chats.get(oldChat)?.tabId===1,JSON.stringify(texts(f)));
     // Enter while answering queues the next question; it is sent when the answer is done.
@@ -160,10 +214,21 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
     check('Esc stops the answer and returns queued questions to the box',!d().querySelector('.assistant-live')&&$('stop').hidden&&$('question').value==='queued then stopped'&&!d().querySelector('.queued'),$('question').value);
     await type(f,'');
+    // The queue holds five; a sixth stays in the box. Questions given back join what is being typed.
+    await submit(f,'Busy question');
+    for(const n of [1,2,3,4,5]){await type(f,'queued-'+n);$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(60);}
+    await type(f,'queued-6');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
+    check('a sixth queued question stays in the box',$('question').value==='queued-6'&&d().querySelectorAll('.queued').length===5&&$('send').disabled&&$('status').textContent.includes('5'),$('question').value+' '+d().querySelectorAll('.queued').length+' '+$('status').textContent);
+    d().querySelector('.queued .chip-close').click();await wait(80);
+    check('removing a queued question removes that one',[...d().querySelectorAll('.queued-text')].map(n=>n.textContent).join(',')==='queued-2,queued-3,queued-4,queued-5',[...d().querySelectorAll('.queued-text')].map(n=>n.textContent).join(','));
+    await type(f,'still typing');
+    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
+    check('stopped questions join the text being typed',$('question').value==='queued-2\nqueued-3\nqueued-4\nqueued-5\nstill typing',JSON.stringify($('question').value));
+    await type(f,'');
     // The last question can be taken back and edited.
     const turns=texts(f).length;
     [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
-    check('editing takes the last question back into the box',$('question').value==='typed while answering'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
+    check('editing takes the last question back into the box',$('question').value==='Busy question'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
     await submit(f,'typed while answering, revised');
     check('the revised question says it replaces the earlier one',JSON.parse(requests.at(-1).request.context).revised===true,requests.at(-1).request.context);
     await wait(answerDelay+200);
@@ -182,14 +247,30 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await type(f,'');
     // The + button adds other open tabs to the question.
     $('attach').click();await wait(50);
-    check('the + button offers tabs and prompts',d().querySelectorAll('.menu-item').length===2,String(d().querySelectorAll('.menu-item').length));
-    d().querySelector('.menu-item').click();await wait(100);
+    check('the + button offers a screenshot, an image, tabs and prompts',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='截取当前页面|添加图片|添加标签页|快捷指令',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
+    [...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);
     check('only other webpages are offered',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='Page B',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
     d().querySelector('.menu-item').click();await wait(100);
     check('a picked tab shows as a chip',d().querySelector('.chip.tab .chip-text')?.textContent==='Page B',$('context').textContent);
     await submit(f,'Compare the two pages');
     last=requests.at(-1);
-    check('the added tab rides along in the page text',last.request.text.includes('## Other tab: Page B (https://b.example/page)')&&last.request.text.includes('Readable text of Page B')&&JSON.parse(last.request.context).tabs===1&&!!d().querySelector('.user-tabs'),last.request.text.slice(0,200));
+    const ctxTabs=JSON.parse(last.request.context);
+    check('the added tab rides along in the page text',new RegExp('## Other tab '+ctxTabs.tabMark+': Page B \\(https://b\\.example/page\\)').test(last.request.text)&&/^[a-z0-9]{8}$/.test(ctxTabs.tabMark)&&last.request.text.includes('Readable text of Page B')&&ctxTabs.tabs===1&&!!d().querySelector('.user-tabs'),last.request.text.slice(0,200));
+    await wait(answerDelay+200);
+    // A tab that moved to another page since it was added is left out.
+    $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);d().querySelector('.menu-item').click();await wait(100);
+    tabs[2].url='https://other.example/elsewhere';
+    await submit(f,'Compare again');last=requests.at(-1);
+    check('a moved tab is not read',!last.request.text.includes('Readable text of Page B')&&!JSON.parse(last.request.context).tabs,last.request.text.slice(0,200));
+    await wait(answerDelay+200);
+    check('the panel says the moved tab was left out',$('status').textContent.includes('换了网页'),$('status').textContent);
+    tabs[2].url='https://b.example/page';
+    // A page without readable text still sends the tabs added to it.
+    tabs[1].empty=true;
+    $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);d().querySelector('.menu-item').click();await wait(100);
+    await submit(f,'What do the tabs say?');last=requests.at(-1);
+    check('added tabs go even when the page has no text',last.pageless===true&&last.request.text.includes('Readable text of Page B')&&JSON.parse(last.request.context).page!==false&&JSON.parse(last.request.context).tabs===1,JSON.stringify({pageless:last.pageless,ctx:last.request.context}).slice(0,300));
+    delete tabs[1].empty;
     await wait(answerDelay+200);
     // A selection on the page becomes the quote while the panel shows that tab, and leaves with it.
     await service.selection(1,'live selected text');await wait(80);
@@ -200,10 +281,225 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().querySelector('.chip.quote .chip-close').click();await wait(80);
     await service.selection(1,'again selected');await wait(80);
     check('a removed quote does not come straight back',!d().querySelector('.chip.quote'),$('context').textContent);
+    await service.quote({...tabs[1]},'asked with the button');await wait(80);
+    await service.selection(1,'a later selection');await wait(80);
+    check('a quote added with the button is not replaced by a selection',d().querySelector('.chip.quote .chip-text')?.textContent==='asked with the button',$('context').textContent);
+    d().querySelector('.chip.quote .chip-close').click();await wait(80);
+    // A screenshot of the page goes with the next question and stays as a small preview on it.
+    $('attach').click();await wait(50);
+    const shotItem=[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('截取当前页面'));
+    check('the + button has a name',$('attach').getAttribute('aria-label')==='添加'&&$('attach').title==='添加',$('attach').outerHTML.slice(0,120));
+    check('the + menu offers a page screenshot',!!shotItem,[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
+    shotItem?.click();await wait(120);
+    check('the screenshot shows as a chip with its preview',!!d().querySelector('.chip.shot img.shot-thumb')&&captures.length===1,$('context').innerHTML.slice(0,200));
+    await submit(f,'What does the chart show?');last=requests.at(-1);
+    check('the screenshot is sent with the question',last.request.image==='/9j/'+'B'.repeat(200)&&!d().querySelector('.chip.shot'),Object.keys(last.request).join(','));
+    check('the question keeps a small preview',!!d().querySelector('.turn.user .user-shot'),'');
+    await wait(answerDelay+200);
+    const kept=JSON.stringify(localStore.cindyChats||[]);
+    check('only the preview is saved, not the picture',kept.includes('C'.repeat(40))&&!kept.includes('B'.repeat(200)),kept.length+'');
+    captureFails=true;$('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('截取当前页面'))?.click();await wait(120);
+    check('a page that cannot be captured says so',$('status').textContent.includes('没能截取')&&!d().querySelector('.chip.shot'),$('status').textContent);
+    captureFails=false;
+    // A question sent while the screenshot is still being taken waits for it and takes it along.
+    // real-wait: the fake capture resolves on a timer to model Chrome's capture taking a moment
+    captureDelay=300;$('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('截取当前页面'))?.click();
+    await submit(f,'Asked during the capture');await wait(500);last=requests.at(-1);
+    check('a question sent during the capture takes the screenshot',last.request.instruction==='Asked during the capture'&&last.request.image==='/9j/'+'B'.repeat(200)&&!d().querySelector('.chip.shot'),Object.keys(last.request).join(','));
+    captureDelay=0;await wait(answerDelay+200);
+    // Edit brings the screenshot back with the question.
+    [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
+    check('editing a question brings its screenshot back',!!d().querySelector('.chip.shot')&&$('question').value==='Asked during the capture',$('context').innerHTML.slice(0,120));
+    d().querySelector('.chip.shot .chip-close').click();await type(f,'');await wait(80);
+    // Chinese bold that ends on punctuation still reads as bold, as in the app.
+    await submit(f,'**注意：**这是重点，**“引用”**内容\n\nx**(n+1)**y\n\n**`**kwargs`**');await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: 注意'));
+    const lastMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1);
+    check('Chinese bold around punctuation renders as bold',[...(lastMd?.querySelectorAll('strong')||[])].map(n=>n.textContent).join('|')==='注意：|“引用”|**kwargs'&&lastMd.textContent.includes('x**(n+1)**y'),lastMd?.innerHTML.slice(0,300));
+    // Text picked in an answer can be quoted into the next question, like the app's selection quote.
+    await until(()=>!d().querySelector('.assistant-live'));await wait(600);
+    const walker=d().createTreeWalker([...d().querySelectorAll('#messages .message.assistant .md')].at(-1),NodeFilter.SHOW_TEXT);let answerText=walker.nextNode();while(answerText&&answerText.textContent.trim().length<9)answerText=walker.nextNode();
+    const pick=d().createRange();pick.setStart(answerText,0);pick.setEnd(answerText,Math.min(9,answerText.textContent.length));
+    d().getSelection().removeAllRanges();d().getSelection().addRange(pick);await until(()=>!d().querySelector('.answer-quote').hidden);
+    check('picking text in an answer offers to quote it',!d().querySelector('.answer-quote').hidden&&d().querySelector('.answer-quote').textContent==='引用',d().querySelector('.answer-quote')?.outerHTML.slice(0,160));
+    const pickedText=d().getSelection().toString().trim();d().querySelector('.answer-quote').click();await wait(80);
+    check('the quote goes into the next question',d().querySelector('.chip.quote .chip-text')?.textContent===pickedText&&d().querySelector('.answer-quote').hidden&&d().activeElement===$('question'),JSON.stringify({chip:d().querySelector('.chip.quote .chip-text')?.textContent,pickedText}));
+    d().querySelector('.chip.quote .chip-close').click();await wait(60);
+    // A failure nothing names still shows its code.
+    await submit(f,'This BREAKS');await until(()=>$('status').textContent.includes('错误码'));
+    check('an unnamed failure shows its code',$('status').textContent.includes('（错误码：WEIRD_FAILURE）'),$('status').textContent);
+    await type(f,'');
+    // A picture pasted into the box goes with the next question as the user's own image.
+    const png=async(w,h,color)=>{const c=new OffscreenCanvas(w,h),g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,w,h);return new File([await c.convertToBlob({type:'image/png'})],'p.png',{type:'image/png'});};
+    const both=new DataTransfer();both.items.add(await png(10,10,'#000'));both.setData('text/plain','copied words');
+    const textPaste=new ClipboardEvent('paste',{clipboardData:both,bubbles:true,cancelable:true});$('question').dispatchEvent(textPaste);await wait(150);
+    check('copied text pastes as text, not as a picture',!textPaste.defaultPrevented&&!d().querySelector('.chip.shot'),$('context').innerHTML.slice(0,120));
+    const pasted=new DataTransfer();pasted.items.add(await png(2000,800,'#3a6'));
+    $('question').dispatchEvent(new ClipboardEvent('paste',{clipboardData:pasted,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
+    check('a pasted picture shows as an image chip',d().querySelector('.chip.shot .chip-text')?.textContent==='图片'&&d().querySelector('.chip.shot .chip-close')?.getAttribute('aria-label')==='去掉图片',$('context').innerHTML.slice(0,160));
+    await submit(f,'What is in my picture?');await until(()=>requests.at(-1)?.request.instruction==='What is in my picture?');last=requests.at(-1);
+    const sentCtx=JSON.parse(last.request.context||'{}');
+    check('the picture goes as a JPEG marked as added by the user',/^\/9j\//.test(last.request.image||'')&&last.request.image.length<=380000&&sentCtx.image==='upload',JSON.stringify({len:last.request.image?.length,image:sentCtx.image}));
+    check('the question shows the picture as an added image',[...d().querySelectorAll('.turn.user .user-shot')].at(-1)?.alt==='附带图片','');
+    await wait(answerDelay+200);
+    const dropped=new DataTransfer();dropped.items.add(await png(20,20,'#f00'));dropped.items.add(await png(20,20,'#0f0'));
+    d().body.dispatchEvent(new DragEvent('dragenter',{dataTransfer:dropped,bubbles:true,cancelable:true}));
+    check('dragging a file over the panel marks the box',d().body.classList.contains('dropping')&&$('composer').dataset.drop==='松开即可添加图片','');
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:dropped,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
+    check('a dropped picture is added, one per question',!d().body.classList.contains('dropping')&&d().querySelector('.chip.shot .chip-text')?.textContent==='图片'&&$('status').textContent.includes('只能带一张'),$('status').textContent);
+    d().querySelector('.chip.shot .chip-close').click();await wait(80);
+    const notPicture=new DataTransfer();notPicture.items.add(new File(['x'],'a.txt',{type:'text/plain'}));
+    const fileDrop=new DragEvent('drop',{dataTransfer:notPicture,bubbles:true,cancelable:true});d().body.dispatchEvent(fileDrop);await wait(80);
+    check('a dropped file that is not a picture is refused, not opened',fileDrop.defaultPrevented&&!d().querySelector('.chip.shot')&&$('status').textContent.includes('没能添加'),$('status').textContent);
+    // Sent while the picture is still being made, with the chat updated meanwhile: both still go.
+    const midway=new DataTransfer();midway.items.add(await png(1800,900,'#36a'));
+    $('question').dispatchEvent(new ClipboardEvent('paste',{clipboardData:midway,bubbles:true,cancelable:true}));
+    await submit(f,'Asked while the picture was made');await service.selection(1,'picked meanwhile');
+    await until(()=>requests.at(-1)?.request.instruction==='Asked while the picture was made');last=requests.at(-1);
+    check('a question sent while a picture is made takes it, even after a chat update',last?.request.instruction==='Asked while the picture was made'&&/^\/9j\//.test(last.request.image||'')&&JSON.parse(last.request.context||'{}').image==='upload',JSON.stringify({q:last?.request.instruction,len:last?.request.image?.length}));
+    await wait(answerDelay+200);
+    // A picture that cannot be made keeps its question back instead of sending it without it.
+    const broken=new DataTransfer();broken.items.add(new File([new Uint8Array([1,2,3,4])],'broken.png',{type:'image/png'}));
+    const sentBefore=requests.length;
+    $('question').dispatchEvent(new ClipboardEvent('paste',{clipboardData:broken,bubbles:true,cancelable:true}));
+    await submit(f,'Asked with a broken picture');await until(()=>$('status').textContent.includes('没能添加'));await wait(80);
+    check('a picture that fails keeps its question in the box, unsent',requests.length===sentBefore&&$('question').value==='Asked with a broken picture'&&$('status').textContent.includes('没能添加'),JSON.stringify({sent:requests.length-sentBefore,box:$('question').value,status:$('status').textContent}));
+    await type(f,'');
+    // A note about an added picture stays while an answer runs, until its question is sent.
+    const usualDelay=answerDelay;answerDelay=120000;await submit(f,'Long answer first');await wait(100);
+    const two=new DataTransfer();two.items.add(await png(20,20,'#f0f'));two.items.add(await png(20,20,'#0ff'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:two,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
+    await service.selection(1,'picked while answering');await wait(80);
+    check('a note about the added picture survives updates while an answer runs',!!d().querySelector('.assistant-live')&&$('status').textContent.includes('只能带一张'),$('status').textContent+' live='+!!d().querySelector('.assistant-live')+' '+JSON.stringify(texts(f).slice(-2)));
+    d().querySelector('.chip.shot .chip-close').click();await service.selection(1,'');await wait(80);
+    check('removing the picture takes its note away',!$('status').textContent.includes('只能带一张'),$('status').textContent);
+    const notPic=new DataTransfer();notPic.items.add(new File(['x'],'a.txt',{type:'text/plain'}));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:notPic,bubbles:true,cancelable:true}));await wait(60);
+    const onePic=new DataTransfer();onePic.items.add(await png(20,20,'#ff0'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:onePic,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
+    await service.selection(1,'picked again');await wait(80);
+    check('a picture that is added clears the earlier failure note',!$('status').textContent.includes('没能添加'),$('status').textContent);
+    const twoMore=new DataTransfer();twoMore.items.add(await png(20,20,'#f0f'));twoMore.items.add(await png(20,20,'#0ff'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:twoMore,bubbles:true,cancelable:true}));await until(()=>$('status').textContent.includes('只能带一张'));
+    $('new-chat').click();await wait(200);
+    check('another chat does not show the picture note',!!d().querySelector('.empty')&&!$('status').textContent.includes('只能带一张'),$('status').textContent);
+    $('history').click();await wait(200);const hs=d().querySelector('.history-search');hs.value='Long answer first';hs.dispatchEvent(new Event('input'));await wait(40);
+    d().querySelector('.history-row .history-open').click();await wait(200);
+    check('back in its chat, the picture note shows again',$('status').textContent.includes('只能带一张'),$('status').textContent);
+    answerDelay=usualDelay;
+    $('stop').click();await wait(200);d().querySelector('.chip.shot .chip-close')?.click();await service.selection(1,'');await wait(80);
+    // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
+    const savedDelay=answerDelay;answerDelay=3200;
+    await submit(f,'Please WORK on this');await wait(400);
+    const work=d().querySelector('.assistant-live .work.live');
+    check('steps show while the agent works',!!work&&work.open&&[...work.querySelectorAll('.work-step')].map(x=>x.textContent).join('|')==='搜索IANA operator|编辑note.txt'&&work.querySelector('.work-count')?.textContent==='2 步',work?.outerHTML?.slice(0,300));
+    const note=d().querySelector('.assistant-live .waiting');
+    check('the waiting note names the step',note?.querySelector('.waiting-text')?.textContent==='Cindy 需要你确认这一步：编辑 note.txt',note?.textContent);
+    check('waiting for the user points to Cindy',!!note&&note.textContent.includes('确认'),d().querySelector('.assistant-live')?.innerHTML?.slice(0,300));
+    const openedBefore=opened.length;note?.querySelector('.waiting-action')?.click();await wait(120);
+    check('the waiting button opens the task in Cindy',opened.length===openedBefore+1,JSON.stringify(opened));
+    const tick=()=>d().querySelector('.assistant-live .work .elapsed')?.textContent;const before1=tick();
+    await type(f,'after the work');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(1300);
+    check('the timer keeps running when the queue changes',!!before1&&!!tick()&&tick()!==before1&&!!d().querySelector('.queued'),before1+' -> '+tick());
+    d().querySelector('.queued .chip-close')?.click();await wait(80);
+    answerDelay=savedDelay;await wait(2400);
+    const done=[...d().querySelectorAll('.message.assistant')].at(-1),group=done?.querySelector('.work');
+    check('a finished answer keeps its steps folded',!!group&&!group.open&&group.querySelector('.work-label')?.textContent.startsWith('已工作')&&group.querySelectorAll('.work-step').length===2&&!d().querySelector('.waiting'),done?.innerHTML?.slice(0,300));
+    group?.querySelector('summary')?.click();await wait(40);await service.selection(1,'repaint');await wait(80);
+    check('opened steps stay open while the chat repaints',(()=>{const g=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');return !!g&&g.open;})());
+    await service.selection(1,'');await wait(80);
+    // What the run waits for shows as a card: deny or answer here, allow through Cindy.
+    await submit(f,'This ASKS twice');await wait(300);
+    let card=d().querySelector('.assistant-live .waiting.card');
+    check('a command waiting for an OK shows as a card',!!card&&card.textContent.includes('Cindy 想运行命令')&&card.querySelector('.waiting-preview')?.textContent==='date'&&[...card.querySelectorAll('button')].map(b=>b.querySelector('.waiting-label')?.textContent+'+'+b.querySelector('kbd')?.textContent).join('|')==='拒绝+Esc|允许一次+Enter'&&[...card.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')+'/'+b.getAttribute('aria-keyshortcuts')).join('|')==='拒绝/Escape|允许一次/Enter',card?.textContent);
+    answerWait=600;$('question').focus();$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));await wait(60);
+    check('Allow sends the answer and the card says to confirm in Cindy',answers.at(-1)?.answer?.decision==='allow'&&answers.at(-1)?.ref==='1'.repeat(32)&&d().querySelector('.assistant-live .waiting.card .waiting-state')?.textContent.includes('再确认')&&!$('status').textContent,JSON.stringify(answers.at(-1)));
+    answerWait=0;await wait(600);
+    await wait(250);card=d().querySelector('.assistant-live .waiting.card');
+    check('a question shows its options',!!card&&card.textContent.includes('Which file?')&&card.querySelectorAll('.waiting-option').length===2&&card.querySelector('.waiting-action.primary')?.disabled,card?.textContent);
+    const own=card.querySelector('.waiting-input');own.value='my own';own.dispatchEvent(new Event('input'));await wait(10);
+    card.querySelectorAll('.waiting-option')[1].click();await wait(20);
+    check('with one choice, picking an option clears a written answer',own.value==='',own.value);
+    check('picking an option enables the answer',!card.querySelector('.waiting-action.primary').disabled&&card.querySelectorAll('.waiting-option')[1].getAttribute('aria-checked')==='true','');
+    card.querySelector('.waiting-action.primary').click();await wait(300);
+    check('the answer goes with the picked option',JSON.stringify(answers.at(-1)?.answer)===JSON.stringify({kind:'question',answers:[{choices:['b.txt']}]}),JSON.stringify(answers.at(-1)));
+    await wait(300);
+    check('the run carries on once answered',!d().querySelector('.assistant-live')&&texts(f).at(-1)==='assistant=Done: This ASKS twice',JSON.stringify(texts(f).slice(-1)));
+    await submit(f,'Quick one');await wait(300);
+    $('status').textContent='left from the run';
+    await wait(answerDelay+300);
+    check('a hint left from a run clears when the run ends',!$('status').textContent,$('status').textContent);
+    // Esc denies a waiting step instead of stopping the run; text being typed keeps Enter for the box.
+    await submit(f,'This ASKS again');await wait(300);
+    const answersBefore=answers.length,logBefore=log.length;
+    const key=(node,k)=>node.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+    $('question').value='  ';key($('question'),'Enter');await wait(80);
+    check('Enter does not answer while the box holds anything, even spaces',answers.length===answersBefore,JSON.stringify(answers.slice(answersBefore)));
+    $('question').value='';$('history').focus();key($('history'),'Enter');key($('history'),'Escape');await wait(80);
+    check('Enter and Esc on another button leave the waiting step alone and the run going',answers.length===answersBefore&&!log.slice(logBefore).some(x=>x.startsWith('cancel:'))&&!!d().querySelector('.assistant-live'),JSON.stringify({a:answers.slice(answersBefore),log:log.slice(logBefore)}));
+    const allowButton=d().querySelector('.assistant-live .waiting.card [data-act="allow"]');allowButton.focus();key(allowButton,'Escape');await wait(150);
+    check('Esc inside the card denies the step and the run goes on',answers.length===answersBefore+1&&answers.at(-1)?.answer?.decision==='deny'&&!log.slice(logBefore).some(x=>x.startsWith('cancel:'))&&!!d().querySelector('.assistant-live'),JSON.stringify({a:answers.slice(answersBefore),log:log.slice(logBefore)}));
+    // A question card, as in the app: numbered options, number keys pick, Enter sends, Esc never stops.
+    await until(()=>d().querySelector('.assistant-live .waiting.card .waiting-option'));
+    const qcard=()=>d().querySelector('.assistant-live .waiting.card');
+    check('a single question numbers its options and marks Enter on Send',[...qcard().querySelectorAll('.waiting-option')].map(o=>o.querySelector('.waiting-num')?.textContent+':'+o.getAttribute('aria-label')).join('|')==='1:a.txt|2:b.txt'&&qcard().querySelector('[data-act="submit"] kbd')?.textContent==='Enter',qcard()?.innerHTML.slice(0,200));
+    const qBefore=answers.length,qLog=log.length;
+    key(d().body,'Escape');await wait(80);
+    check('Esc while a question waits does not stop the run',!log.slice(qLog).some(x=>x.startsWith('cancel:'))&&!!qcard(),JSON.stringify(log.slice(qLog)));
+    check('a new question takes the keyboard when nothing is being typed',d().activeElement===qcard(),d().activeElement?.className||d().activeElement?.tagName);
+    $('question').value='typed';$('question').focus();const typedDigit=new KeyboardEvent('keydown',{key:'2',bubbles:true,cancelable:true});$('question').dispatchEvent(typedDigit);await wait(40);
+    $('question').value='';const emptyDigit=new KeyboardEvent('keydown',{key:'2',bubbles:true,cancelable:true});$('question').dispatchEvent(emptyDigit);await wait(40);
+    check('number keys in the box stay with the box, empty or not',!typedDigit.defaultPrevented&&!emptyDigit.defaultPrevented&&qcard().querySelectorAll('.waiting-option')[1].getAttribute('aria-checked')==='false','');
+    qcard().focus();key(qcard(),'2');await wait(40);
+    check('a number key picks that option',qcard().querySelectorAll('.waiting-option')[1].getAttribute('aria-checked')==='true'&&!qcard().querySelector('[data-act="submit"]').disabled,'');
+    const picked=qcard().querySelectorAll('.waiting-option')[1];picked.click();await wait(20);
+    check('picking the chosen option again keeps it picked',picked.getAttribute('aria-checked')==='true','');
+    picked.focus();key(picked,'Enter');await wait(150);
+    check('Enter on a picked option sends the answer',answers.length===qBefore+1&&JSON.stringify(answers.at(-1)?.answer)===JSON.stringify({kind:'question',answers:[{choices:['b.txt']}]}),JSON.stringify(answers.slice(qBefore)));
+    $('stop').click();await wait(200);await type(f,'');
     // Closing a tab stops its question; the chat stays in history.
     await type(f,'');await submit(f,'Before closing');
     await service.tabClosed(1);await wait(100);
     check('closed tab stops its question',!service._chats.get(oldChat)?.pending&&service.history().some(h=>h.id===oldChat),JSON.stringify(service.history()).slice(0,200));
+    // Chrome stopping the extension's background: a new service reads what the old one kept.
+    const restartWith=()=>CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:()=>new Promise(()=>{})});
+    const fresh=await service.quote({id:2,url:'https://b.example/page',title:'Page B'},'a passage from B');await wait(400);
+    const restarted=restartWith();await restarted.load();
+    const back=restarted._chats.get(fresh);
+    check('a new chat with only a quote survives a restart',!!back&&back.quote==='a passage from B'&&back.quotePinned===true&&back.tabId===2,JSON.stringify(back&&{q:back.quote,p:back.quotePinned,t:back.tabId}));
+    answerDelay=5000;
+    const portA=portPair('cindy-chat');service.connect(portA[1]);portA[0].postMessage({type:'ask',chatId:fresh,question:'asked before the restart'});await wait(500);
+    const again=restartWith();await again.load();const revived=again._chats.get(fresh);
+    check('a question cut off by a restart comes back with a fresh restore mark',!!revived&&revived.draft.startsWith('asked before the restart')&&typeof revived.restore==='string'&&revived.restore.length>8,JSON.stringify(revived&&{d:revived.draft,r:revived.restore}));
+    portA[0].postMessage({type:'stop',chatId:fresh});await wait(100);answerDelay=1500;
+    // A screenshot belongs to the page it shows: following a link drops it.
+    const portB=portPair('cindy-chat');service.connect(portB[1]);const seen=[];portB[0].onMessage.addListener(m=>seen.push(m));
+    tabs[2].url='https://b.example/page';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Page B'}});await wait(60);
+    const bChat=seen.filter(m=>m.type==='chat').at(-1)?.chat?.id;
+    portB[0].postMessage({type:'capture',chatId:bChat});await wait(80);
+    const hadShot=!!service._chats.get(bChat)?.shot;
+    tabs[2].url='https://b.example/next';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Next'}});await wait(80);
+    const shown=seen.filter(m=>m.type==='chat').at(-1)?.chat;
+    check('moving to another page leaves the screenshot behind',hadShot&&shown?.url==='https://b.example/next'&&!shown?.shot&&!service._chats.get(shown?.id)?.shot,JSON.stringify({hadShot,url:shown?.url,shot:!!shown?.shot}));
+    portB[0].postMessage({type:'image',chatId:shown?.id,image:{base64:'iVBO'+'A'.repeat(400),thumb:'/9j/'+'E'.repeat(40)}});await wait(60);
+    check('only a JPEG the panel made is taken as a picture',!service._chats.get(shown?.id)?.shot,'');
+    portB[0].postMessage({type:'image',chatId:shown?.id,image:{base64:'/9j/'+'D'.repeat(400),thumb:'/9j/'+'E'.repeat(40)}});await wait(60);
+    tabs[2].url='https://b.example/third';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Third'}});await wait(80);
+    const moved=seen.filter(m=>m.type==='chat').at(-1)?.chat;
+    check('a picture the user added stays when the page changes',moved?.url==='https://b.example/third'&&moved?.shot?.kind==='upload',JSON.stringify({url:moved?.url,shot:moved?.shot}));
+    // A link to a #section of the same page keeps the chat and its screenshot.
+    tabs[2].url='https://b.example/hash';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Hash'}});await wait(80);
+    const hashChat=seen.filter(m=>m.type==='chat').at(-1)?.chat?.id;
+    portB[0].postMessage({type:'capture',chatId:hashChat});await wait(80);
+    tabs[2].url='https://b.example/hash#part-2';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Hash'}});await wait(80);
+    const afterHash=seen.filter(m=>m.type==='chat').at(-1)?.chat;
+    check('a #section link on the same page keeps the chat and its screenshot',afterHash?.id===hashChat&&!!service._chats.get(hashChat)?.shot,JSON.stringify({before:hashChat,after:afterHash?.id,shot:!!service._chats.get(hashChat)?.shot}));
+    tabs[2].url='https://b.example/hash#/inbox';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Inbox'}});await wait(80);
+    const routeChat=seen.filter(m=>m.type==='chat').at(-1)?.chat;
+    const sp=CindyChatService.samePage;
+    check('only a plain #anchor counts as the same page',sp('https://w.org/x','https://w.org/x#History')&&sp('https://w.org/x#cite_note-1','https://w.org/x')&&!sp('https://mail.example/#inbox/A1','https://mail.example/#inbox/B2')&&!sp('https://t.example/#@a','https://t.example/#@b')&&!sp('https://k.example/#/a','https://k.example/#/b'),'');
+    check('an app route after # is a page of its own',routeChat?.url==='https://b.example/hash#/inbox'&&!service._chats.get(routeChat?.id)?.shot,JSON.stringify({url:routeChat?.url}));
+    tabs[2].url='https://b.example/page';
     // Picker: Pi is left out.
     $('model').click();await wait(400);
     check('picker leaves Pi out',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(',')==='Claude',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(','));

@@ -31,7 +31,7 @@ for (const [name, page] of pages) {
   try {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
-      `--user-data-dir=${profile}`, '--virtual-time-budget=90000', '--dump-dom',
+      `--user-data-dir=${profile}`, '--virtual-time-budget=150000', '--dump-dom',
       pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : ''),
     ], {encoding: 'utf8', timeout: 60000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');

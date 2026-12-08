@@ -25613,6 +25613,7 @@
       "tool": "允許{{companion}}使用 {{tool}}？"
     },
     "source": "你在插件「{{plugin}}」裡選了允許，{{appName}} 在這裡再確認一次；允許後夥伴會繼續執行。",
+    "taskSource": "這是插件「{{plugin}}」在任務「{{task}}」裡請求的允許，{{appName}} 在這裡再確認一次；允許後任務會繼續執行。",
     "allow": "允許",
     "cancel": "取消"
   },

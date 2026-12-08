@@ -273,6 +273,9 @@ async function sidePanelFavorite(mutation) {
 async function getLearningService() {
   if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
     const binding=(field,kind)=>adapter.createTranslationTask({tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
+      // An agent at work (searching, running commands) needs longer than a translation; this still ends
+      // well inside the time Cindy keeps a side panel request open.
+      ...(kind==='chat'?{timeout:2*globalThis.CindyLearning.learningTiming.model}:{}),
       defaultRoute:()=>savedModelRoute().catch(()=>null),
       load:async()=>(await load()).cfg[field],
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
@@ -289,7 +292,8 @@ async function getLearningService() {
     models:sidePanelModels,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
-    revealChat:args=>chat.reveal(args)
+    revealChat:args=>chat.reveal(args),
+    answerChat:args=>chat.answer(args)
   });});
   return learningService;
 }

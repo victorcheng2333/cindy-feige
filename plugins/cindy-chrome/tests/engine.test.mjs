@@ -211,3 +211,164 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(again.ok&&again.taskId!==firstTask,'moved to a new task');
   console.log('15 ok over-permissioned chat task replaced');
 }
+
+// 16. a side panel chat reports the agent's tool calls as they happen and when it waits for the user
+{
+  const {toolStep}=await import(P+'/translation-task.js');
+  assert.deepEqual(toolStep('mcp__cindy_exec__Bash',{command:'date',description:'Show current date'}),{kind:'run',detail:'Show current date'});
+  assert.deepEqual(toolStep('WebSearch',{query:'  IANA\n operator '}),{kind:'search',detail:'IANA operator'});
+  assert.deepEqual(toolStep('Write',{file_path:'/Users/x/dialogues/note.txt',content:'secret body'}),{kind:'edit',detail:'note.txt'});
+  assert.deepEqual(toolStep('mcp__cindy_browser__call_tool',{name:'navigate',args:{url:'https://a.example'}}),{kind:'browse',detail:'navigate · a.example'});
+  // Only short labels leave the task: no command lines, typed text, query strings or prompts.
+  assert.deepEqual(toolStep('Bash',{command:'curl -H "Authorization: Bearer abc" https://api.example'}),{kind:'run',detail:'curl'});
+  assert.deepEqual(toolStep('exec_command',{command:['bash','-lc','TOKEN=abc sudo git push']}),{kind:'run',detail:'git'});
+  assert.deepEqual(toolStep('WebFetch',{url:'https://a.example/doc?token=abc#top'}),{kind:'fetch',detail:'a.example/doc'});
+  assert.deepEqual(toolStep('mcp__cindy_browser__call_tool',{name:'type',args:{text:'hunter2',url:'https://bank.example/login?u=me'}}),{kind:'browse',detail:'type · bank.example/login'});
+  assert.deepEqual(toolStep('Agent',{prompt:'the whole delegated prompt'}),{kind:'agent',detail:''});
+  assert.equal(toolStep('ToolSearch',{query:'select:WebSearch'}),null);
+  assert.equal(toolStep('mcp__cindy_browser__list_tools',{}),null);
+  assert.deepEqual(toolStep('mcp__xd__lookup_ticket',{}),{kind:'tool',detail:'lookup ticket'});
+  const h=fakeHost({runMs:400}),st=mkStore(),base=h.tasks;let run=null;
+  const tasks={...base,
+    send:async a=>{const r=await base.send(a);run={id:r.runId,at:Date.now()};const t=(await base.get({taskId:a.taskId}));
+      const msgs=[{id:'old',role:'tool_use',createdAt:run.at-1000,content:JSON.stringify({toolName:'WebSearch',input:{query:'earlier turn'}})}];
+      setTimeout(()=>msgs.push({id:'s1',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'WebSearch',input:{query:'IANA'}})},{id:'s1r',role:'tool_result',createdAt:Date.now(),content:'results'}),40);
+      setTimeout(()=>msgs.push({id:'s2',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'ToolSearch',input:{}})},{id:'s3',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'Write',input:{file_path:'/a/note.txt'}})}),120);
+      run.msgs=msgs;run.taskId=a.taskId;return r;},
+    getRun:async a=>{const r=await base.getRun(a);const age=Date.now()-run.at;return {...r,acceptedAt:run.at,...(r.status==='running'&&age>150&&age<300?{waitingForUser:true}:{})};},
+    readMessages:async a=>{const own=(await base.readMessages(a)).items;return {items:[...(run?.msgs||[]),...own],nextCursor:null};},
+  };
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts,interval:10,stepEvery:30});
+  const reports=[];
+  const r=await chat({scope:'w',source:{url:'https://w.com'},purpose:'webpage-chat',question:'q',prompt:'q'},{progress:async(stage,detail)=>{reports.push({stage,...detail});}});
+  assert.ok(r.ok);
+  assert.deepEqual(r.steps,[{kind:'search',detail:'IANA'},{kind:'edit',detail:'note.txt'}],'earlier turns and bookkeeping tools are left out');
+  assert.ok(reports.some(p=>p.steps?.length===1)&&reports.some(p=>p.steps?.length===2),'steps reported while running');
+  assert.ok(reports.some(p=>p.waiting===true),'waiting for the user is reported');
+  assert.ok(reports.at(-1).waiting!==true,'waiting clears once the user answered');
+  const tr=createTranslationTask({tasks,load:mkStore().load,save:mkStore().save,...opts});
+  const plain=await tr({scope:'v',source:{url:'https://v.com'},prompt:'t'});
+  assert.equal(plain.steps,undefined,'translations never read steps');
+  console.log('16 ok chat work steps and waiting');
+}
+
+// 17. a page screenshot goes with its chat question as a task attachment and is never saved
+{
+  const h=fakeHost({runMs:60}),st=mkStore(),sent=[];
+  const tasks={...h.tasks,capabilities:async()=>({...(await h.tasks.capabilities()),messageAttachments:{kinds:['image']}}),send:async a=>{sent.push(a);return h.tasks.send(a);}};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const image='/9j/'+'A'.repeat(400);
+  const r=await chat({scope:'shot',source:{url:'https://s.com'},purpose:'webpage-chat',question:'what is in the chart?',prompt:'q',image});
+  assert.ok(r.ok);
+  assert.deepEqual(sent.at(-1).attachments,[{base64:image,name:'page-screenshot.jpg'}]);
+  assert.ok(!JSON.stringify(st.s.value).includes(image.slice(0,40)),'the picture is not written to saved state');
+  await chat({scope:'shot',source:{url:'https://s.com'},purpose:'webpage-chat',question:'and now?',prompt:'q',followUp:'q2'});
+  assert.equal(sent.at(-1).attachments,undefined,'a later question without a screenshot sends none');
+  await chat({scope:'shot',source:{url:'https://s.com'},purpose:'webpage-chat',question:'and this picture?',prompt:'q',followUp:'q2',image,imageName:'image.jpg'});
+  assert.deepEqual(sent.at(-1).attachments,[{base64:image,name:'image.jpg'}],'a picture the user added keeps its own name');
+  const old=createTranslationTask({tasks:h.tasks,load:mkStore().load,save:mkStore().save,kind:'chat',...opts});
+  const plain=await old({scope:'shot2',source:{url:'https://s.com'},purpose:'webpage-chat',question:'q',prompt:'q',image});
+  assert.ok(plain.ok,'a Cindy without attachments still answers');
+  console.log('17 ok screenshot attachment');
+}
+
+// 18. a screenshot lost to a plugin restart is not resent under the same request key
+{
+  const {withHostCodes}=await import(P+'/translation-task.js');
+  const wrapped=withHostCodes({send:async()=>{throw Error('Request key was used with different input');}});
+  await assert.rejects(wrapped.send({}),e=>e.code==='IDEMPOTENCY_CONFLICT');
+  const h=fakeHost({runMs:40}),st=mkStore(),sent=[];
+  const tasks={...h.tasks,capabilities:async()=>({...(await h.tasks.capabilities()),messageAttachments:{kinds:['image']}}),send:async a=>{sent.push(a);return h.tasks.send(a);}};
+  const first=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  await first({scope:'lost',source:{url:'https://l.com'},purpose:'webpage-chat',question:'q0',prompt:'q0'});
+  const entry=Object.values(st.s.value.entries).find(e=>e.taskId);
+  entry.pending={key:'cut-off',image:true,text:'q1',revision:1,identity:'other',scope:'lost',url:'https://l.com'};
+  const restarted=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const before=sent.length;
+  await assert.rejects(restarted({scope:'lost',source:{url:'https://l.com'},purpose:'webpage-chat',question:'q2',prompt:'q2'}),e=>e.message==='SCREENSHOT_LOST');
+  assert.ok(!sent.slice(before).some(a=>a.requestKey==='cut-off'),'the cut-off question is not resent without its picture');
+  const next=await restarted({scope:'lost',source:{url:'https://l.com'},purpose:'webpage-chat',question:'q3',prompt:'q3'});
+  assert.ok(next.ok,'the chat keeps working afterwards');
+  console.log('18 ok lost screenshot');
+}
+
+// 19. while a chat's run waits for the user, the panel gets what it waits for and can answer it
+{
+  const {interactionOf}=await import(P+'/translation-task.js');
+  const ref='c'.repeat(32);
+  assert.equal(interactionOf({ref:'x',kind:'permission'}),null);
+  assert.deepEqual(interactionOf({ref,kind:'plan',plan:'p'.repeat(5000),truncated:false,allowHere:true}).truncated,true);
+  const h=fakeHost({runMs:500}),st=mkStore(),answered=[];let run=null;
+  const detail={ref,kind:'permission',action:'command',tool:'Bash',subject:null,preview:'date',allowHere:true};
+  const tasks={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'interaction','answer']}),
+    send:async a=>{const r=await h.tasks.send(a);run={id:r.runId,at:Date.now()};return r;},
+    getRun:async a=>{const r=await h.tasks.getRun(a);const age=Date.now()-run.at;return {...r,acceptedAt:run.at,...(r.status==='running'&&age>60&&age<300?{waitingForUser:true}:{})};},
+    interaction:async a=>({interaction:a.runId===run.id?detail:null}),
+    answer:async a=>{answered.push(a);return {answered:true};},
+  };
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts,interval:10,stepEvery:20});
+  const reports=[];let answeredResult=null;
+  const asking=chat({scope:'ask',source:{url:'https://a.com'},purpose:'webpage-chat',question:'q',prompt:'q'},{progress:async(stage,d)=>{reports.push({stage,...d});
+    if(d?.interaction&&!answeredResult)answeredResult=await chat.answer({purpose:'webpage-chat',scope:'ask',ref:d.interaction.ref,answer:{kind:'permission',decision:'deny'}});}});
+  assert.ok((await asking).ok);
+  assert.ok(reports.some(p=>p.waiting&&p.interaction?.preview==='date'),'the waiting request is reported');
+  assert.deepEqual(answeredResult,{answered:true});
+  assert.deepEqual(answered,[{runId:run.id,ref,answer:{kind:'permission',decision:'deny'}}]);
+  await assert.rejects(chat.answer({purpose:'webpage-chat',scope:'ask',ref,answer:{kind:'permission',decision:'deny'}}),e=>e.message==='TARGET_UNAVAILABLE','no run is waiting any more');
+  const old=createTranslationTask({tasks:h.tasks,load:mkStore().load,save:mkStore().save,kind:'chat',...opts});
+  await assert.rejects(old.answer({purpose:'webpage-chat',scope:'ask',ref,answer:{kind:'permission',decision:'deny'}}),e=>e.message==='UPDATE_CINDY');
+  console.log('19 ok answer what the run waits for');
+}
+
+// 20. a picture the user added is announced to the model as theirs, not as a page screenshot
+{
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'fine',model:'m'};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const config=await service.handle('00000000-0000-4000-8000-000000000001',{op:'config'});
+  assert.ok(config.features.includes('webpage-chat-upload-v1'));
+  const image='/9j/'+'A'.repeat(400),ask=context=>service.handle('00000000-0000-4000-8000-000000000001',{op:'conversation',scenario:'webpage-chat',instruction:'what is this?',text:'page words',source:{url:'https://p.com',title:'P'},context,image});
+  assert.ok((await ask(JSON.stringify({v:2,image:'upload'}))).ok);
+  assert.match(calls.at(-1).prompt,/user attached an image/);
+  assert.doesNotMatch(calls.at(-1).prompt,/screenshot of the visible part/);
+  assert.equal(calls.at(-1).imageName,'image.jpg');
+  await ask(JSON.stringify({v:2}));
+  assert.match(calls.at(-1).prompt,/screenshot of the visible part/);
+  assert.equal(calls.at(-1).imageName,'page-screenshot.jpg');
+  console.log('20 ok an added picture is the user\'s own');
+}
+
+// 21. saved state stays within Cindy's 64 KB plugin storage: stale questions' page text gives way first
+{
+  const h=fakeHost({runMs:40}),st=mkStore();
+  const tasks={...h.tasks,send:async()=>{throw Object.assign(Error('offline'),{code:'NETWORK'});}};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const page='x'.repeat(15000);
+  for(let i=0;i<3;i++)await chat({scope:'big'+i,source:{url:'https://b.com/'+i},purpose:'webpage-chat',question:'q'+i,prompt:page}).catch(()=>{});
+  const saved=JSON.stringify(st.s.value);
+  assert.ok(new TextEncoder().encode(saved).length<=28000,'saved state fits its share: '+saved.length);
+  const kept=Object.values(st.s.value.entries).filter(e=>e.pending?.text);
+  assert.equal(kept.length,1,'only the latest waiting question keeps its text');
+  assert.ok(st.s.value.entries[st.s.value.recent[0]].pending?.text,'the latest one is the one kept');
+  console.log('21 ok saved state fits Cindy plugin storage');
+}
+
+// 22. a question too big to save keeps its chat working; after a restart it is reported lost, not resent
+{
+  const h=fakeHost({runMs:40}),st=mkStore();
+  const offline={...h.tasks,send:async()=>{throw Object.assign(Error('offline'),{code:'NETWORK'});}};
+  const chat=createTranslationTask({tasks:offline,load:st.load,save:st.save,kind:'chat',...opts});
+  await chat({scope:'cjk',source:{url:'https://c.com/'},purpose:'webpage-chat',question:'q',prompt:'页'.repeat(12000)}).catch(()=>{});
+  assert.ok(new TextEncoder().encode(JSON.stringify(st.s.value)).length<=28000,'it still saves within its share');
+  const kept=st.s.value.entries[st.s.value.recent[0]].pending;
+  assert.ok(kept&&kept.textDropped===true&&!kept.text,'the question is saved without its text');
+  const sent=[];
+  const again=createTranslationTask({tasks:{...h.tasks,send:async a=>{sent.push(a);return h.tasks.send(a);}},load:st.load,save:st.save,kind:'chat',...opts});
+  await assert.rejects(again({scope:'cjk',source:{url:'https://c.com/'},purpose:'webpage-chat',question:'q2',prompt:'small'}),e=>e.message==='QUESTION_LOST');
+  assert.equal(sent.length,0,'nothing is resent without its text');
+  const r=await again({scope:'cjk',source:{url:'https://c.com/'},purpose:'webpage-chat',question:'q3',prompt:'small'});
+  assert.ok(r.ok,'the chat works again');
+  console.log('22 ok an oversized question keeps its chat working');
+}

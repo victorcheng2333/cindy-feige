@@ -1,4 +1,4 @@
-import { validateRelayRequest } from '../relay-protocol.js';
+import { parseRelayInteraction, validateRelayRequest } from '../relay-protocol.js';
 import crypto, { webcrypto } from 'node:crypto';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -723,6 +723,27 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
     expect((await c.signed('/learning/result', { id: job.id })).progress.stage).toBe('model');
     bridge.relayProgress(job.id, { stage: 'generating', text: '部分回答' });
     expect((await c.signed('/learning/result', { id: job.id })).progress).toMatchObject({ stage: 'generating', text: '部分回答' });
+    bridge.relayProgress(job.id, { stage: 'model', waiting: true, interaction: { ref: 'b'.repeat(32), kind: 'permission', action: 'command', tool: 'Bash', subject: null, preview: 'date', allowHere: true } });
+    expect((await c.signed('/learning/result', { id: job.id })).progress.interaction).toMatchObject({ kind: 'permission', preview: 'date' });
+    bridge.relayProgress(job.id, { stage: 'model', interaction: { ref: 'b'.repeat(32), kind: 'other', title: null } });
+    expect((await c.signed('/learning/result', { id: job.id })).progress.interaction).toBeUndefined();
+    bridge.relayProgress(job.id, { stage: 'model', steps: [{ kind: 'search', detail: 'IANA' }, { kind: 'run', detail: 'date' }], waiting: true });
+    expect((await c.signed('/learning/result', { id: job.id })).progress).toMatchObject({
+      stage: 'model', steps: [{ kind: 'search', detail: 'IANA' }, { kind: 'run', detail: 'date' }], waiting: true,
+    });
+    const stepCases: Array<[unknown, unknown]> = [
+      [[{ kind: 'shell', detail: 'rm -rf' }], undefined],
+      [[{ kind: 'run', detail: 'x'.repeat(241) }], undefined],
+      [[{ kind: 'run', detail: 'date', html: '<b>' }], [{ kind: 'run', detail: 'date' }]],
+      [Array.from({ length: 41 }, () => ({ kind: 'read', detail: 'a.txt' })), undefined],
+      ['search', undefined],
+    ];
+    for (const [steps, expected] of stepCases) {
+      bridge.relayProgress(job.id, { stage: 'model', steps, waiting: 'yes' });
+      const progress = (await c.signed('/learning/result', { id: job.id })).progress;
+      expect(progress.waiting).toBeUndefined();
+      expect(progress.steps).toEqual(expected);
+    }
     for (const progress of [{ stage: 'validating', text: 'x'.repeat(32_769) }, { stage: 'not-a-stage', text: 'leak' }]) {
       bridge.relayProgress(job.id, progress);
       const { stage, text } = (await c.signed('/learning/result', { id: job.id })).progress;
@@ -909,8 +930,14 @@ describe('WebSocket keepalive and instant job wakeup', () => {
     const progressed = nextWsMessage(ws!);
     f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答' });
     expect(await progressed).toEqual({ type: 'learning_update', id });
+    const stepped = nextWsMessage(ws!);
+    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答', steps: [{ kind: 'search', detail: 'IANA' }] });
+    expect(await stepped).toEqual({ type: 'learning_update', id });
+    const waiting = nextWsMessage(ws!);
+    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答', steps: [{ kind: 'search', detail: 'IANA' }], waiting: true });
+    expect(await waiting).toEqual({ type: 'learning_update', id });
     const answered = nextWsMessage(ws!);
-    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答' });
+    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答', steps: [{ kind: 'search', detail: 'IANA' }], waiting: true });
     f.bridge.relayResult(id, { ok: true, text: '完整回答' });
     expect(await answered).toEqual({ type: 'learning_update', id });
     expect(await c.signed('/learning/result', { id })).toMatchObject({ done: true, result: { text: '完整回答' } });
@@ -1089,5 +1116,52 @@ describe('relay protocol · side panel model route', () => {
     expect(() => validateRelayRequest({ ...base, route: { ...agy, fastMode: true } })).toThrow('INVALID_INPUT');
     expect(() => validateRelayRequest({ ...base, route: { ...agy, agentDeviceId: 'mac-mini' } })).toThrow('INVALID_INPUT');
     expect(() => validateRelayRequest({ ...base, route: { ...agy, agentKind: 'acp' } })).toThrow('INVALID_INPUT');
+  });
+});
+
+describe('relay protocol · page screenshot', () => {
+  const base = { op: 'conversation', scenario: 'webpage-chat', instruction: 'q', text: 'page', source: { url: 'https://example.test/' } };
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 7)]).toString('base64');
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]).toString('base64');
+
+  it('carries a JPEG or PNG screenshot with a side panel question', () => {
+    expect(validateRelayRequest({ ...base, image: jpeg }).image).toBe(jpeg);
+    expect(validateRelayRequest({ ...base, image: png }).image).toBe(png);
+    expect(validateRelayRequest(base).image).toBeUndefined();
+  });
+
+  it('refuses images that are not pictures, too large, malformed, or sent with other requests', () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64');
+    const big = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(300_000)]).toString('base64');
+    for (const image of [svg, big, 'not base64!', '', 42, '/9j/4AB=']) {
+      expect(() => validateRelayRequest({ ...base, image })).toThrow('INVALID_INPUT');
+    }
+    expect(() => validateRelayRequest({ op: 'translate', text: 'hi', source: { url: 'https://example.test/' }, image: jpeg })).toThrow('INVALID_INPUT');
+    expect(() => validateRelayRequest({ ...base, scenario: 'other', image: jpeg })).toThrow('INVALID_INPUT');
+  });
+});
+
+describe('relay protocol · answering what a side panel run waits for', () => {
+  const ref = 'a'.repeat(32);
+  it('accepts an answer to a waiting request and nothing else', () => {
+    const base = { op: 'answer', ref, source: { url: '' } };
+    expect(validateRelayRequest({ ...base, answer: { kind: 'permission', decision: 'deny' } })).toMatchObject({ op: 'answer', ref, answer: { kind: 'permission', decision: 'deny' } });
+    expect(validateRelayRequest({ ...base, answer: { kind: 'question', answers: [{ choices: ['b.txt'], text: 'and c' }] } }).answer)
+      .toEqual({ kind: 'question', answers: [{ choices: ['b.txt'], text: 'and c' }] });
+    for (const bad of [{ ...base, ref: 'nope' }, { ...base, answer: { kind: 'permission', decision: 'always' } }, { ...base, answer: undefined }]) {
+      expect(() => validateRelayRequest(bad)).toThrow('INVALID_INPUT');
+    }
+  });
+
+  it('carries only a well-formed summary of the request, and only while the run waits', () => {
+    const permission = { ref, kind: 'permission', action: 'command', tool: 'Bash', subject: null, preview: 'date', allowHere: true };
+    const question = { ref, kind: 'question', questions: [{ question: 'Which?', header: null, options: [{ label: 'a', description: null }], multiSelect: false }] };
+    expect(parseRelayInteraction(permission)).toEqual(permission);
+    expect(parseRelayInteraction(question)).toEqual(question);
+    expect(parseRelayInteraction({ ref, kind: 'other', title: null })).toEqual({ ref, kind: 'other', title: null });
+    for (const bad of [{ ...permission, action: 'shell' }, { ...permission, preview: 'x'.repeat(4001) }, { ...permission, ref: 'x' },
+      { ...question, questions: [] }, { ref, kind: 'plan', plan: 'p', truncated: false }, { ref, kind: 'secret' }, 'permission']) {
+      expect(parseRelayInteraction(bad)).toBeUndefined();
+    }
   });
 });

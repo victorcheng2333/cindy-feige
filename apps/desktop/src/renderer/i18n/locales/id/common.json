@@ -25716,6 +25716,7 @@
       "tool": "Izinkan {{companion}} memakai {{tool}}?"
     },
     "source": "Kamu memilih Izinkan di Plugin “{{plugin}}”. {{appName}} menanyakan sekali lagi di sini; setelah kamu izinkan, Rekan akan melanjutkan.",
+    "taskSource": "Plugin “{{plugin}}” meminta izin ini untuk tugas “{{task}}”. {{appName}} menanyakan sekali lagi di sini; setelah kamu izinkan, tugas akan berlanjut.",
     "allow": "Izinkan",
     "cancel": "Batal"
   },

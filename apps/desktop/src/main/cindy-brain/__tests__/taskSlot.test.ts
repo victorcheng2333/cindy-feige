@@ -74,7 +74,7 @@ describe('plugin task pipe', () => {
       }
     }
     expect(await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'capabilities' }, deps))
-      .toMatchObject({ ok: true, data: { remoteRoutes: true, runPreview: true, imProjectRestore: true,
+      .toMatchObject({ ok: true, data: { remoteRoutes: true, runPreview: true, runInteractions: true, imProjectRestore: true,
         teamWorkerPermissions: true, fullAccessWriteRequest: true } });
   });
   it('round-trips collapsed context with screenshots while model history retains the full material', () => {
@@ -350,5 +350,17 @@ describe('background tasks (agent.hiddenTasks)', () => {
     expect(await handlePluginTaskRequest('p', { ...create, hidden: true }, { getGhost: () => legacy, handler, isCurrent: () => true }))
       .toMatchObject({ ok: false, error: { code: 'PERMISSION_DENIED' } });
     expect(handler).not.toHaveBeenCalled();
+  });
+  it('accepts a run interaction read and a well-formed answer only', () => {
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'interaction', runId: 'run-1' })).toBe(true);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'interaction' })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'interaction', runId: 'run-1', taskId: 't' })).toBe(false);
+    const answer = { type: 'tasks-request', kind: 'answer', runId: 'run-1', ref: 'a'.repeat(32) };
+    expect(validPluginTaskRequest({ ...answer, answer: { kind: 'permission', decision: 'deny' } })).toBe(true);
+    expect(validPluginTaskRequest({ ...answer, answer: { kind: 'question', answers: [{ choices: ['a'] }] } })).toBe(true);
+    for (const bad of [{ kind: 'permission', decision: 'always' }, { kind: 'permission', decision: 'allow', extra: 1 }, { kind: 'question', answers: [] }, null]) {
+      expect(validPluginTaskRequest({ ...answer, answer: bad })).toBe(false);
+    }
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'answer', runId: 'run-1', answer: { kind: 'permission', decision: 'deny' } })).toBe(false);
   });
 });

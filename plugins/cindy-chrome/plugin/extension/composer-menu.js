@@ -4,15 +4,16 @@
 // from the text box or by the pointer. It only renders what it is given; the panel owns the data.
 (()=>{
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-  function create({host,anchor,onClose=()=>{}}){
+  // The text box points screen readers at the highlighted row, so arrowing through the list is announced.
+  function create({host,anchor,input,onClose=()=>{}}){
     let items=[],active=-1,title='',open=false,emptyText='';
     function paint(){
       host.replaceChildren();
-      if(title)host.append(el('div','menu-title',title));
+      if(title){const t=el('div','menu-title',title);t.setAttribute('role','presentation');host.append(t);}
       if(!items.length&&emptyText)host.append(el('div','menu-empty',emptyText));
       items.forEach((item,index)=>{
-        if(item.heading){host.append(el('div','menu-title',item.heading));return;}
-        const row=el('button','menu-item'+(index===active?' active':'')+(item.checked?' checked':''));row.type='button';row.dataset.index=String(index);row.setAttribute('role','option');
+        if(item.heading){const h=el('div','menu-title',item.heading);h.setAttribute('role','presentation');host.append(h);return;}
+        const row=el('button','menu-item'+(index===active?' active':'')+(item.checked?' checked':''));row.type='button';row.dataset.index=String(index);row.id=host.id+'-option-'+index;row.setAttribute('role','option');
         row.setAttribute('aria-selected',String(index===active));if(item.disabled)row.disabled=true;
         const mark=el('span','menu-icon');if(item.icon)mark.append(item.icon());
         const text=el('span','menu-text');text.append(el('span','menu-label',item.label));if(item.hint)text.append(el('span','menu-hint',item.hint));
@@ -23,10 +24,16 @@
         row.onpointermove=()=>{if(active!==index&&!item.disabled){active=index;markActive();}};
         host.append(row);
       });
-      host.hidden=!open;
+      host.hidden=!open;announce();
+    }
+    function announce(){
+      if(!input)return;
+      input.setAttribute('aria-expanded',String(open));
+      if(open&&active>=0)input.setAttribute('aria-activedescendant',host.id+'-option-'+active);else input.removeAttribute('aria-activedescendant');
     }
     function markActive(){
       for(const row of host.querySelectorAll('.menu-item')){const on=Number(row.dataset.index)===active;row.classList.toggle('active',on);row.setAttribute('aria-selected',String(on));if(on)row.scrollIntoView?.({block:'nearest'});}
+      announce();
     }
     const selectable=()=>items.map((item,index)=>item.heading||item.disabled?-1:index).filter(i=>i>=0);
     function show(next){
@@ -34,7 +41,7 @@
       const list=selectable();active=list.includes(next.active)?next.active:list[0]??-1;
       anchor?.setAttribute('aria-expanded','true');paint();
     }
-    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();anchor?.setAttribute('aria-expanded','false');onClose();}
+    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();anchor?.setAttribute('aria-expanded','false');announce();onClose();}
     function move(step){const list=selectable();if(!list.length)return;const at=list.indexOf(active);active=list[(at+step+list.length)%list.length];markActive();}
     function choose(index=active){const item=items[index];if(!item||item.heading||item.disabled)return false;item.run();return true;}
     // Keys from the text box while the list is open; true means the key was used.

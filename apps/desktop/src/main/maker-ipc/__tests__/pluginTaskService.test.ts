@@ -1841,6 +1841,26 @@ describe('plugin ordinary task receipts', () => {
     expect([settled.status, settled.preview]).toEqual(['completed', undefined]);
     expect(JSON.parse(f.rows.get(run.runId)!.payload).preview).toBeUndefined();
   });
+  it('marks a running run that waits for the user, only for its own live execution', async () => {
+    const f = fixture();
+    const run = await f.send();
+    await f.service.accept(run.taskId, { clientId: run.inputMessageId }, f.execution);
+    f.deps.inspect = async () => ({ execution: f.execution, pending: [] });
+    let live: { execution: typeof f.execution | null; waiting: boolean } = { execution: f.execution, waiting: true };
+    f.deps.readLiveWaiting = () => live;
+    expect(await f.service.getRun('p', run.runId)).toMatchObject({ status: 'running', waitingForUser: true });
+    f.deps.readLivePreview = () => ({ execution: f.execution, text: 'Need to write a file' });
+    expect(await f.service.getRun('p', run.runId)).toMatchObject({ waitingForUser: true, preview: { text: 'Need to write a file' } });
+    for (const other of [{ execution: f.execution, waiting: false }, { execution: { ...f.execution, generation: 2 }, waiting: true }]) {
+      live = other;
+      expect((await f.service.getRun('p', run.runId)).waitingForUser).toBeUndefined();
+    }
+    live = { execution: f.execution, waiting: true };
+    await f.service.settle(run.taskId, f.execution, 'completed', 'output');
+    const settled = await f.service.getRun('p', run.runId);
+    expect([settled.status, settled.waitingForUser]).toEqual(['completed', undefined]);
+    expect(JSON.parse(f.rows.get(run.runId)!.payload).waitingForUser).toBeUndefined();
+  });
   it('transfers only native recovery aliases to the new execution', async () => {
     const f = fixture();
     const run = await f.send();

@@ -1,3 +1,4 @@
+import { acpAllowPersists } from '@cindy/maker-shared/interaction';
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { COMPANION_LIVE_CHANNEL, COMPANION_LIVE_VERSION, REMOTE_RESOURCE_LIST_CHANNEL } from '@cindy/device-link';
@@ -94,7 +95,8 @@ export function companionInteractionDetail(raw: unknown, ref: string): PluginCom
     return {
       ref, kind, action: action.kind === 'mcp' ? 'tool' : action.kind, tool: text(request.displayName, 400) || text(request.title, 400) || toolName,
       subject: action.subject ? text(action.subject, 400) : null, preview: text(action.preview, PREVIEW_MAX),
-      allowHere: permissionShownWhole(action.kind, request.input) && Array.from(action.preview).length <= PLUGIN_COMPANION_CONFIRM_MAX,
+      allowHere: permissionShownWhole(action.kind, request.input) && Array.from(action.preview).length <= PLUGIN_COMPANION_CONFIRM_MAX
+        && !acpAllowPersists(request.suggestions),
     };
   }
   if (kind === 'plan') {

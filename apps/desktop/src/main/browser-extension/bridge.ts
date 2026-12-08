@@ -17,6 +17,10 @@ import {
 import {
   RELAY_PROGRESS_STAGES,
   RELAY_PROGRESS_TEXT_MAX_CHARS,
+  parseRelayProgressSteps,
+  parseRelayInteraction,
+  type RelayInteraction,
+  type RelayProgressStep,
   RELAY_TIMING,
   relayRequestTimeout,
   validateRelayRequest,
@@ -173,6 +177,9 @@ interface RelayItem {
     attempt: number;
     receivedChars?: number;
     text?: string;
+    steps?: RelayProgressStep[];
+    waiting?: true;
+    interaction?: RelayInteraction;
     startedAt: number;
     updatedAt: number;
   };
@@ -763,7 +770,7 @@ export class BrowserExtensionBridge {
         auth_required: authRequired,
         capabilities:
           sessionAllowed && authRequired
-            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', 'learning-push-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
+            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', 'learning-push-v1', 'learning-image-v1', 'learning-answer-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
             : [],
         ...(client.challenge ? { challenge: client.challenge.value } : {}),
         ...(sessionAllowed ? { session: client.session } : {}),
@@ -1486,6 +1493,9 @@ export class BrowserExtensionBridge {
       attempt?: unknown;
       receivedChars?: unknown;
       text?: unknown;
+      steps?: unknown;
+      waiting?: unknown;
+      interaction?: unknown;
     };
     if (!item.result && (RELAY_PROGRESS_STAGES as readonly unknown[]).includes(p.stage)) {
       const previous = item.progress;
@@ -1494,7 +1504,12 @@ export class BrowserExtensionBridge {
         : previous.attempt || 1;
       const stage = p.stage as string;
       const text = typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS ? p.text : undefined;
-      const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text;
+      const steps = parseRelayProgressSteps(p.steps);
+      const waiting = p.waiting === true;
+      const interaction = waiting ? parseRelayInteraction(p.interaction) : undefined;
+      const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text
+        || JSON.stringify(previous.steps ?? null) !== JSON.stringify(steps ?? null) || !!previous.waiting !== waiting
+        || JSON.stringify(previous.interaction ?? null) !== JSON.stringify(interaction ?? null);
       item.progress = {
         stage,
         attempt,
@@ -1504,6 +1519,9 @@ export class BrowserExtensionBridge {
         ...(typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS
           ? { text: p.text }
           : {}),
+        ...(steps ? { steps } : {}),
+        ...(waiting ? { waiting: true as const } : {}),
+        ...(interaction ? { interaction } : {}),
         startedAt: previous.startedAt || item.created,
         updatedAt:
           previous.stage === stage && previous.attempt === attempt

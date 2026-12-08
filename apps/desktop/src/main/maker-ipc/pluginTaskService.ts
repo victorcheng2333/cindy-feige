@@ -210,6 +210,7 @@ export interface PluginTaskServiceDeps {
     taskId: string,
   ): Promise<{ execution: SessionExecutionIdentity | null; pending: readonly OwnedQueuedInput[] }>;
   readLivePreview?(taskId: string): { execution: SessionExecutionIdentity | null; text: string | null };
+  readLiveWaiting?(taskId: string): { execution: SessionExecutionIdentity | null; waiting: boolean };
   cancel(
     pluginId: string,
     taskId: string,
@@ -1060,17 +1061,20 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
     })),
     getRun: async (pluginId: string, runId: string): Promise<PluginTaskRun> => {
       const run = await reconcile(await exclusive(() => ownRun(pluginId, runId)));
-      if (run.status !== 'running' || !run.execution || !deps.readLivePreview) return run;
+      if (run.status !== 'running' || !run.execution || (!deps.readLivePreview && !deps.readLiveWaiting)) return run;
       deps.assertCurrent();
       deps.assertAuthorized(pluginId);
-      const live = deps.readLivePreview(run.taskId);
-      if (!live.text || !isSameSessionExecution(live.execution, run.execution)) return run;
+      const waiting = deps.readLiveWaiting?.(run.taskId);
+      const withWaiting = waiting?.waiting && isSameSessionExecution(waiting.execution, run.execution)
+        ? { ...run, waitingForUser: true as const } : run;
+      const live = deps.readLivePreview?.(run.taskId);
+      if (!live?.text || !isSameSessionExecution(live.execution, run.execution)) return withWaiting;
       let text = stripInternalWebCitations(live.text);
       if (text.length > PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS) {
         const end = PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS;
         text = text.slice(0, /[\uD800-\uDBFF]/.test(text[end - 1]!) ? end - 1 : end);
       }
-      return text ? { ...run, preview: { text } } : run;
+      return text ? { ...withWaiting, preview: { text } } : withWaiting;
     },
     listRuns: async (pluginId: string, taskId: string, after = '', limit = 50) => {
       const rows = await exclusive(async () => {

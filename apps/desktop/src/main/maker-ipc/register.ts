@@ -129,6 +129,10 @@ import { createOrcaWorkerApprovalContext, readOrcaWorkerApprovalInput, type Orca
 import { createPluginTargetReviewLoader } from '../cindy-brain/pluginTargetReview.js';
 import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
+import { createPluginTaskInteractions } from './pluginTaskInteractions.js';
+import { fillMessage } from './messageFill.js';
+import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js';
+import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import {
   applyPluginTaskModelRoute,
   normalizeImProjectPermissionMode,
@@ -17383,6 +17387,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return { execution: readExecution(taskId), pending: inputCoordinator.getQueueControlSnapshot(taskId).pendingQueue };
       },
       readLivePreview: taskId => ({ execution: readExecution(taskId), text: getSessionTextSnapshot(taskId)?.event.data.text ?? null }),
+      readLiveWaiting: taskId => ({
+        execution: readExecution(taskId),
+        waiting: hasPendingAgentInteractionForSession(taskId),
+      }),
       cancel: async (pluginId, taskId, inputClientIds, execution, mode) => {
         assertPlugin(pluginId);
         await inputCoordinator.ensureQueueRestored(taskId);
@@ -17499,6 +17507,42 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const completedAt = pluginWorkerCompletedAt({status, working:flow.isWorking, queued:flow.queuedCount, paused:flow.queuePaused, startedAt:row?.activeTurnStartedAt ?? null, endedAt:row?.lastTurnEndedAt ?? null, clearedAt:row?.clearedAt, anchor, taskInput});
     return {row, completedAt, status: completedAt !== null ? 'done' : status === 'done' ? 'idle' : status};
   };
+  const pluginTaskInteractions = createPluginTaskInteractions({
+    run: (pluginId, runId) => pluginTaskServiceForCurrentOwner!().getRun(pluginId, runId),
+    title: async (pluginId, taskId) => (await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId)).title,
+    pending: getPendingInteractionsForSession,
+    resolve: (requestId, decision) => resolvePendingInteraction(requestId, decision as InteractionDecision),
+    confirmAllow: async ({ pluginId, task, detail }) => {
+      const window = getDeepLinkMainWindow();
+      const plugin = getInstalledGhostName(pluginId) ?? pluginId;
+      const fill = (key: string, values: Record<string, string>) => fillMessage(t(key), values);
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), RELAY_ANSWER_TIMEOUT_MS - 15_000);
+      const options = {
+        type: 'question' as const,
+        title: t('pluginCompanionAnswer.title'),
+        message: detail.kind === 'plan'
+          ? fill('pluginCompanionAnswer.planMessage', { companion: BRAND_NAME })
+          : fill(`pluginCompanionAnswer.permissionMessage.${detail.action}`, { companion: BRAND_NAME, tool: detail.subject ?? detail.tool }),
+        detail: `${detail.kind === 'plan' ? detail.plan : detail.preview}\n\n${fill('pluginCompanionAnswer.taskSource', { plugin, task })}`,
+        buttons: [t('pluginCompanionAnswer.allow'), t('pluginCompanionAnswer.cancel')], defaultId: 1, cancelId: 1,
+        signal: abort.signal,
+      };
+      try {
+        if (window && !window.isDestroyed()) {
+          if (window.isMinimized()) window.restore();
+          window.show();
+          window.focus();
+        }
+        app.focus({ steal: true });
+        const result = window && !window.isDestroyed() && window.isVisible()
+          ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+        return !abort.signal.aborted && result.response === 0;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  });
   const handlePluginTask = async (pluginId: string, request: PluginTaskRequest, explicitWriteAccess = false, assertCallerCurrent = () => {}): Promise<unknown> => {
     const service = pluginTaskServiceForCurrentOwner!();
     switch (request.kind) {
@@ -17751,8 +17795,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         if (pluginPermissionRequests.size) throw new PluginTaskError('TASK_BUSY', 'A permission request is already open');
         pluginPermissionRequests.add(pluginId);
         try {
-          const fill = (key: string, values: Record<string, string>) =>
-            Object.entries(values).reduce((value, [name, replacement]) => value.replaceAll(`{{${name}}}`, replacement), t(key));
+          const fill = (key: string, values: Record<string, string>) => fillMessage(t(key), values);
           const mode = (value: string) => t(`pluginImPermission.modes.${value}`);
           const presentation = {
             title: t('pluginImPermission.title'),
@@ -17816,6 +17859,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
       }
       case 'getRun': return service.getRun(pluginId, request.runId);
+      case 'interaction': return pluginTaskInteractions.interaction(pluginId, request.runId);
+      case 'answer': return pluginTaskInteractions.answer(pluginId, request.runId, request.ref, request.answer);
       case 'listRuns': return service.listRuns(pluginId, request.taskId, request.after, request.limit);
       case 'cancel': return service.cancel(pluginId, request.runId);
       default: throw new PluginTaskError('UNSUPPORTED_CAPABILITY', 'Task operation is unavailable');
@@ -17884,8 +17929,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (!detail.allowHere) return false;
       const window = getDeepLinkMainWindow();
       const plugin = getInstalledGhostName(ghostId) ?? ghostId;
-      const fill = (key: string, values: Record<string, string>) =>
-        Object.entries(values).reduce((value, [name, replacement]) => value.replaceAll(`{{${name}}}`, replacement), t(key));
+      const fill = (key: string, values: Record<string, string>) => fillMessage(t(key), values);
       const body = detail.kind === 'plan' ? detail.plan : detail.preview;
       const options = {
         type: 'question' as const,

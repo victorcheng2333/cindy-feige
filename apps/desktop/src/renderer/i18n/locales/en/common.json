@@ -25753,6 +25753,7 @@
       "tool": "Allow {{companion}} to use {{tool}}?"
     },
     "source": "You chose Allow in the plugin “{{plugin}}”. {{appName}} asks once more here; after you allow, the buddy continues.",
+    "taskSource": "The plugin “{{plugin}}” asks to allow this for the task “{{task}}”. {{appName}} asks once more here; after you allow, the task continues.",
     "allow": "Allow",
     "cancel": "Cancel"
   },

@@ -1,3 +1,7 @@
+import { isCanonicalBase64 } from '@cindy/maker-shared';
+import { parsePluginCompanionAnswer } from '../cindy-brain/pluginCompanionSlot.js';
+import type { PluginCompanionAnswer } from '../../shared/pluginCompanions.js';
+
 export const RELAY_TIMING = Object.freeze({
   model: 240_000,
   cancel: 15_000,
@@ -24,6 +28,7 @@ const OPERATIONS = new Set([
   'subtitle-cache-clear',
   'models',
   'model-favorite',
+  'answer',
 ]);
 
 const MODEL_OPERATIONS = new Set([
@@ -66,6 +71,18 @@ export interface RelaySource {
   url: string;
   title: string;
   time?: number;
+}
+
+export const RELAY_IMAGE_MAX_BASE64_CHARS = 380_000;
+
+export function validRelayImage(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > RELAY_IMAGE_MAX_BASE64_CHARS || !isCanonicalBase64(value)) return false;
+  if (Buffer.from(value, 'base64').toString('base64') !== value) return false;
+  const head = Buffer.from(value.slice(0, 24), 'base64');
+  const jpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  const png = head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const webp = head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
+  return jpeg || png || webp;
 }
 
 export interface RelayRequest {
@@ -184,6 +201,18 @@ export function validateRelayRequest(input: unknown): RelayRequest {
     out.texts = texts;
   }
   if (out.op === 'subtitle-document' && !text?.trim()) throw new Error('EMPTY_TEXT');
+  if (out.op === 'answer') {
+    if (typeof raw.ref !== 'string' || !RELAY_INTERACTION_REF.test(raw.ref)) throw new Error('INVALID_INPUT');
+    const answer = parsePluginCompanionAnswer(raw.answer);
+    if (!answer) throw new Error('INVALID_INPUT');
+    out.ref = raw.ref;
+    out.answer = answer;
+  }
+  if (raw.image !== undefined) {
+    if (out.op !== 'conversation' || out.scenario !== 'webpage-chat' || !validRelayImage(raw.image))
+      throw new Error('INVALID_INPUT');
+    out.image = raw.image;
+  }
   if (out.op === 'subtitles') {
     out.editorial = editorial;
     const wordsRaw = raw.words;
@@ -268,6 +297,7 @@ export function validateRelayRequest(input: unknown): RelayRequest {
 }
 
 export function relayRequestTimeout(request: RelayRequest): number {
+  if (request.op === 'answer') return RELAY_ANSWER_TIMEOUT_MS;
   if (!MODEL_OPERATIONS.has(request.op)) return RELAY_TIMING.transport;
   const attempts =
     request.op === 'subtitles' ? (request.editorial ? 2 : 3) : request.op === 'translate' ? 2 : 1;
@@ -292,3 +322,76 @@ export const RELAY_PROGRESS_STAGES = [
 ] as const;
 
 export const RELAY_PROGRESS_TEXT_MAX_CHARS = 32_768;
+export const RELAY_INTERACTION_REF = /^[0-9a-f]{32}$/;
+export const RELAY_ANSWER_TIMEOUT_MS = 180_000;
+const RELAY_PERMISSION_ACTIONS = ['command', 'file-read', 'file-write', 'browser', 'plugin', 'tool'] as const;
+export type RelayInteraction =
+  | { ref: string; kind: 'permission'; action: (typeof RELAY_PERMISSION_ACTIONS)[number]; tool: string; subject: string | null; preview: string; allowHere: boolean }
+  | { ref: string; kind: 'question'; questions: Array<{ question: string; header: string | null; options: Array<{ label: string; description: string | null }>; multiSelect: boolean }> }
+  | { ref: string; kind: 'plan'; plan: string; truncated: boolean; allowHere: boolean }
+  | { ref: string; kind: 'other'; title: string | null };
+export type RelayAnswer = PluginCompanionAnswer;
+
+const limited = (value: unknown, max: number): string | undefined =>
+  typeof value === 'string' && Array.from(value).length <= max ? value : undefined;
+const limitedOrNull = (value: unknown, max: number): string | null | undefined =>
+  value === null ? null : limited(value, max);
+
+export function parseRelayInteraction(value: unknown): RelayInteraction | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const item = value as Record<string, unknown>;
+  if (typeof item.ref !== 'string' || !RELAY_INTERACTION_REF.test(item.ref)) return undefined;
+  const ref = item.ref;
+  if (item.kind === 'permission') {
+    const tool = limited(item.tool, 400), subject = limitedOrNull(item.subject, 400), preview = limited(item.preview, 4000);
+    if (!(RELAY_PERMISSION_ACTIONS as readonly unknown[]).includes(item.action) || tool === undefined || subject === undefined
+      || preview === undefined || typeof item.allowHere !== 'boolean') return undefined;
+    return { ref, kind: 'permission', action: item.action as (typeof RELAY_PERMISSION_ACTIONS)[number], tool, subject, preview, allowHere: item.allowHere };
+  }
+  if (item.kind === 'question') {
+    if (!Array.isArray(item.questions) || !item.questions.length || item.questions.length > 20) return undefined;
+    const questions: Array<{ question: string; header: string | null; options: Array<{ label: string; description: string | null }>; multiSelect: boolean }> = [];
+    for (const raw of item.questions) {
+      const q = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const question = limited(q.question, 2000), header = limitedOrNull(q.header, 400);
+      if (question === undefined || header === undefined || typeof q.multiSelect !== 'boolean' || !Array.isArray(q.options) || q.options.length > 20) return undefined;
+      const options: Array<{ label: string; description: string | null }> = [];
+      for (const rawOption of q.options) {
+        const o = (rawOption && typeof rawOption === 'object' ? rawOption : {}) as Record<string, unknown>;
+        const label = limited(o.label, 400), description = limitedOrNull(o.description, 1000);
+        if (!label || description === undefined) return undefined;
+        options.push({ label, description });
+      }
+      questions.push({ question, header, options, multiSelect: q.multiSelect });
+    }
+    return { ref, kind: 'question', questions };
+  }
+  if (item.kind === 'plan') {
+    const plan = limited(item.plan, 4000);
+    if (plan === undefined || typeof item.truncated !== 'boolean' || typeof item.allowHere !== 'boolean') return undefined;
+    return { ref, kind: 'plan', plan, truncated: item.truncated, allowHere: item.allowHere };
+  }
+  if (item.kind === 'other') {
+    const title = limitedOrNull(item.title, 400);
+    return title === undefined ? undefined : { ref, kind: 'other', title };
+  }
+  return undefined;
+}
+
+export const RELAY_PROGRESS_STEP_KINDS = ['search', 'fetch', 'run', 'read', 'find', 'edit', 'browse', 'agent', 'tool'] as const;
+export const RELAY_PROGRESS_MAX_STEPS = 40;
+export const RELAY_PROGRESS_STEP_DETAIL_MAX_CHARS = 240;
+export type RelayProgressStep = { kind: (typeof RELAY_PROGRESS_STEP_KINDS)[number]; detail: string };
+
+export function parseRelayProgressSteps(value: unknown): RelayProgressStep[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || value.length > RELAY_PROGRESS_MAX_STEPS) return undefined;
+  const steps: RelayProgressStep[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return undefined;
+    const { kind, detail } = item as { kind?: unknown; detail?: unknown };
+    if (!(RELAY_PROGRESS_STEP_KINDS as readonly unknown[]).includes(kind)) return undefined;
+    if (typeof detail !== 'string' || detail.length > RELAY_PROGRESS_STEP_DETAIL_MAX_CHARS) return undefined;
+    steps.push({ kind: kind as RelayProgressStep['kind'], detail });
+  }
+  return steps;
+}

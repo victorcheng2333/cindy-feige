@@ -25613,6 +25613,7 @@
       "tool": "许{{companion}}用 {{tool}} 乎？"
     },
     "source": "君于法器「{{plugin}}」择许，{{appName}} 于此再询之；许之则同伴续行。",
+    "taskSource": "此乃法器「{{plugin}}」于事「{{task}}」中所请之许，{{appName}} 于此再询之；许之则其事续行。",
     "allow": "许",
     "cancel": "罢"
   },

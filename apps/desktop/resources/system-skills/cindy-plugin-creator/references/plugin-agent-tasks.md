@@ -495,6 +495,24 @@ Agent 正在输出的那一段回答（最多 32768 个 UTF-16 字符，超出�
 无需新声明，归属检查与 `getRun` 相同，只能看到本插件这次 run 的内容。旧 Host 没有该标记，
 插件照常只显示阶段，不要为了取草稿而缩短轮询间隔（约 700 ms 足够）。
 
+**等用户处理**：`getRun` 在 `status === 'running'`、任务当前执行的正是这次输入，且 Agent 正停在
+等用户处理的请求上（工具确认、提问、计划审阅）时，额外返回 `waitingForUser: true`；用户处理后、
+run 结束或任务正在执行别的输入时不带此字段。插件看不到请求内容，也不能代为处理：请提示用户去
+Cindy 里处理（隐藏任务先 `setHidden({hidden:false})` 再引导用户打开）。旧 Host 没有该字段，
+插件不要据此推断“没有在等”。
+
+**处理等待的请求**：`capabilities().runInteractions === true` 时，插件可以处理**自己 run** 正在等的请求：
+- `interaction({runId})`：返回 `{interaction}`。run 在运行且停在用户请求上时，`interaction` 是第一条请求的摘要，
+  格式与 `cindy.companions.interaction` 相同（`question` / `permission` / `plan` / `other`，带不透明的 `ref`）；
+  否则为 `null`。之后提问的异步问题不在其中。
+- `answer({runId, ref, answer})`：`answer` 格式与 `cindy.companions.answer` 相同。拒绝、对计划提意见、回答问题直接生效；
+  允许只用于 `allowHere` 为 true 的请求，会弹出 Cindy 自己的确认框，用户点允许才生效，取消返回 `{answered:false}`；
+  `allowHere` 为 false 时返回 `ALLOW_IN_CINDY`，请让用户在 Cindy 里允许。同时只开一个框，再请求返回 `TASK_BUSY`；
+  请求已不在等待或在确认期间变了返回 `TARGET_UNAVAILABLE`。只能处理本插件 run 的请求，不能改写工具输入或“一直允许”。
+- 只有 Agent 自己发起的提问能直接回答；其他引擎或扩展以提问形式出现的关卡显示为 `other`，回答返回 `ANSWER_IN_CINDY`。
+  会被记住的“一直允许”、含不可见控制字符或超过 40 行的请求 `allowHere` 为 false。用户在确认框里取消后 15 秒内
+  再请求允许同一条返回 `TASK_BUSY`；确认框写明插件名和任务名，长时间无人处理会自动关闭并按取消处理。
+
 ```js
 const caps = await cindy.tasks.capabilities();
 const state = await cindy.tasks.getRun({ runId: run.runId });
