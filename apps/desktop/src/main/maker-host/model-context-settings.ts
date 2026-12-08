@@ -6,6 +6,7 @@ import { isCodexGatewayWireModel, type AgentKind, type Catalog, type Effort } fr
 import { desktopMakerLogger } from './logger-adapter.js';
 import { readSessionContextWindowBudget } from './session-context-budget-store.js';
 import { createSessionContextBudget, type SessionContextBudgetOpts } from './sessionContextBudgetCore.js';
+export { contextWindowBudgetSettledElsewhere, resolveRemoteDefaultContextWindowBudget } from './sessionContextBudgetCore.js';
 import { desktopCodexAuthAdapter, readClaudeApiKey } from './auth-adapters.js';
 import { hasClaudeNativeLogin } from './claude-native-auth.js';
 import { gatewayDefaultRouteDecision } from './provider-route.js';
@@ -34,7 +35,7 @@ export async function readStoredSessionContextWindowBudget(sessionId: string): P
 export async function applySessionContextWindowBudgetToCreateOpts(
   sessionId: string,
   opts: SessionContextBudgetOpts,
-  catalog: Pick<Catalog, 'providers'>,
+  catalog: Pick<Catalog, 'providers'> & Partial<Pick<Catalog, 'modelRegistry'>>,
 ): Promise<void> {
   return desktopContextBudget.applySessionContextWindowBudgetToCreateOpts(sessionId, opts, catalog);
 }
@@ -79,7 +80,7 @@ export async function resolveDesktopHandoffWindow(
 }
 
 export function contextWindowBudgetChangesEffectiveWindow(input: {
-  catalog: Pick<Catalog, 'providers'>;
+  catalog: Pick<Catalog, 'providers'> & Partial<Pick<Catalog, 'modelRegistry'>>;
   agent: AgentKind;
   providerId: string | null | undefined;
   modelId: string;
@@ -91,12 +92,13 @@ export function contextWindowBudgetChangesEffectiveWindow(input: {
 }
 
 export function resolveSessionContextWindowBounds(input: {
-  catalog: Pick<Catalog, 'providers'>;
+  catalog: Pick<Catalog, 'providers'> & Partial<Pick<Catalog, 'modelRegistry'>>;
   agent: AgentKind;
   providerId: string | null | undefined;
   modelId: string;
   budget?: number | null;
   budgetCustomized?: boolean;
+  settledElsewhere?: boolean;
 }): SessionContextWindowBounds {
   return desktopContextBudget.resolveSessionContextWindowBounds(input);
 }

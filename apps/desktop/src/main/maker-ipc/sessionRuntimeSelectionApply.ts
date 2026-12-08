@@ -27,6 +27,7 @@ import { resolveCurrentSetModelProviderId, resolveSetModelGuardProviderId, resol
 import { readSshCodexModelList, assertSshCodexModel } from '../remote-ssh/codex-model-list.js';
 import { projectPendingAgentSwitchIntent } from './sessionAgentSwitchHandler.js';
 import { closeRejectedRuntimeAndRestoreControlStores, applyRuntimeSetModelChange } from './runtimeSetModel.js';
+import { contextWindowBudgetSettledElsewhere, resolveRemoteDefaultContextWindowBudget } from '../maker-host/sessionContextBudgetCore.js';
 import { getSessionLastLiveUsage } from './sessionLastLiveUsage.js';
 import { describeMissingColdPiConnection, logColdPiRehydrationFailure, reportColdPiRehydrationFailure, ColdPiRehydrationError } from './coldPiRehydrationFailure.js';
 import { classifyColdPiRehydrationOutcome } from './coldPiRehydration.js';
@@ -1481,6 +1482,12 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
               onCommitted: () => reconcileBotModelRoute.acceptTaskChoice(sessionId),
             }
           : undefined;
+        const remoteRuntimeContextWindowBudget = runtimeAgentKind && contextWindowBudgetSettledElsewhere(runtimeStatus)
+          ? (sessionContextWindowBudget
+            ?? resolveRemoteDefaultContextWindowBudget(
+              getActiveCatalog(), runtimeAgentKind, targetRouteProviderId, model,
+            ))
+          : undefined;
         const result: Awaited<ReturnType<typeof applyRuntimeSetModelChange>> = routeExplicit
           ? await applyRuntimeSetModelChange({
               maker,
@@ -1526,7 +1533,9 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
                   targetContextWindow !== budgetCompareWindow),
               ...(sessionContextWindowBudget !== null && targetContextWindow !== undefined
                 ? { contextWindowBudget: targetContextWindow }
-                : {}),
+                : remoteRuntimeContextWindowBudget !== undefined
+                  ? { contextWindowBudget: remoteRuntimeContextWindowBudget }
+                  : {}),
               isSessionInTurn,
               registerPendingCredentialSwitch: registerPendingCredentialSwitchForSession,
               ...(configuredCredentialSelection ? { deferBusyCredentialSwitch: false } : {}),

@@ -478,6 +478,81 @@ describe('applySessionContextWindowBudgetToCreateOpts', () => {
     await applySessionContextWindowBudgetToCreateOpts('sess-device', known, catalog);
     expect(known.contextWindowBudget).toBe(1_000_000);
   });
+
+  it('forwards 1M contextWindowBudget by default for remote and shared Claude 1M models', async () => {
+    const sharedDefault = optsFor({
+      providerId: 'remote-claude-sub',
+      model: 'claude-opus-4-6',
+      agentDeviceId: 'share:official-host',
+    });
+    await applySessionContextWindowBudgetToCreateOpts('sess-shared-claude-default', sharedDefault, catalog);
+    expect(sharedDefault.contextWindowBudget).toBe(1_000_000);
+
+    writeSessionContextWindowBudget('sess-shared-claude-custom', 500_000);
+    const sharedCustom = optsFor({
+      providerId: 'remote-claude-sub',
+      model: 'claude-opus-4-6',
+      agentDeviceId: 'share:official-host',
+    });
+    await applySessionContextWindowBudgetToCreateOpts('sess-shared-claude-custom', sharedCustom, catalog);
+    expect(sharedCustom.contextWindowBudget).toBe(500_000);
+
+    const sharedHaiku = optsFor({
+      providerId: 'remote-claude-sub',
+      model: 'claude-haiku-4-5',
+      agentDeviceId: 'share:official-host',
+    });
+    await applySessionContextWindowBudgetToCreateOpts('sess-shared-haiku', sharedHaiku, catalog);
+    expect('contextWindowBudget' in sharedHaiku).toBe(false);
+
+    const sharedNonClaude = optsFor({
+      providerId: 'remote-openai',
+      model: 'gpt-5.4',
+      agentDeviceId: 'share:official-host',
+    });
+    await applySessionContextWindowBudgetToCreateOpts('sess-shared-gpt', sharedNonClaude, catalog);
+    expect('contextWindowBudget' in sharedNonClaude).toBe(false);
+
+    const localClaude = optsFor({
+      providerId: 'remote-claude-sub',
+      model: 'claude-opus-4-6',
+    });
+    await applySessionContextWindowBudgetToCreateOpts('sess-local-claude', localClaude, catalog);
+    expect('contextWindowBudget' in localClaude).toBe(false);
+  });
+
+  it('treats null budget as 1M default for remote Claude 1M bounds and effective-window diffs', () => {
+    expect(contextWindowBudgetChangesEffectiveWindow({
+      catalog,
+      agent: 'claude-code',
+      providerId: 'remote-claude-sub',
+      modelId: 'claude-opus-4-6',
+      previous: 500_000,
+      next: null,
+      settledElsewhere: true,
+    })).toBe(true);
+    expect(contextWindowBudgetChangesEffectiveWindow({
+      catalog,
+      agent: 'claude-code',
+      providerId: 'remote-claude-sub',
+      modelId: 'claude-opus-4-6',
+      previous: 1_000_000,
+      next: null,
+      settledElsewhere: true,
+    })).toBe(false);
+    expect(resolveSessionContextWindowBounds({
+      catalog,
+      agent: 'claude-code',
+      providerId: 'remote-claude-sub',
+      modelId: 'claude-opus-4-6',
+      settledElsewhere: true,
+    })).toMatchObject({
+      defaultWindow: 1_000_000,
+      maxWindow: 1_000_000,
+      defaultEffectiveWindow: 1_000_000,
+      maxEffectiveWindow: 1_000_000,
+    });
+  });
 });
 
 vi.mock('../../ownerContext.js', () => ({

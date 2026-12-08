@@ -71,6 +71,7 @@ it.each(['catalog', 'harness-read', 'native-preview', 'valid-harness', 'valid-mo
           clearPendingCredentialSwitchForSession: vi.fn(), getPendingCredentialSwitchTarget: () => null,
           getCodexProxyAuthInjectionState: () => null, log: { debug: vi.fn(), info: vi.fn() },
           sessionContextWindowBudget: null, targetContextWindow: undefined, budgetCompareWindow: undefined,
+          remoteRuntimeContextWindowBudget: undefined,
         };
         const result = await new Function(...Object.keys(mutationDeps), mutation)(...Object.values(mutationDeps));
         return { deferred: result.status === 'deferred', generation: 1 };
