@@ -45,8 +45,25 @@ function readChatPage() {
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const en={defaultModel:'Default model',chooseModel:'Choose model',newChat:'New chat',translatePage:'Translate',showOriginal:'Original',reloadPage:'Refresh this page, then try again.',translateHint:'Translate this page into your language',originalHint:'Remove the translations',settings:'Settings',back:'Back',target:'Translate to',webMode:'Display',bilingual:'Bilingual',translationOnly:'Translation only',autoSite:'Translate this site automatically',autoSiteHint:'Applies to {{site}}',selectionButton:'Show Cindy button when selecting text',autoVideo:'Turn on subtitles automatically for videos',translationModel:'Model for translation and subtitles',translationModelHint:'Used for page translation and video subtitles',translationDefault:'Follow Cindy',translationSaved:'Saved. New translations use this model.',stagePreparing:'Preparing…',stageQueued:'Waiting for the model…',stageSending:'Sending to {{model}}…',stageThinking:'{{model}} is thinking…',changeInCindy:'Change in Cindy',tabGroups:'Group the tabs Cindy opens',tabGroupsHint:'When Cindy operates your browser, the tabs it opens go into a red "Cindy automation" group. Your own tabs are never moved.',ask:'Ask about this page…',emptyTitle:'Ask about this page',emptyBody:'Cindy reads the page you are viewing when you send.',suggest:['Summarize this page','List the key points','Explain the hard parts in simple words'],privacy:'Page text is sent to your AI when you send.',restricted:'Open a webpage to chat about it',partial:'Only part of this page was read.',noText:'No readable text on this page. Image-only pages and browser PDFs are not supported yet.',upgrade:'Update Cindy Chrome in Cindy to use webpage chat.',stopped:'Stopped',send:'Send',stop:'Stop',thinking:'Reading the page…',copy:'Copy',copied:'Copied'};
   const zh={defaultModel:'默认模型',chooseModel:'选择模型',newChat:'新聊天',translatePage:'翻译',showOriginal:'原文',reloadPage:'请刷新这个网页后再试。',translateHint:'把这个网页翻译成你的语言',originalHint:'去掉译文',settings:'设置',back:'返回',target:'翻译为',webMode:'显示方式',bilingual:'双语',translationOnly:'仅译文',autoSite:'此网站自动翻译',autoSiteHint:'适用于 {{site}}',selectionButton:'选中文字时显示 Cindy 按钮',autoVideo:'打开视频时自动开启字幕',translationModel:'翻译和字幕使用的模型',translationModelHint:'网页翻译和视频字幕都用它',translationDefault:'跟随 Cindy',translationSaved:'已保存，之后的翻译使用这个模型。',stagePreparing:'正在准备…',stageQueued:'正在等待模型…',stageSending:'正在发送给 {{model}}…',stageThinking:'{{model}} 正在思考…',changeInCindy:'在 Cindy 中更改',tabGroups:'把 Cindy 打开的标签页放进分组',tabGroupsHint:'Cindy 自动操作浏览器时，它打开的标签页会归入红色的「Cindy 自动操作」分组。你自己的标签页不会被移动。',ask:'问问当前网页…',emptyTitle:'问问这个网页',emptyBody:'发送时，Cindy 会读取你正在看的网页。',suggest:['总结这个网页','列出关键要点','用简单的话解释难懂的部分'],privacy:'发送时会把网页文字交给你配置的 AI。',restricted:'打开一个网页后即可提问',partial:'本次只读取了部分网页内容。',noText:'当前网页没有可读取的文字，暂不支持纯图片页面和浏览器 PDF。',upgrade:'请在 Cindy 中更新 Cindy Chrome 插件后使用网页聊天。',stopped:'已停止',send:'发送',stop:'停止',thinking:'正在阅读网页…',copy:'复制',copied:'已复制'};
-  let locale='en',copy=en,tab=null,activeTabId=null,windowId,revision=0,lookup=0,pending=null,ready=false,configured=false,features=[];
+  let locale='en',copy=en,tab=null,activeTabId=null,windowId,revision=0,lookup=0,ready=false,configured=false,features=[];
   const chats=new Map();let current=null;
+  // A question keeps running after you switch tabs: its answer lands in the chat it was asked in.
+  // Chats are kept for the browser session, so closing and reopening the panel does not lose them.
+  const running=new Map();
+  let persistTimer=null;
+  function persistChats(){clearTimeout(persistTimer);persistTimer=setTimeout(()=>{
+    const list=[...chats].filter(([,c])=>c.messages.length||c.draft).slice(-50).map(([k,c])=>[k,{id:c.id,messages:c.messages.slice(-40),draft:c.draft||''}]);
+    chrome.storage.session?.set({sidepanelChats:list}).catch(()=>{});},300);}
+  async function restoreChats(){
+    try{const saved=(await chrome.storage.session?.get('sidepanelChats'))?.sidepanelChats;
+      for(const entry of Array.isArray(saved)?saved:[]){
+        const [key,c]=Array.isArray(entry)?entry:[];if(typeof key!=='string'||!c||!Array.isArray(c.messages))continue;
+        const messages=c.messages.filter(m=>m&&typeof m.text==='string'&&(m.role==='user'||m.role==='assistant'));let draft=typeof c.draft==='string'?c.draft:'';
+        // The panel closed before this question was answered: put it back in the box instead of leaving it unanswered.
+        if(messages.at(-1)?.role==='user'){const q=messages.pop();if(!draft)draft=q.text;}
+        chats.set(key,{id:typeof c.id==='string'?c.id:crypto.randomUUID(),messages,draft,tabId:Number(key.split('\n')[0])});
+      }}catch{}
+  }
   // Model picker state. selection = a configuration copy ({providerId,modelId,agent,effort?,fast?,favoriteUid?});
   // null = follow the plugin's model setting in Cindy.
   let selection=null,modelData={state:'idle',models:[],favorites:[],recents:[],preferences:'unsupported'},memory={},picker=null;
@@ -68,7 +85,7 @@ function readChatPage() {
   function grow(){const q=$('question');q.style.height='auto';q.style.height=Math.min(q.scrollHeight,200)+'px';}
   function render(){
     const list=$('messages');list.replaceChildren();
-    if(!current?.messages.length&&!pending){
+    if(!current?.messages.length&&!current?.pending){
       const box=el('div','empty');box.append(el('h1',undefined,copy.emptyTitle),el('p',undefined,tab?copy.emptyBody:copy.restricted));
       const suggestions=el('div','suggestions');
       copy.suggest.forEach((text,i)=>{const b=el('button','suggestion');b.type='button';b.disabled=!tab||!ready;b.append(icon(['sparkle','list','help'][i],15),el('span',undefined,text));b.onclick=()=>{$('question').value=text;grow();$('composer').requestSubmit();};suggestions.append(b);});
@@ -84,40 +101,42 @@ function readChatPage() {
       }
       list.append(p);
     }
-    if(pending){streamNode=el('div','message assistant-live');list.append(streamNode);paintStream();}
+    streamNode=null;if(current?.pending){streamNode=el('div','message assistant-live');list.append(streamNode);paintStream();}
     list.scrollTop=list.scrollHeight;
   }
   // The answer being written (side panel progress carries the text so far); "reading the page" until it starts.
-  let streamNode=null,streamText='',streamStage='',streamModel='';
+  let streamNode=null;
   const markdown=text=>globalThis.CindyMarkdown.render(text,{copyLabel:copy.copy,copiedLabel:copy.copied,icon:name=>icon(name,14)});
-  function stageLabel(){
-    const model=streamModel||copy.defaultModel,fill=t=>t.replace('{{model}}',model);
-    if(streamStage==='opening-task')return copy.stagePreparing;
-    if(streamStage==='queued')return copy.stageQueued;
-    if(streamStage==='submitting-task')return fill(copy.stageSending);
-    if(['model','accepted','generating'].includes(streamStage))return fill(copy.stageThinking);
+  function stageLabel(p){
+    const model=p.model||copy.defaultModel,fill=t=>t.replace('{{model}}',model);
+    if(p.stage==='opening-task')return copy.stagePreparing;
+    if(p.stage==='queued')return copy.stageQueued;
+    if(p.stage==='submitting-task')return fill(copy.stageSending);
+    if(['model','accepted','generating'].includes(p.stage))return fill(copy.stageThinking);
     return copy.thinking;
   }
-  function paintStream(){if(!streamNode)return;const list=$('messages'),atEnd=list.scrollHeight-list.scrollTop-list.clientHeight<48;
-    streamNode.replaceChildren(streamText?markdown(streamText):el('span','thinking',stageLabel()));if(atEnd)list.scrollTop=list.scrollHeight;}
-  chrome.runtime.onMessage?.addListener(m=>{if(m?.type!=='cindy-learning-progress'||m.id!==pending)return;if(typeof m.progress?.text==='string')streamText=m.progress.text;if(typeof m.progress?.stage==='string')streamStage=m.progress.stage;paintStream();});
-  function controls(){const busy=!!pending;$('stop').hidden=!busy;$('send').hidden=busy;$('send').disabled=!tab||!ready||!$('question').value.trim();$('new-chat').hidden=!current?.messages.length;$('new-chat').disabled=busy;$('tools').disabled=!tab||pageState==='busy';$('question').disabled=busy;$('model').disabled=busy;}
-  function cancel(){if(pending){const id=pending;pending=null;streamNode=null;streamText='';chrome.runtime.sendMessage({type:'cindy-cancel',id}).catch(()=>{});controls();render();}}
+  function paintStream(){const p=current?.pending;if(!streamNode||!p)return;const list=$('messages'),atEnd=list.scrollHeight-list.scrollTop-list.clientHeight<48;
+    streamNode.replaceChildren(p.text?markdown(p.text):el('span','thinking',stageLabel(p)));if(atEnd)list.scrollTop=list.scrollHeight;}
+  chrome.runtime.onMessage?.addListener(m=>{if(m?.type!=='cindy-learning-progress')return;const chat=running.get(m.id),p=chat?.pending;if(!p||p.id!==m.id)return;
+    if(typeof m.progress?.text==='string')p.text=m.progress.text;if(typeof m.progress?.stage==='string')p.stage=m.progress.stage;if(chat===current)paintStream();});
+  function controls(){const busy=!!current?.pending;$('stop').hidden=!busy;$('send').hidden=busy;$('send').disabled=!tab||!ready||!$('question').value.trim();$('new-chat').hidden=!current?.messages.length;$('new-chat').disabled=busy;$('tools').disabled=!tab||pageState==='busy';$('question').disabled=busy;$('model').disabled=busy;}
+  function cancel(chat=current){const p=chat?.pending;if(!p)return;chat.pending=null;running.delete(p.id);chrome.runtime.sendMessage({type:'cindy-cancel',id:p.id}).catch(()=>{});if(chat===current){controls();render();}}
+  function cancelTab(tabId){for(const chat of new Set(running.values()))if(tabId==null||chat.tabId===tabId)cancel(chat);}
   async function refresh(forcePageState=false){const generation=++lookup;const [next]=await chrome.tabs.query({active:true,windowId});if(generation!==lookup)return;
     activeTabId=next?.id??null;
     const nextTab=next&&/^https?:/.test(next.url||'')?next:null;
     const changed=tab?.id!==nextTab?.id||tab?.url!==nextTab?.url;
-    if(changed){revision++;if(current)current.draft=$('question').value;cancel();}
+    if(changed){revision++;if(current&&!current.pending){current.draft=$('question').value;persistChats();}}
     tab=nextTab;
     $('page').textContent=tab?.title||tab?.url||copy.restricted;$('page').title=tab?.url||'';$('page-chip').classList.toggle('unavailable',!tab);if(changed||forcePageState)readPageState();else paintTools();
     if(changed){
       const key=tab?tab.id+'\n'+tab.url:'';current=key?chats.get(key):null;
       if(key&&!current){
-        current={id:crypto.randomUUID(),messages:[],draft:''};
+        current={id:crypto.randomUUID(),messages:[],draft:'',tabId:tab.id};
         if(chats.size>=50){for(const k of chats.keys()){if(k!==key){chats.delete(k);break;}}}
         chats.set(key,current);
       }
-      $('question').value=current?.draft||'';grow();setStatus('');render();
+      $('question').value=current?.pending?'':current?.draft||'';grow();setStatus(current?.notice?.text||'',!!current?.notice?.error);render();
       if(!$('settings-view').hidden)showSettings().catch(()=>{});
     }controls();
   }
@@ -169,36 +188,39 @@ function readChatPage() {
   $('model').addEventListener('pointerdown',()=>{if(!picker.isOpen&&modelData.state!=='loading')loadModels();});
 
   $('composer').addEventListener('submit',async event=>{
-    event.preventDefault();const question=$('question').value.trim();if(!question||pending)return;
-    const chat=current,chosen=tab,generation=revision;if(!chat||!chosen)return;
-    const id=crypto.randomUUID();let userMessage;pending=id;streamText='';streamStage='';streamModel='';picker.close();controls();setStatus('');
+    event.preventDefault();const question=$('question').value.trim(),chat=current,chosen=tab;
+    if(!question||!chat||!chosen||chat.pending)return;
+    const id=crypto.randomUUID(),live=()=>chat.pending?.id===id;let userMessage;
+    const notice=(text,error=false)=>{chat.notice=text?{text,error}:null;if(chat===current)setStatus(text,error);};
+    chat.pending={id,text:'',stage:'',model:''};running.set(id,chat);picker.close();controls();notice('');
     try {
-      await configure();if(!ready||pending!==id)return;
+      await configure();if(!ready||!live())return;
       if(features.includes('webpage-chat-models-v1')){
         if(selection&&modelData.state!=='ready')await loadModels();
         else if(modelData.state==='idle')void loadModels();
       }
-      if(pending!==id||revision!==generation)return;
-      const model=routeFor(selection),modelName=selection&&picker.resolveName(selection);streamModel=modelName||defaultModelName||'';
+      if(!live())return;
+      const model=routeFor(selection),modelName=selection&&picker.resolveName(selection);chat.pending.model=modelName||defaultModelName||'';
       const results=await chrome.scripting.executeScript({target:{tabId:chosen.id},func:readChatPage});
       const result=results.find(r=>r.frameId===0),page=result?.result;
-      if(pending!==id||revision!==generation||page?.source.url!==chosen.url)throw Error('PAGE_CHANGED');
-      if(!page?.text?.trim()){ setStatus(copy.noText);return; }
+      if(!live())return;
+      if(page?.source.url!==chosen.url)throw Error('PAGE_CHANGED');
+      if(!page?.text?.trim()){notice(copy.noText);return;}
       // Recent turns within the relay's 4000-character context budget. Each message is capped first, so
       // a long answer is shortened instead of pushing the whole last turn out.
       let context='';for(const m of [...chat.messages].reverse()){const text=m.text.length>1800?m.text.slice(0,1800)+'…':m.text,line=m.role+': '+text+'\n';if(line.length+context.length>4000)break;context=line+context;}
-      userMessage={role:'user',text:question};chat.messages.push(userMessage);$('question').value='';grow();render();
+      userMessage={role:'user',text:question};chat.messages.push(userMessage);chat.draft='';if(chat===current){$('question').value='';grow();render();}persistChats();
       const response=await chrome.runtime.sendMessage({type:'cindy-learning',id,tabId:chosen.id,documentId:result.documentId,chatId:chat.id,request:{op:'conversation',scenario:'webpage-chat',instruction:question,text:page.text,context,source:page.source,...(model?{route:model}:{})}});
-      if(pending!==id||revision!==generation)return;
+      if(!live())return;
       if(!response?.ok)throw Error(response?.error||'MODEL_UNAVAILABLE');
-      chat.messages.push({role:'assistant',text:response.text,source:page.source,model:modelName||modelData.models.find(m=>m.route.model===response.model)?.name||response.model||''});setStatus(page.truncated?copy.partial:'');
-    }catch(error){if(pending===id){if(chat.messages.at(-1)===userMessage)chat.messages.pop();$('question').value=question;grow();setStatus(U.error(error.message,locale),true);}}
-    finally{if(pending===id){pending=null;streamNode=null;streamText='';render();controls();$('question').focus();}}
+      chat.messages.push({role:'assistant',text:response.text,source:page.source,model:modelName||modelData.models.find(m=>m.route.model===response.model)?.name||response.model||''});notice(page.truncated?copy.partial:'');
+    }catch(error){if(live()){if(chat.messages.at(-1)===userMessage)chat.messages.pop();chat.draft=question;if(chat===current){$('question').value=question;grow();}notice(U.error(error.message,locale),true);}}
+    finally{running.delete(id);if(live()){chat.pending=null;persistChats();if(chat===current){render();controls();$('question').focus();}}}
   });
-  $('question').addEventListener('input',()=>{grow();controls();});
+  $('question').addEventListener('input',()=>{grow();controls();if(current&&!current.pending){current.draft=$('question').value;persistChats();}});
   $('question').addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();$('composer').requestSubmit();}});
-  $('stop').onclick=()=>{cancel();setStatus(copy.stopped);};
-  $('new-chat').onclick=()=>{if(!current||pending)return;current.id=crypto.randomUUID();current.messages=[];current.draft='';$('question').value='';grow();setStatus('');render();controls();$('question').focus();};
+  $('stop').onclick=()=>{if(current)current.notice={text:copy.stopped,error:false};cancel();setStatus(copy.stopped);};
+  $('new-chat').onclick=()=>{if(!current||current.pending)return;current.id=crypto.randomUUID();current.messages=[];current.draft='';current.notice=null;persistChats();$('question').value='';grow();setStatus('');render();controls();$('question').focus();};
   $('tools').onclick=async()=>{
     const asked=tab;if(!asked||pageState==='busy')return;const was=pageState;pageState='busy';paintTools();setStatus('');
     try{const r=await chrome.tabs.sendMessage(asked.id,{type:'cindy-page',action:'translate'});if(tab!==asked)return;
@@ -310,12 +332,14 @@ function readChatPage() {
   $('settings').onclick=()=>$('settings-view').hidden?showSettings():hideSettings();
   // The page panel's settings button opens the side panel here.
   chrome.runtime.onMessage?.addListener(m=>{if(m?.type==='cindy-sidepanel-view'&&m.view==='settings'){chrome.storage.session?.remove('sidepanelView').catch(()=>{});showSettings();}});
-  window.addEventListener('pagehide',cancel);
+  window.addEventListener('pagehide',()=>cancelTab(null));
   chrome.tabs.onActivated.addListener(info=>{if(info.windowId===windowId)refresh().catch(()=>{});});
-  chrome.tabs.onUpdated.addListener((id,change)=>{if(id!==activeTabId)return;if(change.status==='loading'){revision++;cancel();}if(change.url||change.title||change.status==='complete')refresh(change.status==='complete').catch(()=>{});});
+  // A reload or navigation replaces the page a question was reading, so that question stops; switching tabs does not.
+  chrome.tabs.onRemoved?.addListener(id=>{cancelTab(id);let gone=false;for(const [k,c] of chats)if(c.tabId===id){chats.delete(k);gone=true;}if(gone)persistChats();});
+  chrome.tabs.onUpdated.addListener((id,change)=>{if(change.status==='loading')cancelTab(id);if(id!==activeTabId)return;if(change.status==='loading')revision++;if(change.url||change.title||change.status==='complete')refresh(change.status==='complete').catch(()=>{});});
   windowId=(await chrome.windows.getCurrent()).id;
   try{const saved=await store?.get(['sidepanelModel','sidepanelModelMemory']);const c=saved?.sidepanelModel;if(c&&typeof c==='object'&&typeof c.modelId==='string')selection=c;if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;}catch{}
-  labels();await refresh();
+  await restoreChats();labels();await refresh();
   try{await configure();}catch(error){setStatus(U.error(error.message,locale),true);ready=true;controls();render();}
   if(features.includes('webpage-chat-models-v1'))loadModels();
   // Opened from the page panel's settings button: go straight to settings, in the right language.

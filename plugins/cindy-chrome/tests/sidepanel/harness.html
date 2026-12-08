@@ -1,0 +1,93 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>sidepanel harness</title></head>
+<body>
+<pre id="result">RUNNING</pre>
+<script>
+'use strict';
+const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1}};
+const listeners={activated:[],updated:[],removed:[],message:[]};
+const sessionStore={},localStore={},log=[];
+const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
+const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
+const answerDelay=2000;
+window.fakeChrome={
+  tabs:{
+    query:async()=>Object.values(tabs).filter(t=>t.active),
+    sendMessage:async()=>({ok:true,translated:false}),
+    create:async()=>({}),
+    onActivated:{addListener:f=>listeners.activated.push(f)},
+    onUpdated:{addListener:f=>listeners.updated.push(f)},
+    onRemoved:{addListener:f=>listeners.removed.push(f)},
+  },
+  windows:{getCurrent:async()=>({id:1})},
+  scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
+  storage:{local:storage(localStore),session:storage(sessionStore),onChanged:{addListener(){}}},
+  permissions:{contains:async()=>false},
+  runtime:{
+    id:'test',
+    onMessage:{addListener:f=>listeners.message.push(f)},
+    sendMessage:async m=>{
+      log.push(m.type+':'+(m.request?.op||m.id||''));
+      if(m.type==='cindy-cancel')return {ok:true};
+      const op=m.request?.op;
+      if(op==='config')return {ok:true,locale:'zh-CN',features:['webpage-chat-v1']};
+      if(op==='conversation'){
+        setTimeout(()=>listeners.message.forEach(f=>f({type:'cindy-learning-progress',id:m.id,progress:{stage:'generating',text:'partial…'}})),300);
+        await new Promise(r=>setTimeout(r,answerDelay));
+        return {ok:true,text:'Answer to: '+m.request.instruction,model:'test-model'};
+      }
+      return {ok:false,error:'INVALID_OPERATION'};
+    },
+  },
+};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function activate(id){for(const t of Object.values(tabs))t.active=t.id===id;listeners.activated.forEach(f=>f({tabId:id,windowId:1}));}
+function mount(){
+  listeners.activated.length=0;listeners.updated.length=0;listeners.removed.length=0;listeners.message.length=0;
+  const f=document.createElement('iframe');f.src='frame.html';f.style.cssText='width:400px;height:600px';document.body.append(f);
+  return new Promise(r=>f.onload=()=>r(f));
+}
+const texts=f=>[...f.contentDocument.querySelectorAll('#messages .message')].map(n=>n.className.replace('message ','')+'='+n.firstChild?.textContent?.trim().slice(0,60));
+const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+name+(ok?'':' :: '+detail));
+(async()=>{
+  try{
+    let f=await mount();await wait(400);
+    const d=()=>f.contentDocument;
+    d().getElementById('question').value='What is page A about?';
+    d().getElementById('question').dispatchEvent(new Event('input'));
+    d().getElementById('composer').requestSubmit();
+    await wait(600);
+    check('live answer shows on A',!!d().querySelector('.assistant-live'),JSON.stringify(texts(f)));
+    activate(2);await wait(300);
+    check('switching tab does not cancel',!log.some(x=>x.startsWith('cindy-cancel')),log.join(','));
+    check('tab B shows its own empty chat',!!d().querySelector('.empty')&&!d().querySelector('.assistant-live'),JSON.stringify(texts(f)));
+    check('composer usable on B',!d().getElementById('question').disabled,'disabled');
+    d().getElementById('question').value='draft on B';d().getElementById('question').dispatchEvent(new Event('input'));
+    await wait(answerDelay);
+    activate(1);await wait(300);
+    const a=texts(f);
+    check('answer landed in A after coming back',a.length===2&&a[0].startsWith('user=What is page A')&&a[1].includes('Answer to: What is page A'),JSON.stringify(a));
+    activate(2);await wait(300);
+    check('draft on B kept',d().getElementById('question').value==='draft on B',d().getElementById('question').value);
+    activate(1);await wait(500);
+    const saved=sessionStore.sidepanelChats||[];
+    check('chats saved for the session',saved.some(([k,c])=>k.startsWith('1\n')&&c.messages.length===2),JSON.stringify(saved).slice(0,300));
+    // Ask again on A, then close the panel mid-answer: reopening puts the question back in the box.
+    d().getElementById('question').value='Second question';d().getElementById('question').dispatchEvent(new Event('input'));
+    d().getElementById('composer').requestSubmit();await wait(500);
+    f.contentWindow.dispatchEvent(new Event('pagehide'));
+    check('closing the panel cancels its request',log.some(x=>x.startsWith('cindy-cancel')),log.join(','));
+    f.remove();await wait(400);
+    f=await mount();await wait(600);
+    const b=texts(f);
+    check('reopened panel restores A',b.length===2&&b[1].includes('Answer to: What is page A'),JSON.stringify(b));
+    check('unanswered question returns to the box',d().getElementById('question').value==='Second question',d().getElementById('question').value);
+    activate(2);await wait(300);
+    check('reopened panel restores B draft',d().getElementById('question').value==='draft on B',d().getElementById('question').value);
+    listeners.removed.forEach(fn=>fn(2));await wait(500);
+    check('closed tab chat dropped',!(sessionStore.sidepanelChats||[]).some(([k])=>k.startsWith('2\n')),String(JSON.stringify(sessionStore.sidepanelChats)).slice(0,300));
+  }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
+  document.getElementById('result').textContent='DONE\n'+checks.join('\n');
+})();
+</script>
+</body></html>
