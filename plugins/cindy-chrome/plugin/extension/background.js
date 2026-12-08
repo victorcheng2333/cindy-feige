@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','youtube-transcript.js','site-captions.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','youtube-transcript.js','site-captions.js','chat-service.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;
@@ -774,11 +774,12 @@ async function discoverBridge() {
         const learning=r.capabilities?.includes('learning-v1')===true&&r.capabilities?.includes('learning-auth-v2')===true;
         if(r.capabilities?.includes('ws-v1')===true)wsCapable.add(base+'|'+r.session);
         const openTask=r.capabilities?.includes('open-task-v1')===true;
-        return {base,port,version,session:r.session,learning,openTask,auth};
+        const learningPush=r.capabilities?.includes('learning-push-v1')===true;
+        return {base,port,version,session:r.session,learning,openTask,learningPush,auth};
       }catch{return null;}
     }));
     const found=candidates.find(Boolean);
-    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask};await connection({connected:true,port:found.port});return bridge;}
+    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush};await connection({connected:true,port:found.port});return bridge;}
   }
   wsCapable.clear();
   await connection({connected:false,error:diagnostic||'CINDY_DISCONNECTED'});
@@ -1748,6 +1749,8 @@ async function ensureBridgeSocket(target) {
           try { ws.send(JSON.stringify({type:'pong',ts:msg.ts})); } catch {}
         } else if (msg.type === 'job_available') {
           wakeJobLoop();
+        } else if (msg.type === 'learning_update' && typeof msg.id === 'string') {
+          wakeLearning(msg.id);
         }
       };
       ws.onerror = () => { done(false); };
@@ -1934,6 +1937,14 @@ chrome.runtime.onMessage.addListener((msg,_sender,sendResponse) => {
 
 // Only our extension pages and isolated top-frame content scripts can enter here.
 const learningCalls=new Map();
+// Cindy with learning-push-v1 says over the socket when a request moved on; the request then reads
+// its result at once instead of waiting for the next poll. The note carries only the id.
+const learningWakes=new Map(),learningWoken=new Set();
+function wakeLearning(id){const wake=learningWakes.get(id);if(wake){learningWakes.delete(id);wake();}else if(learningCalls.has(id))learningWoken.add(id);}
+function waitLearning(id,ms){
+  if(learningWoken.delete(id))return Promise.resolve();
+  return new Promise(resolve=>{const timer=setTimeout(()=>{learningWakes.delete(id);resolve();},ms);learningWakes.set(id,()=>{clearTimeout(timer);resolve();});});
+}
 // Only learning endpoints are retried, with the same id and authenticated session.
 // Never replay browser actions or move an uncertain request to a new session.
 async function learningFetch(target,path,body,active,deadline){
@@ -1984,12 +1995,23 @@ async function learningRequest(message,sender) {
     // The app's model favorites and recents are for the side panel's model menu only.
     if(['models','model-favorite'].includes(request.op)&&sender.url!==chrome.runtime.getURL('sidepanel.html'))throw Error('INVALID_SOURCE');
     if(internal && request.op==='conversation' && request.scenario==='webpage-chat') {
-      if(sender.url!==chrome.runtime.getURL('sidepanel.html') || !Number.isInteger(message.tabId) || typeof message.documentId!=='string'||! /^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
-      page=await chrome.tabs.get(message.tabId);boundDocument=message.documentId;
-      if(page.url!==request.source.url)throw Error('PAGE_CHANGED');
-      await checkCurrent();
-      request.view='page-chat:'+page.id+':'+message.chatId;
-      request.source={url:page.url,title:(page.title||'').slice(0,500)};
+      if(sender.url!==chrome.runtime.getURL('sidepanel.html') || !/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
+      // A chat without the page (the user took it off, or the tab has no webpage) is bound to nothing.
+      if(message.pageless===true){request.source={url:'',title:''};}
+      else{
+        if(!Number.isInteger(message.tabId) || typeof message.documentId!=='string')throw Error('INVALID_SOURCE');
+        page=await chrome.tabs.get(message.tabId);boundDocument=message.documentId;
+        if(page.url!==request.source.url)throw Error('PAGE_CHANGED');
+        await checkCurrent();
+        request.source={url:page.url,title:(page.title||'').slice(0,500)};
+      }
+      // One Cindy task per side panel chat, whichever tab or page it continues on.
+      request.view='page-chat:'+message.chatId;
+    }
+    // "Continue in Cindy" shows that chat's own task in the app.
+    if(internal && request.op==='task' && message.reveal===true) {
+      if(!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
+      request.view='page-chat:'+message.chatId;
     }
     if(!internal) {
       // Besides the top document, only known video player frames may ask.
@@ -2017,19 +2039,47 @@ async function learningRequest(message,sender) {
       if(result.done)return result.result;
       if(result.progress){const serialized=JSON.stringify(result.progress);if(serialized!==lastProgress){lastProgress=serialized;
         // The side panel follows its own requests (and streams the answer text); pages get theirs by document.
-        if(internal)await chrome.runtime.sendMessage({type:'cindy-learning-progress',id,progress:result.progress}).catch(()=>{});
+        if(typeof message.onProgress==='function')message.onProgress(result.progress);
+        else if(internal)await chrome.runtime.sendMessage({type:'cindy-learning-progress',id,progress:result.progress}).catch(()=>{});
         else if(page)await chrome.tabs.sendMessage(page.id,{type:'cindy-learning-progress',id,progress:result.progress},{documentId:sender.documentId}).catch(()=>{});}}
-      await sleep(450);
+      // Pushed updates wake this at once; the timed read is only a fallback then. Without push,
+      // chat answers stream, so they are read more often than translations.
+      const pushed=target.learningPush&&isBridgeSocketOpen(target);
+      await waitLearning(id,pushed?1000:request.op==='conversation'&&request.scenario==='webpage-chat'?150:450);
     }
     throw Error('TIMEOUT');
   } catch(error) {
     if(['SESSION_CHANGED','BRIDGE_REQUEST_FAILED'].includes(error.message)&&bridge===target){bridge=null;closeBridgeSocket();await connection({connected:false});}
     if(target)await learningFetch(target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
     throw error;
-  } finally {learningCalls.delete(id);}
+  } finally {learningCalls.delete(id);learningWakes.delete(id);learningWoken.delete(id);}
 }
+// Side panel chats: run here so they outlive the panel. Requests carry the panel's identity.
+const chatSender=id=>({url:chrome.runtime.getURL('sidepanel.html'),documentId:'chat-'+id});
+let chatConfigCache=null;
+async function chatConfig(){
+  if(chatConfigCache&&chatConfigCache.target===bridge&&bridge&&Date.now()-chatConfigCache.at<60000)return chatConfigCache.value;
+  const value=await learningRequest({id:crypto.randomUUID(),request:{op:'config'}},chatSender('config'));
+  chatConfigCache={target:bridge,at:Date.now(),value};return value;
+}
+function cancelLearning(id){
+  const call=learningCalls.get(id);if(!call)return;
+  call.cancelled=true;if(call.target)learningFetch(call.target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
+}
+const chatService=globalThis.CindyChatService.create({chrome,
+  request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
+  cancel:cancelLearning,config:chatConfig,
+  openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
+chrome.runtime.onConnect?.addListener(port=>{if(port.sender?.id===chrome.runtime.id&&port.sender.url?.startsWith(chrome.runtime.getURL('sidepanel.html')))chatService.connect(port);});
+chrome.tabs.onRemoved?.addListener(id=>{chatService.tabClosed(id).catch(()=>{});});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
+  if(message?.type==='cindy-ask-selection'&&sender.tab?.id!=null&&chrome.sidePanel) {
+    // Open first, while the click still counts as the user gesture Chrome requires.
+    const opened=openPanel(sender.tab.id);
+    chatService.quote(sender.tab,typeof message.text==='string'?message.text:'').catch(()=>{});
+    opened.then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
+  }
   if(message?.type==='cindy-open-sidepanel'&&sender.tab?.id!=null&&chrome.sidePanel) {
     // Open first, while the page click still counts as the user gesture Chrome requires.
     const view=message.view==='settings'?'settings':null;

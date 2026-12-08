@@ -292,7 +292,7 @@ import { clearPersonalChannelsForCompanion } from '../im/shared/personalChannelI
 import { clearOfficialCompanionAssignments } from '../hook-control/ipc.js';
 import { configureBotImLaneRuntime } from '../im/shared/botImLaneRuntime.js';
 import { markImSessionManualRouteOverride } from '../im/shared/manualRouteOverride.js';
-import { configureAppDefaultModelLocations, configureAppDefaultModelSelection, configureTaskModelGroupPreview, inspectAppDefaultModel, teammatePluginEngineModelChoices } from './appDefaultModelControl.js';
+import { configureAppDefaultModelLocations, configureAppDefaultModelSelection, configureTaskModelGroupPreview, inspectAppDefaultModel, listLocalAntigravityModelChoices, teammatePluginEngineModelChoices } from './appDefaultModelControl.js';
 import { configureCloudMemoryManagement, configureCloudMcpCredentials } from '../host-settings/managementData.js';
 import { cloudMcpCredentialStore } from '../secrets/providerSecretStore.js';
 import { cloudManagementProviderRegistry, isCloudManagementInvocation, cloudManagementExecution, registerPrivateCloudManagementCall } from '../host-settings/managementCalls.js';
@@ -16825,6 +16825,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       purpose?: 'switch',
     ): Promise<PluginTaskRoute> => {
       assertPlugin(pluginId);
+      if (requested?.agentKind === 'antigravity') {
+        const choices = !requested.agentDeviceId && !requested.modelGroup
+          ? await listLocalAntigravityModelChoices().catch(() => [])
+          : [];
+        assertPlugin(pluginId);
+        const choice = choices.find(c => c.providerId === requested.providerId && c.model === requested.model);
+        if (!choice || (requested.effort && !choice.efforts.includes(requested.effort))) return routeUnavailable();
+        return { agentKind: 'antigravity', providerId: choice.providerId, model: choice.model,
+          effort: requested.effort || choice.defaultEffort, fastMode: false };
+      }
       const defaults = getPluginTaskDefaults(pluginId);
       const requestedGroupId = requested ? requested.modelGroup : defaults?.modelGroup;
       if (requestedGroupId) {
@@ -17315,12 +17325,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         assertCurrent();
         const [row] = await snapshot.client.drizzle.select().from(sessions).where(eq(sessions.id, taskId)).limit(1);
         assertCurrent();
-        if (!row || row.source !== 'plugin' || row.remoteHostId || (row.orcaRole && row.orcaRole !== 'lead') || !['cc', 'codex', 'pi', 'acp'].includes(row.agentKind)) return null;
+        if (!row || row.source !== 'plugin' || row.remoteHostId || (row.orcaRole && row.orcaRole !== 'lead') || !['cc', 'codex', 'pi', 'acp', 'antigravity'].includes(row.agentKind)) return null;
         const runtime = await readSessionRuntimeProfiles(taskId);
         assertCurrent();
         const pendingSwitch = agentSwitchPending.get(taskId);
-        if ((runtime?.pendingMutation?.profile ?? runtime?.effective)?.agentKind === 'antigravity'
-          || pendingSwitch?.targetAgentKind === 'antigravity') return null;
         let { resolvedConfig, hasPendingRoute } = resolvePluginTaskReadRoute({
           row,
           runtime,
@@ -17698,11 +17706,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const snapshot = getCurrentDbClientSnapshot();
         const { available } = await inspectAppDefaultModel();
         if (snapshot !== getCurrentDbClientSnapshot() || !isPluginTaskAuthorized(pluginId)) throw new PluginTaskError('PERMISSION_DENIED', '账号或插件授权已变化');
-        return { models: available.map(option => ({ id: option.id,
+        const antigravity = await listLocalAntigravityModelChoices().catch(() => []);
+        if (snapshot !== getCurrentDbClientSnapshot() || !isPluginTaskAuthorized(pluginId)) throw new PluginTaskError('PERMISSION_DENIED', '账号或插件授权已变化');
+        return { models: [...available.map(option => ({ id: option.id,
           route: { agentKind: option.route.harness === 'claude' ? 'cc' : option.route.harness,
             model: option.route.model, providerId: option.route.providerId,
             effort: option.route.effort, fastMode: option.route.fastMode },
-          efforts: option.efforts, supportsFastMode: option.supportsFastMode })) };
+          efforts: option.efforts, supportsFastMode: option.supportsFastMode })),
+          ...antigravity.map(choice => ({ id: JSON.stringify(['antigravity', choice.providerId, choice.model]),
+            route: { agentKind: 'antigravity' as const, model: choice.model, providerId: choice.providerId,
+              effort: choice.defaultEffort, fastMode: false },
+            efforts: choice.efforts, supportsFastMode: false, name: choice.name, providerName: choice.providerName }))] };
       }
       case 'imProjects': {
         const epoch = getCurrentDbClientSnapshot();

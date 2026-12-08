@@ -112,6 +112,17 @@ describe('Antigravity model selection', () => {
     expect(deps.setPendingHandoff).toHaveBeenCalled();
   });
 
+  it('hands a plugin background task, such as a browser side panel chat, to agy; other non-desktop sources stay refused', async () => {
+    const plugin = makeDeps({ getSessionRow: async () => makeRow({ source: 'plugin', permissionMode: 'bypassPermissions' }) });
+    await expect(performSessionAgentSwitch(plugin.deps, selection)).resolves.toMatchObject({ switched: true });
+    expect(plugin.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({ agentKind: 'antigravity', providerId: 'antigravity' }));
+    const asking = makeDeps({ getSessionRow: async () => makeRow({ source: 'plugin', permissionMode: 'ask' }) });
+    await expect(performSessionAgentSwitch(asking.deps, selection)).resolves.toMatchObject({ switched: true });
+    expect(asking.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({ agentKind: 'antigravity', permissionMode: 'default' }));
+    const bot = makeDeps({ getSessionRow: async () => makeRow({ source: 'bot', permissionMode: 'auto' }) });
+    await expect(performSessionAgentSwitch(bot.deps, selection)).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+  });
+
   it('supports same-account remote Agy destinations while moving shared-provider tasks home', async () => {
     const shared = makeDeps({ getSessionRow: async () => makeRow({ agentKind: 'cc', agentDeviceId: 'share:provider-1' }) });
     await expect(performSessionAgentSwitch(shared.deps, selection)).resolves.toMatchObject({ switched: true });

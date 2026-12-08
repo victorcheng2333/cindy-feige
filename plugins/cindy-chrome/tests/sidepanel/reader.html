@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Reader page</title><style>.gone{display:none}</style></head>
+<body>
+<nav>Site menu that is not the article</nav>
+<main>
+  <h1>Main title</h1>
+  <p>Intro with a <a href="https://example.com/doc">linked doc</a> and <b>bold</b> text.</p>
+  <h2>Steps</h2>
+  <ul><li>First step</li><li>Second step</li></ul>
+  <pre><code>const x = 1;
+console.log(x);</code></pre>
+  <table><tr><th>Name</th><th>Value</th></tr><tr><td>alpha</td><td>1</td></tr></table>
+  <p class="gone">Hidden text</p>
+  <div data-cindy>Cindy's own UI</div>
+  <script>var notText=1;</script>
+  <p>Closing paragraph that is long enough to count as the main part of this page. It keeps going so the reader stays on main.</p>
+  <p>More words here to make the main region longer than two hundred characters in total, which is what the reader needs.</p>
+</main>
+<pre id="result" hidden>RUNNING</pre>
+<script src="../../plugin/extension/chat-service.js"></script>
+<script>
+const checks=[],check=(n,ok,d='')=>checks.push((ok?'ok ':'FAIL ')+n+(ok?'':' :: '+d));
+const r=CindyChatService.readChatPage(),t=r.text;
+check('headings keep their level',t.includes('# Main title')&&t.includes('## Steps'),t);
+check('list items and links stay readable',t.includes('- First step')&&t.includes('[linked doc](https://example.com/doc)'),t);
+check('code blocks stay fenced',t.includes('```\nconst x = 1;\nconsole.log(x);\n```'),t);
+check('tables keep rows',t.includes('| Name | Value |')&&t.includes('| alpha | 1 |'),t);
+check('hidden text, scripts, Cindy UI and page chrome are left out',!t.includes('Hidden text')&&!t.includes('notText')&&!t.includes("Cindy's own UI")&&!t.includes('Site menu'),t);
+check('source is the page',r.source.title==='Reader page'&&r.truncated===false,JSON.stringify(r.source));
+document.getElementById('result').textContent='DONE\n'+checks.join('\n');
+</script>
+</body></html>

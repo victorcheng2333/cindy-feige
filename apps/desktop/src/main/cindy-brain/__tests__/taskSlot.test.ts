@@ -90,6 +90,16 @@ describe('plugin task pipe', () => {
     expect(projectPersistedAgentFacingUserText(persisted)).toBe(message.text);
     expect(buildPluginMessage('Legacy text', undefined, 'Attached context')).toEqual({ text: 'Legacy text' });
   });
+  it('accepts the built-in Agy engine only when switching a task model, locally and without Fast', () => {
+    const agy = { agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-3-pro', effort: '', fastMode: false };
+    const setModel = { type: 'tasks-request', kind: 'setModel', taskId: 'task', expectedRevision: 1 };
+    expect(validPluginTaskRequest({ ...setModel, route: agy })).toBe(true);
+    expect(validPluginTaskRequest({ ...setModel, route: { ...agy, fastMode: true } })).toBe(false);
+    expect(validPluginTaskRequest({ ...setModel, route: { ...agy, agentDeviceId: 'mac-mini' } })).toBe(false);
+    expect(validPluginTaskRequest({ ...setModel, route: { ...agy, modelGroup: 'group' } })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'create', requestKey: 'new', title: 'New', route: agy })).toBe(false);
+  });
+
   it('accepts bounded separate context and explicit automatic naming without weakening legacy requests', () => {
     const create = { type: 'tasks-request', kind: 'create', requestKey: 'new' };
     expect(validPluginTaskRequest({ ...create, autoTitle: true })).toBe(true);

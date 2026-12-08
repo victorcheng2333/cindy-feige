@@ -1,3 +1,4 @@
+import { validateRelayRequest } from '../relay-protocol.js';
 import crypto, { webcrypto } from 'node:crypto';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -893,6 +894,29 @@ describe('WebSocket keepalive and instant job wakeup', () => {
     });
   });
 
+  it('wakes the extension over its socket when a relay makes progress or finishes, without the content', async () => {
+    const f = await fixture();
+    const c = await f.ready();
+    const health = await c.health();
+    expect(health.capabilities).toContain('learning-push-v1');
+    const { ticket } = await c.request('/ws/ticket', {});
+    const { ws } = await openWs(f.url.replace(/^http:/, 'ws:') + '/ws', { Origin: c.origin });
+    const authOk = nextWsMessage(ws!);
+    ws!.send(JSON.stringify({ type: 'auth', clientId: c.id, session: health.session, ticket }));
+    expect(await authOk).toEqual({ type: 'auth_ok' });
+    const id = crypto.randomUUID();
+    expect((await c.signed('/learning/start', { id, request: { op: 'config' } })).ok).toBe(true);
+    const progressed = nextWsMessage(ws!);
+    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答' });
+    expect(await progressed).toEqual({ type: 'learning_update', id });
+    const answered = nextWsMessage(ws!);
+    f.bridge.relayProgress(id, { stage: 'generating', text: '部分回答' });
+    f.bridge.relayResult(id, { ok: true, text: '完整回答' });
+    expect(await answered).toEqual({ type: 'learning_update', id });
+    expect(await c.signed('/learning/result', { id })).toMatchObject({ done: true, result: { text: '完整回答' } });
+    ws!.close();
+  });
+
   it.each(['pong timeout', 'pairing revoked'] as const)('closes the socket after %s', async (reason) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let now = Date.now();
@@ -1054,5 +1078,16 @@ describe('WebSocket keepalive and instant job wakeup', () => {
       error: 'FORBIDDEN',
     });
     expect(opened).toEqual(['session-boot']);
+  });
+});
+
+describe('relay protocol · side panel model route', () => {
+  it('accepts the built-in Agy engine for webpage chat, without Fast or another computer', () => {
+    const base = { op: 'conversation', scenario: 'webpage-chat', instruction: 'q', text: 'page', source: { url: 'https://example.test/' } };
+    const agy = { agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-3-pro', effort: '', fastMode: false };
+    expect(validateRelayRequest({ ...base, route: agy }).route).toEqual(agy);
+    expect(() => validateRelayRequest({ ...base, route: { ...agy, fastMode: true } })).toThrow('INVALID_INPUT');
+    expect(() => validateRelayRequest({ ...base, route: { ...agy, agentDeviceId: 'mac-mini' } })).toThrow('INVALID_INPUT');
+    expect(() => validateRelayRequest({ ...base, route: { ...agy, agentKind: 'acp' } })).toThrow('INVALID_INPUT');
   });
 });

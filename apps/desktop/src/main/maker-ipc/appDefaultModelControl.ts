@@ -1,4 +1,5 @@
 import { readRemotePluginEngines, readRemoteVisibleProviders } from '../remote-agent/controller/deviceCatalog.desktop.js';
+import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { randomUUID } from 'node:crypto';
 import {
   effectiveSourceIdForModel,
@@ -568,6 +569,39 @@ function enrichCurrentWithModelGroupName<T extends CompanionModelRoute | null>(
     if (matched?.name) return { ...current, modelGroupName: matched.name } as never;
   } catch {}
   return current as never;
+}
+
+export interface LocalAntigravityModelChoice {
+  providerId: string;
+  providerName: string;
+  model: string;
+  name: string;
+  efforts: string[];
+  defaultEffort: string;
+}
+
+export async function listLocalAntigravityModelChoices(): Promise<LocalAntigravityModelChoice[]> {
+  const owner = activeOwnerScopeKey();
+  const assertOwner = () => {
+    if (isAppSessionBoundaryPending() || activeOwnerScopeKey() !== owner) throw new Error('账号已变化，请重新查询');
+  };
+  assertOwner();
+  if (!selectableHarnesses(getMakerIfReady()?.listAvailableAgents() ?? []).includes('antigravity')) return [];
+  await waitForModelVisibilityMirror();
+  const providers = await getDesktopProviderService().listProviders({ allowSideEffects: false });
+  assertOwner();
+  return providers
+    .filter(provider => isBuiltinAgyProviderId(provider.id) && provider.connected && !provider.suspended && !provider.hidden && !provider.removed)
+    .flatMap(provider => (provider.models.antigravity ?? [])
+      .filter(model => isModelVisible(getModelVisibilityOverride('antigravity', provider.id, model.id), model.defaultEnabled))
+      .map(model => ({
+        providerId: provider.id,
+        providerName: provider.name,
+        model: model.id,
+        name: model.name || model.id,
+        efforts: [...(model.efforts ?? [])],
+        defaultEffort: model.defaultEffort && (model.efforts ?? []).includes(model.defaultEffort) ? model.defaultEffort : '',
+      })));
 }
 
 export async function inspectAppDefaultModel(options: {

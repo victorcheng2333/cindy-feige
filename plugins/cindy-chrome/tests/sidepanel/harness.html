@@ -2,42 +2,63 @@
 <html><head><meta charset="utf-8"><title>sidepanel harness</title></head>
 <body>
 <pre id="result">RUNNING</pre>
+<script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
-const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1}};
-const listeners={activated:[],updated:[],removed:[],message:[]};
-const sessionStore={},localStore={},log=[];
+const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
+const listeners={activated:[],updated:[],message:[]};
+const sessionStore={},localStore={},log=[],requests=[],opened=[];
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
-const answerDelay=2000;
+let answerDelay=1500;
+const live=new Map();
+// The background's chat service, with a fake Cindy behind it.
+const service=CindyChatService.create({
+  chrome:{
+    storage:{local:storage(localStore),session:storage(sessionStore)},
+    tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
+    scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
+  },
+  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1']}),
+  cancel:id=>{log.push('cancel:'+id);live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});},
+  openTask:async taskId=>{opened.push(taskId);},
+  request:(message,id)=>{
+    const r=message.request;requests.push({...message,id});
+    if(r.op==='task')return Promise.resolve({ok:true,taskId:'task-of-'+message.chatId});
+    return new Promise(resolve=>{
+      live.set(id,resolve);
+      setTimeout(()=>message.onProgress?.({stage:'generating',text:'**Partial** first paragraph.\n\nSecond'}),200);
+      setTimeout(()=>resolve({ok:true,text:'Answer to: '+r.instruction,model:'test-model'}),answerDelay);
+    }).finally(()=>live.delete(id));
+  },
+});
+// One fake port per open panel, joined to the service like chrome.runtime.connect.
+function portPair(name){
+  const a={m:[],d:[]},b={m:[],d:[]};
+  const end=(self,other)=>({name,postMessage:msg=>{const copy=structuredClone(msg);setTimeout(()=>other.m.forEach(f=>f(copy)),0);},onMessage:{addListener:f=>self.m.push(f)},onDisconnect:{addListener:f=>self.d.push(f)},disconnect:()=>other.d.forEach(f=>f())});
+  return [end(a,b),end(b,a)];
+}
+let panelPorts=[];
 window.fakeChrome={
   tabs:{
-    query:async()=>Object.values(tabs).filter(t=>t.active),
+    query:async()=>Object.values(tabs).filter(t=>t.active).map(t=>({...t})),
     sendMessage:async()=>({ok:true,translated:false}),
     create:async()=>({}),
     onActivated:{addListener:f=>listeners.activated.push(f)},
     onUpdated:{addListener:f=>listeners.updated.push(f)},
-    onRemoved:{addListener:f=>listeners.removed.push(f)},
   },
   windows:{getCurrent:async()=>({id:1})},
-  scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
-  storage:{local:storage(localStore),session:storage(sessionStore),onChanged:{addListener(){}}},
+  storage:{local:storage(localStore),session:storage(sessionStore)},
   permissions:{contains:async()=>false},
   runtime:{
     id:'test',
+    connect:({name})=>{const [panel,background]=portPair(name);service.connect(background);panelPorts.push(panel);return panel;},
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{
-      log.push(m.type+':'+(m.request?.op||m.id||''));
-      if(m.type==='cindy-cancel')return {ok:true};
       const op=m.request?.op;
-      if(op==='config')return {ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1']};
       if(op==='models')return {ok:true,preferences:'ok',favorites:[],recents:[{providerId:'anthropic',modelId:'claude-sonnet-5-5',agent:'cc'}],
-        models:['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}}))};
-      if(op==='conversation'){
-        setTimeout(()=>listeners.message.forEach(f=>f({type:'cindy-learning-progress',id:m.id,progress:{stage:'generating',text:'partial…'}})),300);
-        await new Promise(r=>setTimeout(r,answerDelay));
-        return {ok:true,text:'Answer to: '+m.request.instruction,model:'test-model'};
-      }
+        models:[...['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}})),
+          {name:'Pi model',provider:'Pi',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'pi',providerId:'pi-x',model:'pi-1',effort:'',fastMode:false}}]};
       return {ok:false,error:'INVALID_OPERATION'};
     },
   },
@@ -45,51 +66,107 @@ window.fakeChrome={
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function activate(id){for(const t of Object.values(tabs))t.active=t.id===id;listeners.activated.forEach(f=>f({tabId:id,windowId:1}));}
 function mount(){
-  listeners.activated.length=0;listeners.updated.length=0;listeners.removed.length=0;listeners.message.length=0;
+  listeners.activated.length=0;listeners.updated.length=0;listeners.message.length=0;panelPorts=[];
   const f=document.createElement('iframe');f.src='frame.html';f.style.cssText='width:400px;height:600px';document.body.append(f);
   return new Promise(r=>f.onload=()=>r(f));
 }
-const texts=f=>[...f.contentDocument.querySelectorAll('#messages .message')].map(n=>n.className.replace('message ','')+'='+n.firstChild?.textContent?.trim().slice(0,60));
+function unmount(f){const ports=panelPorts;f.remove();for(const p of ports)p.disconnect();}
+const texts=f=>[...f.contentDocument.querySelectorAll('#messages .message')].map(n=>n.className.replace('message ','')+'='+(n.querySelector('.user-text,.md')||n).textContent.trim().slice(0,60));
 const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+name+(ok?'':' :: '+detail));
+async function type(f,text){const q=f.contentDocument.getElementById('question');q.value=text;q.dispatchEvent(new Event('input'));await wait(20);}
+async function submit(f,text){await type(f,text);f.contentDocument.getElementById('composer').requestSubmit();await wait(80);}
 (async()=>{
   try{
-    let f=await mount();await wait(400);
-    const d=()=>f.contentDocument;
-    check('starts on the model used last in Cindy',d().getElementById('model').textContent.includes('Sonnet 5.5'),d().getElementById('model').textContent);
+    let f=await mount();await wait(500);
+    const d=()=>f.contentDocument,$=id=>d().getElementById(id);
+    check('starts on the model used last in Cindy',$('model').textContent.includes('Sonnet 5.5'),$('model').textContent);
     check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
-    d().getElementById('question').value='What is page A about?';
-    d().getElementById('question').dispatchEvent(new Event('input'));
-    d().getElementById('composer').requestSubmit();
-    await wait(600);
-    check('live answer shows on A',!!d().querySelector('.assistant-live'),JSON.stringify(texts(f)));
+    check('the page goes with questions without a page chip above the box',!d().querySelector('.chip')&&$('context').hidden&&$('question').placeholder.includes('网页'),d().getElementById('context').textContent);
+    check('privacy note only in the empty state, not under the box',!!d().querySelector('.empty .privacy')&&!d().querySelector('footer .privacy'),'');
+    await submit(f,'What is page A about?');
+    await wait(300);
+    check('live answer streams as Markdown',!!d().querySelector('.assistant-live strong'),d().querySelector('.assistant-live')?.innerHTML.slice(0,120));
+    check('box stays usable while answering',!$('question').disabled&&!$('stop').hidden,'disabled');
     activate(2);await wait(300);
-    check('switching tab does not cancel',!log.some(x=>x.startsWith('cindy-cancel')),log.join(','));
+    check('switching tab does not cancel',!log.some(x=>x.startsWith('cancel')),log.join(','));
     check('tab B shows its own empty chat',!!d().querySelector('.empty')&&!d().querySelector('.assistant-live'),JSON.stringify(texts(f)));
-    check('composer usable on B',!d().getElementById('question').disabled,'disabled');
-    d().getElementById('question').value='draft on B';d().getElementById('question').dispatchEvent(new Event('input'));
+    await type(f,'draft on B');await wait(300);
     await wait(answerDelay);
     activate(1);await wait(300);
-    const a=texts(f);
+    let a=texts(f);
     check('answer landed in A after coming back',a.length===2&&a[0].startsWith('user=What is page A')&&a[1].includes('Answer to: What is page A'),JSON.stringify(a));
     activate(2);await wait(300);
-    check('draft on B kept',d().getElementById('question').value==='draft on B',d().getElementById('question').value);
-    activate(1);await wait(500);
-    const saved=sessionStore.sidepanelChats||[];
-    check('chats saved for the session',saved.some(([k,c])=>k.startsWith('1\n')&&c.messages.length===2),JSON.stringify(saved).slice(0,300));
-    // Ask again on A, then close the panel mid-answer: reopening puts the question back in the box.
-    d().getElementById('question').value='Second question';d().getElementById('question').dispatchEvent(new Event('input'));
-    d().getElementById('composer').requestSubmit();await wait(500);
-    f.contentWindow.dispatchEvent(new Event('pagehide'));
-    check('closing the panel cancels its request',log.some(x=>x.startsWith('cindy-cancel')),log.join(','));
-    f.remove();await wait(400);
+    check('draft on B kept',$('question').value==='draft on B',$('question').value);
+    activate(1);await wait(300);
+    // A follow-up carries the earlier turns for a fresh task, and the page again.
+    await submit(f,'And the second point?');
+    let last=requests.at(-1),ctx=JSON.parse(last.request.context);
+    check('follow-up sends earlier turns and the page',ctx.v===2&&ctx.earlier.includes('Answer to: What is page A')&&last.pageless===false&&last.request.text.startsWith('Readable text'),last.request.context);
+    // Close the panel mid-answer: the answer keeps going and is there when the panel reopens.
+    unmount(f);await wait(answerDelay+300);
+    check('closing the panel does not cancel',!log.some(x=>x.startsWith('cancel')),log.join(','));
     f=await mount();await wait(600);
-    const b=texts(f);
-    check('reopened panel restores A',b.length===2&&b[1].includes('Answer to: What is page A'),JSON.stringify(b));
-    check('unanswered question returns to the box',d().getElementById('question').value==='Second question',d().getElementById('question').value);
-    activate(2);await wait(300);
-    check('reopened panel restores B draft',d().getElementById('question').value==='draft on B',d().getElementById('question').value);
-    listeners.removed.forEach(fn=>fn(2));await wait(500);
-    check('closed tab chat dropped',!(sessionStore.sidepanelChats||[]).some(([k])=>k.startsWith('2\n')),String(JSON.stringify(sessionStore.sidepanelChats)).slice(0,300));
+    a=texts(f);
+    check('reopened panel shows the answer finished while closed',a.length===4&&a[3].includes('Answer to: And the second point?'),JSON.stringify(a));
+    check('chats saved across browser restarts',(localStore.cindyChats||[]).some(c=>c.messages.length===4),JSON.stringify(localStore.cindyChats).slice(0,200));
+    // Regenerate replaces the last answer with a fresh one.
+    d().querySelector('.message.assistant:last-of-type .meta .icon-button:nth-child(2)').click();await wait(100);
+    check('regenerate asks again for a fresh answer',JSON.parse(requests.at(-1).request.context).regenerate===true&&requests.at(-1).request.instruction==='And the second point?',requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    check('regenerate keeps the chat length',texts(f).length===4,JSON.stringify(texts(f)));
+    // Stop keeps what was written.
+    await submit(f,'Long one');await wait(350);
+    $('stop').click();await wait(150);
+    a=texts(f);
+    check('stop keeps the partial answer',a.length===6&&a[5].includes('Partial')&&!!d().querySelector('.meta .tag'),JSON.stringify(a));
+    check('stop cancels the request',log.some(x=>x.startsWith('cancel')),log.join(','));
+    // A tab without a webpage still chats, without a page.
+    activate(3);await wait(300);
+    check('a tab without a webpage offers plain chat',$('question').placeholder.includes('Cindy')&&!d().querySelector('.suggestion'),$('question').placeholder);
+    await submit(f,'Just chat');
+    last=requests.at(-1);
+    check('pageless question sends no page',last.pageless===true&&last.request.text==='-'&&JSON.parse(last.request.context).page===false,JSON.stringify(last.request).slice(0,200));
+    await wait(answerDelay+200);
+    activate(1);await wait(300);
+    // A quote from the page shows above the box and goes with the question.
+    await service.quote({...tabs[1]},'A quoted passage from the page');await wait(100);
+    check('quote shows as a chip',d().querySelector('.chip.quote .chip-text')?.textContent==='A quoted passage from the page',d().getElementById('context').textContent);
+    await submit(f,'What does it mean?');
+    check('quote goes with the question',JSON.parse(requests.at(-1).request.context).quote==='A quoted passage from the page'&&!!d().querySelector('.user-quote')&&!d().querySelector('.chip.quote'),requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    // Continue in Cindy opens this chat's own task.
+    check('continue in Cindy offered once answered',!$('continue').hidden,'hidden');
+    $('continue').click();await wait(200);
+    check('continue opens the chat task',opened.length===1&&opened[0].startsWith('task-of-')&&requests.at(-1).reveal===true,JSON.stringify(opened));
+    // History: start a new chat, then go back to the old one.
+    const oldChat=[...service._chats.values()].find(c=>c.messages.length>4)?.id;
+    $('new-chat').click();await wait(200);
+    check('new chat starts empty',!!d().querySelector('.empty'),JSON.stringify(texts(f)));
+    $('history').click();await wait(200);
+    const rows=[...d().querySelectorAll('.history-row')];
+    check('history lists earlier chats',rows.length>=1&&rows[0].textContent.includes('a.example'),d().getElementById('history-view').textContent.slice(0,200));
+    rows[0].querySelector('.history-open').click();await wait(200);
+    check('opening a history chat shows it',texts(f).length>=6&&service._chats.get(oldChat)?.tabId===1,JSON.stringify(texts(f)));
+    // Enter while answering does not send a second question.
+    await submit(f,'One more');const before=requests.length;
+    await type(f,'typed while answering');
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(50);
+    check('Enter waits for the answer',requests.length===before&&$('question').value==='typed while answering',String(requests.length-before));
+    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
+    check('Esc stops the answer',!d().querySelector('.assistant-live')&&$('stop').hidden,'still running');
+    // Closing a tab stops its question; the chat stays in history.
+    await submit(f,'Before closing');
+    await service.tabClosed(1);await wait(100);
+    check('closed tab stops its question',!service._chats.get(oldChat)?.pending&&service.history().some(h=>h.id===oldChat),JSON.stringify(service.history()).slice(0,200));
+    // Picker: Pi is left out.
+    $('model').click();await wait(400);
+    check('picker leaves Pi out',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(',')==='Claude',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(','));
+    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    // Streaming keeps finished blocks in place so a selection survives.
+    const box=f.contentDocument.createElement('div');const M=f.contentWindow.CindyMarkdown;
+    M.update(box,'First para.\n\nSecond');const first=box.firstElementChild;
+    M.update(box,'First para.\n\nSecond para grows');
+    check('finished blocks keep their nodes while streaming',box.firstElementChild===first&&box.children.length===2&&box.textContent.includes('grows'),box.innerHTML);
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 })();

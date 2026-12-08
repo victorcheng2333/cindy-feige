@@ -917,7 +917,7 @@ export async function performSessionAgentSwitch(
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity tasks do not support provider groups');
     }
     const changesHarness = row.agentKind !== targetAgentKind;
-    if (changesHarness && (row.orcaRemoteLead || (row.source && row.source !== 'desktop' && row.source !== 'scheduler'))) {
+    if (changesHarness && (row.orcaRemoteLead || (row.source && row.source !== 'desktop' && row.source !== 'scheduler' && row.source !== 'plugin'))) {
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity handoff supports ordinary tasks only');
     }
     if (targetAgentKind === 'antigravity' && normalizedProviderId && !isBuiltinAgyProviderId(normalizedProviderId)) {
@@ -1535,7 +1535,7 @@ export async function performSessionAgentSwitch(
             ...(targetAgentKind === 'antigravity' ? { fastMode: false } :
               ((typeof params.fastMode === 'boolean' || params.fastMode === 'ultrafast') ? { fastMode: params.fastMode } : {})),
             ...(targetAgentKind === 'antigravity' && !isAntigravityPermissionMode(permissionMode ?? latestPermissionMode)
-              ? { permissionMode: 'auto' as const }
+              ? { permissionMode: row.source === 'plugin' ? 'default' as const : 'auto' as const }
               : permissionMode ? { permissionMode } : {}),
             ...(agentDeviceChanges || ((orcaGroupReturnRebuild || providerConnectionChanges) && targetAgentDeviceId)
               ? { agentDeviceId: targetAgentDeviceId }

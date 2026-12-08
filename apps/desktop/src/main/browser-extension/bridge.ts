@@ -763,7 +763,7 @@ export class BrowserExtensionBridge {
         auth_required: authRequired,
         capabilities:
           sessionAllowed && authRequired
-            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
+            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', 'learning-push-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
             : [],
         ...(client.challenge ? { challenge: client.challenge.value } : {}),
         ...(sessionAllowed ? { session: client.session } : {}),
@@ -1111,6 +1111,12 @@ export class BrowserExtensionBridge {
       if (job.state === 'queued' && job.clientId === clientId) return true;
     }
     return false;
+  }
+
+  private notifyLearningUpdate(clientId: string, id: string): void {
+    const entry = this.sockets.get(clientId);
+    if (!entry || entry.ws.readyState !== WebSocket.OPEN) return;
+    this.sendWsJson(entry.ws, { type: 'learning_update', id });
   }
 
   private notifyJobAvailable(clientId: string): void {
@@ -1487,6 +1493,8 @@ export class BrowserExtensionBridge {
         ? Math.min(3, Math.max(1, p.attempt as number))
         : previous.attempt || 1;
       const stage = p.stage as string;
+      const text = typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS ? p.text : undefined;
+      const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text;
       item.progress = {
         stage,
         attempt,
@@ -1502,6 +1510,7 @@ export class BrowserExtensionBridge {
             ? previous.updatedAt
             : this.now(),
       };
+      if (changed) this.notifyLearningUpdate(item.clientId, id);
     }
     return { ok: true };
   }
@@ -1523,6 +1532,7 @@ export class BrowserExtensionBridge {
         id,
         ok: (result as { ok?: unknown } | null)?.ok === true,
       });
+      this.notifyLearningUpdate(found.item.clientId, id);
     }
     return { ok: true };
   }

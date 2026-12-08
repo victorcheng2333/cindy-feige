@@ -108,7 +108,7 @@ function source(value: unknown): RelaySource {
 }
 
 const EFFORTS = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-const AGENTS = new Set(['cc', 'codex', 'pi']);
+const AGENTS = new Set(['cc', 'codex', 'pi', 'antigravity']);
 
 function favorite(value: unknown, withUid: boolean): Record<string, unknown> {
   const f = value as Record<string, unknown> | null;
@@ -245,6 +245,7 @@ export function validateRelayRequest(input: unknown): RelayRequest {
     if (out.op !== 'conversation' || out.scenario !== 'webpage-chat' || !r || typeof r !== 'object' ||
       Array.isArray(r) || r.agentDeviceId !== undefined || !AGENTS.has(r.agentKind as string) ||
       ![true, false, 'ultrafast'].includes(r.fastMode as boolean | string) ||
+      (r.agentKind === 'antigravity' && r.fastMode !== false) ||
       typeof r.effort !== 'string' || (r.effort !== '' && !EFFORTS.has(r.effort)))
       throw new Error('INVALID_INPUT');
     out.route = { agentKind: r.agentKind, providerId: string(r.providerId, 200, true),

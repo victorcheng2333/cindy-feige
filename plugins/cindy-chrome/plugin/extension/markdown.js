@@ -16,11 +16,9 @@
     table(token){const head=token.header.map(c=>`<th>${this.parser.parseInline(c.tokens)}</th>`).join(''),rows=token.rows.map(r=>`<tr>${r.map(c=>`<td>${this.parser.parseInline(c.tokens)}</td>`).join('')}</tr>`).join('');
       return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;},
   }});
-  function render(text,{copyLabel='Copy',copiedLabel='Copied',icon}={}){
-    const box=document.createElement('div');box.className='md';
-    const template=document.createElement('template');template.innerHTML=parser.parse(String(text||''));
-    box.append(template.content);
+  function decorate(box,{copyLabel='Copy',copiedLabel='Copied',icon}={}){
     for(const block of box.querySelectorAll('.md-code')){
+      if(block.querySelector('.md-copy'))continue;
       const code=block.querySelector('code'),button=document.createElement('button');button.type='button';button.className='md-copy';button.title=copyLabel;button.setAttribute('aria-label',copyLabel);
       if(icon)button.append(icon('copy'));
       button.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent);button.replaceChildren(icon?icon('check'):'');button.title=copiedLabel;setTimeout(()=>{button.replaceChildren(icon?icon('copy'):'');button.title=copyLabel;},1500);}catch{}};
@@ -28,5 +26,26 @@
     }
     return box;
   }
-  globalThis.CindyMarkdown={render};
+  function render(text,options={}){
+    const box=document.createElement('div');box.className='md';
+    const template=document.createElement('template');template.innerHTML=parser.parse(String(text||''));
+    box.append(template.content);
+    return decorate(box,options);
+  }
+  // While an answer streams, blocks that are already complete keep their nodes: only the block being
+  // written is rebuilt, so the reader can select and copy earlier text mid-answer.
+  function update(box,text,options={}){
+    box.classList.add('md','md-live');
+    const tokens=parser.lexer(String(text||'')),blocks=tokens.filter(t=>t.type!=='space');
+    const nodes=[...box.children];let i=0;
+    while(i<blocks.length-1&&i<nodes.length&&nodes[i].dataset.raw===blocks[i].raw)i++;
+    for(const node of nodes.slice(i))node.remove();
+    for(const token of blocks.slice(i)){
+      const wrap=document.createElement('div');wrap.className='md-block';wrap.dataset.raw=token.raw;
+      const template=document.createElement('template');template.innerHTML=parser.parser(Object.assign([token],{links:tokens.links}));
+      wrap.append(template.content);box.append(decorate(wrap,options));
+    }
+    return box;
+  }
+  globalThis.CindyMarkdown={render,update};
 })();

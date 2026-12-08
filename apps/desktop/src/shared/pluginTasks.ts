@@ -5,7 +5,7 @@ import type { PluginMessageAttachment } from './pluginAttachments.js';
 export type PluginTaskMessageRelay = MessageSourcePluginRelay;
 export interface PluginTaskRoute {
   agentDeviceId?: string;
-  agentKind: 'cc' | 'codex' | 'pi' | 'acp';
+  agentKind: 'cc' | 'codex' | 'pi' | 'acp' | 'antigravity';
   providerId: string;
   model: string;
   effort: string;

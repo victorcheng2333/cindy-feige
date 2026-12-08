@@ -53,6 +53,41 @@ function makeWriterDeps(
 }
 
 describe('applyPluginTaskModelRoute', () => {
+  it('switches a built-in task to the built-in Agy engine and back through the engine switch, never with Fast', async () => {
+    const deps = makeWriterDeps({
+      readTaskRow: vi.fn(async () => ({ agentKind: 'codex', providerId: 'openai', agentDeviceId: null })),
+      performAgentSwitch: vi.fn(async () => ({ deferred: false })),
+    });
+    const assertUnchanged = vi.fn(async () => {});
+    await expect(applyPluginTaskModelRoute(deps, 'task-1',
+      { agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-3-pro', effort: 'high', fastMode: false },
+      assertUnchanged)).resolves.toEqual({ status: 'applied' });
+    expect(deps.performAgentSwitch).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 'task-1', targetAgentKind: 'antigravity', model: 'gemini-3-pro', providerId: 'antigravity',
+      effort: 'high', fastMode: false, agentDeviceId: null, beforeMutation: assertUnchanged,
+    });
+    expect(deps.setBuiltinSessionRuntime).not.toHaveBeenCalled();
+
+    const back = makeWriterDeps({
+      readTaskRow: vi.fn(async () => ({ agentKind: 'antigravity', providerId: 'antigravity', agentDeviceId: null })),
+      performAgentSwitch: vi.fn(async () => ({ deferred: true })),
+    });
+    await expect(applyPluginTaskModelRoute(back, 'task-1',
+      { agentKind: 'cc', providerId: 'anthropic', model: 'claude-opus', effort: '', fastMode: true },
+      assertUnchanged)).resolves.toEqual({ status: 'deferred' });
+    expect(back.performAgentSwitch).toHaveBeenCalledWith(expect.objectContaining({ targetAgentKind: 'claude-code', fastMode: true }));
+    expect(back.setBuiltinSessionRuntime).not.toHaveBeenCalled();
+  });
+
+  it('reports a task running on the built-in Agy engine instead of failing to read it', () => {
+    const read = resolvePluginTaskReadRoute({
+      row: { agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-3-pro', effort: 'high', fastMode: false, agentDeviceId: null },
+      runtime: null,
+      pendingSwitch: undefined,
+    });
+    expect(read.resolvedConfig).toMatchObject({ agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-3-pro' });
+  });
+
   it('applies same-engine ACP model and effort changes directly instead of no-oping through performAgentSwitch', async () => {
     const deps = makeWriterDeps();
     const assertUnchanged = vi.fn(async () => {});

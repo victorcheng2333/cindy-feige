@@ -20,7 +20,11 @@ export async function resolveRemotePluginTaskRoute(route: PluginTaskRoute, deps:
   readPluginEngines?: (deviceId: string) => Promise<readonly PluginEngineView[]>;
   assertCurrent(): void;
 }): Promise<PluginTaskRoute> {
-  const selection = { ...route };
+  const { agentKind } = route;
+  if (agentKind === 'antigravity') {
+    throw new PluginTaskError('ROUTE_UNAVAILABLE', '所选来源的模型、引擎或配置已不可用，请重新选择');
+  }
+  const selection = { ...route, agentKind };
   deps.assertCurrent();
   if (selection.agentKind === 'acp') {
     if (!deps.readPluginEngines) {
@@ -85,9 +89,6 @@ export interface PluginTaskRuntimeProfileSnapshot {
 }
 
 function toPluginTaskAgentKind(kind: SessionRuntimeProfile['agentKind'] | PendingAgentSwitchIntent['targetAgentKind']): PluginTaskRoute['agentKind'] {
-  if (kind === 'antigravity') {
-    throw new PluginTaskError('ROUTE_UNAVAILABLE', '所选来源的模型、引擎或配置已不可用，请重新选择');
-  }
   return kind === 'claude-code' ? 'cc' : kind;
 }
 
@@ -170,7 +171,7 @@ export interface PluginTaskModelRouteWriterDeps {
   readPendingSwitch(taskId: string): PendingAgentSwitchIntent | undefined;
   performAgentSwitch(params: {
     sessionId: string;
-    targetAgentKind: 'claude-code' | 'codex' | 'pi' | 'acp';
+    targetAgentKind: 'claude-code' | 'codex' | 'pi' | 'acp' | 'antigravity';
     model: string;
     providerId: string;
     effort: string | null;
@@ -295,7 +296,7 @@ export async function applyPluginTaskModelRoute(
     }
   }
 
-  if (targetAgent === 'acp' || currentIsAcp) {
+  if (targetAgent === 'acp' || currentIsAcp || targetAgent === 'antigravity' || taskRow.agentKind === 'antigravity') {
     await assertUnchanged();
     try {
       const switched = await deps.performAgentSwitch({
@@ -304,7 +305,7 @@ export async function applyPluginTaskModelRoute(
         model: route.model,
         providerId: route.providerId,
         effort: route.effort || null,
-        fastMode: targetAgent === 'acp' ? false : route.fastMode,
+        fastMode: targetAgent === 'acp' || targetAgent === 'antigravity' ? false : route.fastMode,
         agentDeviceId: targetLocation,
         beforeMutation: assertUnchanged,
       });

@@ -289,7 +289,9 @@
   }
   // Selection card: the result and three actions (translate, explain, copy). The card fits between
   // its top and the bottom of the window; a long result scrolls inside it.
-  function selectionLabels(){return String(localeKnown?locale:globalThis.navigator?.language||'').startsWith('zh')?{translate:'翻译',explain:'解释',copy:'复制',copied:'已复制'}:{translate:'Translate',explain:'Explain',copy:'Copy',copied:'Copied'};}
+  function selectionLabels(){return String(localeKnown?locale:globalThis.navigator?.language||'').startsWith('zh')?{translate:'翻译',explain:'解释',ask:'问 Cindy',copy:'复制',copied:'已复制'}:{translate:'Translate',explain:'Explain',ask:'Ask Cindy',copy:'Copy',copied:'Copied'};}
+  // Carries the selected text into the side panel as a quote for a longer conversation there.
+  function askInPanel(text){const value=String(text||'').trim();if(!value)return;api.runtime.sendMessage({type:'cindy-ask-selection',text:value.slice(0,1500)}).catch(()=>{});}
   function showSelection(mode='translate'){clear('selection');
     if(selectionPoint){
       // Below the selection when there is room, otherwise above it: the card never covers the selected line.
@@ -301,7 +303,7 @@
     const labels=selectionLabels();
     body.append(el('p',selected,'selection-source'),el('p',lastResult,'result'));const actions=el('div',undefined,'row selection-actions');
     const pick=(label,next,run)=>{const b=button(label,()=>{if(mode!==next){mode=next;paint();}return run();},mode===next?'quiet active':'quiet');b.setAttribute('aria-pressed',String(mode===next));return b;};
-    const paint=()=>actions.replaceChildren(pick(labels.translate,'translate',translateSelection),pick(labels.explain,'explain',()=>analyze('explain')),button(labels.copy,async()=>{if(!lastResult)return;await navigator.clipboard.writeText(lastResult);note(labels.copied);},'quiet'));
+    const paint=()=>actions.replaceChildren(pick(labels.translate,'translate',translateSelection),pick(labels.explain,'explain',()=>analyze('explain')),button(labels.ask,()=>{askInPanel(selected);hidePanel();},'quiet'),button(labels.copy,async()=>{if(!lastResult)return;await navigator.clipboard.writeText(lastResult);note(labels.copied);},'quiet'));
     paint();body.append(actions);
   }
   async function translateSelection(){if(!selected.trim())return;const g=++generation,result=body.querySelector('.result');note(t.working);
@@ -896,13 +898,14 @@
     if(!rect||!rect.width&&!rect.height)rect={left:e.clientX,right:e.clientX,top:e.clientY,bottom:e.clientY};
     selectionPoint={x:rect.left,y:rect.bottom+8,above:rect.top-8};
     // Before Cindy has told the page its interface language, follow the browser's.
-    const zh=String(localeKnown?locale:globalThis.navigator?.language||'').startsWith('zh'),labels=zh?{translate:'翻译',explain:'解释'}:{translate:'Translate',explain:'Explain'};
+    const zh=String(localeKnown?locale:globalThis.navigator?.language||'').startsWith('zh'),labels=zh?{translate:'翻译',explain:'解释',ask:'问 Cindy'}:{translate:'Translate',explain:'Explain',ask:'Ask Cindy'};
     const h=el('div');h.dataset.cindySelectionEntry='true';
     const above=rect.top>52,top=above?rect.top-44:Math.min(rect.bottom+8,innerHeight-44),left=Math.max(8,Math.min(rect.left,innerWidth-200));
     isolateHost(h,{position:'fixed',left:left+'px',top:Math.max(8,top)+'px','z-index':'2147483645'});
     const s=h.attachShadow({mode:'closed'}),bar=el('div',undefined,'bar');bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','Cindy');
     const mark=el('img');mark.src=brandURL;mark.alt='';mark.className='mark';bar.append(mark);
     for(const [label,action] of [[labels.translate,'selection'],[labels.explain,'selection-explain']]){const b=el('button',label);b.type='button';b.onclick=()=>{h.remove();selectionButton=null;return open(action);};bar.append(b);}
+    const ask=el('button',labels.ask);ask.type='button';ask.onclick=()=>{const text=selected;h.remove();selectionButton=null;askInPanel(text);};bar.append(ask);
     s.append(el('style',`:host{all:initial}.bar{display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 6px;border:1px solid #d7d7d4;border-radius:10px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.15);font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",Inter,sans-serif;color:#262626;animation:in .12s ease-out}
       .mark{width:18px;height:18px;border-radius:5px;margin-right:4px}button{all:unset;height:28px;padding:0 10px;border-radius:7px;cursor:pointer;color:inherit;white-space:nowrap}button:hover{background:#e5e5e5}button:focus-visible{box-shadow:0 0 0 2px rgba(65,124,221,.5)}
       @keyframes in{from{opacity:0;transform:translateY(4px)}}@media(prefers-reduced-motion:reduce){.bar{animation:none}}

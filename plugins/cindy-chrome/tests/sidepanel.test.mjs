@@ -24,14 +24,14 @@ if (!chrome) {
   console.error('No Chrome found. Set CHROME_BIN to a Chrome or chrome-headless-shell binary.');
   process.exit(1);
 }
-const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote']];
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html']];
 let n = 0, failed = false;
 for (const [name, page] of pages) {
   const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));
   try {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
-      `--user-data-dir=${profile}`, '--virtual-time-budget=20000', '--dump-dom',
+      `--user-data-dir=${profile}`, '--virtual-time-budget=90000', '--dump-dom',
       pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : ''),
     ], {encoding: 'utf8', timeout: 60000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');

@@ -151,7 +151,8 @@ let learningService,hostLocale='en';
 // modelPreferences) the app's favorites and recently used models. On hosts with remoteRoutes
 // it also lists the models of the account's other computers and provider shares; reading
 // never calls a model.
-const MODEL_AGENT={'claude-code':'cc',codex:'codex',pi:'pi'};
+// antigravity is Cindy's built-in Agy engine (not the ACP plugin engine, which the side panel does not offer).
+const MODEL_AGENT={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity'};
 const modelKey=(agent,providerId,model)=>[agent,providerId,model].join('\n');
 // The store extension only relays agentKind/providerId/model/effort/fastMode, so a remote
 // source travels inside providerId and is restored here before Cindy sees the route.
@@ -175,7 +176,7 @@ async function remoteCatalogs(catalog) {
     6000,[])));
   return lists.flat();
 }
-const VALID_AGENT_KINDS=['cc','codex','pi','acp'];
+const VALID_AGENT_KINDS=['cc','codex','pi','acp','antigravity'];
 function validModelRoute(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
   const str=(v,max)=>typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -225,11 +226,11 @@ async function sidePanelModels() {
   const named=new Map();
   for(const m of catalog?.models||[])named.set(modelKey(MODEL_AGENT[m.agent],m.providerId,m.id),m);
   const out=[],seen=new Set(),str=(v,max)=>typeof v==='string'&&v.length<=max?v:undefined;
-  for(const {route,efforts,supportsFastMode} of models){
-    if(!route||route.agentDeviceId)continue;
+  for(const {route,efforts,supportsFastMode,name,providerName} of models){
+    if(!route||route.agentDeviceId||route.agentKind==='acp')continue;
     const key=modelKey(route.agentKind,route.providerId,route.model);if(seen.has(key))continue;seen.add(key);
     const info=named.get(key)||{};
-    out.push({name:info.name||route.model,provider:info.providerName||'',visible:info.visible!==false,
+    out.push({name:info.name||str(name,200)||route.model,provider:info.providerName||str(providerName,120)||'',visible:info.visible!==false,
       description:str(info.description,600),icon:str(info.icon,64),group:str(info.group,64),logoKind:str(info.logoKind,64),
       contextWindow:Number.isSafeInteger(info.contextWindow)?info.contextWindow:undefined,
       efforts:Array.isArray(efforts)?efforts.filter(e=>typeof e==='string').slice(0,8):[],
@@ -271,7 +272,7 @@ async function sidePanelFavorite(mutation) {
 }
 async function getLearningService() {
   if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
-    const binding=(field,kind)=>adapter.createTranslationTask({tasks:cindy.tasks,locale:()=>hostLocale,kind,
+    const binding=(field,kind)=>adapter.createTranslationTask({tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
       defaultRoute:()=>savedModelRoute().catch(()=>null),
       load:async()=>(await load()).cfg[field],
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
@@ -287,7 +288,8 @@ async function getLearningService() {
     library:args=>cindy.send({type:'library-request',...args}),
     models:sidePanelModels,
     favorite:sidePanelFavorite,
-    translationModel:sidePanelTranslationModel
+    translationModel:sidePanelTranslationModel,
+    revealChat:args=>chat.reveal(args)
   });});
   return learningService;
 }
@@ -304,7 +306,7 @@ async function handleLearningHostMessage(msg){
     await sync();
     const service=await getLearningService();
     result=await service.handle(clientId,request,async()=> (await node('learningActive',{id})).active===true,progress=>{stage=progress.stage;return node('learningProgress',{id,progress});});
-  }catch(e){result={ok:false,error:e.message||'LEARNING_UNAVAILABLE',stage};}
+  }catch(e){result={ok:false,error:e.message||'LEARNING_UNAVAILABLE',stage,...(typeof e.detail==='string'&&e.detail?{detail:e.detail.slice(0,300)}:{})};}
   await node('learningResult',{id,result});
 }
 // Resident logic establishes the bridge after paired browsers are loaded.

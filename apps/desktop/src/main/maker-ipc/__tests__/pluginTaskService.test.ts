@@ -2895,7 +2895,7 @@ it.each([
 ])('lands the same ACP smart route before plugin send or stages another route: $name', async ({ target, immediate }) => {
   const f = fixture();
   const task = await f.create();
-  const a: PluginTaskRoute = { agentKind: 'acp', providerId: 'acp-plugin:test:engine', model: 'old-model', effort: 'high', fastMode: false, agentDeviceId: 'test-computer' };
+  const a: PluginTaskRoute & { agentKind: Exclude<PluginTaskRoute['agentKind'], 'antigravity'> } = { agentKind: 'acp', providerId: 'acp-plugin:test:engine', model: 'old-model', effort: 'high', fastMode: false, agentDeviceId: 'test-computer' };
   const b = { ...a, model: 'next-model', ...target };
   const db = await createDbClient({ useInlineWorker: true });
   const directory = mkdtempSync(join(tmpdir(), 'acp-task-route-'));

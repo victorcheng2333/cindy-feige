@@ -1,7 +1,9 @@
 'use strict';
 // The side panel's model picker, laid out like the Cindy app's composer picker on the Mac
-// (ModelSelector with the engine bar): pick the engine first (Claude Code / Codex / Pi), then one
-// list with this computer's providers and, below, each remote computer's providers under its name;
+// (ModelSelector with the engine bar): pick the engine first (Claude / Codex / Agy, Cindy's built-in
+// antigravity engine), then one
+// list with this computer's providers followed by each remote computer's providers, every group
+// headed by its provider with the computer's name on the right;
 // per-model effort and Fast in the configuration card.
 // Data comes only from what Cindy gives plugins; nothing here calls a model.
 (()=>{
@@ -9,7 +11,9 @@
   const LIST_MIN=160,LIST_MAX=320;
   const EFFORT_ORDER=['none','minimal','low','medium','high','xhigh','max','ultra'];
   const TIER={none:'#a3a3a3',minimal:'#2AAE5B',low:'#2AAE5B',medium:'#14B8A6',high:'#3B82F6',xhigh:'#4F46E5',max:'#8B5CF6',ultra:'#8B5CF6'};
-  const ENGINE={cc:{label:'Claude Code',short:'Claude',color:'#d97757'},codex:{label:'Codex',short:'Codex',color:'#7a9dff'},pi:{label:'Pi',short:'Pi',color:'#a78bfa'}};
+  const ENGINE={cc:{label:'Claude',title:'Claude Code',color:'#d97757'},codex:{label:'Codex',title:'Codex',color:'#7a9dff'},antigravity:{label:'Agy',title:'Agy',color:'#4f8df5'}};
+  // Pi is left out of the side panel for now; plugin (ACP) engines cannot run side panel chats.
+  const HIDDEN_ENGINES=new Set(['pi','acp']);
   const COPY={
     en:{engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
       efforts:{none:'Off',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum',ultra:'Ultra'},compact:{xhigh:'Extra',max:'Max'}},
@@ -47,7 +51,8 @@
     const m=MARKS(),s=svg(size);
     if(agent==='cc')path(s,m.claudeCode||'',{'fill-rule':'evenodd'});
     else if(agent==='codex'){const g=document.createElementNS(NS,'g');g.setAttribute('transform','translate(12 12) scale(1.1) translate(-12 -12)');path(g,(m.codexOutline||'')+'z',{fill:'none',stroke:'currentColor','stroke-width':2,'stroke-linejoin':'round'});path(g,m.codexGlyphs||'',{stroke:'currentColor','stroke-width':.5,'stroke-linejoin':'round'});s.append(g);}
-    else for(const d of ['M3.6 6.6h16.8','M8.4 6.6v11.8','M15.6 6.6v9.6c0 1.5.9 2.2 2.4 2.2'])path(s,d,{fill:'none',stroke:'currentColor','stroke-width':2.4,'stroke-linecap':'round','stroke-linejoin':'round'});
+    else if(agent==='antigravity')for(const d of ['M4 19 12 4l8 15','M7.6 13.2h8.8'])path(s,d,{fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round','stroke-linejoin':'round'});
+    else{const c=document.createElementNS(NS,'circle');c.setAttribute('cx','12');c.setAttribute('cy','12');c.setAttribute('r','4');c.setAttribute('fill','currentColor');s.append(c);}
     return s;
   }
   // Remote models arrive as providerId remote~<device>~<provider> and provider "<name> · <computer>".
@@ -66,15 +71,16 @@
       let row=rows.get(key);
       if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:m.name,provider:m.provider,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
       row.visible||=m.visible!==false;
+      if(HIDDEN_ENGINES.has(m.route.agentKind))continue;
       row.engines.push({agent:m.route.agentKind,efforts:(m.efforts||[]).filter(e=>EFFORT_ORDER.includes(e)).sort((a,b)=>EFFORT_ORDER.indexOf(a)-EFFORT_ORDER.indexOf(b)),defaultEffort:m.defaultEffort||m.route.effort||'',supportsFastMode:m.supportsFastMode===true,route:m.route});
     }
-    return [...rows.values()];
+    return [...rows.values()].filter(r=>r.engines.length);
   }
   const sameConfig=(a,b)=>!!a&&!!b&&a.providerId===b.providerId&&a.modelId===b.modelId&&a.agent===b.agent&&(a.effort||'')===(b.effort||'')&&(a.fast||false)===(b.fast||false);
   const configOf=c=>({providerId:c.providerId,modelId:c.modelId,agent:c.agent,...(c.effort?{effort:c.effort}:{}),...(c.fast?{fast:c.fast}:{})});
 
   // Engines in the order the app's engine bar shows them.
-  const ENGINE_ORDER=['cc','codex','pi'];
+  const ENGINE_ORDER=['cc','codex','antigravity'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
     let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',query='',rows=[];
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
@@ -100,7 +106,7 @@
         if(row.remote)box.append(el('span','trigger-remote',row.remote.device));
         if(effort)box.append(el('span','trigger-effort',effortText(effort)));
         if(sel.fast){const z=el('span','trigger-bolt');z.append(lucide('zap',13,{fill:true,stroke:1.5}));box.append(z);}
-        box.title=[ENGINE[e.agent]?.label,row.name,row.remote?.device].filter(Boolean).join(' · ');
+        box.title=[ENGINE[e.agent]?.title,row.name,row.remote?.device].filter(Boolean).join(' · ');
       }else box.append(el('span','trigger-name',sel?.label||status.defaultLabel()));
       const chev=el('span','trigger-chevron');chev.append(lucide('down',14));box.append(chev);
       box.setAttribute('aria-expanded',String(!!host));
@@ -133,7 +139,7 @@
     function fit(){
       const t=trigger.getBoundingClientRect();list.style.height='auto';
       list.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+'px';
-      const gaps=[bar].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
+      const gaps=[bar,list].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
       return Math.min(Math.min(bar.offsetHeight+list.offsetHeight+footer.offsetHeight+gaps,560,innerHeight-120)+2,t.top-6-8);
     }
     function settle(){(list.querySelector('.mp-row.selected')||bar.querySelector('.mp-engine-tab.active'))?.focus({preventScroll:true});scrollToSelected();}
@@ -157,7 +163,7 @@
     function drawBar(){
       bar.replaceChildren();
       for(const a of engines()){
-        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.label||a;
+        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.title||a;
         const m=el('span','mp-engine-mark');m.append(engineMark(a,13));b.append(m,el('span','mp-engine-label',ENGINE[a]?.label||a));
         b.onclick=()=>{if(engine===a)return;engine=a;closeFlyout();draw();list.scrollTop=0;scrollToSelected();};bar.append(b);
       }
@@ -173,13 +179,15 @@
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
       const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine)&&matches(r));
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
-      const divider=()=>{if(list.querySelector('.mp-row,.mp-section,.mp-device'))list.append(el('div','mp-divider'));};
-      for(const items of byProvider(shown.filter(r=>!r.remote))){divider();list.append(el('div','mp-section',items[0].provider||items[0].providerId));for(const row of items)list.append(rowEl(row));}
-      const devices=new Map();for(const r of shown.filter(r=>r.remote)){if(!devices.has(r.remote.deviceId))devices.set(r.remote.deviceId,{name:r.remote.device,rows:[]});devices.get(r.remote.deviceId).rows.push(r);}
-      for(const {name,rows:items} of devices.values()){
-        divider();list.append(el('div','mp-device',name));
-        byProvider(items).forEach((group,i)=>{if(i)list.append(el('div','mp-divider'));const h=el('div','mp-section');h.append(el('span','mp-section-title',group[0].remote.provider),el('span','mp-section-device',name));list.append(h);for(const row of group)list.append(rowEl(row));});
-      }
+      // Like the Mac picker: no separate computer heading, each group names its provider and, on the right, its computer.
+      const group=items=>{
+        if(list.querySelector('.mp-row'))list.append(el('div','mp-divider'));
+        const first=items[0],h=el('div','mp-section');h.append(el('span','mp-section-title',first.remote?first.remote.provider:(first.provider||first.providerId)));
+        if(first.remote)h.append(el('span','mp-section-device',first.remote.device));
+        list.append(h);for(const row of items)list.append(rowEl(row));
+      };
+      byProvider(shown.filter(r=>!r.remote)).forEach(group);
+      byProvider(shown.filter(r=>r.remote)).forEach(group);
       if(!shown.length)list.append(el('div','mp-empty',searching?copy.noMatch:copy.noEngineModels));
       const hl=el('span','mp-glide');list.prepend(hl);glide=hl;
       if(flyout?.anchor){flyout.row=[...list.querySelectorAll('.mp-row')].find(r=>r.dataset.anchor===flyout.anchor)||null;if(flyout.row)moveGlide(flyout.row);}
@@ -242,13 +250,13 @@
         else if(recommended)bar.append(el('span',undefined,copy.recommendedSetup));
         else{bar.append(el('span',undefined,copy.customized+' · '));const a=el('button','mp-link',copy.reset);a.type='button';a.onclick=()=>{memory.delete(row.key);apply({providerId:row.providerId,modelId:row.modelId,agent:cfg.agent});memory.delete(row.key);};bar.append(a);}
         card.append(bar);
-        if(!card.contains(document.activeElement))card.querySelector('.mf-thumb,.mf-fast,.mf-engine,button')?.focus({preventScroll:true});
+        if(!card.contains(document.activeElement))card.querySelector('.mf-thumb,.mf-fast,button')?.focus({preventScroll:true});
       }
       paint();host.append(card);
       const p=panel.getBoundingClientRect(),r=rowNode.getBoundingClientRect(),w=Math.min(264,p.width-16);
       card.style.width=w+'px';card.style.left=Math.max(8,p.left+8)+'px';
       card.style.top=Math.min(Math.max(p.top+8,r.top-12),Math.max(8,p.bottom-card.offsetHeight-8))+'px';
-      moveGlide(rowNode);(card.querySelector('.mf-thumb,.mf-fast,.mf-engine,button'))?.focus();
+      moveGlide(rowNode);(card.querySelector('.mf-thumb,.mf-fast,button'))?.focus();
     }
     function slider(engine,value,onCommit){
       const levels=engine.efforts,box=el('div','mf-slider'),track=el('div','mf-track'),fill=el('div','mf-fill'),thumb=el('div','mf-thumb'),bubble=el('div','mf-bubble');
