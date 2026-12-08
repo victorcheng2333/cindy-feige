@@ -1057,6 +1057,7 @@ type ModelSelectorContentViewProps = ModelSelectorContentProps & {
     browseVendor: 'cc' | 'codex' | 'pi' | 'antigravity';
     catalogs: ReturnType<typeof useDevicesProviders>;
     boundGroup: RemoteProviderGroupEntry | null;
+    leadingDivider: boolean;
   };
 };
 
@@ -1271,8 +1272,6 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
   const showEngineTabs = !catalogSection && (!!agentSwitch || (draftEngineTabs && !!onUnifiedSelectProp));
   const unifiedAgents = (combinedCatalogs && !catalogSection || browsingSelectedCatalog ? requestedUnifiedAgents : undefined) ??
     (vendorKey && agentKind && !onUnifiedSelectProp && !agentSwitch && !sessionEngineFilter ? [agentKind] : undefined);
-  const browseTargetLabel =
-    browseVendor === 'antigravity' ? 'Agy' : browseVendor === 'codex' ? 'Codex' : browseVendor === 'pi' ? 'Pi' : 'Claude Code';
   const enqueueAgentSwitch = (
     targetAgentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity',
     targetModelId: string,
@@ -3406,6 +3405,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
   if (emptyState && !hasEngineBrowser && !followSession) return emptyState;
 
   const hasAnyModel = sections ? sections.length > 0 : (flatModels?.length ?? 0) > 0;
+  const listsLocalModels = sections ? sections.some((sec) => sec.models.length > 0) : hasAnyModel;
   const trimmedQuery = query.trim();
   const agyDiscoveryFailure = !deviceId && agentKind === 'antigravity' && !hasAnyModel && !trimmedQuery
     ? providers.find(p => p.id === 'antigravity' && !p.suspended)?.modelDiscoveryFailure
@@ -4050,12 +4050,14 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     );
   }
 
+  const currentRouteShownInGroup = remoteAgentDeviceId !== null && !!currentProviderIdProp
+    && remoteProviderGroups.hidden.has(remoteProviderEntryKey(remoteAgentDeviceId, currentProviderIdProp));
   const combinedRemoteDevices = combinedCatalogs && !catalogSection
     ? (remoteAgentDevices ?? []).filter((device) => {
         const catalog = remoteDeviceCatalogs.get(device.deviceId);
         const offersAgent = remoteAgentGroups.some((group) => group.deviceId === device.deviceId &&
           group.entries.some((entry) => !agentKind || entry.capabilities[agentKind]));
-        const selectedForCurrentHarness = !browsing && device.deviceId === remoteAgentDeviceId;
+        const selectedForCurrentHarness = !browsing && device.deviceId === remoteAgentDeviceId && !currentRouteShownInGroup;
         const pendingShare = isProviderShareAgentDeviceId(device.deviceId) &&
           (catalog?.loading || Boolean(catalog?.error));
         return offersAgent || selectedForCurrentHarness || pendingShare;
@@ -4126,11 +4128,6 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             width="100%"
             className="mx-auto"
           />
-          {browsing && agentSwitch && (
-            <div className="px-2 pb-0.5 text-12 text-[var(--text-tertiary)]">
-              {t('newChat.modelSelector.agentSwitch.hint', { agent: browseTargetLabel })}
-            </div>
-          )}
           <div className="mx-1 h-px bg-[var(--model-dropdown-border)]" />
         </>
       )}
@@ -4193,7 +4190,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
           <>
             {catalogSection && (
               <>
-                <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />
+                {catalogSection.leadingDivider && <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />}
                 <div className="flex min-w-0 items-center gap-2 px-3 pb-0.5 pt-1 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta)]">
                   <span className="min-w-0 truncate">
                     {deviceDisplayName(catalogSection.deviceId, remoteAgentDevices?.find((device) => device.deviceId === catalogSection.deviceId)?.name)}
@@ -4250,7 +4247,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                 role="group"
                 aria-label={providerSectionTitle(sec.provider, t)}
               >
-                {(index > 0 || catalogSection) && <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />}
+                {(index > 0 || catalogSection?.leadingDivider) && <div className="mx-1 my-1 h-px bg-[var(--model-dropdown-border)]" />}
                 <div className="flex min-w-0 items-center gap-2 px-3 pb-0.5 pt-1 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta)]">
                   <span className="min-w-0 truncate">{providerSectionTitle(sec.provider, t)}</span>
                   {catalogSection && (
@@ -4275,11 +4272,17 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
         ) : (
           (flatModels ?? []).map((m) => renderModelItem(null, m))
         )}
-        {combinedRemoteDevices.map((device) => (
+        {combinedRemoteDevices.map((device, index) => (
           <ModelSelectorContentView
             {...props}
             key={device.deviceId}
-            catalogSection={{ deviceId: device.deviceId, browseVendor, catalogs: scopedCatalogs, boundGroup }}
+            catalogSection={{
+              deviceId: device.deviceId,
+              browseVendor,
+              catalogs: scopedCatalogs,
+              boundGroup,
+              leadingDivider: index > 0 || listsLocalModels,
+            }}
             quickConfig={undefined}
             providersOverride={undefined}
             providersOverrideState={undefined}

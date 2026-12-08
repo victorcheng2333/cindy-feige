@@ -937,7 +937,8 @@
       },
       "col": {
         "unitPrice": "Precio combinado/MTok",
-        "unitPriceTooltip": "Solo el uso con importe estimado: importe estimado ÷ tokens (incluidas lecturas y escrituras de caché), por millón de tokens. Una mayor tasa de aciertos de caché suele reducirlo."
+        "unitPriceTooltip": "Solo el uso con importe estimado: importe estimado ÷ tokens (incluidas lecturas y escrituras de caché), por millón de tokens. Una mayor tasa de aciertos de caché suele reducirlo.",
+        "totalRow": "Total"
       },
       "byParty": {
         "title": "Por persona",
@@ -17236,9 +17237,6 @@
         "emptyTitle": "No hay fuentes disponibles",
         "emptyDesc": "Conecta una fuente compatible con el modelo actual para seleccionarlo",
         "disconnected": "Desconectado"
-      },
-      "agentSwitch": {
-        "hint": "Elige el modelo que usarás después de cambiar a {{agent}}"
       },
       "unified": {
         "railFavorites": "Favoritos",

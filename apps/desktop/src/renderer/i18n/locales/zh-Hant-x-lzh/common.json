@@ -922,7 +922,8 @@
       },
       "col": {
         "unitPrice": "綜合單價/MTok",
-        "unitPriceTooltip": "唯計有估額之用量：估額 ÷ token（含快取讀寫），以百萬 token 計。快取命中愈高，價常愈低。"
+        "unitPriceTooltip": "唯計有估額之用量：估額 ÷ token（含快取讀寫），以百萬 token 計。快取命中愈高，價常愈低。",
+        "totalRow": "都計"
       },
       "byParty": {
         "title": "以人",
@@ -17007,9 +17008,6 @@
         "emptyTitle": "無源可汲",
         "emptyDesc": "連一支援今之模型之來源，即可擇之",
         "disconnected": "已斷"
-      },
-      "agentSwitch": {
-        "hint": "擇切換至 {{agent}} 後所用之模型"
       },
       "unified": {
         "railFavorites": "珍藏",

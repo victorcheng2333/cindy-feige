@@ -927,7 +927,8 @@
       },
       "col": {
         "unitPrice": "Blended price/MTok",
-        "unitPriceTooltip": "Only usage with an estimated amount: estimated amount ÷ tokens (including cache reads and writes), per million tokens. A higher cache hit rate usually lowers it."
+        "unitPriceTooltip": "Only usage with an estimated amount: estimated amount ÷ tokens (including cache reads and writes), per million tokens. A higher cache hit rate usually lowers it.",
+        "totalRow": "Total"
       },
       "byParty": {
         "title": "By person",
@@ -17084,9 +17085,6 @@
         "emptyTitle": "No available source",
         "emptyDesc": "Connect a source that supports the current model to select it",
         "disconnected": "Disconnected"
-      },
-      "agentSwitch": {
-        "hint": "Pick the model to use after switching to {{agent}}"
       },
       "unified": {
         "railFavorites": "Favorites",

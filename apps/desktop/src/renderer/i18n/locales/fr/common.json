@@ -937,7 +937,8 @@
       },
       "col": {
         "unitPrice": "Prix moyen/MTok",
-        "unitPriceTooltip": "Uniquement l'utilisation avec un montant estimé : montant estimé ÷ tokens (lectures et écritures en cache comprises), par million de tokens. Un meilleur taux de succès du cache le fait généralement baisser."
+        "unitPriceTooltip": "Uniquement l'utilisation avec un montant estimé : montant estimé ÷ tokens (lectures et écritures en cache comprises), par million de tokens. Un meilleur taux de succès du cache le fait généralement baisser.",
+        "totalRow": "Total"
       },
       "byParty": {
         "title": "Par personne",
@@ -17236,9 +17237,6 @@
         "emptyTitle": "Aucune source disponible",
         "emptyDesc": "Connectez une source compatible avec le modèle actuel pour le sélectionner",
         "disconnected": "Déconnecté"
-      },
-      "agentSwitch": {
-        "hint": "Choisissez le modèle à utiliser après le passage à {{agent}}"
       },
       "unified": {
         "railFavorites": "Favoris",

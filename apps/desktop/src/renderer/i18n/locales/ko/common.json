@@ -922,7 +922,8 @@
       },
       "col": {
         "unitPrice": "평균 단가/MTok",
-        "unitPriceTooltip": "예상 금액이 있는 사용량만: 예상 금액 ÷ 토큰(캐시 읽기·쓰기 포함), 100만 토큰당 기준입니다. 캐시 적중률이 높을수록 보통 낮아집니다."
+        "unitPriceTooltip": "예상 금액이 있는 사용량만: 예상 금액 ÷ 토큰(캐시 읽기·쓰기 포함), 100만 토큰당 기준입니다. 캐시 적중률이 높을수록 보통 낮아집니다.",
+        "totalRow": "합계"
       },
       "byParty": {
         "title": "사람별",
@@ -17008,9 +17009,6 @@
         "emptyTitle": "사용 가능한 소스 없음",
         "emptyDesc": "현재 모델을 지원하는 소스를 연결하면 선택할 수 있습니다",
         "disconnected": "연결 끊김"
-      },
-      "agentSwitch": {
-        "hint": "{{agent}}(으)로 전환한 후 사용할 모델을 선택하세요"
       },
       "unified": {
         "railFavorites": "즐겨찾기",

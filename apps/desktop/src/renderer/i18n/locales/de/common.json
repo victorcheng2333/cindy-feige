@@ -927,7 +927,8 @@
       },
       "col": {
         "unitPrice": "Mischpreis/MTok",
-        "unitPriceTooltip": "Nur Nutzung mit geschätztem Betrag: geschätzter Betrag ÷ Tokens (inkl. Cache-Lese- und -Schreibvorgänge), pro Million Tokens. Eine höhere Cache-Trefferquote senkt ihn meist."
+        "unitPriceTooltip": "Nur Nutzung mit geschätztem Betrag: geschätzter Betrag ÷ Tokens (inkl. Cache-Lese- und -Schreibvorgänge), pro Million Tokens. Eine höhere Cache-Trefferquote senkt ihn meist.",
+        "totalRow": "Gesamt"
       },
       "byParty": {
         "title": "Nach Person",
@@ -17086,9 +17087,6 @@
         "emptyTitle": "Keine Quelle verfügbar",
         "emptyDesc": "Verbinde eine Quelle, die das aktuelle Modell unterstützt, um es auszuwählen",
         "disconnected": "Getrennt"
-      },
-      "agentSwitch": {
-        "hint": "Wähle das Modell für den Wechsel zu {{agent}}"
       },
       "unified": {
         "railFavorites": "Favoriten",

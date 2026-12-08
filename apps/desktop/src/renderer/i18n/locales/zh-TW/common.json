@@ -922,7 +922,8 @@
       },
       "col": {
         "unitPrice": "綜合單價/MTok",
-        "unitPriceTooltip": "只計有估算金額的用量：估算金額 ÷ token（含快取讀取與寫入），以每百萬 token 計。快取命中率越高，通常越低。"
+        "unitPriceTooltip": "只計有估算金額的用量：估算金額 ÷ token（含快取讀取與寫入），以每百萬 token 計。快取命中率越高，通常越低。",
+        "totalRow": "合計"
       },
       "byParty": {
         "title": "按人",
@@ -17007,9 +17008,6 @@
         "emptyTitle": "暫無可用來源",
         "emptyDesc": "連線一個支援當前模型的來源後即可選擇",
         "disconnected": "已中斷"
-      },
-      "agentSwitch": {
-        "hint": "選擇切換到 {{agent}} 後使用的模型"
       },
       "unified": {
         "railFavorites": "收藏",

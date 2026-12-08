@@ -927,7 +927,8 @@
       },
       "col": {
         "unitPrice": "Harga gabungan/MTok",
-        "unitPriceTooltip": "Hanya penggunaan yang punya perkiraan biaya: perkiraan biaya ÷ token (termasuk baca dan tulis cache), per sejuta token. Tingkat cache hit yang lebih tinggi biasanya menurunkannya."
+        "unitPriceTooltip": "Hanya penggunaan yang punya perkiraan biaya: perkiraan biaya ÷ token (termasuk baca dan tulis cache), per sejuta token. Tingkat cache hit yang lebih tinggi biasanya menurunkannya.",
+        "totalRow": "Total"
       },
       "byParty": {
         "title": "Per orang",
@@ -17069,9 +17070,6 @@
         "emptyTitle": "Belum ada sumber yang tersedia",
         "emptyDesc": "Hubungkan sumber yang mendukung model saat ini untuk memilihnya",
         "disconnected": "Terputus"
-      },
-      "agentSwitch": {
-        "hint": "Pilih model yang dipakai setelah beralih ke {{agent}}"
       },
       "unified": {
         "railFavorites": "Favorit",

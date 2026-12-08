@@ -922,7 +922,8 @@
       },
       "col": {
         "unitPrice": "综合单价/MTok",
-        "unitPriceTooltip": "只算有估算金额的用量：估算金额 ÷ token（含缓存读取和写入），按每百万 token 计。缓存命中率越高，通常越低。"
+        "unitPriceTooltip": "只算有估算金额的用量：估算金额 ÷ token（含缓存读取和写入），按每百万 token 计。缓存命中率越高，通常越低。",
+        "totalRow": "合计"
       },
       "byParty": {
         "title": "按人",
@@ -17008,9 +17009,6 @@
         "emptyTitle": "暂无可用来源",
         "emptyDesc": "连接一个支持当前模型的来源后即可选择",
         "disconnected": "已断开"
-      },
-      "agentSwitch": {
-        "hint": "选择切换到 {{agent}} 后使用的模型"
       },
       "unified": {
         "railFavorites": "收藏",

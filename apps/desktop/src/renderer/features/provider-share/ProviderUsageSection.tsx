@@ -52,6 +52,7 @@ import {
   usageRowsByDay,
   type ProviderUsageFilter,
   type ProviderUsageRow,
+  type ProviderUsageTotals,
 } from './providerUsageStats';
 import { ShareAvatar } from './ShareAvatar';
 import {
@@ -563,6 +564,46 @@ function ShareStrip({ items }: { items: Array<{ key: string; tokens: number; col
   );
 }
 
+const TOTAL_TD_CLASS = cn(TD_CLASS, 'border-b-0 font-medium text-[var(--text-primary)]');
+
+function TotalRow({
+  totals,
+  labelClassName,
+  children,
+}: {
+  totals: ProviderUsageTotals;
+  labelClassName?: string;
+  children?: ReactNode;
+}) {
+  useMoneyDisplayPreferences();
+  const { t } = useTranslation();
+  return (
+    <tfoot>
+      <tr data-testid="provider-usage-total">
+        <td className={cn(TOTAL_TD_CLASS, FIRST_COL_CLASS, 'text-left', labelClassName)}>{t('providerGroup.usage.col.totalRow')}</td>
+        <td className={TOTAL_TD_CLASS}>{totals.tokens > 0 ? formatShareTokens(totals.tokens) : NONE}</td>
+        <td className={TOTAL_TD_CLASS} />
+        {children}
+      </tr>
+    </tfoot>
+  );
+}
+
+function TotalPriceCells({ totals }: { totals: ProviderUsageTotals }) {
+  useMoneyDisplayPreferences();
+  return (
+    <>
+      <td className={TOTAL_TD_CLASS}>{totals.cacheHitRate === null ? NONE : formatUsagePercent(totals.cacheHitRate)}</td>
+      <td className={TOTAL_TD_CLASS}>{totals.amount ? formatShareMoney(totals.amount) : NONE}</td>
+      <td className={TOTAL_TD_CLASS}>{formatShareUnitPrice(totals.pricedAmount, totals.pricedTokens) ?? NONE}</td>
+    </>
+  );
+}
+
+function usedComputerCount(rows: readonly ProviderUsageRow[]): number {
+  return new Set(rows.filter((row) => row.computer !== null && modelTokenTotal(row) > 0).map((row) => row.computer)).size;
+}
+
 const ROW_CLASS = 'cursor-pointer transition-colors motion-reduce:transition-none hover:bg-[var(--surface-hover)]';
 const NAME_BUTTON_CLASS =
   'min-w-0 truncate rounded-sm text-left font-medium text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]';
@@ -603,11 +644,15 @@ function PartyTable({
       list,
       totals: summarizeUsageRows(list),
       today: summarizeUsageRows(todayByParty.get(party.key) ?? []).tokens,
-      computers: new Set(list.filter((row) => row.computer !== null && modelTokenTotal(row) > 0).map((row) => row.computer)).size,
+      computers: usedComputerCount(list),
       color: colorOf(party.key),
     };
   });
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
+  const allRows = items.flatMap((item) => item.list);
+  const grand = summarizeUsageRows(allRows);
+  const grandToday = items.reduce((sum, item) => sum + item.today, 0);
+  const grandComputers = usedComputerCount(allRows);
   const actionColumn = parties.some((party) => party.member);
   const columns = 6 + (showToday ? 1 : 0) + (showComputers ? 1 : 0) + (actionColumn ? 1 : 0);
   return (
@@ -739,6 +784,14 @@ function PartyTable({
               );
             })}
           </tbody>
+          {items.length > 1 && (
+            <TotalRow totals={grand} labelClassName="pl-14">
+              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
+              <TotalPriceCells totals={grand} />
+              {showComputers && <td className={TOTAL_TD_CLASS}>{grandComputers > 0 ? grandComputers : NONE}</td>}
+              {actionColumn && <td className={cn(TOTAL_TD_CLASS, 'w-10 pl-1')} />}
+            </TotalRow>
+          )}
         </table>
       </div>
     </>
@@ -777,6 +830,7 @@ function ComputerTable({
       const list = byComputer.get(key) ?? [];
       return {
         key,
+        list,
         totals: summarizeUsageRows(list),
         today: summarizeUsageRows(todayByComputer.get(key) ?? []).tokens,
         parties: new Set(list.filter((row) => modelTokenTotal(row) > 0).map((row) => row.party)).size,
@@ -785,6 +839,10 @@ function ComputerTable({
     })
     .filter((item) => item.totals.tokens > 0 || item.totals.amount !== null || (item.key !== null && groupKeys.includes(item.key)));
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
+  const allRows = items.flatMap((item) => item.list);
+  const grand = summarizeUsageRows(allRows);
+  const grandToday = items.reduce((sum, item) => sum + item.today, 0);
+  const grandParties = new Set(allRows.filter((row) => modelTokenTotal(row) > 0).map((row) => row.party)).size;
   return (
     <>
       <ShareStrip items={items.map((item) => ({ key: item.key ?? UNATTRIBUTED, tokens: item.totals.tokens, color: item.color }))} />
@@ -860,6 +918,13 @@ function ComputerTable({
               );
             })}
           </tbody>
+          {items.length > 1 && (
+            <TotalRow totals={grand} labelClassName="pl-[38px]">
+              {showToday && <td className={TOTAL_TD_CLASS}>{grandToday > 0 ? formatShareTokens(grandToday) : NONE}</td>}
+              <TotalPriceCells totals={grand} />
+              <td className={TOTAL_TD_CLASS}>{grandParties > 0 ? grandParties : NONE}</td>
+            </TotalRow>
+          )}
         </table>
       </div>
     </>
@@ -880,10 +945,11 @@ function ModelTable({
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
   const items = [...groupUsageRows(rows, modelKeyOf).entries()]
-    .map(([key, list]) => ({ key, kind: list[0]!.kind, model: list[0]!.model, totals: summarizeUsageRows(list) }))
+    .map(([key, list]) => ({ key, list, kind: list[0]!.kind, model: list[0]!.model, totals: summarizeUsageRows(list) }))
     .filter((item) => item.totals.tokens > 0 || item.totals.turns > 0 || item.totals.amount !== null)
     .sort((a, b) => b.totals.tokens - a.totals.tokens || order.indexOf(a.key) - order.indexOf(b.key));
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
+  const grand = summarizeUsageRows(items.flatMap((item) => item.list));
   if (items.length === 0) {
     return <p className="py-5 text-center text-13 text-[var(--text-tertiary)]">{t('providerGroup.usage.emptyRange')}</p>;
   }
@@ -932,6 +998,15 @@ function ModelTable({
             );
           })}
         </tbody>
+        {items.length > 1 && (
+          <TotalRow totals={grand} labelClassName="pl-4">
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.inputTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.outputTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheReadTokens)}</td>
+            <td className={TOTAL_TD_CLASS}>{formatShareTokens(grand.cacheCreateTokens)}</td>
+            <TotalPriceCells totals={grand} />
+          </TotalRow>
+        )}
       </table>
     </div>
   );
