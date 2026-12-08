@@ -11,14 +11,12 @@ export interface AntigravityQuotaSnapshot {
 }
 
 export interface AntigravitySubscriptionUsageRead {
-  /** `antigravity` (agy's own sign-in) or a Google account added to Agy (`antigravity-<8 chars>`). */
   providerId: string;
   connected: boolean;
   status: 'ready' | 'unavailable';
   snapshot: AntigravityQuotaSnapshot | null;
 }
 
-/** Whether an Agy quota group (e.g. `Gemini Models`, `Claude and GPT models`) limits this model. */
 export function matchAntigravityQuotaGroup(groupName: string, modelId?: string | null): boolean {
   const model = (modelId ?? '').trim().toLowerCase();
   const group = groupName.trim().toLowerCase();

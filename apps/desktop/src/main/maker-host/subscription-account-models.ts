@@ -6,7 +6,6 @@ import { setXaiDiscoveredModels } from './active-catalog.js';
 import { invalidateXaiBridgeAuth } from './xai-auth-invalidation-host.js';
 import { refreshManagedClaudeModels } from './claude-account-models.js';
 
-/** Independent subscription discovery: Claude via its CLI home, xAI via the existing credential adapter. */
 export async function refreshSubscriptionAccountModels(providerId: string): Promise<boolean> {
   const kind = subscriptionAccountKind(providerId);
   if (kind === 'claude') return refreshManagedClaudeModels(providerId, { force: true });

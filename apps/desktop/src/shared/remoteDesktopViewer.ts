@@ -33,7 +33,6 @@ export const REMOTE_VIEWER = {
   SYSTEM_SHARING_DEVICE: 'remote-desktop-viewer:system-sharing-device',
 } as const;
 
-/** macOS controller: open other Macs in the system Screen Sharing app when reachable. */
 export type SystemScreenSharingMode = 'standard' | 'high';
 export type SystemScreenSharingPreference = SystemScreenSharingMode | 'auto';
 export function isSystemScreenSharingPreference(
@@ -54,18 +53,12 @@ export interface SystemSharingDeviceSettings {
 }
 export interface SystemScreenSharingSettings {
   enabled: boolean;
-  /** Defaults to High Performance; an explicit Standard override is preserved. */
   mode: SystemScreenSharingPreference;
 }
 export const DEFAULT_SYSTEM_SCREEN_SHARING: SystemScreenSharingSettings = {
   enabled: false,
   mode: 'high',
 };
-/**
- * A device screen shown inside an app window (a sidebar tab) rather than in its
- * own viewer window. Main owns the target and lease exactly as for a viewer
- * window; these channels only carry what a device screen needs.
- */
 export const LIVE_SCREEN_EMBED = {
   OPEN: 'live-screen-embed:open',
   REQUEST: 'live-screen-embed:request',
@@ -76,9 +69,7 @@ export const LIVE_SCREEN_EMBED = {
   CHANNEL_REQUEST: 'live-screen-embed:channel-request',
 } as const;
 export const LIVE_SCREEN_EMBED_ID = /^[A-Za-z0-9_-]{1,64}$/;
-/** Preload bridge of the embedded device screen; `embedId` names one mounted panel. */
 export interface LiveScreenEmbedBridge {
-  /** Binds a new connection to this panel; any earlier one of the same id ends. */
   open(embedId: string, target: RemoteViewerTarget): Promise<RemoteViewerState>;
   request(
     embedId: string,
@@ -99,7 +90,6 @@ export interface LiveScreenEmbedBridge {
     id: string,
     outcome: RemoteViewerChannelOutcome,
   ): Promise<void>;
-  /** Main ended the connection (account change, this computer locked or went to sleep). */
   onActive(listener: (payload: { embedId: string; state: RemoteViewerState }) => void): () => void;
   onChannelRequest(
     listener: (payload: { embedId: string } & RemoteViewerChannelRequest) => void,
@@ -109,13 +99,7 @@ export interface LiveScreenEmbedBridge {
 export interface RemoteViewerTarget {
   deviceId: string;
   name: string;
-  /** 代输入 live view: only the window this waiting request is about (the host picks it). */
   handoff?: string;
-  /**
-   * A plugin live screen (such as a simulator) from that computer's `screens`
-   * list: only that device's picture, with input going to the plugin. `name`
-   * is the listed name, shown until the host's lease confirms it.
-   */
   screen?: RemoteViewerScreen;
 }
 export interface RemoteViewerScreen {
@@ -124,7 +108,6 @@ export interface RemoteViewerScreen {
   id: string;
   name?: string;
 }
-/** Two targets open the same viewer window only when they show the same thing. */
 export function sameViewerScope(
   a: Pick<RemoteViewerTarget, 'deviceId' | 'handoff' | 'screen'> | null | undefined,
   b: Pick<RemoteViewerTarget, 'deviceId' | 'handoff' | 'screen'>,
@@ -165,15 +148,9 @@ export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
 export interface RemoteViewerSafety {
   privacyActive: boolean;
   notice: string | null;
-  /** New skipped/conflicting snapshot; idle polls keep the occurrence. Local IPC only. */
   clipboardNoticeVersion?: number;
   clipboardProgress: number | null;
 }
-/**
- * The last display choice for one monitor of the target computer. `mode` is a
- * system resolution; `fit` is the requested size of a picture fitted to the
- * viewer window, reapplied at the window's current ratio on the next connection.
- */
 export type RememberedViewerResolution =
   | { kind: 'mode'; modeId: string; width: number; height: number }
   | { kind: 'fit'; width: number; height: number };
@@ -198,13 +175,11 @@ export function parseRememberedViewerResolution(value: unknown): RememberedViewe
     : null;
 }
 
-/** A request Main asks the viewer window to send over its live media data channel. */
 export interface RemoteViewerChannelRequest {
   generation: number;
   id: string;
   request: RemoteDesktopRequest;
 }
-/** How a channel request ended; `relay` means it was never sent, so Main may use the relay. */
 export type RemoteViewerChannelOutcome =
   { kind: 'result'; value: unknown } | { kind: 'relay' } | { kind: 'error'; code: string };
 
@@ -224,7 +199,6 @@ export interface RemoteViewerCredentialState {
   biometricAvailable: boolean;
   biometricVerification: boolean;
 }
-/** Dedicated window bridge. The target and account are bound by Main, never by payload. */
 export interface RemoteDesktopViewerApi {
   state(): Promise<RemoteViewerState>;
   request(
@@ -242,7 +216,6 @@ export interface RemoteDesktopViewerApi {
   onActive(listener: (state: RemoteViewerState) => void): () => void;
   onLocale(listener: (locale: string) => void): () => void;
   onCloseRequested(listener: (generation: number) => void): () => void;
-  /** Native hide/minimize (incl. macOS Space switches and full occlusion) and show/restore. */
   onHidden?(listener: (hidden: boolean) => void): () => void;
   inputFocus(generation: number, focused: boolean): Promise<void>;
   preferences?(
@@ -250,12 +223,9 @@ export interface RemoteDesktopViewerApi {
     patch?: Partial<RemoteViewerPreferences>,
   ): Promise<RemoteViewerPreferences>;
   safety?(generation: number, retry?: boolean): Promise<RemoteViewerSafety>;
-  /** One clipboard sync pass now (copy/paste in the picture) instead of at the next poll. */
   clipboardSync?(generation: number): Promise<RemoteViewerSafety>;
-  /** Main routes channel-eligible requests through the window's media data channel. */
   onChannelRequest?(listener: (request: RemoteViewerChannelRequest) => void): () => void;
   channelReply?(generation: number, id: string, outcome: RemoteViewerChannelOutcome): Promise<void>;
-  /** Reads the remembered choice for a monitor; a second argument replaces it (`null` forgets). */
   resolution?(
     generation: number,
     displayId: string,

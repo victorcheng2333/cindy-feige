@@ -1,16 +1,3 @@
-/**
- * Tier: unit.
- * Production entry: `ClaudeCodeAgent.startSession`, `CodexAgent.startSession`,
- * `PiAgent.startSession`, and `AntigravityAgent.startSession` + `handle.send`.
- *
- * Cross-harness contract binding `AGENT_PERSONALIZATION_SUPPORT` (SSOT) to each
- * adapter's real session startup / prompt assembly / memory injection path.
- * Minimal failures:
- *  - an adapter stops injecting `userPrompt` or `makerMemory` on new sessions while
- *    the SSOT table still declares support (or vice versa)
- *  - `reviewMode: true` leaks user instructions or memory
- *  - `makerMemoryEnabled: false` still injects memory rules/index
- */
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -167,7 +154,6 @@ describe('Cross-harness personalization & memory contract', () => {
       try {
         await handle?.close();
       } catch {
-        // ignore mock teardown errors
       }
     }
     rmSync(tempRoot, { recursive: true, force: true });
@@ -199,7 +185,6 @@ describe('Cross-harness personalization & memory contract', () => {
         capturedAppend = systemPrompt?.append ?? '';
         capturedMcpNames = Object.keys((input.options?.mcpServers as Record<string, unknown>) ?? {});
         async function* emptyStream() {
-          // keep open until close
         }
         return Object.assign(emptyStream(), {
           close: vi.fn(),
@@ -415,7 +400,6 @@ describe('Cross-harness personalization & memory contract', () => {
       };
     }
 
-    // antigravity
     let memoryMcpEnabled = false;
     const agent = new AntigravityAgent({
       auth: {
@@ -457,7 +441,6 @@ describe('Cross-harness personalization & memory contract', () => {
     async (kind) => {
       const declared = AGENT_PERSONALIZATION_SUPPORT[kind];
 
-      // 1. New session with both userPrompt and makerMemoryEnabled=true
       const enabled = await captureDelivery(kind, {
         userPrompt: USER_PROMPT_CANARY,
         makerMemoryEnabled: true,
@@ -478,7 +461,6 @@ describe('Cross-harness personalization & memory contract', () => {
         expect(enabled.deliveredPromptText).not.toContain(MEMORY_INDEX_CANARY);
       }
 
-      // 2. reviewMode=true must suppress both userPrompt and makerMemory
       const review = captureDelivery(kind, {
         userPrompt: USER_PROMPT_CANARY,
         makerMemoryEnabled: true,
@@ -496,7 +478,6 @@ describe('Cross-harness personalization & memory contract', () => {
         }
       }
 
-      // 3. makerMemoryEnabled=false must omit memory rules/index while keeping userPrompt
       const memoryOff = await captureDelivery(kind, {
         userPrompt: USER_PROMPT_CANARY,
         makerMemoryEnabled: false,
@@ -510,8 +491,6 @@ describe('Cross-harness personalization & memory contract', () => {
         expect(memoryOff.memoryMcpEnabled).toBe(false);
       }
 
-      // 4. First-turn-context delivery (Cursor) must not re-inject context on resume,
-      //    while keeping memory MCP mounted if memory is enabled.
       if (declared.userPrompt === 'first-turn-context') {
         const resumed = await captureDelivery(kind, {
           userPrompt: USER_PROMPT_CANARY,
@@ -524,8 +503,6 @@ describe('Cross-harness personalization & memory contract', () => {
         expect(resumed.memoryMcpEnabled).toBe(declared.makerMemory);
       }
 
-      // 5. Main-side session starts (scheduled tasks, IM, hooks) omit per-session
-      //    userPrompt and makerMemoryEnabled and rely on runtimeConfig live fallbacks.
       const runtimeFallback = await captureDelivery(kind, {
         runtimeUserPrompt: USER_PROMPT_CANARY,
         runtimeMakerMemoryEnabled: true,
@@ -541,8 +518,6 @@ describe('Cross-harness personalization & memory contract', () => {
         }
       }
 
-      // Explicit empty userPrompt & false makerMemoryEnabled override runtimeConfig fallbacks,
-      // and reviewMode suppresses runtimeConfig fallbacks too.
       const explicitOverride = await captureDelivery(kind, {
         userPrompt: '',
         makerMemoryEnabled: false,

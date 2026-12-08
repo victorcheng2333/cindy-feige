@@ -10,8 +10,6 @@ vi.mock('../../appSessionState.js', () => ({
   ownerScopedUserDataPath: (...parts: string[]) => path.join(fixture.root, fixture.owner, ...parts),
 }));
 
-// Unit with a temporary owner directory. Two runtime leases model a task
-// closing while a replacement already has a reference to the same state.
 it('defers deletion until all current runtimes release the task state', async () => {
   fixture.root = await mkdtemp(path.join(tmpdir(), 'cindy-agy-state-test-'));
   fixture.owner = 'one';
@@ -24,7 +22,6 @@ it('defers deletion until all current runtimes release the task state', async ()
   try {
     await mkdir(active, { recursive: true });
     await mkdir(legacy, { recursive: true });
-    // The delete settles only once the deferred removal has run.
     let settled = false;
     const removal = removeAntigravityTaskState(sessionId, '/work').then(() => { settled = true; });
     expect(() => retainAntigravityTaskState(sessionId)).toThrow('being removed');

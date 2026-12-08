@@ -2,11 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { LockedUseState } from '../../shared/lockedUse';
 
-/**
- * macOS「锁屏后让 AI 继续使用这台电脑」(docs/product-rules/locked-use.md). Turning it on
- * waits while the signed helper's native password field is open. Re-reads on focus to pick
- * up an Accessibility grant or a pause that ended.
- */
 export function useLockedUseSetting() {
   const [state, setState] = useState<LockedUseState | null>(null);
   const [busy, setBusy] = useState(false);

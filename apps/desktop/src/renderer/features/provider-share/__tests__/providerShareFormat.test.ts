@@ -11,6 +11,7 @@ import {
   formatShareCountdown,
   formatShareMoney,
   formatShareTokens,
+  formatShareUnitPrice,
   pendingRequestCountByProvider,
   pendingRequestsFromOwned,
   pendingRequestsFromOwnerState,
@@ -45,7 +46,6 @@ describe('providerShareFormat', () => {
     expect(providerShareGate({ remoteControlEnabled: false, invocationEnabled: false })).toBe('remote-off');
     expect(providerShareGate({ remoteControlEnabled: true, invocationEnabled: false })).toBe('invocation-off');
     expect(providerShareGate({ remoteControlEnabled: true, invocationEnabled: true })).toBe('on');
-    // 远程控制状态还没读到时不提示「未开启」。
     expect(providerShareGate({ remoteControlEnabled: null, invocationEnabled: true })).toBe('on');
     expect(providerShareGate({ remoteControlEnabled: null, invocationEnabled: false })).toBe('invocation-off');
   });
@@ -74,6 +74,14 @@ describe('providerShareFormat', () => {
     expect(formatShareMoney({ amount: 4.7, currency: 'CNY' })).toBe('¥4.70');
   });
 
+  it('formats the blended price per million tokens', () => {
+    expect(formatShareUnitPrice({ amount: 31_645.16, currency: 'USD' }, 28_900_000_000)).toBe('$1.09');
+    expect(formatShareUnitPrice({ amount: 12, currency: 'CNY' }, 2_000_000)).toBe('¥6.00');
+    expect(formatShareUnitPrice({ amount: 0.001, currency: 'USD' }, 1_000_000_000)).toBe('<$0.01');
+    expect(formatShareUnitPrice(null, 1_000_000)).toBeNull();
+    expect(formatShareUnitPrice({ amount: 3, currency: 'USD' }, 0)).toBeNull();
+  });
+
   it('derives an avatar initial from the nickname', () => {
     expect(shareAvatarInitial('magi')).toBe('M');
     expect(shareAvatarInitial('  王一 ')).toBe('王');
@@ -94,9 +102,6 @@ describe('providerShareFormat', () => {
     expect(providerShareJoinErrorKind(undefined)).toBe('error');
   });
 
-  // 依据：本 fork 内置 Agy，仅隔离远程插件版 Agy 分享，不能误伤内置供应商与其他插件引擎。
-  // 覆盖缺口：此前无测试校验 isBlockedPluginAntigravityShare 对不同 providerId/label 组合的判定边界。
-  // 最小失败输入与 tier：unit（node），对照内置 `antigravity`、插件版 `acp-plugin:...:agy` 及非 Agy 插件。
   it('identifies only plugin-shared Antigravity entries for blocking', () => {
     expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:_root__cindy-antigravity-acp:agy', providerLabel: 'Antigravity' })).toBe(true);
     expect(isBlockedPluginAntigravityShare({ providerId: 'acp-plugin:agy-acp:agy', providerLabel: 'Agy' })).toBe(true);
@@ -151,7 +156,6 @@ describe('providerShareFormat', () => {
       quietRequestIds: ['quiet'],
       watchedRequests: [
         { request: request('watched', '2026-10-07T10:01:00Z'), share: { shareId: 'g1', providerId: 'xd', providerLabel: 'Cindy AI' }, hostDeviceId: 'group-host' },
-        // 没有来源电脑的条目不是另一台电脑上的分享，不收。
         { request: request('stray', '2026-10-07T10:02:00Z'), share: { shareId: 'g1', providerId: 'xd', providerLabel: 'Cindy AI' } },
       ],
     });

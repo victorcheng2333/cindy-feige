@@ -10,7 +10,6 @@ export interface SidebarNavigationProps {
   navigate: NavigateFunction;
 }
 
-/** Keep event handlers stable while retaining the latest router-relative semantics. */
 export function useSidebarNavigate(): NavigateFunction {
   const navigate = useNavigate();
   const latest = useRef(navigate);
@@ -24,7 +23,6 @@ export function useSidebarNavigate(): NavigateFunction {
   }, []);
 }
 
-/** Only this small adapter subscribes to route changes, not the row's UI tree. */
 export function withSidebarNavigation<P extends object>(
   Component: ComponentType<P & SidebarNavigationProps>,
 ) {
@@ -35,7 +33,6 @@ export function withSidebarNavigation<P extends object>(
   });
 }
 
-/** Hold mouse navigation until the double-click gesture can cancel it. */
 export function useSidebarClickIntent(identity: string) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cancel = useCallback(function cancelPendingNavigation() {
@@ -52,8 +49,6 @@ export function useSidebarClickIntent(identity: string) {
       cancel();
       navigate();
     }, 500);
-    // A new gesture anywhere supersedes this row's pending navigation, including
-    // clicking another task, keyboard navigation and opening another window.
     document.addEventListener('pointerdown', cancel, true);
     document.addEventListener('keydown', cancel, true);
     window.addEventListener('blur', cancel);

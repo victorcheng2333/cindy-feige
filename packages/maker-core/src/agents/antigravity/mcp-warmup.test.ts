@@ -1,16 +1,3 @@
-/**
- * 测试价值
- * - 生产入口与可观察结果：`warmMcpServers()`（`AntigravityAgent.startSession` 远程任务在 `session/new`
- *   前调用）。断言 agy 按自己的顺序发出的握手请求立刻从中转拿到答复、不再跨设备往返，工具调用仍在同一
- *   MCP 会话上到达任务所在电脑；做不到时一律退回 agy 直连原地址。
- * - Bug／规则依据：agy 只给 MCP 服务 5 秒建立连接，超时的服务不交给模型（远程任务就没有 cindy_exec）。
- *   2026-12-01 用 agy 1.5.20 实测：握手为 server/discover、initialize、notifications/initialized、
- *   两次 GET、tools/list，串行进行；每次往返延迟 0.7 秒时建会话多出约 5–6 秒。
- * - 现有覆盖缺口：新模块，此前没有任何提前握手。
- * - 最小失败输入：agy 第二次 GET 事件流（插件原实现只预答一次，会再跨一次设备）；带别的凭证的
- *   initialize 拿到缓存答复；agy 用不同 capabilities 握手时预热会话不被关闭。
- * - tier：unit（进程内回环 HTTP，无外部依赖）。实测耗时：本文件单独运行约 1 秒。
- */
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -19,7 +6,6 @@ import type { AcpMcpServer } from '../agy-acp/protocol.js';
 import { warmMcpServers, type McpWarmup } from './mcp-warmup.js';
 
 const TOKEN = 'Bearer task-secret';
-// What agy 1.5.20 sends (captured from a real session on 2026-12-01).
 const CLIENT_INFO = { name: 'antigravity-client', version: 'v1.0.0' };
 const CAPABILITIES = { elicitation: { form: {}, url: {} }, roots: { listChanged: true } };
 const DISCOVER = {
@@ -43,10 +29,6 @@ function track(warmup: McpWarmup): McpWarmup {
   return warmup;
 }
 
-/**
- * A server like the task tunnel. `stateless` answers like `cindy_exec` (application/json, no
- * `mcp-session-id`); otherwise it opens sessions and answers with event streams. `hang` never answers.
- */
 async function tunnelServer(options: { stateless?: boolean; hang?: boolean } = {}) {
   const sessions = new Map<string, string>();
   const log: LogEntry[] = [];
@@ -98,7 +80,6 @@ async function tunnelServer(options: { stateless?: boolean; hang?: boolean } = {
   return { entry, log, sessions, stop };
 }
 
-/** One request as agy sends it; the answer as agy reads it. */
 async function agyRequest(url: string, options: { method?: string; message?: unknown; sid?: string | null; auth?: string } = {}) {
   const headers: Record<string, string> = { authorization: options.auth ?? TOKEN, ...(options.sid ? { 'mcp-session-id': options.sid } : {}) };
   if (options.message) Object.assign(headers, { accept: 'application/json, text/event-stream', 'content-type': 'application/json' });
@@ -106,11 +87,10 @@ async function agyRequest(url: string, options: { method?: string; message?: unk
   const text = await response.text();
   const data = text.split('\n').find(line => line.startsWith('data:'))?.replace(/^data: ?/, '') ?? text;
   let body: any = text;
-  try { body = JSON.parse(data); } catch { /* not JSON */ }
+  try { body = JSON.parse(data); } catch { }
   return { status: response.status, sid: response.headers.get('mcp-session-id'), body };
 }
 
-/** agy's whole handshake in agy 1.5.20's order; returns the session it ends up on. */
 async function agyHandshake(url: string) {
   const discover = await agyRequest(url, { message: DISCOVER });
   const init = await agyRequest(url, { message: INITIALIZE });
@@ -136,7 +116,6 @@ describe('Antigravity MCP warm-up', () => {
     expect(discover.status).toBe(400);
     expect(init.body).toMatchObject({ id: 2, result: { protocolVersion: '2025-11-25' } });
     expect(Boolean(init.sid)).toBe(!stateless);
-    // agy 1.5.20 opens the event stream twice; both are refused locally.
     expect(streams.map(stream => stream.status)).toEqual([405, 405]);
     expect(list.body).toMatchObject({ id: 3, result: { tools: [{ name: 'Bash' }] } });
     expect(log.length).toBe(warmed);
@@ -165,7 +144,6 @@ describe('Antigravity MCP warm-up', () => {
     expect(log.length).toBe(warmed + 1);
     expect(sessions.has(warmedSession)).toBe(true);
 
-    // Another agy version: only its capabilities differ. Its own session is used, the warmed one ended.
     const other = { ...INITIALIZE, params: { ...INITIALIZE.params, capabilities: { roots: { listChanged: true } } } };
     const init = await agyRequest(url, { message: other });
     expect(init.sid).not.toBe(warmedSession);
@@ -183,7 +161,6 @@ describe('Antigravity MCP warm-up', () => {
     const warmup = track(warmMcpServers([entry, elsewhere, stdio], { deadlineMs: 150 }));
     expect(await warmup.ready).toEqual([entry, elsewhere, stdio]);
     expect(log.length).toBe(0);
-    // The initialize it sent is still open; dropping it lets close() finish at once.
     await stop();
     await warmup.close();
   });

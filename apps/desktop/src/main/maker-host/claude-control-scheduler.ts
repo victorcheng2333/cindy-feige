@@ -1,4 +1,3 @@
-/** Bound background CLI reads; interactive login and task execution never wait here. */
 function queue(limit: number) {
   let running = 0;
   const waiting: Array<() => void> = [];
@@ -15,5 +14,4 @@ function queue(limit: number) {
 }
 
 export const runClaudeControlRead = queue(2);
-// A model probe first checks login status. Separate slots avoid nested-queue deadlock.
 export const runClaudeModelProbe = queue(1);

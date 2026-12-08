@@ -18,28 +18,8 @@ vi.mock('@/session/ComposerNativeRow', () => import('@/session/ComposerNativeRow
 vi.mock('@/session/ComposerNativeSection', () => import('@/session/ComposerNativeSection.ios'));
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * iOS 左滑「选项」Sheet 的关闭时序(回归锚点)。
- *
- * 删除 / 重命名的后续弹窗都挂在 onClosed 上等 Sheet 真正卸载后再 present
- * (useSessionListActions 的 pendingSheetActionRef)。通用 `@expo/ui` BottomSheet 的
- * onDismiss 只由原生 onIsPresentedChange 派生,而原生只在**用户**下拉 / 点背板时派发它
- * (BottomSheetView.swift 的防回环 guard:props.isPresented == newIsPresented 就 return);
- * 点菜单项后由 JS 把 isPresented 置 false 属于程序化关闭,不会回调,存好的删除确认
- * 永远不弹 —— 用户看到「删除按钮没反应」。
- *
- * 因此 iOS 必须用 swift-ui BottomSheet,它把两个信号分开暴露:
- *   - onIsPresentedChange(false) = 用户主动关闭   → onClose
- *   - onDismiss(SwiftUI .sheet(onDismiss:)) = 已完全消失(两种关闭都触发) → onClosed
- *
- * 在 React server renderer 内展开组件，断言真实 BottomSheet props 与关闭回调。
- * 原生视图被替换为标记；标签面板独立测试，不加载设备连接原生模块。
- */
-
 const platform = vi.hoisted(() => ({ os: 'ios' }));
 
-// 原生视图在测试环境下 requireNativeView 会抛,全部替换成可识别的标记或轻量 DOM 宿主。
-// 通用封装与 swift-ui 用不同标记,才能断言「没退回通用 BottomSheet」。
 vi.mock('react-native', async () => {
   const { createElement: h } = await import('react');
   return {
@@ -180,12 +160,10 @@ interface Element {
   props: Record<string, unknown> & { children?: unknown };
 }
 
-/** 用 React 执行函数组件，保留 hooks，再遍历宿主元素树。 */
 function renderTree(element: unknown): unknown {
   let current = element;
   while (isElement(current) && typeof current.type === 'function') {
     const element = current;
-    // Render inside React so stateful sheets retain real hook semantics.
     renderToStaticMarkup(
       createElement(function Capture() {
         current = (element.type as (p: unknown) => unknown)(element.props);
@@ -200,7 +178,6 @@ function isElement(value: unknown): value is Element {
   return typeof value === 'object' && value !== null && 'type' in value && 'props' in value;
 }
 
-/** 深度优先找第一个 type 命中的元素(children 可能是数组 / 嵌套数组)。 */
 function findByType(node: unknown, type: string): Element | null {
   const expanded = renderTree(node);
   if (Array.isArray(expanded)) {
@@ -335,7 +312,6 @@ describe('SessionOptionsExpoSheet 关闭生命周期', () => {
   });
 
   it('程序化关闭(visible=false)后 onDismiss 仍然触发 onClosed', () => {
-    // 点菜单项的真实序列:调用方先置 visible=false,再由原生报告已消失。
     const { props, tree } = renderSheet({ visible: false });
     const sheet = findByType(tree, 'SwiftUIBottomSheet');
     expect(sheet!.props.isPresented).toBe(false);
@@ -353,8 +329,6 @@ describe('SessionOptionsExpoSheet 关闭生命周期', () => {
 });
 
 describe('SessionOptionsExpoSheet 菜单接线', () => {
-  // Unit regression: a task on another computer must be copyable from the row sheet.
-  // The detail menu's link tests do not exercise this entry point or its clipboard action.
   it('copies the selected task link from the action row after pin', async () => {
     const { tree } = renderSheet({
       session: { id: 'task-1', title: 'Task', deviceLinkDeviceId: 'computer-1' },
@@ -369,7 +343,6 @@ describe('SessionOptionsExpoSheet 菜单接线', () => {
     expect(writeClipboardText).toHaveBeenCalledWith('cindy://session/task-1?device=computer-1');
   });
 
-  // Unit: the shared model alone cannot detect an action dropped by either native presenter.
   it.each([['ios', 'Button'], ['android', 'button']])('%s renders and dispatches the fork row only when available', (os, type) => {
     platform.os = os;
     const button = (tree: unknown) => collectByType(tree, type!).find(
@@ -409,8 +382,6 @@ describe('SessionOptionsPresenter 平台分流与 Android 复制链接', () => {
     expect(findByType(tree, 'SwiftUIBottomSheet')).toBeNull();
   });
 
-  // Unit regression: exercises the real Android SessionActionSheet copyLink row and clipboard
-  // success/failure/reset state transitions that iOS static-markup assertions do not cover.
   it('renders copyLink after pin on Android and reflects clipboard success, failure, and reset', async () => {
     platform.os = 'android';
     const session = { id: 'task-1', title: 'Task', deviceLinkDeviceId: 'computer-1' };
@@ -449,8 +420,6 @@ describe('SessionOptionsPresenter 平台分流与 Android 复制链接', () => {
     );
   });
 
-  // Unit regression: an in-flight clipboard write from a previous session must not overwrite
-  // copy feedback after switching to another session.
   it('ignores stale clipboard completions after switching sessions', async () => {
     platform.os = 'android';
     let rejectFirst!: (err: Error) => void;

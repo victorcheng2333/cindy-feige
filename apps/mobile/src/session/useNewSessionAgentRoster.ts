@@ -4,8 +4,6 @@ import { withTransientRemoteRetry } from '@/device-link/remoteRetry';
 import { normalizeMobileAgentCapabilities } from './agentCapabilities';
 import type { NewSessionAgentKind } from './newSession';
 
-/** Refresh in place: an unknown roster shows Pi and hides Agy, so clearing a
- * known roster while revalidating makes the tabs visibly alternate. */
 export function useNewSessionAgentRoster(p: {
   deviceId: string;
   ownerGeneration: number;
@@ -44,8 +42,6 @@ export function useNewSessionAgentRoster(p: {
           agent === 'claude-code' || agent === 'codex' || agent === 'pi' || agent === 'antigravity',
       )) });
     }).catch(() => {
-      // Keep the last successful roster for this owner/device on a transient failure.
-      // A new scope stays unknown; it must never inherit another computer's roster.
     });
     return () => { cancelled = true; };
   }, [deviceId, ownerGeneration, scope, maker, openLink, refreshNonce]);

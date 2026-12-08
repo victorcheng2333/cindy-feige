@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// Unit regression: logout belongs only on the device homepage. Mount the real App
-// at each depth and verify Back never signs out; pure remote tests cannot cover navigation.
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -137,8 +135,6 @@ it.each([0, 1, 2])(
   },
 );
 
-// Exercise real App + EdgeBackGesture: root guard, edge direction, cancellation
-// and completed pop have observable navigation outcomes, not source assertions.
 it("pops one level only after a qualifying left-edge rightward swipe", async () => {
   await act(async () => root.render(<App />));
   const gesture = { x0: 8, dx: 150, dy: 3, vx: 0.4, numberActiveTouches: 1 };
@@ -166,7 +162,7 @@ it("pops one level only after a qualifying left-edge rightward swipe", async () 
     fake.gesture.onPanResponderGrant();
     fake.gesture.onPanResponderRelease(null, { ...gesture, dx: 25, vx: 0.1 });
   });
-  expect(host.querySelectorAll("button:not([data-refreshing])").length).toBe(2); // detail: Back and Refresh only
+  expect(host.querySelectorAll("button:not([data-refreshing])").length).toBe(2);
   await act(async () => {
     fake.gesture.onPanResponderGrant();
     fake.gesture.onPanResponderMove(null, gesture);
@@ -181,8 +177,6 @@ it("pops one level only after a qualifying left-edge rightward swipe", async () 
   expect(fake.logout).not.toHaveBeenCalled();
 });
 
-// User request: cold-launch into the last device; a plain Remote storage test cannot
-// prove the App chooses that route or preserves Home after the user explicitly returns.
 it("opens the remembered device after cold login restoration and saves Home on Back", async () => {
   fake.readLastDevice.mockResolvedValue("mac");
   await act(async () => root.render(<App />));
@@ -234,15 +228,12 @@ it("loads the selected device immediately even while an older homepage refresh i
   expect(host.textContent).not.toContain("退出登录");
 });
 
-// Pull-to-refresh must update the currently selected account and stop its spinner
-// on success/failure. Existing navigation tests never triggered RefreshControl.
 it.each([false, true])("refreshes account details and settles the pull indicator (failure=%s)", async (fails) => {
   await act(async () => root.render(<App />));
   await click("Test Mac");
   await click("Test Claude");
   expect([...host.querySelectorAll('button')].some(b => b.textContent === '刷新')).toBe(true);
   expect(fake.impact).not.toHaveBeenCalled();
-  // Native feedback failure must not prevent refresh or leave its spinner stuck.
   if (fails) fake.impact.mockRejectedValueOnce(Error('Haptics unavailable'));
   let finish!: () => void;
   fake.usage.mockImplementationOnce(() => new Promise((resolve, reject) => {
@@ -260,8 +251,6 @@ it.each([false, true])("refreshes account details and settles the pull indicator
   expect(host.textContent).toContain('‹ 返回');
 });
 
-// Regression: the device overview omitted reset times although account details
-// had them. Mount the real overview; each window must retain its own reset.
 it('shows both reset times on the device overview without opening account details', async () => {
   const resets = [Date.now()/1000 + 7200, Date.now()/1000 + 172800];
   fake.usage.mockResolvedValue([{ id:'account', name:'Test Claude', service:'Claude', failed:false,
@@ -287,7 +276,6 @@ it.each(['missing-time', 'missing-window', 'expired'] as const)(
   },
 );
 
-// Countdown is local UI time: expiry must update even when usage requests stall.
 it('updates overview and detail countdowns without waiting for a usage response', async () => {
   vi.useFakeTimers();
   try {
@@ -314,8 +302,6 @@ it('updates overview and detail countdowns without waiting for a usage response'
   }
 });
 
-// User request: returning from background must fetch again; the 30s poll never
-// fires while iOS suspends timers, so stale quota stayed until a manual refresh.
 it("refreshes the current device when returning to the foreground", async () => {
   await act(async () => root.render(<App />));
   await click("Test Mac");

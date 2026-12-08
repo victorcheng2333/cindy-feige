@@ -1,5 +1,3 @@
-// Unit: production loginSso owns PKCE exchange and cancellation. A browser result
-// outlives the login UI; existing device tests cannot catch a cancelled exchange.
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("expo-crypto", () => ({}));
 vi.mock("expo-web-browser", () => ({}));

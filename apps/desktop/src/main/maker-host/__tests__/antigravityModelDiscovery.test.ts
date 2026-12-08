@@ -63,8 +63,6 @@ const catalog = {
   availableModels: [{ id: 'gemini-fixture', displayName: 'Gemini fixture', contextWindow: 0, efforts: [], defaultEffort: null }],
 };
 
-// Unit regression at the host discovery entry. Agy 1.5.13 can return an empty
-// ACP catalog for a missing login. The CLI diagnostic explains that failure.
 it('reports a missing Agy login and publishes models on a successful retry', async () => {
   const discover = () => agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true });
   fixture.probe.mockResolvedValueOnce(catalog);
@@ -91,8 +89,6 @@ it('reports a missing Agy login and publishes models on a successful retry', asy
   expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
 });
 
-// Agy runs shell commands in its terminal sandbox, which cannot execute the rg copies under
-// Cindy's user data (`zsh: operation not permitted: rg`), so Agy must find the bundled one first.
 it('puts the bundled rg first on the PATH Agy receives', async () => {
   vi.stubEnv('PATH', '/usr/bin');
   fixture.probe.mockResolvedValueOnce(catalog);
@@ -117,8 +113,6 @@ it('cancels a superseded sign-in and publishes the newer sign-in result', async 
   expect(fixture.accountCommand.mock.calls[0]?.[0].signal.aborted).toBe(true);
 });
 
-// Unit: About needs an update indicator for Agy CLI against the official updater manifest.
-// Covers newer version detection, up-to-date suppression, and fail-closed behavior on network error.
 it('checks the Agy CLI updater manifest and keeps the last known version on check failure', async () => {
   expect(agy.antigravityCliManifestUrl('darwin', 'arm64')).toBe(
     'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json',
@@ -154,7 +148,6 @@ it('checks the Agy CLI updater manifest and keeps the last known version on chec
   });
   expect(available.checkedAt).toEqual(expect.any(Number));
 
-  // Local version equal to manifest clears updateAvailable without another network call.
   fixture.exec.mockResolvedValue({ stdout: '1.5.16\n', stderr: '' });
   const upToDate = await agy.readAntigravityCliState({ checkLatest: false });
   expect(upToDate).toMatchObject({
@@ -164,7 +157,6 @@ it('checks the Agy CLI updater manifest and keeps the last known version on chec
     checkFailed: false,
   });
 
-  // A subsequent network failure preserves latestVersion/checkedAt but disables updateAvailable.
   fixture.exec.mockResolvedValue({ stdout: '1.5.13\n', stderr: '' });
   const fetchFailed = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('offline'));
   const failed = await agy.readAntigravityCliState({ checkLatest: true, fetchImpl: fetchFailed });
@@ -177,9 +169,6 @@ it('checks the Agy CLI updater manifest and keeps the last known version on chec
   });
 });
 
-// Tier: unit. Production entries: `readAntigravityConnection`, `antigravityProvider`, `auth.getState`, `readAntigravityCliVersion`, `readAntigravityQuota`.
-// Gap: model catalog contextWindow enrichment (runtime verified vs public baseModels fallback vs unknown),
-// sanitized subscription tier propagation via auth.getState, and stat-keyed --version caching across quota reads.
 it('enriches Agy catalog context windows from runtime and baseModels, exposes tier identity, and caches CLI version by binary stat', async () => {
   fixture.probe.mockImplementationOnce(async (_bin, _root, _env, opts?: { onMeta?: (meta: { tier?: { name: string; id?: string } }) => void }) => {
     opts?.onMeta?.({ tier: { name: 'Google AI Ultra', id: 'g1-ultra-tier' } });
@@ -206,13 +195,10 @@ it('enriches Agy catalog context windows from runtime and baseModels, exposes ti
   const agent = agy.buildAntigravityAgent({} as AgentDeps['logger'])!;
   await expect(agent.getAuthState()).resolves.toEqual({ authenticated: true, identity: 'Google AI Ultra' });
 
-  // Owner switch fences tier identity from the previous owner.
   fixture.owner = 'b';
   expect(agy.antigravityProvider()?.models.antigravity).toEqual([]);
   fixture.owner = 'a';
 
-  // Stat-keyed version cache avoids repeated `agy --version` spawns until binary mtime changes,
-  // and readAntigravityQuota reuses the cached version directly.
   fixture.stat.mockResolvedValue({ mtimeMs: 1000, size: 50_000, ino: 42 });
   fixture.exec.mockResolvedValueOnce({ stdout: '1.5.16\n', stderr: '' });
   await expect(agy.readAntigravityCliVersion()).resolves.toBe('1.5.16');
@@ -229,21 +215,15 @@ it('enriches Agy catalog context windows from runtime and baseModels, exposes ti
   });
   const quotaResult = await agy.readAntigravityQuota();
   expect(quotaResult?.windows).toHaveLength(1);
-  // Only the /usage command spawned — zero redundant --version call.
   expect(fixture.exec).toHaveBeenCalledTimes(2);
   expect(fixture.exec.mock.calls[1]?.[1]).toEqual(expect.arrayContaining(['--print', '/usage']));
 
-  // Changing binary mtime invalidates the version cache.
   fixture.stat.mockResolvedValue({ mtimeMs: 2000, size: 50_000, ino: 42 });
   fixture.exec.mockResolvedValueOnce({ stdout: '1.5.17\n', stderr: '' });
   await expect(agy.readAntigravityCliVersion()).resolves.toBe('1.5.17');
   expect(fixture.exec).toHaveBeenCalledTimes(3);
 });
 
-// Tier: unit. Production entries: `readAntigravityQuota`, `invalidateAntigravityQuota`.
-// Gap: a 60 s cache let every quota-overview rebuild (each task run/idle change, every 5 min)
-// start a ~5 s `agy --print /usage` process — about 600 a day on a real Mac, leaving 3,706 CLI logs
-// in 8 days. Minimal failing input: two plain reads 5 minutes apart started two processes.
 it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an explicit refresh, and backs off failures', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
@@ -268,17 +248,14 @@ it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an e
     await agy.readAntigravityQuota();
     expect(usageReads()).toBe(1);
 
-    // An explicit refresh reads again, but not twice within 30 s.
     await agy.readAntigravityQuota({ force: true });
     await agy.readAntigravityQuota({ force: true });
     expect(usageReads()).toBe(2);
 
-    // A finished Agy turn makes the next read fresh.
     agy.invalidateAntigravityQuota();
     await agy.readAntigravityQuota();
     expect(usageReads()).toBe(3);
 
-    // A turn that ends while a read is running does not let that older read stay fresh.
     agy.invalidateAntigravityQuota();
     const inFlight = agy.readAntigravityQuota();
     agy.invalidateAntigravityQuota();
@@ -287,7 +264,6 @@ it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an e
     await agy.readAntigravityQuota();
     expect(usageReads()).toBe(5);
 
-    // Failures retry after 1 min, then 2 min, instead of on every rebuild.
     advance(11 * 60_000);
     fixture.exec.mockRejectedValue(new Error('network'));
     await expect(agy.readAntigravityQuota()).resolves.toBeNull();
@@ -306,8 +282,6 @@ it('reuses an Agy quota read for 10 minutes, refreshes after an Agy turn or an e
   }
 });
 
-// Unit: Agy's own sign-in shows as "Agy · email". The email comes from the discovery run's
-// own agy log (reported through onMeta) and is dropped with the models when sign-in fails.
 it('keeps the signed-in email and plan of the last successful discovery', async () => {
   const discover = () => agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true });
   fixture.probe.mockImplementationOnce(async (_binary: string, _root: string, _env: unknown, options?: {

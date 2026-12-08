@@ -14,7 +14,6 @@ const digest = async (s: string) =>
     }),
   );
 export async function createSsoProof() {
-  // Independent random secrets; only their SHA-256 digests enter the browser URL.
   const verifier = Crypto.randomUUID() + Crypto.randomUUID();
   const pollSecret = Crypto.randomUUID() + Crypto.randomUUID();
   return {
@@ -36,7 +35,6 @@ const nativeHost: SsoHost = {
     WebBrowser.dismissBrowser();
   },
 };
-/** Existing hosted callback protocol: no new redirect scheme or server allowlist. */
 export async function loginSso(
   client: CindyAuthClient,
   connectionId: string,
@@ -130,7 +128,6 @@ export async function loginSso(
       try {
         host.close();
       } catch {
-        /* Browser may already have been closed by the user. */
       }
   }
 }

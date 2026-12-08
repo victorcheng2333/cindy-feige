@@ -38,8 +38,6 @@ function configureProject(project, config, platformRoot, projectRoot) {
   fs.copyFileSync(path.resolve(projectRoot, 'modules/cindy-notification-state/ios/NotificationRetirement.swift'), path.join(directory, 'NotificationRetirement.swift'));
   const keychainGroup = `$(AppIdentifierPrefix)${config.ios.bundleIdentifier}.agent-net-notifications`;
   fs.writeFileSync(path.join(directory, 'Info.plist'), plist.default.build({ ...extensionInfo(), CindyAgentNetKeychainGroup: keychainGroup, ...(pushGroup ? { CindyJPushAppGroup: pushGroup } : {}) }));
-  // Communication Notifications belongs to the containing app target. Xcode
-  // cannot provision this capability for a notification service extension.
   fs.writeFileSync(path.join(directory, `${TARGET}.entitlements`), plist.default.build({ 'keychain-access-groups': [keychainGroup], ...(pushGroup ? { 'com.apple.security.application-groups': [pushGroup] } : {}) }));
   for (const [name, file] of Object.entries(portraits)) {
     fs.copyFileSync(path.resolve(projectRoot, file), path.join(directory, `teammate-${name}.png`));
@@ -103,7 +101,6 @@ module.exports = function withCommunicationNotifications(config) {
     mod.modResults.NSUserActivityTypes = [...new Set([...(mod.modResults.NSUserActivityTypes ?? []), 'INSendMessageIntent'])];
     return mod;
   });
-  // EAS needs extension credentials before prebuild creates the native target.
   const experimental = config.extra?.eas?.build?.experimental ?? {};
   config.extra = { ...config.extra, eas: { ...config.extra?.eas, build: {
     ...config.extra?.eas?.build,

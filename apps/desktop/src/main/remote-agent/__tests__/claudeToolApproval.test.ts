@@ -1,9 +1,3 @@
-/**
- * Local shared-Claude approval (unit): real router/executor and permission policy.
- * Existing tests covered only remote canUseTool and a local hard ceiling. These
- * cases prove local Auto/Ask decisions, exact targets, revocation and credential
- * consent when an unchanged supplier delegates permission callbacks locally.
- */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -189,8 +183,6 @@ it('keeps legacy Plan permission mode read-only without a separate plan flag', a
   expect(fs.existsSync(path.join(f.project, 'new.txt'))).toBe(false);
 });
 
-// The remote copy of this policy is intentionally omitted. Verify the real local
-// dispatch still receives requester identity and honors forced confirmation.
 it('retains channel authority and forced confirmation on the task computer', async () => {
   const f = fixture('auto', 'ask');
   f.approval.input({ type: 'user', content: 'Review this request from a guest.' }, {
@@ -220,8 +212,6 @@ it('cancels a pending credential confirmation when the local directory scope cha
   expect(fs.existsSync(file)).toBe(false);
 });
 
-// provider-sharing.md §9.5: model approval cannot stand in for the user's
-// explicit private-network permission. Verify whether a request is actually sent.
 it('requires local human confirmation before an Auto-approved private WebFetch', async () => {
   const f = fixture('auto', 'allow');
   const args = { url: 'http://127.0.0.1/private' };

@@ -34,8 +34,6 @@ export function antigravityEnv(
   const env = Object.fromEntries(Object.entries(inherited).filter(([key]) =>
     /^(HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSL_CERT_FILE|SSL_CERT_DIR)$/.test(key),
   ));
-  // Pass through GCP Application Default Credentials settings only when the user explicitly
-  // opted into ADC auth (`AGY_ADC_AUTH=true`), keeping unrelated host secrets isolated.
   if (inherited.AGY_ADC_AUTH?.trim().toLowerCase() === 'true') {
     for (const key of gcpAdcKeys) {
       if (inherited[key]) env[key] = inherited[key];
@@ -49,7 +47,7 @@ export function antigravityEnv(
     try {
       const url = new URL(proxy);
       valid = !!url.hostname && ['http:', 'https:', 'socks5:', 'socks5h:'].includes(url.protocol);
-    } catch { /* Report a fixed error without exposing possible credentials. */ }
+    } catch { }
     if (!valid) throw new Error('CINDY_AGY_PROXY must be an HTTP or SOCKS5 proxy URL.');
   }
   for (const key of proxyKeys) env[key] = proxy || inherited[key];

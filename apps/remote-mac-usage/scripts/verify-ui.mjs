@@ -12,8 +12,6 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.getByRole('heading', { name: '订阅额度', exact: true }).waitFor();
-  // Tier: Electron integration. Exercise outside blur and the blur-before-tray
-  // ordering through production handlers; only the cursor position is supplied.
   const blurToggle = await electron.evaluate(async ({ BrowserWindow, screen }) => {
     const w = BrowserWindow.getAllWindows()[0], tray = globalThis.quotaCatTestTray;
     const cursor = screen.getCursorScreenPoint;
@@ -39,7 +37,6 @@ try {
     return { reopened, hidden, doubleClickOpen, hiddenReopened: w.isVisible() };
   });
   assert.deepEqual(trayToggle, { reopened: true, hidden: true, doubleClickOpen: true, hiddenReopened: true });
-  // Wait for the actual OS minimize transition; no fixed sleep in the test.
   await electron.evaluate(({ BrowserWindow }) => new Promise((resolve, reject) => {
     const w = BrowserWindow.getAllWindows()[0];
     const deadline = setTimeout(() => reject(Error('native minimize timed out')), 3000);
@@ -92,8 +89,6 @@ try {
   await page.locator('.account details').first().locator('summary').click();
   await page.getByText('Sonnet · 每周',{exact:true}).waitFor();
   await check('dark-details');
-  // Multi-select through the production renderer: keep the picker open for the second
-  // choice, filter to one after unchecking, and restore All on the last removal.
   await page.getByLabel('筛选电脑', { exact:true }).click();
   await page.locator('[data-device-id="demo-studio"]').check();
   assert.equal(await page.locator('section.device').count(),1);
@@ -111,7 +106,6 @@ try {
   await page.locator('[data-device="all"]').check();
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.device-picker').getAttribute('open'),null);
-  // Exercise real HTML drag/drop, then keyboard reordering on the same production handle.
   await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(468,1400));
   await page.locator('[data-drag-device="demo-mbp"]').dragTo(page.locator('[data-drag-device="demo-studio"]'));
   assert.deepEqual(await page.locator('[data-device-section]').evaluateAll(els => els.map(el => el.dataset.deviceSection)), ['demo-studio', 'demo-mbp']);
@@ -126,11 +120,8 @@ try {
   assert.equal(await page.locator('[data-drag-device="demo-mbp"]').evaluate(el => el === document.activeElement), true);
   reports.push({ name:'drag-and-keyboard-device-order', passed:true });
   await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(390,728));
-  // Closing hides the same renderer; activating the application reuses it.
   const id=await electron.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];const id=w.id;w.close();return id;});
   assert.equal(await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false);
-  // Exercise the same anchored show(true) path as a menu-bar icon click, through
-  // the real native menu action (the old fractional setPosition threw here).
   await electron.evaluate(({Menu})=>Menu.getApplicationMenu().items.find(i=>i.label==='窗口').submenu.items.find(i=>i.label==='显示猫猫').click());
   assert.equal(await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),true);
   assert.equal(await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].id),id);
@@ -143,9 +134,6 @@ try {
   }));
   await page.getByText('当前未使用 · 来源未返回重置时间',{exact:true}).waitFor();
   for (const theme of ['light','dark']) { await page.emulateMedia({colorScheme:theme}); await check(`${theme}-missing-reset`); }
-  // Regression (Electron integration): real accounts can return only a weekly
-  // window in primary. The old renderer invented an empty five-hour column and
-  // hid other durations from the main card. Existing fixtures all had both periods.
   const weeklyOnly = await page.evaluate(() => window.cat.command({ kind:'state' }));
   weeklyOnly.demo = true;
   weeklyOnly.devices = [{ deviceId:'weekly-demo', name:'演示电脑', online:true, remoteControlEnabled:true,
@@ -163,8 +151,6 @@ try {
   await electron.evaluate(({BrowserWindow},state)=>BrowserWindow.getAllWindows()[0].webContents.send('cat:state',state),weeklyOnly);
   await page.getByText('3 小时 · 剩余',{exact:true}).waitFor();
   assert.equal(await page.locator('.quota .number').textContent(),'65%');
-  // The native viewer sends the same snapshot shape. Keep the long quota card
-  // separate from the drag fixture, which needs both handles in one viewport.
   weeklyOnly.devices[0].accounts = [{
     id:'antigravity', name:'Agy', service:'Antigravity', plan:'', failed:false, updatedAt:Date.now(),
     windows:[
@@ -179,7 +165,6 @@ try {
   assert.deepEqual(await page.locator('.agy-quota-group .quota .number').allTextContents(), ['92.5%','72%','0%']);
   assert.equal(await page.locator('.agy-quota-group').last().locator('.quota').count(),1);
   for (const theme of ['light','dark']) { await page.emulateMedia({colorScheme:theme}); await check(`${theme}-agy-quota`); }
-  // Render a secret-free login snapshot through the real preload subscription.
   await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('cat:state',{
     signedIn:false,busy:false,error:null,login:{kind:'idle'},devices:[],updatedAt:null,demo:false,selectedDeviceIds:[],deviceOrder:[],
   }));

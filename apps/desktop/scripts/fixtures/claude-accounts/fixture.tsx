@@ -7,8 +7,6 @@ import { getDataOwnerGeneration } from '../../../src/renderer/contexts/dataOwner
 import { AddProviderWizard } from '../../../src/renderer/components/settings/AddProviderWizard';
 import { getToastSnapshot } from '../../../src/renderer/lib/toast';
 
-// The isolated preview uses an insecure custom origin; packaged Cindy exposes
-// Web Crypto randomUUID. Supply that browser API here, without replacing app logic.
 if (!crypto.randomUUID) Object.defineProperty(crypto, 'randomUUID', { value: () => {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;

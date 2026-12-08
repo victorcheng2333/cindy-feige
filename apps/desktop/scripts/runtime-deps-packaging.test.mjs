@@ -69,7 +69,6 @@ it('reuses exact visible packages, preserves shadowed versions and terminates cy
     expect(fs.existsSync(path.join(modules, 'parent', 'node_modules', 'common'))).toBe(false);
     const childModules = path.join(modules, 'parent', 'node_modules', 'child', 'node_modules');
     expect(fs.existsSync(path.join(childModules, 'common'))).toBe(true);
-    // A nearer v2 shadows root v1, so leaf needs its own v1 even though root has it.
     expect(fs.existsSync(path.join(childModules, 'leaf', 'node_modules', 'common'))).toBe(true);
     expect(fs.existsSync(path.join(childModules, 'leaf', 'node_modules', 'parent'))).toBe(false);
   } finally {
@@ -112,10 +111,6 @@ it('removes only generated snapshots from the packaged migration metadata', () =
   }
 });
 
-// Regression (2026-11-26): an outer single-item `{...}` brace in asar.unpack is
-// treated as literal braces by minimatch, preventing sharp-libvips, node-pty and
-// sherpa-onnx dynamic libraries from unpacking and crashing packaged startup.
-// Minimal failing input: asar.unpack pattern matched via @electron/asar's minimatch; tier: unit.
 it('matches required native dynamic libraries and helpers in forge.config.ts asar.unpack', () => {
   const config = fs.readFileSync(path.resolve('forge.config.ts'), 'utf8');
   const unpack = config.match(/asar:\s*\{\s*unpack:\s*'([^']+)'/)?.[1];

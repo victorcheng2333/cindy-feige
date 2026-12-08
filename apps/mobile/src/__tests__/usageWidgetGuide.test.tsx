@@ -15,18 +15,34 @@ const mock = vi.hoisted(() => ({
   action: undefined as { onPress(): void } | undefined,
 }));
 
-vi.mock('react-native', () => ({ Platform: mock.platform, View: ({ children, accessibilityRole, accessibilityLabel }: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string }) =>
-  <div role={accessibilityRole === 'image' ? 'img' : undefined} aria-label={accessibilityLabel}>{children}</div>, StyleSheet: { create: (s: unknown) => s }, ScrollView: () => null }));
+vi.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: () => ({ remove: () => {} }),
+  },
+  Platform: mock.platform,
+  RefreshControl: () => null,
+  View: ({ children, accessibilityRole, accessibilityLabel }: { children?: ReactNode; accessibilityRole?: string; accessibilityLabel?: string }) =>
+    <div role={accessibilityRole === 'image' ? 'img' : undefined} aria-label={accessibilityLabel}>{children}</div>,
+  StyleSheet: { create: (s: unknown) => s },
+  ScrollView: () => null,
+}));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock('expo-router', () => ({
   useRouter: () => ({}),
   useNavigation: () => ({ getState: () => mock.navState, reset: mock.reset }),
   useLocalSearchParams: () => ({}),
+  useIsFocused: () => true,
   Stack: { Toolbar: Object.assign(({ children }: { children: ReactNode }) => children, {
     Button: (props: { onPress(): void }) => { mock.nativeButton = true; mock.action = props; return null; },
   }) },
 }));
-vi.mock('@/auth/AuthContext', () => ({ useAuth: () => ({ initialized: true, isAuthenticated: true }) }));
+vi.mock('@/auth/AuthContext', () => ({
+  useAuth: () => ({ initialized: true, isAuthenticated: true, accountGeneration: 1, user: { id: 'user-a' } }),
+}));
+vi.mock('@/device-link/DeviceLinkContext', () => ({
+  useDeviceLink: () => ({ invoke: vi.fn(), readDeviceList: vi.fn(async () => ({ devices: [] })), status: 'offline' }),
+}));
 vi.mock('@/utils/backGuard', async () => {
   const actual = await vi.importActual<typeof import('@/utils/backGuard')>('@/utils/backGuard');
   return { ...actual, goBackGuarded: vi.fn() };
@@ -40,12 +56,24 @@ vi.mock('@/components/MobilePrimitives', () => ({
   MainWindowActionButton: ({ action }: { action: { onPress(): void; label: string } }) =>
     <button onClick={action.onPress}>{action.label}</button>,
   MainWindowEmptyState: () => null,
+  MainWindowOptionButton: () => null,
 }));
 vi.mock('@/session/CompanionSheet', () => ({
   CompanionSheet: ({ visible, children }: { visible: boolean; children: ReactNode }) => visible ? <section>{children}</section> : null,
 }));
-vi.mock('@/widgets/UsageDashboard', () => ({ useAutomaticUsage: () => null, useUsageState: () => null }));
-vi.mock('@/widgets/usageWidgetSync', () => ({ get usageWidgetsSupported() { return mock.supported; } }));
+vi.mock('@/widgets/UsageDashboard', () => ({
+  AllComputersUsageDashboard: () => null,
+  UsageDashboard: () => null,
+  useAutomaticUsage: () => null,
+  useUsageState: () => null,
+  useUsageWidgetStore: () => null,
+}));
+vi.mock('@/widgets/usageWidgetSync', () => ({
+  get usageWidgetsSupported() { return mock.supported; },
+  automaticUsageState: () => null,
+  usageStateForDevice: () => null,
+  refreshAllUsageWidgetComputers: vi.fn(async () => false),
+}));
 vi.mock('@/platform/chrome', () => ({
   SimpleStackHeader: ({ action, rightToolbar }: { action?: typeof mock.action; rightToolbar?: ReactNode }) => {
     if (rightToolbar) expect(action).toBeUndefined();
@@ -89,7 +117,6 @@ it.each([
     expect(guide.textContent).toContain(text);
   }
   expect(guide.querySelector('[role=img]')?.getAttribute('aria-label')).toBe(zh.widgetGuideExample);
-  // Only iOS offers these widgets on the Lock Screen.
   for (const text of [zh.widgetGuideLock, zh.widgetGuideLockIOS]) {
     expect(guide.textContent?.includes(text)).toBe(OS === 'ios');
   }
@@ -109,8 +136,6 @@ it.each([
   expect(mock.action).toBeUndefined();
 });
 
-// Cold-start widget deep link into UsageScreen (unit, rendered UsageScreen): when `usage` is the
-// only route in the stack, UsageScreen seeds `index` underneath so native swipe-back works.
 it('seeds index underneath usage on cold start so swipe-back returns to home', () => {
   mock.navState = { index: 0, routes: [{ key: 'usage-cold', name: 'usage' }], routeNames: ['index', 'usage'] };
   act(() => root.render(<UsageScreen />));

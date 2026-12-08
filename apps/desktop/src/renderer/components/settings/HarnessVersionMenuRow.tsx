@@ -13,22 +13,16 @@ import { Spinner } from '@/components/ui/spinner';
 import { useHarnessPreference } from '@/hooks/useHarnessPreference';
 import { toast } from '@/lib/toast';
 
-/** Shared About geometry so every harness row and menu stays identical to Pi's. */
 export const HARNESS_MENU_ITEM_CLASS = 'gap-3';
 
-/** One harness, one row: the version pill opens that harness's action menu. */
 export function HarnessVersionMenuRow({ harnessKind, label, manageLabel, version, status, pending, testId, children }: {
-  /** Harness id(claude-code / codex / pi / antigravity):菜单顶部带「在模型选择器中显示」开关。 */
   harnessKind: string;
   label: string;
   manageLabel: string;
-  /** 尚无可显示版本的 Harness 可以不传。 */
   version?: string;
   status: string;
-  /** Shows the spinner before the status while a check or install is running. */
   pending: boolean;
   testId?: string;
-  /** 版本与更新操作;没有时菜单只有显示开关。 */
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -77,7 +71,6 @@ export function HarnessVersionMenuRow({ harnessKind, label, manageLabel, version
   );
 }
 
-/** Menu action with its target version right-aligned; "—" until a version is known. */
 export function HarnessVersionMenuItem({ label, version, disabled, onSelect }: {
   label: string;
   version: string | null | undefined;

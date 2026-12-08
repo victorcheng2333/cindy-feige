@@ -38,8 +38,6 @@ export default {
     } else {
       const percent = monthly ? '35' : '77';
       const percentText = await ui.t('quotaCard.remainingPercent', { percent });
-      // Embedded quota rows show the number compactly; the full meaning remains
-      // on the visible value's title and the progressbar's accessibility text.
       const value = settings.getByTitle(percentText, { exact: true });
       await value.waitFor();
       assert.equal(await value.textContent(), `${percent}%`);

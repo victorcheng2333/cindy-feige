@@ -8,7 +8,6 @@ export function supportsAntigravityQuota(version: string): boolean {
   return major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 12)));
 }
 
-/** agy --output-format json --print /usage produces a zero-turn command receipt. */
 export function parseAntigravityQuota(stdout: string, fetchedAtMs: number): AntigravityQuotaSnapshot | null {
   let result: {
     status?: string;
@@ -26,8 +25,6 @@ export function parseAntigravityQuota(stdout: string, fetchedAtMs: number): Anti
 
   const windows = new Map<string, AntigravityQuotaWindow>();
   groupsLoop: for (const group of groups) {
-    // Keep any readable label (e.g. `gemini_3_pro`, `Pro: Thinking`); drop control and
-    // invisible format characters, and bound the length shown in the UI and the cats.
     const name = typeof group?.name === 'string' ? group.name.trim() : '';
     if (!/^[^\p{C}]{1,80}$/u.test(name) || !/[\p{L}\p{N}]/u.test(name) || !Array.isArray(group.buckets)) continue;
     for (const bucket of group.buckets) {
@@ -48,7 +45,6 @@ export function parseAntigravityQuota(stdout: string, fetchedAtMs: number): Anti
   return windows.size ? { windows: [...windows.values()], fetchedAtMs } : null;
 }
 
-/** Validates a persisted quota cache snapshot against the same structural bounds as live `/usage`. */
 export function sanitizeAntigravityQuotaSnapshot(
   raw: unknown,
   nowMs: number,

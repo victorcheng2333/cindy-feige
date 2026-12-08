@@ -12,11 +12,6 @@ import {
 } from '@cindy/maker-shared';
 import type { AgentKind } from '../types/common.js';
 
-/**
- * Compile-time bidirectional exhaustiveness guard between `AgentKind` and the
- * shared personalization support matrix. Adding or removing a harness in
- * `AgentKind` without updating `HARNESS_PERSONALIZATION_SUPPORT` fails tsc here.
- */
 type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 const _assertPersonalizationHarnessExhaustive: AssertExact<
   AgentKind,

@@ -15,12 +15,10 @@ const ip = (address: string) => address.replace(/^::ffff:/, '');
 export interface SharingNetworkSample {
   mbps: number;
   rttMs: number;
-  /** Spread of UDP echo round trips, not RTP inter-arrival jitter. */
   variationMs: number;
   loss: number;
 }
 
-/** Conservative initial policy, not an Apple 2K bitrate specification. */
 export function sharingNetworkQuality(
   sample: SharingNetworkSample | null,
 ): 'good' | 'limited' | 'unknown' {
@@ -30,7 +28,6 @@ export function sharingNetworkQuality(
     : 'limited';
 }
 
-/** One bounded stream at a time per host. No user data, persistent port or external tool. */
 export class SystemSharingNetworkProbeHost {
   private entry: { peer: string; id: string; stop: () => void } | null = null;
   private nextStart = 0;
@@ -82,7 +79,6 @@ export class SystemSharingNetworkProbeHost {
         const newline = pending.indexOf('\n');
         if (newline < 0) return;
         const line = pending.slice(0, newline);
-        // Exactly one message per stage. A pipelined request cannot skip authentication.
         if (newline !== pending.length - 1) return void socket.destroy();
         pending = '';
         if (!authenticated) {
@@ -95,7 +91,6 @@ export class SystemSharingNetworkProbeHost {
         }
         if (line !== 'download') return void socket.destroy();
         socket.off('data', receive);
-        // No further request bytes are accepted during the stream.
         socket.on('data', () => socket.destroy());
         const block = randomBytes(64 * 1024);
         let bytes = 0;
@@ -132,7 +127,6 @@ export class SystemSharingNetworkProbeHost {
       settle(null);
     };
     const lease = setTimeout(stop, LEASE_MS);
-    // Also clean up promptly when authorization changes without an end message.
     const boundary = setInterval(() => {
       if (!current()) stop();
     }, 100);
@@ -155,7 +149,6 @@ export class SystemSharingNetworkProbeHost {
       if (sequence >= ECHOES || seen.has(sequence)) return;
       seen.add(sequence);
       echoes++;
-      // Same-size echo to the authenticated TCP peer; no arbitrary destination or amplification.
       udp.send(message, remote.port, remote.address, () => {});
     });
     server.on('error', stop);
@@ -182,7 +175,6 @@ export class SystemSharingNetworkProbeHost {
   }
 }
 
-/** The peer proof and token arrive over Device Link; samples travel directly to the selected IP. */
 export function measureSharingNetwork(
   host: string,
   raw: unknown,
@@ -249,7 +241,6 @@ export function measureSharingNetwork(
       if (ready !== 'ready\n') return finish(null);
       ready = '';
       accepted = true;
-      // Resolve the hostname once: UDP uses the exact endpoint selected by TCP.
       const endpoint = ip(socket.remoteAddress ?? '');
       if (net.isIP(endpoint) !== 4) return finish(null);
       udp.on('message', (message, remote) => {

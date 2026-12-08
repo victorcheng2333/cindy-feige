@@ -1,17 +1,3 @@
-/**
- * Generic ACP v1 engine, driven through its public entry `openAcpSession` against
- * an in-memory ACP agent (no subprocess, no network).
- *
- * 测试价值
- * - 生产入口与可观察结果：openAcpSession / AcpSession 的公开方法；断言 Cindy 看到的
- *   AgentEvent 序列，以及发回 Agent 的 JSON-RPC（权限选项、session/cancel、resume 方法）。
- * - 规则依据：docs/plans/acp-plugin-bridge.md「一、maker-core：通用 ACP 引擎」的行为映射表；
- *   ACP v1 规范（cancel 后对未决权限请求回 cancelled；每会话同时一个 prompt；load 回放不重复展示）。
- * - 现有覆盖缺口：新模块，无既有覆盖。
- * - 最小失败输入：见各用例（例如等待权限确认时 abort、对端进程中途退出、仅支持 loadSession 的恢复）。
- * - tier：unit（进程内假对端，无真实等待；宽限期用 fake timers）。
- */
-
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,7 +32,6 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** Agent side of an ACP connection, scripted by each test. */
 function createFakeAgent(options: FakeAgentOptions = {}) {
   const lineListeners = new Set<(line: string) => void>();
   const closeListeners = new Set<(info: AcpTransportClosed) => void>();
@@ -80,7 +65,7 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
 
   const receive = async (message: AcpRecord): Promise<void> => {
     if (typeof message.method === 'string') {
-      if (message.id === undefined) return; // notification (session/cancel)
+      if (message.id === undefined) return;
       const handler = handlers[message.method];
       try {
         if (!handler) throw Object.assign(new Error('Method not found'), { code: -32601 });
@@ -137,12 +122,10 @@ function createFakeAgent(options: FakeAgentOptions = {}) {
     rawLine(line: string) {
       for (const listener of [...lineListeners]) listener(line);
     },
-    /** Resolves with the full JSON-RPC response, including `error` replies. */
     requestPermissionResponse,
     requestPermission(params: AcpRecord): Promise<AcpRecord> {
       return requestPermissionResponse(params).then(response => (response.result ?? {}) as AcpRecord);
     },
-    /** `elicitation/create` (agy's `ask_question`); resolves with the full JSON-RPC response. */
     requestElicitationResponse(params: AcpRecord): Promise<AcpRecord> {
       return agentRequest('elicitation/create', params);
     },
@@ -168,7 +151,6 @@ async function open(agent: FakeAgent, extra: Partial<OpenAcpSessionOptions> = {}
   return { session, events, ended };
 }
 
-// Absolute on every platform; never read (images are injected through readFile).
 const SHOT = resolve('attachments', 'shot.png');
 const NOTES = resolve('attachments', 'notes.md');
 
@@ -187,7 +169,7 @@ describe('ACP line decoder (host stdout chunks)', () => {
     const lines: string[] = [];
     const decoder = new AcpLineDecoder((line) => lines.push(line));
     const bytes = new TextEncoder().encode('{"a":"你好"}\r\n\n{"b":1}\n{"c":2}');
-    decoder.push(bytes.slice(0, 8)); // cuts inside a multi-byte character
+    decoder.push(bytes.slice(0, 8));
     decoder.push(bytes.slice(8));
     decoder.flush();
     expect(lines).toEqual(['{"a":"你好"}', '{"b":1}', '{"c":2}']);
@@ -213,7 +195,6 @@ describe('openAcpSession handshake', () => {
     });
     const [initialize, sessionNew] = agent.sent;
     expect(initialize).toMatchObject({ method: 'initialize', params: { protocolVersion: 1 } });
-    // Without `elicitation.form` agy prints `ask_question` options as plain text instead of asking Cindy.
     expect((initialize.params as AcpRecord).clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
     });
@@ -244,7 +225,6 @@ describe('openAcpSession handshake', () => {
       agentCapabilities: caps,
       handlers: {
         [method]: () => {
-          // A load replays history before answering; Cindy already has it on screen.
           agent.update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old question' } }, 'old-1');
           agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old answer' } }, 'old-1');
           return {};
@@ -305,7 +285,6 @@ describe('AcpSession turns', () => {
       'session_id:', 'status:',
       'thinking:start', 'thinking:delta', 'thinking:delta', 'thinking:final',
       'text:delta', 'text:final',
-      // start, input patch, then the completed diff as Codex-shaped `changes` for the diff view
       'tool_use:', 'tool_use:', 'tool_use:', 'tool_result_full:', 'tool_result:done',
       'text:delta', 'text:final',
       'done:',
@@ -325,10 +304,6 @@ describe('AcpSession turns', () => {
     expect(events.every((event) => event.turnScope === undefined)).toBe(true);
   });
 
-  // Tier: unit. Production entry: `openAcpSession` → `session/prompt` result → turn end events.
-  // Rule: ACP v1 StopReason `max_tokens` means the reply was cut off; Cindy's shared `output-limit`
-  // reason (as Pi reports it) tells the user the answer is incomplete. Before this fix the turn
-  // ended as an ordinary `done: completed`, so a truncated answer looked finished.
   it('reports a max_tokens stop as an output-limit error and keeps the partial reply', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
@@ -349,9 +324,6 @@ describe('AcpSession turns', () => {
     await session.close();
   });
 
-  // Tier: unit. Production entry: `openAcpSession` → `tool_use` input patch. Basis: live agy 1.5.20
-  // trace (2026-12-01): a completed `edit_file` carries the whole file as `oldText`/`newText`.
-  // Gap: Agy edit rows had no diff view or +N/-N; the row renderer reads Codex-shaped `changes`.
   it('attaches a completed Agy edit as Codex-shaped changes for the diff view', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
@@ -369,10 +341,6 @@ describe('AcpSession turns', () => {
     await session.close();
   });
 
-  // Review (2026-12-01): a rewrite of most of a large file was diffed with no limit, twice (row
-  // and result text), synchronously in the desktop main process: 8,000 changed lines took 11.8 s
-  // each, and the row stored a patch nearly as large as the file again. Such edits now keep the
-  // plain row and a short result line, without the slow diff.
   it('keeps the plain row, without a slow diff, for an edit too large to diff quickly', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
@@ -394,8 +362,6 @@ describe('AcpSession turns', () => {
     await session.close();
   });
 
-  // Re-review P3 (2026-12-01): the edit-length limit also dropped the cheap diff of a large new
-  // file (5,000 added lines), losing its +N and the result diff.
   it('keeps the diff of a large new file, which is cheap to compute', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
@@ -413,11 +379,6 @@ describe('AcpSession turns', () => {
     await session.close();
   });
 
-  // Tier: unit. Production entry: `openAcpSession` → `tool_use` events.
-  // Rule: plugin result cards pair on `mcpToolName` (`mcp:<server>:<tool>`, as the generic ACP
-  // engine emits) and read `ghost_id` from the tool input (MessageStream ghost-card pairing).
-  // Agy nests MCP arguments in `call_mcp_tool { ServerName, ToolName, Arguments }`, so its plugin
-  // calls rendered as generic rows. Minimal failing input: one nested and one resumed-form call.
   it('names Agy MCP calls and unwraps their arguments so plugin cards can pair', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent, {
@@ -443,9 +404,6 @@ describe('AcpSession turns', () => {
     await session.close();
   });
 
-  // Tier: unit. Production entry: `AcpUpdateTranslator` via `openAcpSession`.
-  // Gap: ACP agents may send late title/kind/locations in `tool_call_update` without changing `rawInput`.
-  // Minimal failing input: initial `tool_call` with bare title/no kind, followed by `tool_call_update` with title/kind/locations.
   it('emits an input patch when tool_call_update enriches title, kind, or locations', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
@@ -475,7 +433,6 @@ describe('AcpSession turns', () => {
     ]);
   });
 
-  // A native checklist snapshot must reach the existing plan card with one stable ID.
   it('publishes updates to the same plan card during a prompt', async () => {
     const agent = createFakeAgent();
     const { session, events, ended } = await open(agent);
@@ -512,8 +469,6 @@ describe('AcpSession turns', () => {
     expect(events.filter((event) => event.type === 'done')).toHaveLength(1);
   });
 
-  // 协作 Worker 的角色说明：插件引擎不收 Cindy system prompt，只能随第一条消息送达（docs/plans/acp-plugin-bridge.md 第二期「协作」）。
-  // 缺口：未覆盖时说明可能每条都带（浪费上下文）或恢复后重复；最小失败输入：新会话连发两条、恢复后发一条。
   it('sends the host briefing once, ahead of the first message of a new session only', async () => {
     const agent = createFakeAgent();
     const { session } = await open(agent, { briefing: 'You are a Worker.' });
@@ -589,10 +544,6 @@ describe('AcpSession permissions', () => {
     }
   });
 
-  // Production entry: `session/request_permission` → InteractionRequest. Rule: the card, mobile
-  // notification and IM card summarise by tool name (`describePermissionAction`, maker-shared
-  // interaction.ts). Agy names calls by English title with its own keys, so cards showed the
-  // title plus a JSON dump ("Run npm test" + {"CommandLine":...}). Shapes are agy 1.5.x rawInput.
   it.each([
     {
       name: 'shell command',
@@ -615,7 +566,6 @@ describe('AcpSession permissions', () => {
       card: { toolName: 'mcp__cindy_helper__list_tools', input: { query: 'x' } },
     },
     {
-      // A command must stay a command even if its input happens to carry MCP-looking fields.
       name: 'command with MCP-looking arguments',
       toolCall: { toolCallId: 'c6', title: 'Run cleanup', kind: 'execute', rawInput: { CommandLine: 'rm -rf build', ServerName: 'cindy_helper', ToolName: 'list_tools' } },
       card: { toolName: 'Bash', input: { command: 'rm -rf build' } },
@@ -638,9 +588,6 @@ describe('AcpSession permissions', () => {
     await session.close();
   });
 
-  // ACP v1 error.mdx: -32601 means the receiver does not implement the method, and an unknown
-  // session is -32002. Before this fix a request naming another session was answered
-  // "Method not found", telling the agent this client cannot handle permissions at all.
   it('fails closed with resource-not-found for a permission request naming another session', async () => {
     const agent = createFakeAgent();
     const { session } = await open(agent, { permissionMode: 'bypassPermissions' });
@@ -667,7 +614,6 @@ describe('AcpSession permissions', () => {
   });
 
   it('answers a plain Allow with the remembered grant when the agent offers no one-time approval', async () => {
-    // Channel cards, Agent Island and older clients can only send a plain Allow.
     const agent = createFakeAgent();
     const { session } = await open(agent, { permissionMode: 'ask' });
     const seen: InteractionRequest[] = [];
@@ -700,8 +646,6 @@ describe('AcpSession permissions', () => {
     await session.close();
   });
 
-  // Gap: native fixed-choice questions (`interaction_*`) share `session/request_permission`;
-  // Full access must never auto-answer them, and permission mode changes must not cancel them.
   it('routes interaction_* requests to ask_user_question even in Full access and preserves security warnings on permissions', async () => {
     const agent = createFakeAgent();
     const { session } = await open(agent, { permissionMode: 'bypassPermissions' });
@@ -771,7 +715,6 @@ describe('AcpSession permissions', () => {
   });
 });
 
-// `elicitation/create` exactly as agy 1.5.25 sends it for `ask_question` (captured 2026-12-06).
 const AGY_ONE_QUESTION = {
   toolCallId: 'call_137',
   mode: 'form',
@@ -811,11 +754,6 @@ const AGY_TWO_QUESTIONS = {
   },
 };
 
-// 测试价值
-// - 生产入口：agy 的 `ask_question` 经 `elicitation/create` 进入 AcpSession，断言 Cindy 收到的提问卡片
-//   与回给 agy 的 ElicitationResult。
-// - 缺口：Agy 通道原先不声明 `elicitation`，agy 只能把选项写成「- [1] (Recommended) …」纯文本并结束本轮。
-// - 最小失败输入：上面两份 agy 1.5.25 真实请求。tier：unit。
 describe('AcpSession ask_question cards', () => {
   it('shows agy ask_question as a native question card even in Full access and returns the chosen option', async () => {
     const agent = createFakeAgent();
@@ -840,7 +778,6 @@ describe('AcpSession ask_question cards', () => {
       }],
     });
     expect(seen[0]!.requestId).toMatch(/^acp-elicitation-/);
-    // agy's generic "The agent has a question." is neither shown nor used as the header chip.
     const card = seen[0] as Extract<InteractionRequest, { kind: 'ask_user_question' }>;
     expect(card.questions[0]).not.toHaveProperty('header');
     await session.close();
@@ -897,13 +834,12 @@ describe('AcpSession ask_question cards', () => {
       const seen: InteractionRequest[] = [];
       session.setInteractionResolver((request) => {
         seen.push(request);
-        return new Promise<InteractionDecision>(() => {}); // user is still thinking
+        return new Promise<InteractionDecision>(() => {});
       });
       await session.send({ type: 'user', content: 'ask me' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
       const answer = agent.requestElicitationResponse(AGY_ONE_QUESTION);
       await vi.waitFor(() => expect(seen).toHaveLength(1));
-      // The inactivity watchdog must not end a turn that is waiting on the user.
       await vi.advanceTimersByTimeAsync(5_000);
       expect(events.some(event => event.type === 'error')).toBe(false);
       expect(session.isTurnRunning()).toBe(true);
@@ -955,8 +891,6 @@ describe('AcpSession ask_question cards', () => {
     await session.close();
   });
 
-  // Desktop rejects a card whose requestId is already pending in any task (#14791). Per-task
-  // counters gave two Agy tasks the same `acp-permission-1`, so the second card was denied unseen.
   it('gives every card a requestId that is unique across concurrent Agy tasks', async () => {
     const ids: string[] = [];
     for (const task of ['A', 'B']) {
@@ -985,7 +919,7 @@ describe('AcpSession stop and failure', () => {
   it('stop while a permission prompt is open: cancels the prompt, answers cancelled, ends the turn as cancelled', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent);
-    session.setInteractionResolver(() => new Promise<InteractionDecision>(() => {})); // user never answers
+    session.setInteractionResolver(() => new Promise<InteractionDecision>(() => {}));
     await session.send({ type: 'user', content: 'go' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
     agent.update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Delete build/', kind: 'delete', status: 'pending' });
@@ -1037,11 +971,9 @@ describe('AcpSession stop and failure', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(events.at(-1)).toMatchObject({ type: 'done', data: { status: 'cancelled' } });
     expect(close).toHaveBeenCalledOnce();
-    // The product must keep this runtime until the host confirms its exit.
     expect(onEnded).not.toHaveBeenCalled();
     await expect(session.send({ type: 'user', content: 'again' })).rejects.toThrow('closed');
     expect(agent.prompts).toHaveLength(1);
-    // A late answer for the abandoned prompt must not produce a second turn end.
     agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
     await vi.advanceTimersByTimeAsync(0);
     expect(events.filter((event) => event.type === 'done')).toHaveLength(1);
@@ -1116,9 +1048,6 @@ describe('AcpSession model and effort', () => {
     await expect(session.setModel('gpt-x')).rejects.toThrow('does not offer');
   });
 
-  // Ported from upstream a3574a238b (generic ACP engine). Agy writes the set_config_option answer
-  // and the `config_option_update` that follows into one stdout chunk; applying the answer after
-  // `await` (a microtask later) put the older state last. Minimal failing input: both lines back to back.
   it('applies a set_config_option answer in wire order so a newer update right behind it wins', async () => {
     const withModel = (value: string) => configOptions.map((option) => option.id === 'model' ? { ...option, currentValue: value } : option);
     const agent = createFakeAgent({ configOptions, handlers: { 'session/set_config_option': () => new Promise(() => {}) } });
@@ -1159,8 +1088,6 @@ describe('AcpSession model and effort', () => {
   });
 });
 
-// 2026-11-19:Antigravity(agy 1.5.12)在 configOptions 里公布 mode = default / accept-edits / auto / plan；
-// 用户决定权限菜单显示 Agent 的模式并保留「全部允许」，插件基座通用。
 describe('AcpSession agent modes', () => {
   const configOptions = [
     {
@@ -1190,13 +1117,10 @@ describe('AcpSession agent modes', () => {
     ]);
     await session.setPermissionMode('acceptEdits');
     await session.setPermissionMode('plan');
-    // Cindy's Full access policy runs on top of the native default mode.
     await session.setPermissionMode('bypassPermissions');
     expect(modeChanges(agent)).toEqual(['accept-edits', 'plan', 'default']);
   });
 
-  // Regression: live Agy accepts a mode RPC during a permission request.
-  // The composer must apply it without approving the earlier request or stopping the turn.
   it('switches to Auto during a reply and cancels the pending approval', async () => {
     const agent = createFakeAgent({
       configOptions,
@@ -1253,8 +1177,6 @@ describe('AcpSession agent modes', () => {
   });
 });
 
-// Regression (2026-11-21): in Auto every request Agy escalated (reads outside the task
-// folder) went straight to the user. Escalations now go through Cindy Auto-review first.
 describe('AcpSession Cindy Auto-review', () => {
   const READ_OUTSIDE = {
     toolCall: { toolCallId: 'r1', title: 'Read', kind: 'read', locations: [{ path: '/other/repo/a.ts' }], rawInput: { Path: '/other/repo/a.ts' } },
@@ -1331,7 +1253,7 @@ describe('AcpSession Cindy Auto-review and Stop', () => {
       permissionMode: 'auto',
       reviewPermission: (_toolCall, signal) => {
         reviewSignal = signal;
-        return new Promise(() => {}); // never settles on its own
+        return new Promise(() => {});
       },
     });
     await session.send({ type: 'user', content: 'go' });
@@ -1345,9 +1267,6 @@ describe('AcpSession Cindy Auto-review and Stop', () => {
   });
 });
 
-// Measured against agy 1.5.13 (2026-11): a second session/prompt during a turn steers
-// it. The earlier request returns end_turn without usage at once; the newest request ends
-// the turn with usage, or `cancelled` with usage after session/cancel.
 describe('AcpSession steering by prompt', () => {
   const USAGE = { inputTokens: 100, outputTokens: 20, cachedReadTokens: 50, cachedWriteTokens: 0 };
 
@@ -1472,14 +1391,6 @@ describe('AcpSession steering by prompt', () => {
   });
 });
 
-// Unit: Agy resolves `session/prompt` with `end_turn` as soon as the model yields
-// to wait for a backgrounded command, while the command's `tool_call` remains
-// in_progress and later wakes the agent up via `session/update`.
-// Gap: existing ACP turn tests settle every tool before `end_turn`; without this,
-// Cindy prematurely emits `done` + fake `done` tool results and marks the wakeup
-// as `turnScope: 'background'`, hiding running status on desktop and mobile.
-// Minimal failing input: `continueWhileToolsPending: true` + `end_turn` while one
-// non-daemon tool is still `in_progress`.
 describe('AcpSession background tool continuation', () => {
   const fastDelays = { afterToolSettledMs: 60, afterThinkingMs: 80, afterTextMs: 25 };
 
@@ -1498,12 +1409,10 @@ describe('AcpSession background tool continuation', () => {
     agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
     await vi.waitFor(() => expect(events.some((e) => e.type === 'text' && (e.data as AcpRecord).isFinal === true)).toBe(true));
 
-    // Turn must remain running: no `done`, no synthetic `tool_result`.
     expect(session.isTurnRunning()).toBe(true);
     expect(events.some((e) => e.type === 'done')).toBe(false);
     expect(events.some((e) => e.type === 'tool_result')).toBe(false);
 
-    // Background command finishes later and wakes Agy up to write the final answer.
     agent.update({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'bg-cmd',
@@ -1516,7 +1425,6 @@ describe('AcpSession background tool continuation', () => {
 
     await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
     expect(session.isTurnRunning()).toBe(false);
-    // No duplicate tool_use row when the real completion arrives, and no background turnScope.
     expect(events.filter((e) => e.type === 'tool_use')).toHaveLength(1);
     expect((events.find((e) => e.type === 'tool_result_full')?.data as AcpRecord).fullText).toContain('104 passed');
     expect(events.every((e) => e.turnScope === undefined)).toBe(true);
@@ -1617,9 +1525,6 @@ describe('AcpSession background tool continuation', () => {
     await session.close();
   });
 
-  // Unit: fire-and-forget async launchers like `invoke_subagent` return `completed`
-  // immediately before `end_turn` while the subagent runs asynchronously.
-  // Minimal failing input: `Run invoke_subagent` completes, then `session/prompt` resolves `end_turn`.
   it('keeps the foreground turn alive across end_turn after invoke_subagent completes until the subagent wakes the parent', async () => {
     vi.useFakeTimers();
     try {
@@ -1649,12 +1554,10 @@ describe('AcpSession background tool continuation', () => {
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.waitFor(() => expect(events.some((e) => e.type === 'text' && (e.data as AcpRecord).isFinal === true)).toBe(true));
 
-      // Advance well past all fast idle timers: must STAY running while waiting for subagent wakeup.
       await vi.advanceTimersByTimeAsync(500);
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some((e) => e.type === 'done')).toBe(false);
 
-      // Subagent finishes and wakes parent up; parent writes final response and settles cleanly.
       agent.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Review passed.' } });
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Shipped.' } });
       await vi.advanceTimersByTimeAsync(fastDelays.afterTextMs + 5);
@@ -1695,8 +1598,6 @@ describe('AcpSession background tool continuation', () => {
     await session.close();
   });
 
-  // Gap: mid-turn warning after tool calls, stopReason='refusal', prompt inactivity timeout,
-  // background hold ceiling, and deterministic usage_update / checkBackgroundActivity settlement.
   it('promotes mid-turn warnings and bare refusal stopReasons to terminal errors and latches rollover on broken sessions', async () => {
     const agent = createFakeAgent();
     const onSessionBroken = vi.fn();
@@ -1720,14 +1621,12 @@ describe('AcpSession background tool continuation', () => {
     expect(session.getUsageSnapshot().needsRollover).toBe(true);
     expect(onSessionBroken).toHaveBeenCalledOnce();
 
-    // A bare `refusal` stopReason (no assistant text) surfaces via classifyRefusal as a terminal quota error.
     await session.send({ type: 'user', content: 'retry' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
     agent.prompts[1]!.settle.resolve({ stopReason: 'refusal' });
     await vi.waitFor(() => expect(events.filter(e => e.type === 'error')).toHaveLength(2));
     expect(events.at(-1)?.data).toMatchObject({ reason: 'agy-rate-limited', sdkError: 'rate_limit', isTerminal: true });
 
-    // A content refusal that streamed real assistant text must stay a completed reply, not a quota error.
     await session.send({ type: 'user', content: 'unsafe' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(3));
     agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I cannot help with that.' } });
@@ -1746,18 +1645,15 @@ describe('AcpSession background tool continuation', () => {
       });
       await session.send({ type: 'user', content: 'stall' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
-      // Running tool pauses the inactivity timer.
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'slow-t', title: 'Run slow', kind: 'execute', status: 'in_progress' });
       await vi.advanceTimersByTimeAsync(1_000);
       expect(events.some(e => e.type === 'error')).toBe(false);
-      // Once the tool completes and the model goes silent past 500ms, the prompt times out.
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'slow-t', status: 'completed' });
       await vi.advanceTimersByTimeAsync(500);
       expect(events.at(-1)).toMatchObject({ type: 'error', data: { reason: 'acp-prompt-timeout', isTerminal: true } });
       expect(agent.methods()).toContain('session/cancel');
       await session.close();
 
-      // Background hold ceiling settles a turn if the agent loses a completion event.
       const bgAgent = createFakeAgent();
       const { session: bgSession, events: bgEvents } = await open(bgAgent, {
         continueWhileToolsPending: true,
@@ -1794,11 +1690,9 @@ describe('AcpSession background tool continuation', () => {
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(50);
-      // Native inbox still has an unread high-priority wake, so turn stays running.
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // Wakeup reply streams and closes with usage_update once inbox is clear.
       state = { pendingReply: false, activeSubagents: false };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Subagent reported back.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 1000, size: 100_000 });
@@ -1811,9 +1705,6 @@ describe('AcpSession background tool continuation', () => {
     }
   });
 
-  // Regression: P1 review fixes for background poll settling, overlapping probes, Full Access hold
-  // ceiling, intermediate usage_update, historical subagent records, abort-vs-watcher race, and
-  // interaction_ label precedence / malformed cancellation.
   it('settles once delayed pendingReply clears and does not prematurely end multi-step wakeups on tool/thinking usage_update', async () => {
     vi.useFakeTimers();
     try {
@@ -1836,13 +1727,10 @@ describe('AcpSession background tool continuation', () => {
       });
       await session.send({ type: 'user', content: 'bg' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
-      // Probe 1 sees pendingReply: true -> enters background wait with settleWhenClear = true.
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(100);
-      // Probe 2 is now in flight; an intermediate tool + usage_update must NOT end the turn.
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'step-tool', title: 'Read', status: 'completed' });
       agent.update({ sessionUpdate: 'usage_update', used: 500, size: 100_000 });
-      // Thinking + usage_update must NOT end the turn either.
       agent.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Planning...' } });
       agent.update({ sessionUpdate: 'usage_update', used: 600, size: 100_000 });
       const finishInFlight = resolveInFlight as ((value: { pendingReply: boolean; activeSubagents: boolean | null }) => void) | undefined;
@@ -1851,7 +1739,6 @@ describe('AcpSession background tool continuation', () => {
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // Final text + usage_update arrives while pendingReply is still flushing, then clears next poll.
       state = { pendingReply: true, activeSubagents: false };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All done.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 900, size: 100_000 });
@@ -1882,7 +1769,6 @@ describe('AcpSession background tool continuation', () => {
       });
       await session.send({ type: 'user', content: 'schedule with stale subagent' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
-      // Schedule launch while historical subagents directory reports activeSubagents: false.
       agent.update({
         sessionUpdate: 'tool_call',
         toolCallId: 'sched-1',
@@ -1892,10 +1778,8 @@ describe('AcpSession background tool continuation', () => {
       });
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(350);
-      // Historical `activeSubagents: false` must NOT kill the schedule wait.
       expect(session.isTurnRunning()).toBe(true);
 
-      // A Full Access permission approval during background wait must NOT disable the 1s hold ceiling.
       const permPromise = agent.requestPermission({
         toolCall: { toolCallId: 'bg-perm', title: 'Run cmd', kind: 'execute', status: 'pending' },
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
@@ -1905,16 +1789,15 @@ describe('AcpSession background tool continuation', () => {
       await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
       expect(session.isTurnRunning()).toBe(false);
 
-      // On a subagent launch, settle only after activeSubagents transitions true -> false.
       await session.send({ type: 'user', content: 'subagent lifecycle' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-life', title: 'Run invoke_subagent', status: 'completed' });
       agent.prompts[1]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(250);
-      expect(session.isTurnRunning()).toBe(true); // stale false before child file created
+      expect(session.isTurnRunning()).toBe(true);
       state = { pendingReply: false, activeSubagents: true };
       await vi.advanceTimersByTimeAsync(100);
-      expect(session.isTurnRunning()).toBe(true); // observed active child
+      expect(session.isTurnRunning()).toBe(true);
       state = { pendingReply: false, activeSubagents: false };
       await vi.advanceTimersByTimeAsync(100);
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(2));
@@ -1942,14 +1825,12 @@ describe('AcpSession background tool continuation', () => {
     expect(agent.prompts).toHaveLength(0);
     expect(events.at(-1)?.data).toMatchObject({ status: 'cancelled' });
 
-    // Malformed interaction_ (empty options) must cancel rather than fall through to bypassPermissions.
     const malformed = await agent.requestPermission({
       toolCall: { toolCallId: 'interaction_empty', title: 'Empty?' },
       options: [],
     });
     expect(malformed).toEqual({ outcome: { outcome: 'cancelled' } });
 
-    // Label match takes precedence over optionId collision, and raw wire optionId is preserved.
     session.setInteractionResolver(async (request) => {
       if (request.kind !== 'ask_user_question') throw new Error('unexpected');
       const key = request.questions[0]!.id ?? request.questions[0]!.question;
@@ -1967,11 +1848,6 @@ describe('AcpSession background tool continuation', () => {
   });
 });
 
-// Tier: unit. Production entry: `openAcpSession` / `AcpSession.compact` / `available_commands_update`.
-// Gap: Agy 1.5.x advertises `compact` via `available_commands_update`, sends `usage_update.size`
-// and `_meta.antigravity.tier` at session open, and emits brief confirmation text on `/compact <instructions>`.
-// Minimal failing inputs: 0-turn fresh session compact, `/compact <instructions>` with confirmation text
-// and concurrent send/permission, warning/abort failure, and classified transport crash exit.
 describe('AcpSession native compact, metadata, and classified exit diagnostics', () => {
   it('enables manualCompact from available_commands_update, returns noop on 0-turn fresh sessions, and compacts cleanly after a turn', async () => {
     const configOptions = [
@@ -2001,7 +1877,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     expect(session.antigravityTier).toEqual({ name: 'Google AI Ultra', id: 'g1-ultra-tier' });
     expect(session.capabilities.manualCompact?.supported).toBe(false);
 
-    // Post-handshake notifications populate manualCompact and active model contextWindow.
     const waited = session.waitForInitialUpdates(1_000);
     agent.update({
       sessionUpdate: 'available_commands_update',
@@ -2016,11 +1891,9 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
       { id: 'claude-opus-5-5', contextWindow: 0 },
     ]);
 
-    // 0-turn fresh session returns benign noop without dispatching session/prompt.
     await expect(session.compact()).resolves.toEqual({ noop: true });
     expect(agent.prompts).toHaveLength(0);
 
-    // Complete Turn 1 so the session has trajectory history.
     await session.send({ type: 'user', content: 'Remember ALPHA_999' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
     agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK' } });
@@ -2029,8 +1902,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
     const countBeforeCompact = events.length;
 
-    // Compact with focus instructions: must block concurrent send/setModel, cancel tools,
-    // suppress assistant confirmation text, and emit status + compact_boundary.
     const compactPromise = session.compact('Keep ALPHA_999');
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
     expect(agent.prompts[1]!.params).toEqual({
@@ -2062,7 +1933,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
       data: { trigger: 'manual', preTokens: 16_000, postTokens: 12_500 },
     }));
 
-    // Warning failure during compaction rejects without emitting compact_boundary.
     const beforeFail = events.length;
     const failedCompact = session.compact();
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(3));
@@ -2071,7 +1941,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     await expect(failedCompact).rejects.toThrow('Rate limited');
     expect(events.slice(beforeFail).some(e => e.type === 'compact_boundary')).toBe(false);
 
-    // Abort during compaction sends session/cancel and rejects cleanly.
     const abortedCompact = session.compact();
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(4));
     await session.abort();
@@ -2079,8 +1948,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     agent.prompts[3]!.settle.resolve({ stopReason: 'cancelled' });
     await expect(abortedCompact).rejects.toThrow(/cancelled/i);
 
-    // Compaction without a reduced usage_update resets stale pre-compact contextTokens to 0
-    // and omits misleading postTokens on compact_boundary.
     const beforeStaleCompact = events.length;
     const staleCompact = session.compact();
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(5));
@@ -2130,9 +1997,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     });
   });
 
-  // Tier: unit. Production entry: `openAcpSession` (`session/resume` -> `session/load` fallback, `embeddedContext`).
-  // Gap: Agy 1.5.16 advertises `sessionCapabilities.load` (not top-level `loadSession`) and `promptCapabilities.embeddedContext`.
-  // Minimal failing inputs: resume RPC failure with `sessionCapabilities.load: {}`, small UTF-8 file + binary file + remote disabled.
   it('recognizes sessionCapabilities.load and falls back to session/load when session/resume fails', async () => {
     const agent = createFakeAgent({
       agentCapabilities: { sessionCapabilities: { resume: {}, load: {} } },
@@ -2199,7 +2063,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     ]);
     await session.close();
 
-    // When embedTextAttachments is false (e.g. device-hosted remote workspace), never read local files.
     const remoteAgent = createFakeAgent({ agentCapabilities: { promptCapabilities: { embeddedContext: true } } });
     const remoteRead = vi.fn(async () => new TextEncoder().encode('should not read'));
     const { session: remoteSession } = await open(remoteAgent, { embedTextAttachments: false, readFile: remoteRead });
@@ -2213,10 +2076,6 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
   });
 });
 
-// Tier: unit. Production entry: `openAcpSession` (with `agentKind: 'antigravity'` and `pollSubagentRuns`).
-// Gap: Agy `invoke_subagent` completes immediately on ACP with a `{ conversationId }` receipt while the
-// child works asynchronously; Cindy must emit spawn, incremental progress, and terminal `agent_task_update`
-// events (including `manage_subagents` kill).
 describe('AcpSession Antigravity live subagent task updates', () => {
   it('emits spawn, deduplicated progress, and terminal completion updates from pollSubagentRuns', async () => {
     vi.useFakeTimers();
@@ -2300,11 +2159,9 @@ describe('AcpSession Antigravity live subagent task updates', () => {
         },
       });
 
-      // Parent ends its turn while the child continues running in the background.
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(0);
 
-      // Poll tick 1 emits progress while holding the turn open.
       await vi.advanceTimersByTimeAsync(25);
       expect(taskUpdates()).toHaveLength(2);
       expect(taskUpdates()[1]?.data).toMatchObject({
@@ -2316,13 +2173,10 @@ describe('AcpSession Antigravity live subagent task updates', () => {
         subagentObservation: { kind: 'progress', logicalSubagentId: 'sub-conv-1' },
       });
 
-      // Poll tick 2 with identical snapshot emits no duplicate update.
       phase = 'running-2';
       await vi.advanceTimersByTimeAsync(25);
       expect(taskUpdates()).toHaveLength(2);
 
-      // Poll tick 3 observes completion, emits terminal update with returnedResult,
-      // and lets the background continuation settle the turn.
       phase = 'completed';
       await vi.advanceTimersByTimeAsync(50);
       expect(taskUpdates()).toHaveLength(3);
@@ -2397,22 +2251,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → session/update(invoke_subagent / agent_message_chunk / usage_update) → AcpSession.events；
-  //   验证当 agy 因存在已汇报但未 kill 的 idle subagent 而持续挂起在途 `session/prompt` 时，
-  //   会话在最终回复与关闭 `usage_update` 后的 `afterTextMs` 静默窗口结束时正常结算 `done`，
-  //   后续 `session.send()` 可启动新轮次且延迟返回的旧 `session/prompt` 不会触发重复结算或干扰新轮次。
-  // - Bug／规则依据：Agy 1.5.16 在存在 `SUBAGENT_STATE_ALIVE` 空闲子代理时不返回 `end_turn`，导致任务在已输出最终回复后一直卡在运行中直至 15 分钟超时报错。
-  // - 现有覆盖缺口：现有用例均在 `session/prompt` 返回 `end_turn` 后才走后台结算，未覆盖在途 `session/prompt` 不返回但子代理已空闲的场景。
-  // - 最小失败输入：带 `replyEndsWithUsageUpdate: true`、`checkBackgroundActivity` 返回 `{ pendingReply: false, activeSubagents: false }` 且 `session/prompt` 保持未 resolve 的回合。
-  // - tier：unit（fake ACP transport + fake timers，无外部进程或网络）。
-  // Tier: unit (fake transport + fake timers). Production entry: `openAcpSession` with
-  // `endTurnCoversBackgroundWork` (Agy passes it for agy >= 1.5.19).
-  // Basis: recorded agy 1.5.20 traces (2026-12-01): after `invoke_subagent` the parent said
-  // "delegated" (12 s), relayed the subagent's answer (17 s) and agy returned `end_turn` with the
-  // turn's only usage at 28 s; a backgrounded `sleep 12` likewise ended the prompt only after it
-  // finished. Gap: the legacy inference settled such turns early without usage (all tokens lost)
-  // or held them after `end_turn` on stale latches (up to 30 min).
   describe('when end_turn already covers background work (agy >= 1.5.19)', () => {
     const subagentTrace = (agent: FakeAgent) => {
       agent.update({
@@ -2466,8 +2304,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(false);
     });
 
-    // Review P1 (2026-12-01): native state can keep a stuck child "active" forever; the postponement
-    // had no ceiling, so a hung turn stayed running (and its ~310 MB of agy processes pinned).
     it('stops postponing the inactivity timeout after the background ceiling', async () => {
       vi.useFakeTimers();
       try {
@@ -2512,8 +2348,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       }
     });
 
-    // Review P2 (2026-12-01): the ceiling counted from the first quiet watchdog expiry, so a
-    // subagent visibly making progress (tool uses rising) was still cancelled at 15 + 30 min.
     it('restarts the inactivity ceiling while a tracked subagent keeps making progress', async () => {
       vi.useFakeTimers();
       try {
@@ -2537,10 +2371,8 @@ describe('AcpSession Antigravity live subagent task updates', () => {
           status: 'in_progress', rawInput: { Prompt: 'review', Role: 'Reviewer', TypeName: 'self' },
         });
         agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 's1', status: 'completed', rawOutput: '{"conversationId":"sub-1"}' });
-        // Well past timeout + ceiling (6 s) with the subagent progressing every poll.
         await vi.advanceTimersByTimeAsync(9_000);
         expect(events.some(event => event.type === 'error')).toBe(false);
-        // Progress stops: the ceiling now runs out.
         progressing = false;
         await vi.advanceTimersByTimeAsync(8_000);
         await vi.waitFor(() => expect(events.at(-1)).toMatchObject({ type: 'error', data: { reason: 'acp-prompt-timeout' } }));
@@ -2586,19 +2418,16 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All pushed and verified.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 1_200, size: 100_000 });
 
-      // Tracked subagent snapshot is still `running`, so do not settle yet.
       await vi.advanceTimersByTimeAsync(110);
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // Once tracked snapshot flips to completed, the re-scheduled check settles the turn.
       trackedStatus = 'completed';
       await vi.advanceTimersByTimeAsync(50);
       await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
       expect(events.at(-1)?.data).toMatchObject({ status: 'completed', result: 'All pushed and verified.' });
       expect(session.isTurnRunning()).toBe(false);
 
-      // Sending a follow-up turn works cleanly, and late resolution of prompt 1 is a no-op.
       await session.send({ type: 'user', content: 'next question' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
@@ -2616,15 +2445,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → session/update → AcpSession.isTurnRunning / events；
-  //   验证在途空闲子代理兜底不会在无子代理（`activeSubagents: null`）、子代理仍在运行（`activeSubagents: true`）、
-  //   仍有未读唤醒（`pendingReply: true`）、非守护工具进行中、`schedule` 定时器已启动、
-  //   或静默窗口内出现新思考/工具时误结束回合。
-  // - Bug／规则依据：兜底结算必须严格限定在「存在原生子代理记录且全部已汇报/终态」的场景，避免截断普通多步调用、后台命令或定时任务。
-  // - 现有覆盖缺口：新增在途结算分支的负向边界条件尚未被现有测试覆盖。
-  // - 最小失败输入：上述任一阻断条件成立时发送 `agent_message_chunk` + `usage_update` 并推进超过 `afterTextMs`。
-  // - tier：unit（fake ACP transport + fake timers，无外部进程或网络）。
   it('does not settle an in-flight prompt early without idle-only subagents or while tools/schedule/new activity are pending', async () => {
     vi.useFakeTimers();
     try {
@@ -2641,27 +2461,23 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       await session.send({ type: 'user', content: 'guarded turn' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
 
-      // 1. activeSubagents === null (no subagent records on disk) must NEVER settle early.
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 1.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 200, size: 100_000 });
       await vi.advanceTimersByTimeAsync(200);
       expect(session.isTurnRunning()).toBe(true);
 
-      // 2. activeSubagents === true (child still running) must not settle.
       state = { pendingReply: false, activeSubagents: true };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Waiting on child.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 300, size: 100_000 });
       await vi.advanceTimersByTimeAsync(200);
       expect(session.isTurnRunning()).toBe(true);
 
-      // 3. pendingReply === true (unread wake in parent inbox) must not settle.
       state = { pendingReply: true, activeSubagents: false };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hold on.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 400, size: 100_000 });
       await vi.advanceTimersByTimeAsync(200);
       expect(session.isTurnRunning()).toBe(true);
 
-      // 4. New thought arriving within afterTextMs cancels the settle timer even when state is clear.
       state = { pendingReply: false, activeSubagents: false };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checking more...' } });
       agent.update({ sessionUpdate: 'usage_update', used: 500, size: 100_000 });
@@ -2670,7 +2486,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(session.isTurnRunning()).toBe(true);
 
-      // 5. Pending non-daemon tool blocks settlement even after text + usage_update.
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'bg-cmd', title: 'Run build', kind: 'execute', status: 'in_progress' });
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Build running...' } });
       agent.update({ sessionUpdate: 'usage_update', used: 600, size: 100_000 });
@@ -2678,7 +2493,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(true);
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'bg-cmd', status: 'completed' });
 
-      // 6. A non-subagent async launcher (`schedule`) blocks in-flight idle settlement.
       agent.update({
         sessionUpdate: 'tool_call',
         toolCallId: 'sched-in-flight',
@@ -2699,13 +2513,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → session/update(tool_call / tool_call_update) → events；
-  //   验证 Agy Orchestrator 发射的 `Run update_steps` 被转换为去重后的 `update_plan` 卡片快照，且不再泄露原始 `tool_use` / `tool_result`。
-  // - Bug／规则依据：Agy 1.5.18 Orchestrator 使用工具调用 `update_steps` 而非原生 `sessionUpdate: 'plan'`。
-  // - 现有覆盖缺口：仅测试过 `sessionUpdate: 'plan'`，未测试 `Run update_steps` 翻译、状态映射与重复抑制。
-  // - 最小失败输入：`tool_call` title `'Run update_steps'` 附带 `rawInput.steps`。
-  // - tier：unit（fake ACP transport）。
   it('translates Orchestrator update_steps tool calls into deduplicated update_plan snapshots', async () => {
     const agent = createFakeAgent();
     const { session, events, ended } = await open(agent);
@@ -2723,14 +2530,12 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       status: 'in_progress',
       rawInput: { steps: stepsV1 },
     });
-    // Completing the same tool call with unchanged steps must not duplicate the plan snapshot.
     agent.update({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'steps-1',
       status: 'completed',
       rawInput: { steps: stepsV1 },
     });
-    // Late title-less trailing update on an already-completed update_steps call must stay suppressed.
     agent.update({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'steps-1',
@@ -2780,13 +2585,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
     expect(toolResults).toHaveLength(0);
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → probeBackgroundActivity → AcpSession.isTurnRunning；
-  //   验证存在已结束子代理但 `hasIdleAliveSubagents: false` 时不会误触发在途空闲结算，仅当存在存活空闲子代理且回包就绪时才提前结算。
-  // - Bug／规则依据：Orchestrator 或同会话早期子代理结束后，残留终态记录不应截断后续 Planner/Executor 阶段过渡。
-  // - 现有覆盖缺口：`hasIdleAliveSubagents` 新增字段尚未在 AcpSession 层验证。
-  // - 最小失败输入：`{ pendingReply: false, activeSubagents: false, hasIdleAliveSubagents: false }`。
-  // - tier：unit（fake ACP transport + fake timers）。
   it('requires hasIdleAliveSubagents !== false and clear transcript step before settling an in-flight prompt early without blocking explicit end_turn', async () => {
     vi.useFakeTimers();
     try {
@@ -2814,7 +2612,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // An idle alive child alone is still blocked when transcript tail is mid-step.
       state = { pendingReply: false, hasPendingTranscriptStep: true, activeSubagents: false, hasIdleAliveSubagents: true };
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Waiting for next step.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 300, size: 100_000 });
@@ -2822,7 +2619,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(true);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // Explicit end_turn settles immediately even while hasPendingTranscriptStep is true.
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(1));
       expect(session.isTurnRunning()).toBe(false);
@@ -2832,15 +2628,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → session/update(invoke_subagent / tool / text) → session/prompt(end_turn) → AcpSession.isTurnRunning / events；
-  //   验证同一轮中在途子代理已经完成（经由在途活跃观测或晚于发起时刻的磁盘完成时间戳）时，
-  //   `session/prompt` 返回 `end_turn` 立即结束回合而非卡死在 30 分钟后台等待，同时仍保护新拉起尚未落盘的子代理与未结束的后台工具。
-  // - Bug／规则依据：真实线上复现（2026-11-30，`i6h3872n5i6fcoiwc8hfm0b9`）：同轮拉起的子代理汇报完成后，`awaitingSubagentLaunch` 未清零，
-  //   `settleLease` 跳过磁盘探测并以 `observedActiveSubagents = false` 进入 30 分钟后台等待，导致任务在全部工作结束后仍长期显示「运行中」。
-  // - 现有覆盖缺口：现有用例只覆盖「`invoke_subagent` 后立刻 `end_turn`」与「`session/prompt` 挂起不返回」，未覆盖子代理在途完成后再返回 `end_turn` 的路径。
-  // - 最小失败输入：同轮调用 `Run invoke_subagent`、子代理在途完成（`activeSubagents: false`）后 `session/prompt` 返回 `end_turn`。
-  // - tier：unit（fake ACP transport + fake timers，无外部进程或网络）。
   it('settles cleanly when end_turn lands after an in-flight subagent already finished without prematurely ending fresh launches', async () => {
     vi.useFakeTimers();
     try {
@@ -2871,21 +2658,18 @@ describe('AcpSession Antigravity live subagent task updates', () => {
         }],
       });
 
-      // 1. Observed active during in-flight turn (even without childId in invoke_subagent output),
-      // then child completes, parent runs follow-up work, and prompt resolves end_turn.
       await session.send({ type: 'user', content: 'commit and push' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-1', title: 'Run invoke_subagent', status: 'completed' });
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Waiting for review.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 1_000, size: 100_000 });
-      await vi.advanceTimersByTimeAsync(60); // in-flight check sees activeSubagents: true and adopts running child
+      await vi.advanceTimersByTimeAsync(60);
       expect(session.isTurnRunning()).toBe(true);
 
-      // Subagent finishes while session/prompt is still open; parent pushes and resolves end_turn.
       await vi.advanceTimersByTimeAsync(5_000);
       state = { pendingReply: false, activeSubagents: false, hasIdleAliveSubagents: true };
       childSnapshotStatus = 'completed';
-      await vi.advanceTimersByTimeAsync(60); // subagent snapshot flips to completed
+      await vi.advanceTimersByTimeAsync(60);
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'push-1', title: 'git push', status: 'completed' });
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Pushed.' } });
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
@@ -2894,7 +2678,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(false);
       expect(events.at(-1)?.data).toMatchObject({ status: 'completed', result: 'Pushed.' });
 
-      // 2. Fast-finishing subagent never polled while running: latestSubagentFinishedAtMs >= launch start proves completion.
       await session.send({ type: 'user', content: 'quick subagent' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
       const launch2At = Date.now();
@@ -2912,8 +2695,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(2));
       expect(session.isTurnRunning()).toBe(false);
 
-      // 3. Guard: a freshly launched second subagent whose file has not hit disk yet (stale older finish timestamp)
-      // must STILL hold the turn open until it runs and completes.
       await session.send({ type: 'user', content: 'fresh launch guard' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(3));
       const launch3At = Date.now();
@@ -2921,7 +2702,7 @@ describe('AcpSession Antigravity live subagent task updates', () => {
         pendingReply: false,
         activeSubagents: false,
         hasIdleAliveSubagents: true,
-        latestSubagentFinishedAtMs: launch3At - 1_000, // stale finish from turn 2
+        latestSubagentFinishedAtMs: launch3At - 1_000,
       };
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'sub-3', title: 'Run invoke_subagent', status: 'completed' });
       agent.prompts[2]!.settle.resolve({ stopReason: 'end_turn' });
@@ -2929,7 +2710,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       expect(session.isTurnRunning()).toBe(true);
       expect(events.filter(e => e.type === 'done')).toHaveLength(2);
 
-      // Once the new child finishes after launch3At, polling settles cleanly.
       state = {
         pendingReply: false,
         activeSubagents: false,
@@ -2940,7 +2720,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(3));
       expect(session.isTurnRunning()).toBe(false);
 
-      // 4. Stale finished subagent + pending background tool on end_turn settles once the tool completes.
       await session.send({ type: 'user', content: 'finished subagent plus bg push' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(4));
       const launch4At = Date.now();
@@ -2969,14 +2748,6 @@ describe('AcpSession Antigravity live subagent task updates', () => {
 });
 
 describe('AcpSession background wait yielding & steer flush', () => {
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send / events / yieldBackgroundTurnForQueuedInput / Session.yieldBackgroundTurnForQueuedInput；
-  //   验证 Mode 1A（`schedule` + `end_turn`）只发射一次 `backgroundHoldYieldable: true` 且可让渡给下一个 `send`，
-  //   但在存在未完成非守护工具或未决交互时拒绝让渡。
-  // - Bug／规则依据：Agy `schedule` 等待期 `isTurnRunning()` 持续为真会阻塞跨任务回执出队；仅空闲等待窗口才允许让渡。
-  // - 现有覆盖缺口：既有后台等待用例仅验证了定时/唤醒自动结算，未验证外部队列主动让渡及安全阻断条件。
-  // - 最小失败输入：`schedule` 后 `end_turn` 期间调用 `yieldBackgroundTurnForQueuedInput()`，以及有活跃 tool / open permission 时的对比。
-  // - tier：unit（fake ACP transport + fake timers）。
   it('yields Mode 1A schedule holds once ready while staying guarded against active tools and open interactions', async () => {
     vi.useFakeTimers();
     try {
@@ -3009,13 +2780,11 @@ describe('AcpSession background wait yielding & steer flush', () => {
           events.filter(e => e.type === 'status' && (e.data as { backgroundHoldYieldable?: boolean })?.backgroundHoldYieldable === true),
         ).toHaveLength(1),
       );
-      // Repeated background polls must not spam duplicate yieldable status events.
       await vi.advanceTimersByTimeAsync(120);
       expect(
         events.filter(e => e.type === 'status' && (e.data as { backgroundHoldYieldable?: boolean })?.backgroundHoldYieldable === true),
       ).toHaveLength(1);
 
-      // An open permission prompt blocks yielding until resolved.
       let releasePerm!: (d: InteractionDecision) => void;
       session.setInteractionResolver(() => new Promise<InteractionDecision>(resolve => { releasePerm = resolve; }));
       const permPromise = agent.requestPermission({
@@ -3029,7 +2798,6 @@ describe('AcpSession background wait yielding & steer flush', () => {
       agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'perm-1', status: 'completed' });
       await vi.advanceTimersByTimeAsync(1);
 
-      // Once clear again, yielding finishes the held turn cleanly and allows a new turn immediately.
       expect(session.yieldBackgroundTurnForQueuedInput()).toBe(true);
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(1));
       expect(session.isTurnRunning()).toBe(false);
@@ -3037,7 +2805,6 @@ describe('AcpSession background wait yielding & steer flush', () => {
       await session.send({ type: 'user', content: 'queued reply arrived' });
       await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
 
-      // Pending non-daemon tool blocks yielding even after end_turn.
       agent.update({ sessionUpdate: 'tool_call', toolCallId: 'bg-bash', title: 'Build', kind: 'execute', status: 'in_progress' });
       agent.prompts[1]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(50);
@@ -3050,13 +2817,6 @@ describe('AcpSession background wait yielding & steer flush', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → session/update(schedule + text + usage_update) → AcpSession.yieldBackgroundTurnForQueuedInput；
-  //   验证 Mode 1B（在途 `session/prompt` 挂起）在保持非自动结束的同时发射 `backgroundHoldYieldable: true` 并允许让渡，而新思考块会取消该窗口。
-  // - Bug／规则依据：Agy 在调用 `schedule` 并输出等待文本后常不返回 `end_turn`；旧逻辑因 `!hasAwaitingOtherAsyncLaunch()` 跳过检测导致外部回复卡死。
-  // - 现有覆盖缺口：已有 Mode 1B 测试仅断言不早结束，未覆盖 `schedule` 在途等待可被外部输入安全让渡及 `agent_thought_chunk` 取消让渡。
-  // - 最小失败输入：在途 `session/prompt` 内完成 `Run schedule`、发送文本与 `usage_update` 并分别测试无干扰 vs 紧随思考块。
-  // - tier：unit（fake ACP transport + fake timers）。
   it('marks in-flight schedule prompts yieldable after afterTextMs without auto-settling, and resets on new thought', async () => {
     vi.useFakeTimers();
     try {
@@ -3083,14 +2843,12 @@ describe('AcpSession background wait yielding & steer flush', () => {
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Waiting 45s...' } });
       agent.update({ sessionUpdate: 'usage_update', used: 500, size: 100_000 });
 
-      // New thought before afterTextMs cancels yieldability.
       await vi.advanceTimersByTimeAsync(50);
       agent.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Wait, checking one more thing' } });
       await vi.advanceTimersByTimeAsync(120);
       expect(session.yieldBackgroundTurnForQueuedInput()).toBe(false);
       expect(events.some(e => e.type === 'done')).toBe(false);
 
-      // After emitting closing text + usage_update and waiting afterTextMs cleanly, hold becomes yieldable without auto-settling.
       agent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ready to wait.' } });
       agent.update({ sessionUpdate: 'usage_update', used: 650, size: 100_000 });
       await vi.advanceTimersByTimeAsync(110);
@@ -3104,7 +2862,6 @@ describe('AcpSession background wait yielding & steer flush', () => {
       await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(1));
       expect(session.isTurnRunning()).toBe(false);
 
-      // Late RPC settlement of the yielded in-flight prompt is a no-op.
       agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.advanceTimersByTimeAsync(20);
       expect(events.filter(e => e.type === 'done')).toHaveLength(1);
@@ -3114,13 +2871,6 @@ describe('AcpSession background wait yielding & steer flush', () => {
     }
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：AcpSession.send → agent_message_chunk → AcpSession.steer → AcpSession.events & ACP wire `session/prompt`；
-  //   验证 `steer()` 在发送新的 `session/prompt` 之前先把在途文本收口为 `text { isFinal: true }`。
-  // - Bug／规则依据：Agy `steer()` 未调用 `flushPending()` 会导致 steer 前的流式文本落入 steer 后的轮次。
-  // - 现有覆盖缺口：既有 steer 用例未校验新 prompt 发出前的事件顺序中是否存在 `isFinal: true` 收口事件。
-  // - 最小失败输入：流式 `agent_message_chunk` 后在同一个活跃 turn 上调用 `session.steer()`。
-  // - tier：unit（fake ACP transport）。
   it('flushes buffered assistant text as isFinal before dispatching a steered prompt', async () => {
     const agent = createFakeAgent();
     const { session, events } = await open(agent, {
@@ -3152,19 +2902,8 @@ describe('AcpSession background wait yielding & steer flush', () => {
   });
 });
 
-// Tier: unit. Production entry: `openAcpSession` with `readNativeCompactions` (wired by the Agy agent
-// to its SQLite trajectory), `send`, `compact`, and the emitted AgentEvent stream.
-// Basis: `agy acp` (1.5.16–1.5.18) compacts at about half of its 1M window without any ACP
-// notification (antigravity-cli #1509, #1812); 14 real compactions on 2026-11-25..27 showed the
-// context reading falling from about 520K to about 20K inside one turn. The checkpoint summary can
-// tell the model evicted files are still loaded (antigravity-cli #1294).
-// Gap: only manual `/compact` emitted `compact_boundary`; automatic ones were invisible and the
-// next prompt carried no warning that earlier tool results are gone.
-// Minimal failing inputs: a turn whose trajectory gains a CHECKPOINT step; a resumed session whose
-// trajectory already holds one; a manual compaction followed by an ordinary turn.
 describe('AcpSession native auto-compaction', () => {
   const CHECKPOINT = 23;
-  /** In-memory trajectory: one step type per index, scanned like the SQLite reader does. */
   function trajectory(initial: number[] = []) {
     const steps = [...initial];
     const reads: number[] = [];
@@ -3203,13 +2942,10 @@ describe('AcpSession native auto-compaction', () => {
     expect(boundaries).toEqual([expect.objectContaining({
       data: { boundaryId: 'sess-1:2', trigger: 'auto', preTokens: 577_554, postTokens: 19_280 },
     })]);
-    // Shown inside the turn it happened in, not as a background frame after `done`.
     expect(boundaries[0]!.turnScope).toBeUndefined();
     expect(events.findIndex(e => e.type === 'compact_boundary')).toBeLessThan(events.findIndex(e => e.type === 'done'));
-    // The user's own prompt was untouched.
     expect(textOf(agent.prompts[0]!.params)).toEqual(['Read the big log']);
 
-    // A slash command runs as typed; the reminder waits for the next ordinary prompt.
     await session.send({ type: 'user', content: '/review' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(2));
     expect(textOf(agent.prompts[1]!.params)).toEqual(['/review']);
@@ -3222,7 +2958,6 @@ describe('AcpSession native auto-compaction', () => {
     agent.prompts[2]!.settle.resolve({ stopReason: 'end_turn' });
     await vi.waitFor(() => expect(events.filter(e => e.type === 'done')).toHaveLength(3));
 
-    // One compaction, one marker, one reminder.
     await session.send({ type: 'user', content: 'Thanks' });
     await vi.waitFor(() => expect(agent.prompts).toHaveLength(4));
     expect(textOf(agent.prompts[3]!.params)).toEqual(['Thanks']);
@@ -3288,12 +3023,6 @@ describe('AcpSession native auto-compaction', () => {
   });
 });
 
-// Tier: unit (temp dir + in-process fake agy). Production entry: `openAcpSession` with host
-// `turnChangeCapture` hooks (the files-changed card and its Undo).
-// Basis: live agy 1.5.20 trace on 2026-12-01 — the diff on `session/request_permission` is only the
-// edited snippet (`oldText: "epsilon"`), the completed `tool_call_update` carries the whole file.
-// Treating the snippet as a preimage would make Undo replace the file with "epsilon".
-// Gap: Agy tasks had no capture at all, so no files-changed card or Undo.
 describe('AcpSession files-changed capture (Agy)', () => {
   const BODY = 'alpha\nbeta\nepsilon\n';
   const EDITED = 'alpha\nbeta\nEPSILON\n';
@@ -3347,22 +3076,15 @@ describe('AcpSession files-changed capture (Agy)', () => {
     }
   });
 
-  // Review P1 (2026-12-01): updates were judged on their own fields. agy completions may omit
-  // `kind` (recorded subagent trace: `{ toolCallId, status, rawOutput }`), and failed or still
-  // running commands and subagent launches were never reported, so a turn could be saved as
-  // "complete" while Undo would leave command or subagent writes in place.
   it('judges completions by the merged tool state and reports every untrackable write', async () => {
     const t = await setup();
     try {
       await writeFile(t.file, EDITED);
-      // Edit first seen with its kind; the completion carries only status and content.
       t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'e9', title: 'File notes.txt', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: t.file } });
       t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e9', status: 'completed', content: t.fullDiff });
-      // A command that failed may still have written; a subagent edits outside this stream.
       t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'x9', title: 'Run sed', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: "sed -i '' s/a/b/ notes.txt && false" } });
       t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'x9', status: 'failed' });
       t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 's9', title: 'Run invoke_subagent', name: 'invoke_subagent', kind: 'other', status: 'in_progress', rawInput: { Prompt: 'edit files' } });
-      // An edit that never completed with an exact diff before the turn ended.
       t.agent.update({ sessionUpdate: 'tool_call', toolCallId: 'e8', title: 'File other.txt', name: 'edit_file', kind: 'edit', status: 'in_progress', rawInput: { Path: join(t.dir, 'other.txt') } });
       t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
@@ -3396,10 +3118,8 @@ describe('AcpSession files-changed capture (Agy)', () => {
     try {
       await writeFile(t.file, EDITED);
       t.agent.update(t.edit('completed', t.fullDiff));
-      // A snippet diff, and a command, cannot be captured exactly: the card is marked incomplete.
       t.agent.update({ ...t.edit('completed', [{ type: 'diff', path: t.file, oldText: 'beta', newText: 'BETA' }]), toolCallId: 'e2' });
       t.agent.update({ sessionUpdate: 'tool_call_update', toolCallId: 'x1', title: 'Run ls', kind: 'execute', status: 'completed', rawInput: { CommandLine: 'ls' } });
-      // agy answers the prompt right after the last update.
       t.agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
       await vi.waitFor(() => expect(t.events.at(-1)?.type).toBe('done'));
       expect(t.calls.map(call => call.hook).sort()).toEqual(['opaque', 'opaque', 'preimage']);
@@ -3408,7 +3128,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
         observedAtMs: expect.any(Number),
       });
       expect(t.hooks.beforeKnownFileWrite).not.toHaveBeenCalled();
-      // The host seals the change set on `done`; the preimage must reach it first.
       expect(t.doneAtPreimage).toEqual([false]);
     } finally {
       await t.session.close();
@@ -3416,9 +3135,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
     }
   });
 
-  // Review P2 (2026-12-01): Claude Code reports every `mcp__*` call as an untracked write; Agy MCP
-  // calls (`call_mcp_tool`, kind `other`) were not, so a plugin or computer-use tool that saved a
-  // file left the card "complete" and Undo silently skipped that file.
   it('reports an MCP tool call as an untracked write', async () => {
     const t = await setup();
     try {
@@ -3435,11 +3151,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
     }
   });
 
-  // Review P2 (2026-12-01): a subagent launched in one turn can keep writing while the next turn
-  // runs; that turn's card said "complete" and its Undo could erase the subagent's write.
-  // Re-review P2 (2026-12-01): the coordinator hands a turn held for a timer or workflow to a
-  // queued message through `yieldBackgroundTurnForQueuedInput`; that path did not count as a
-  // yield, so the next turn's card could say "complete" while the workflow kept writing.
   it('reports the next turn as untracked when a turn held for background work is handed to a queued message', async () => {
     const t = await setup({
       agentKind: 'antigravity',
@@ -3468,8 +3179,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
     }
   });
 
-  // Review P2 (2026-12-01): a subagent missing from native state stayed "running" forever, so
-  // every later turn of the task was reported as possibly incomplete.
   it('stops treating a subagent as running once native state no longer lists it', async () => {
     let listed = true;
     const t = await setup({
@@ -3518,7 +3227,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
       await vi.waitFor(() => expect(t.events.some(event => event.type === 'done')).toBe(true));
       t.calls.length = 0;
 
-      // Turn 2 does nothing itself, but the subagent is still running.
       await t.session.send({ type: 'user', content: 'next' });
       await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(2));
       expect(t.calls.map(call => call.hook)).toEqual(['opaque']);
@@ -3529,7 +3237,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
       await vi.waitFor(() => expect(t.session.isTurnRunning()).toBe(false));
       t.calls.length = 0;
 
-      // Once it has finished, later turns are judged on their own tools again.
       await t.session.send({ type: 'user', content: 'third' });
       await vi.waitFor(() => expect(t.agent.prompts).toHaveLength(3));
       t.agent.prompts[2]!.settle.resolve({ stopReason: 'end_turn' });
@@ -3542,10 +3249,6 @@ describe('AcpSession files-changed capture (Agy)', () => {
   });
 });
 
-// Tier: unit (in-process fake agy). Production entry: `openAcpSession` → `tool_result_full`.
-// Basis: agy 1.5.20 binary strings — `generate_image` reports "Generated image is saved at %s.";
-// ACP tool content may carry `{ type: 'content', content: { type: 'image', data, mimeType } }`.
-// Gap: Agy-generated images never reached the chat; the step only showed that sentence.
 describe('AcpSession Agy images in tool results', () => {
   async function run(update: Record<string, unknown>) {
     const agent = createFakeAgent();
@@ -3582,9 +3285,6 @@ describe('AcpSession Agy images in tool results', () => {
     expect(command?.processMedia).toBeUndefined();
   });
 
-  // Review P2 (2026-12-01): the sentence was accepted from any non-command tool, so a fetched page
-  // could name a local file (e.g. a screenshot) and have it copied into the task; and its lazy
-  // regex took 12.7 s on a line ending in 100,000 spaces, in the desktop main process.
   it('takes the path only from generate_image, quickly even for a hostile line', async () => {
     const page = await run({
       sessionUpdate: 'tool_call', toolCallId: 'f1', title: 'Fetch page', kind: 'fetch', status: 'completed',
@@ -3598,7 +3298,6 @@ describe('AcpSession Agy images in tool results', () => {
     });
     expect(hostile?.processMedia).toBeUndefined();
     expect(performance.now() - started).toBeLessThan(2_000);
-    // The sentence may follow other lines of the tool's own result.
     const later = await run({
       sessionUpdate: 'tool_call', toolCallId: 'g3', title: 'Run generate_image', name: 'generate_image', kind: 'other', status: 'completed',
       content: text('Image created.\nGenerated image is saved at /tmp/agy/brain/dog.webp.'),
@@ -3607,12 +3306,6 @@ describe('AcpSession Agy images in tool results', () => {
   });
 });
 
-// Tier: unit (in-process fake agy replaying recorded traffic). Production entry: `openAcpSession`.
-// Basis: three turns recorded from real agy 1.5.20 on 2026-12-01 (fixtures/recorded-agy-*.json,
-// throwaway workspace, local paths replaced): an edit that asks permission, a backgrounded
-// command (`WaitMsBeforeAsync`) and a subagent. Gap: every other test hand-writes agy messages,
-// so a wrong guess about agy's real shapes (titles instead of tool names, `Path`/`Target`
-// arguments, the whole file in the completed diff) would pass them all.
 describe('AcpSession replaying recorded agy 1.5.20 turns', () => {
   interface RecordedTurn { messages: Array<{ message: AcpRecord }> }
   const load = (name: string): RecordedTurn =>

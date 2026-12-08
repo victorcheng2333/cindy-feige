@@ -42,7 +42,6 @@ const reader = () => ({
 });
 
 describe("existing remote quota compatibility", () => {
-  // A plugin task with a Codex-looking model must use the plugin account on its executing device.
   it('keeps plugin balances and reset windows on the plugin route, including on older hosts', async () => {
     const task = { ...session, agentKind: 'acp', providerId: 'acp-plugin:demo:engine' } as unknown as RemoteSession;
     const r = { ...reader(), getPluginEngineUsage: vi.fn(async () => ({
@@ -54,9 +53,6 @@ describe("existing remote quota compatibility", () => {
       amounts: [{ id: 'balance', currency: 'EUR', amount: 0 }],
       windows: [{ id: '0', minutes: 10080, remainingPercent: 0, resetsAt: 1893456000 }],
     });
-    // Multi-group plugin snapshot without `models[]` (e.g. Antigravity v0.5.0): filters to the
-    // active model's group, orders shortest-to-longest (5h before weekly), and omits redundant
-    // group/period text so sessionUsagePresentation renders clean countdown rows like Claude/ChatGPT.
     const agyTask = {
       ...session,
       agentKind: 'acp',
@@ -81,8 +77,6 @@ describe("existing remote quota compatibility", () => {
       { id: '0', minutes: 300, remainingPercent: 80, resetsAt: (nowMs + 4 * 3_600_000) / 1000 },
       { id: '1', minutes: 10080, remainingPercent: 95, resetsAt: (nowMs + 7 * 24 * 3_600_000) / 1000 },
     ]);
-    // The controlled computer's own task names itself, so an engine with several accounts reports the
-    // task's account (plugin engine accounts, 2026-11-23); a task whose Agent runs elsewhere does not.
     expect(r.getPluginEngineUsage).toHaveBeenCalledWith('demo:engine', 's1');
     await readSessionMenuAccountUsage({ ...task, agentDeviceId: 'box' } as RemoteSession, r);
     expect(r.getPluginEngineUsage).toHaveBeenLastCalledWith('demo:engine');
@@ -155,7 +149,6 @@ describe("existing remote quota compatibility", () => {
       windows: [{ remainingPercent: 75, minutes: 300 }],
     });
     expect(r.getCodexRateLimits).toHaveBeenCalledOnce();
-    // Only the account snapshot's credits are read alongside the control read.
     expect(r.getAccountUsage).toHaveBeenCalledWith("codex");
     expect(result.credits).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain("private");
@@ -533,7 +526,6 @@ describe("subscription quota for every subscription family", () => {
     expect(result).toMatchObject({ source: "claude", windows: [], plan: null });
   });
 
-  // Unit: a remote host's display name must survive the mobile projection, even when its plan code is pro.
   it("uses the execution host's official Claude plan display name", async () => {
     const r = reader();
     r.getSubscriptionUsage.mockResolvedValue({
@@ -721,8 +713,6 @@ describe("new subscription families cannot be skipped", () => {
       /^maker:usage:[a-z0-9-]+-subscription$/.test(channel),
     );
     expect(exposed.length).toBeGreaterThan(0);
-    // Antigravity quota is readable by the usage clients, but does not become a
-    // native session subscription auth family.
     expect([...Object.values(SUBSCRIPTION_USAGE_CHANNELS), "maker:usage:antigravity-subscription"].sort())
       .toEqual(exposed.sort());
   });

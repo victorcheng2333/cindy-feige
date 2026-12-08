@@ -5,20 +5,16 @@ import { cn } from '@/lib/utils';
 
 type VoiceInputStatusNoticeProps = {
   message: string;
-  /** `info` is a passing explanation: no error icon, announced politely. */
   tone?: 'error' | 'info';
   actionLabel?: string;
   onAction?: () => void;
   actionDisabled?: boolean;
-  /** When set, a trailing close button lets the user hide the notice right away. */
   onDismiss?: () => void;
   dismissLabel?: string;
   className?: string;
   maxWidthClassName?: string;
 };
 
-// A warning triangle rather than a circled X: next to a real close button, a
-// circled X reads as "close" and users click it expecting the notice to go away.
 export function VoiceInputStatusErrorIcon({ className }: { className?: string }) {
   return (
     <TriangleAlert

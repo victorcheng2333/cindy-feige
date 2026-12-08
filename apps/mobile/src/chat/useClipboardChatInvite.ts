@@ -4,12 +4,9 @@ import * as Clipboard from 'expo-clipboard';
 import { isMobileAuthOwnerCurrent, type MobileAuthOwnerGeneration } from '@/auth/authOwnerGeneration';
 import { getChatInviteIntent, getChatInviteSequence, parseChatInviteLink, receiveChatInviteLink, subscribeChatInviteIntent } from './chatInviteIntent';
 
-/** Android foreground discovery. iOS invitations require a link or user-initiated paste. */
 export function useClipboardChatInvite(enabled: boolean, owner: MobileAuthOwnerGeneration): void {
   const handledLinks = useRef(new Set<string>());
   useEffect(() => {
-    // Even checking a new clipboard on launch can ask for paste permission on
-    // iOS. An in-process change-count cache cannot prevent this after relaunch.
     if (!enabled || Platform.OS !== 'android') return;
     let disposed = false;
     let busy = false;
@@ -49,7 +46,6 @@ export function useClipboardChatInvite(enabled: boolean, owner: MobileAuthOwnerG
         if (link) pending = { link, sequence, background: started };
         present();
       } catch {
-        // Permission denial or unavailable clipboard leaves the existing manual entry usable.
       } finally {
         busy = false;
         if (current() && started !== background && AppState.currentState === 'active') void check();

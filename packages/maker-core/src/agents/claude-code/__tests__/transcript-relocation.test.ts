@@ -1,20 +1,3 @@
-/**
- * transcript-relocation.test.ts — 会话移动时的 CLI 转录迁移。
- * ------------------------------------------------------------------------------------
- * 背景:CLI 按「cwd 转码目录」存取转录,xdt-maker 改 workingDir 后不搬转录会导致
- * resume 报 "No conversation found with session ID"(2026-07 对话移动到项目实测事故)。
- * 覆盖:
- *   - 旧 cwd 转码目录直接命中 → 复制到新 cwd 转码目录(含带空格路径的转码正确性);
- *   - 直接命中失败 → 全目录扫描兜底仍能找到源;
- *   - 目标已存在:不旧于源 → 跳过;比源旧(往返移动的过期副本)→ 覆盖刷新(replaced);
- *   - 源缺失 → 记 missing 不中断其余 id;
- *   - id 去重、空集 no-op、超长新路径放弃(targetKeyInexact)。
- * 另覆盖 ensureClaudeTranscriptInWorkingDir(resume / fork 后的转录就位兜底,
- * 2026-07-05 实测事故:fork jsonl 落在已删除 worktree 的孤儿转码目录):
- *   - 目标已是全局最新(唯一副本 / 比他处 stray 新)→ in-place 不动文件;
- *   - 目标缺失或旧于他处副本(cwd 漂移)→ restored 复制/覆盖归位;
- *   - 全局找不到 → missing;workingDir 转码 key 超长 → target-key-inexact。
- */
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,8 +26,6 @@ afterEach(async () => {
 const SESSION_A = '25aadd4d-7e47-4ae9-8f8d-235a4bc96ff0';
 const SESSION_B = '30c3a249-55d7-4051-b02d-cf12dc6d4f82';
 
-// Multi-account recovery: carry only this task's native records, preserve source and
-// prefer its latest committed copy on A→B→A; never copy credentials. Tier: unit.
 it('moves native history between homes without moving either login and refuses a missing source', async () => {
   const root = await fs.realpath(await makeTempDir());
   const a = path.join(root, 'account-a');
@@ -67,8 +48,6 @@ it('moves native history between homes without moving either login and refuses a
   await expect(relocateClaudeSessionHome({ sdkSessionId: SESSION_B, workingDir: cwd, sourceHome: b, targetHome: a })).rejects.toThrow('source history is missing');
 });
 
-/** 在 projectsRoot 下按 cwd 转码目录放一份转录。 */
-// New multi-home copy must not follow writable sidecar links or publish after owner revocation.
 it('refuses linked destination directories and stops before publication when admission changes', async () => {
   const root = await fs.realpath(await makeTempDir());
   const a = path.join(root, 'a');
@@ -97,7 +76,6 @@ async function seedTranscript(projectsRoot: string, cwd: string, sdkSessionId: s
 describe('relocateClaudeSessionTranscripts', () => {
   it('copies transcripts from the old cwd project dir to the new one (space-containing path)', async () => {
     const projectsRoot = await makeTempDir();
-    // 真实事故形态:dialogue 临时目录(含空格的 Application Support)→ 项目目录。
     const oldCwd = '/Users/alice/Library/Application Support/xdt-maker/dialogues/2026-07-02/ef3b0a81';
     const newCwd = '/Users/alice/Code/Tools/xdt-maker';
     await seedTranscript(projectsRoot, oldCwd, SESSION_A, '{"payload":"a"}\n');
@@ -115,18 +93,15 @@ describe('relocateClaudeSessionTranscripts', () => {
     expect(result.missing).toEqual([]);
     expect(result.targetKeyInexact).toBe(false);
 
-    // 转码目录名与 CLI 真实行为一致(空格 / 斜杠全部转 '-')。
     const targetDir = path.join(projectsRoot, '-Users-alice-Code-Tools-xdt-maker');
     const copiedA = await fs.readFile(path.join(targetDir, `${SESSION_A}.jsonl`), 'utf8');
     expect(copiedA).toBe('{"payload":"a"}\n');
-    // 源文件保留(复制非移动)。
     const oldDir = path.join(projectsRoot, sanitizeClaudeProjectKey(oldCwd));
     await expect(fs.stat(path.join(oldDir, `${SESSION_A}.jsonl`))).resolves.toBeTruthy();
   });
 
   it('falls back to scanning all project dirs when the old cwd dir misses the file', async () => {
     const projectsRoot = await makeTempDir();
-    // 转录躺在与 oldWorkingDir 不匹配的历史目录里(例如更早一次移动只改了 DB)。
     await seedTranscript(projectsRoot, '/some/other/legacy/cwd', SESSION_A);
 
     const result = await relocateClaudeSessionTranscripts({
@@ -147,9 +122,6 @@ describe('relocateClaudeSessionTranscripts', () => {
 
   it('scan fallback picks the newest copy when multiple project dirs hold the same transcript', async () => {
     const projectsRoot = await makeTempDir();
-    // 多次移动后多个目录都留有副本(迁移是复制不删源):按目录枚举顺序取第一个
-    // 会把过期副本复制到目标,必须按 mtime 取最新(PR #472 Greptile review)。
-    // 目录名首字母刻意让过期副本排在枚举顺序前面。
     const staleFile = await seedTranscript(projectsRoot, '/aaa/first-home', SESSION_A, '{"payload":"stale"}\n');
     await seedTranscript(projectsRoot, '/zzz/second-home', SESSION_A, '{"payload":"newest"}\n');
     const past = new Date(Date.now() - 60_000);
@@ -176,7 +148,6 @@ describe('relocateClaudeSessionTranscripts', () => {
     const newCwd = '/new/cwd';
     const sourceFile = await seedTranscript(projectsRoot, oldCwd, SESSION_A, '{"payload":"source"}\n');
     await seedTranscript(projectsRoot, newCwd, SESSION_A, '{"payload":"existing"}\n');
-    // 目标显式比源新(目标目录里已经聊出了更新内容的场景)。
     const past = new Date(Date.now() - 60_000);
     await fs.utimes(sourceFile, past, past);
 
@@ -199,8 +170,6 @@ describe('relocateClaudeSessionTranscripts', () => {
 
   it('replaces a stale target copy when the source is newer (round-trip move)', async () => {
     const projectsRoot = await makeTempDir();
-    // 往返场景:会话 A→B 移动后在 B 聊过(B 的转录更新),再 B→A 移回,
-    // A 里躺着首次移动前的过期副本——必须被 B 的新版覆盖,否则丢中间轮次。
     const dirA = '/cwd/a';
     const dirB = '/cwd/b';
     const staleInA = await seedTranscript(projectsRoot, dirA, SESSION_A, '{"payload":"stale"}\n');
@@ -255,7 +224,6 @@ describe('relocateClaudeSessionTranscripts', () => {
     const projectsRoot = await makeTempDir();
     const oldCwd = '/old/cwd';
     await seedTranscript(projectsRoot, oldCwd, SESSION_A);
-    // CLI 对超长 cwd 的转码 key 追加私有 hash,本侧复算不出 → 放弃并标记,绝不写错目录。
     const longCwd = `/very/long/${'x'.repeat(300)}`;
 
     const result = await relocateClaudeSessionTranscripts({
@@ -267,7 +235,6 @@ describe('relocateClaudeSessionTranscripts', () => {
 
     expect(result.targetKeyInexact).toBe(true);
     expect(result.copied).toEqual([]);
-    // 未产生任何新目录写入。
     const entries = await fs.readdir(projectsRoot);
     expect(entries).toEqual([sanitizeClaudeProjectKey(oldCwd)]);
   });
@@ -294,7 +261,6 @@ describe('ensureClaudeTranscriptInWorkingDir', () => {
 
   it('restores a transcript stranded in another project dir (orphan worktree fork scenario)', async () => {
     const projectsRoot = await makeTempDir();
-    // 实测事故形态:fork jsonl 落在已删除 worktree 的转码目录,workingDir 目录下没有。
     await seedTranscript(
       projectsRoot,
       '/Users/alice/Code/Tools/xdt-maker-mobile-message-render-perf',
@@ -314,7 +280,6 @@ describe('ensureClaudeTranscriptInWorkingDir', () => {
       'utf8',
     );
     expect(restored).toBe('{"payload":"forked"}\n');
-    // 源文件保留(复制非移动)。
     await expect(
       fs.stat(
         path.join(
@@ -328,8 +293,6 @@ describe('ensureClaudeTranscriptInWorkingDir', () => {
 
   it('refreshes a stale target copy when a newer copy exists in another project dir (cwd drift)', async () => {
     const projectsRoot = await makeTempDir();
-    // cwd 漂移的另一半形态:目标目录里躺着旧副本,CLI 在别的 cwd 下继续写同一
-    // sdk session——直查命中即返回会让 resume 读到过期内容(PR #624 Codex review)。
     const staleTarget = await seedTranscript(projectsRoot, WORKING_DIR, SESSION_A, '{"payload":"stale"}\n');
     await seedTranscript(projectsRoot, '/some/drifted/cwd', SESSION_A, '{"payload":"newest"}\n');
     const past = new Date(Date.now() - 60_000);

@@ -21,7 +21,6 @@ function settingsPath(): string {
   return ownerScopedUserDataPath('antigravity', 'proxy.json');
 }
 
-/** Empty string is an explicit choice to use the standard launch environment. */
 export function readAntigravityProxy(): string | undefined {
   const text = readAtomicFileSync(settingsPath());
   if (text === null) return undefined;
@@ -62,28 +61,22 @@ function readRuntimeSettingsObject(): Record<string, unknown> {
 function writeRuntimeSettingsObject(next: Record<string, unknown>): void {
   const file = runtimeSettingsPath();
   if (Object.keys(next).length === 0) {
-    try { rmSync(file, { force: true }); } catch { /* ignore */ }
+    try { rmSync(file, { force: true }); } catch { }
     return;
   }
   atomicWriteFileSync(file, JSON.stringify(next));
 }
 
-/** Explicit user override for AI Credits overflow (`useG1Credits`); undefined when uncustomized. */
 export function readAntigravityUseG1CreditsOverride(): boolean | undefined {
   const parsed = readRuntimeSettingsObject();
   const flag = parsed.useG1Credits;
   return typeof flag === 'boolean' ? flag : undefined;
 }
 
-/** Effective `useG1Credits` value: user override ?? env (`CINDY_AGY_USE_G1_CREDITS=1`) ?? false. */
 export function readAntigravityUseG1Credits(): boolean {
   return readAntigravityUseG1CreditsOverride() ?? readEnvUseG1Credits();
 }
 
-/**
- * Saves a sparse override for `useG1Credits`. Setting back to the default (`false`) when
- * no env override is active removes the key (and deletes the file if no other overrides remain).
- */
 export function writeAntigravityUseG1Credits(enabled: boolean): void {
   const next = readRuntimeSettingsObject();
   if (!enabled && !readEnvUseG1Credits()) {
@@ -94,7 +87,6 @@ export function writeAntigravityUseG1Credits(enabled: boolean): void {
   writeRuntimeSettingsObject(next);
 }
 
-/** Normalizes an Orchestrator Executor model ID (`''` clears the Cindy override). */
 export function normalizeAntigravityOrchestratorExecutor(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -102,7 +94,6 @@ export function normalizeAntigravityOrchestratorExecutor(value: unknown): string
   return VALID_EXECUTOR_MODEL_ID.test(trimmed) ? trimmed : undefined;
 }
 
-/** Explicit Cindy override for `orchestratorExecutorModel`; undefined when following Antigravity. */
 export function readAntigravityOrchestratorExecutorOverride(): string | undefined {
   const parsed = readRuntimeSettingsObject();
   const raw = parsed.orchestratorExecutorModel;
@@ -111,7 +102,6 @@ export function readAntigravityOrchestratorExecutorOverride(): string | undefine
   return normalized ? normalized : undefined;
 }
 
-/** Saves or clears the sparse Cindy `orchestratorExecutorModel` override. */
 export function writeAntigravityOrchestratorExecutorOverride(modelId: string): void {
   const normalized = normalizeAntigravityOrchestratorExecutor(modelId);
   if (normalized === undefined) return;

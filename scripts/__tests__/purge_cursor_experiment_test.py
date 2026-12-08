@@ -70,7 +70,6 @@ class PurgeCursor(unittest.TestCase):
               INSERT INTO daily_token_attribution VALUES('2026-11-01','cursor','composer-2.5'),('2026-11-01','xd','claude-sonnet-4-6');
               INSERT INTO token_reporting_first_day VALUES('cursor','composer-2.5'),('anthropic','claude-sonnet-4-6');
             ''')
-        # Delete session rows first to verify residual usage tables are still detected & cleaned.
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DELETE FROM sessions WHERE agent_kind='cursor'")
         preview = module.purge(self.path, False)

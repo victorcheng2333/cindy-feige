@@ -24,7 +24,6 @@ export function isManagedClaudeEventCurrent(context: ClaudeRuntimeEventContext):
 export function noteManagedClaudeModels(raw: unknown[], context: ClaudeRuntimeEventContext): void {
   if (!isManagedClaudeEventCurrent(context)) return;
   const models = mapAnthropicSdkModels(raw).map(value => value.model);
-  // Empty/unrecognizable experimental replies aren't authority to revoke every model.
   if (!models.length) return;
   setDiscoveredProviderModels(context.providerId, 'claude-code', models);
   const file = ownerScopedUserDataPath('model-discovery', `${context.providerId}-cli-models.json`);
@@ -66,7 +65,6 @@ export async function refreshManagedClaudeModels(providerId: string, options?: {
   return promise;
 }
 
-/** Restore only the saved owner and authentication generation, without launching a CLI. */
 export async function loadManagedClaudeModels(providerId: string): Promise<void> {
   try {
     const record = readClaudeAccountRecord(providerId);
@@ -79,5 +77,5 @@ export async function loadManagedClaudeModels(providerId: string): Promise<void>
     if (cached.revision !== record.revision || !Array.isArray(cached.raw) || !isManagedClaudeEventCurrent(context)) return;
     const models = mapAnthropicSdkModels(cached.raw).map(value => value.model);
     if (models.length) setDiscoveredProviderModels(providerId, 'claude-code', models);
-  } catch { /* A broken optional account cache must not erase other providers. */ }
+  } catch { }
 }

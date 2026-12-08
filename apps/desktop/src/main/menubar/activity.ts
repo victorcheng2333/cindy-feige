@@ -5,7 +5,6 @@ import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
 import { MENUBAR_HARNESS_LOGOS } from './logos.js';
 import type { MenubarTranslate } from './snapshot.js';
 
-/** Preserve the island's candidate order and attention; output updates must not reorder tasks. */
 export function buildMenubarActivities(
   sessions: readonly AgentIslandSessionSnapshot[],
   privacy: boolean,

@@ -1,4 +1,3 @@
-/** Google Antigravity's official one-color icon (https://antigravity.google/press). */
 export function AntigravityMark({ size = 16, className }: { size?: number; className?: string }) {
   return (
     <svg className={className} width={size} height={size} viewBox="14 14 152 152" fill="currentColor" aria-hidden="true">

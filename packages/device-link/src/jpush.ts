@@ -1,9 +1,7 @@
-/** Optional fork-only push registration. Old hosts reject this channel normally. */
 export const JPUSH_REGISTRATION_CHANNEL = 'device-link:jpush:registration:v1';
 
 export interface JPushRegistration {
   appKey: string;
-  /** Random, installation/account-generation scoped alias; never a user ID. */
   alias: string;
   production: boolean;
   preview: boolean;

@@ -5,10 +5,6 @@ import { join } from 'node:path';
 import { EncryptedSessionStore } from './storage';
 import type { AuthTokenPair } from '../../../packages/auth-client/src/index';
 
-/* Test value: new macOS credential store. The iOS SecureStore tests do not cover it.
- * Credentials rule: no plaintext fallback, preserve unreadable data, serialize removal
- * after pending saves. Minimal input: unavailable cipher, corrupt bytes, save then clear.
- * Tier: unit; isolated tiny temporary files, no user profile/keychain reads. */
 const token: AuthTokenPair = { accessToken: 'fake-access', refreshToken: 'fake-refresh', membership: {
   id: 'fake-member', kind: 'personal', role: 'owner', displayName: 'Test', email: null, orgId: null, orgName: null,
 } };
@@ -16,8 +12,6 @@ async function fixture(run: (path: string) => Promise<void>) {
   const path = await mkdtemp(join(tmpdir(), 'quota-cat-storage-test-'));
   try { await run(path); } finally { await rm(path, { recursive: true, force: true }); }
 }
-// Upgrade compatibility: legacy view.json must restore the old selection without touching login.
-// Existing tests only write the current schema. Minimal input: one legacy deviceId; tier: unit.
 it.each(['fake-mac', null])('restores legacy single-device selection %s', async deviceId => fixture(async path => {
   await writeFile(join(path, 'view.json'), JSON.stringify({ ownerId: 'fake-member', deviceId }));
   expect(await new EncryptedSessionStore(path, cipher()).loadView()).toEqual({
@@ -46,8 +40,6 @@ it('serializes clear after an in-flight save so logout survives restart', async 
   await Promise.all([store.save(token), store.save(null)]);
   expect(await new EncryptedSessionStore(path, cipher()).load()).toBeNull();
 }));
-// Multi-select regression: the existing single-device case could not detect a dropped second ID.
-// Production store + restart must preserve both IDs; tier: unit with isolated temporary files.
 it('persists device selection separately from credentials and clears it with logout', async () => fixture(async path => {
   const store = new EncryptedSessionStore(path, cipher());
   await store.save(token);

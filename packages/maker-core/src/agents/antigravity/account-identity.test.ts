@@ -4,8 +4,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emailFromAgyLog, readAgyLogEmail, readAgyRunEmail } from './account-identity.js';
 
-// Unit: the Agy account email shown in settings and the model picker comes only from agy's own
-// run log. A changed log format must read as "no identity", never as a wrong one.
 describe('emailFromAgyLog', () => {
   it('reads the signed-in account from either log line', () => {
     expect(emailFromAgyLog('I1205 OAuth: authenticated successfully as person@example.com\n')).toBe('person@example.com');
@@ -52,8 +50,6 @@ describe('readAgyRunEmail', () => {
     dir = undefined;
   });
 
-  // Regression: with --process-per-session the sign-in line is only in the session worker's log
-  // (acp.log.<pid>), so reading the main log alone never found the email (agy 1.5.25).
   it('finds the sign-in in a session worker log next to the main log', async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'agy-run-'));
     await writeFile(path.join(dir, 'acp.log'), 'main process started\n');

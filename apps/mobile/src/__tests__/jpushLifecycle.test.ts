@@ -1,9 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { JPushLifecycle, type JPushLifecycleDependencies } from '../notifications/jpushLifecycle';
 
-// unit: production lifecycle protects owner/preview revocation (credentials-and-local-storage).
-// Existing push realm tests cover the official server, not SDK callbacks surviving logout.
-// Minimal failure: logout while bind is pending must never re-open the notification display gate.
 function fixture() {
   let saved: Awaited<ReturnType<JPushLifecycleDependencies['read']>> = null;
   let gate = '';

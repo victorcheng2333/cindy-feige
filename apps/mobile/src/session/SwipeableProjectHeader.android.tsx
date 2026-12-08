@@ -14,8 +14,6 @@ const GAP = spacing.md;
 const LEADING_WIDTH = SIZE * 2 + GAP * 3;
 const TRAILING_WIDTH = SIZE + GAP * 2;
 
-/** Android project headers share task/device-row scroll arbitration, not RNGH's
- * ReanimatedSwipeable (which does not expose a vertical failure threshold). */
 export const SwipeableProjectHeader = memo(function SwipeableProjectHeader({
   projectKey, registry, onOpenTasks, onSearch, onSettings, children,
 }: {

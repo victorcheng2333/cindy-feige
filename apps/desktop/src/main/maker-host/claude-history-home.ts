@@ -1,4 +1,3 @@
-/** Persist native-history ownership independently of the mutable provider connection. */
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,7 +7,6 @@ import type { ClaudeRuntimeContext } from '@cindy/maker-core';
 
 interface Binding { version: 1; kind?: 'system'; providerId: string; homeId: string }
 
-/** Read-only discovery for this owner's retained history, including disconnected accounts. */
 export function listManagedClaudeHistoryHomes(): string[] {
   if (!getActiveAppSession().dataOwnerId || isAppSessionBoundaryPending()) return [];
   const root = ownerScopedUserDataPath('claude-accounts');
@@ -22,9 +20,9 @@ export function listManagedClaudeHistoryHomes(): string[] {
         if (!fs.lstatSync(parent).isDirectory()) continue;
         for (const home of fs.readdirSync(parent, { withFileTypes: true }))
           if (home.isDirectory() && /^[a-f0-9-]{36}$/.test(home.name)) homes.push(path.join(parent, home.name));
-      } catch { /* An account with no history is normal. */ }
+      } catch { }
     }
-  } catch { /* No managed accounts yet. */ }
+  } catch { }
   return homes;
 }
 function bindingFile(id: string): string {
@@ -71,7 +69,6 @@ export function rememberClaudeHistoryHome(nativeId: string, context: ClaudeRunti
   } finally { fs.rmSync(temp, { force: true }); }
 }
 
-/** A binding wins over all legacy roots; never scan other managed accounts. */
 export function claudeHistoryHomeCandidates(nativeId: string): string[] {
   const bound = readClaudeHistoryHome(nativeId);
   if (bound) return [bound];

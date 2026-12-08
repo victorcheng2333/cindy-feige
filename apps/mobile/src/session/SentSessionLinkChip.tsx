@@ -7,11 +7,6 @@ import { parseSessionDeepLinkUrl } from '@/session/sessionLinks';
 import { mobileSessionMessageDisplayText, sentSessionMessageChipLabel } from '@/session/sessionMessageText';
 import { iconSize, iconStroke, useTheme } from '@/theme';
 
-/**
- * A task / message reference inside the user's own sent message, drawn as a reference
- * chip like Desktop's SessionLinkChip (2026-11-15): pill, border, icon, underline when it
- * opens. Titles resolve exactly as the markdown session link does.
- */
 export function SentSessionLinkChip({
   label: explicit,
   onOpenSessionLink,

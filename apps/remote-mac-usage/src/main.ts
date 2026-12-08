@@ -37,7 +37,6 @@ function show(anchored = false) {
     window.setPosition(...trayWindowPosition(b, area, [width, height]));
   }
   window.show();
-  // LSUIElement apps have no Dock activation to bring them forward for us.
   app.focus({ steal: true });
   window.focus();
   if (!demo) void service?.refresh();
@@ -47,7 +46,6 @@ function trusted(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): bo
 }
 async function start() {
   const dataDir = app.getPath('userData');
-  // Only this independent app's profile is used; Cindy's storage is never opened.
   if (!demo) {
     service = new UsageService({ deviceId: await loadDeviceId(dataDir), store: new EncryptedSessionStore(dataDir, safeStorage), publish,
       open: async value => {
@@ -78,11 +76,9 @@ async function start() {
   window.webContents.session.on('will-download', event => event.preventDefault());
   window.on('close', event => { if (!quitting) { event.preventDefault(); window?.hide(); } });
   window.on('blur', () => {
-    // A tray click may blur first; leave that click to toggle the open window.
     const point = screen.getCursorScreenPoint(), bounds = tray?.getBounds();
     if (bounds && point.x >= bounds.x && point.x < bounds.x + bounds.width
       && point.y >= bounds.y && point.y < bounds.y + bounds.height) return;
-    // Let native focus/minimize transitions finish before deciding to hide.
     setImmediate(() => {
       if (window && !window.isDestroyed() && !window.isFocused() && !window.isMinimized()) window.hide();
     });
@@ -105,13 +101,10 @@ async function start() {
   const image = nativeImage.createFromPath(join(__dirname, 'tray.png'));
   image.setTemplateImage(false);
   tray = new Tray(image); tray.setToolTip('猫猫 · 远程订阅额度');
-  // Clicking the menu bar can blur the window before this handler runs.
-  // Visibility, rather than focus at click time, determines the toggle.
   tray.on('click', () => {
     if (window?.isVisible() && !window.isMinimized()) window.hide();
     else show(true);
   });
-  // A rapid second click is a distinct native event on macOS; always finish open.
   tray.on('double-click', () => show(true));
   tray.on('right-click', () => tray?.popUpContextMenu(Menu.buildFromTemplate([
     { label: '打开猫猫', click: () => show(true) },
@@ -134,7 +127,6 @@ else {
   app.on('before-quit', () => { quitting = true; service?.dispose(); if (timer) clearInterval(timer); });
   app.on('will-quit', () => { if (qaProfile) rmSync(qaProfile, { recursive: true, force: true }); });
   void app.whenReady().then(start).catch(() => {
-    // No raw auth/network exceptions are written to the console or sent across IPC.
     dialog.showErrorBox('猫猫无法启动', '请确认本机应用数据目录可读写，然后重新打开猫猫。原有登录记录会保留。');
     app.quit(); process.exitCode = 1;
   });

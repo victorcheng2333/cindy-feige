@@ -68,8 +68,6 @@ function readConfiguredOrchestratorExecutor(): string | undefined {
 function configuredEnvironment() {
   const address = readConfiguredProxy();
   return antigravityEnv(address === undefined ? process.env : { ...process.env, CINDY_AGY_PROXY: address }, {
-    // Agy's terminal sandbox cannot execute anything under Cindy's user data, where the
-    // other rg copies live; the app bundle's rg is executable there.
     pathPrepends: [path.dirname(getRipgrepBinaryPath())],
   });
 }
@@ -87,12 +85,10 @@ export function refreshAntigravityProxyRouting(): void {
   clearPersistedAntigravityQuota();
   notifyAntigravityQuotaChanged({ connected: false, snapshot: null });
   void readAntigravityConnection({ allowSideEffects: true }).catch(() => undefined);
-  // Added accounts share the proxy and CLI.
   resetAgyAccountCaches();
   refreshAgyAccountConnections();
 }
 function binaryPath(): string | undefined {
-  // Process groups provide task-scoped stop/kill on macOS.
   if (process.platform !== 'darwin') return undefined;
   const configured = process.env.CINDY_AGY_BIN?.trim();
   const candidates = configured ? [configured] : [
@@ -105,7 +101,7 @@ function binaryPath(): string | undefined {
       if (!path.isAbsolute(candidate) || !statSync(candidate).isFile()) continue;
       accessSync(candidate, constants.X_OK);
       return candidate;
-    } catch { /* Continue searching the local executable path. */ }
+    } catch { }
   }
   return undefined;
 }
@@ -113,11 +109,6 @@ function binaryPath(): string | undefined {
 let executable: string | undefined;
 let orphanSweepScheduled = false;
 
-/**
- * Agy runs in its own process group so a stop can reach its worker and commands; if Cindy crashed
- * or was force-quit, those groups outlive it and keep using the task's state. Once per app run,
- * shortly after startup, stop the ones Cindy started (see `sweepOrphanedAgyProcesses`).
- */
 function scheduleOrphanedAgySweep(binary: string, logger: AgentDeps['logger']): void {
   if (orphanSweepScheduled) return;
   orphanSweepScheduled = true;
@@ -126,40 +117,29 @@ function scheduleOrphanedAgySweep(binary: string, logger: AgentDeps['logger']): 
     try { ownersRoot = path.join(getUserDataDir(), 'owners'); } catch { return; }
     void sweepOrphanedAgyProcesses({ binary, ownersRoot })
       .then(count => { if (count > 0) logger.info?.('Stopped agy processes left by an earlier Cindy run', { count }); })
-      .catch(() => { /* Best effort: a failed listing leaves processes as they are. */ });
+      .catch(() => { });
   }, 5_000);
   timer.unref?.();
 }
-/** Cindy's version for ACP `clientInfo`; set when the agent is built at startup. */
 let clientVersion: string | undefined;
 let snapshot: {
   scope: string;
   capabilities?: Capabilities;
-  /** Runtime-reported context windows (`usage_update.size`) before registry fallback enrichment. */
   runtimeVerifiedContextModels?: ReadonlySet<string>;
-  /** Sanitized subscription plan label from `_meta.antigravity.tier.name`, e.g. `Google AI Ultra`. */
   tierName?: string;
-  /** Signed-in Google account from the probe's own agy log. Presentation only: never logged. */
   email?: string;
   expiresAt: number;
   failure: ProviderModelDiscoveryFailure | null;
 } | undefined;
 let discovery: { scope: string; token: symbol; retainOnFailure: boolean; promise: Promise<boolean> } | undefined;
-// Each probe starts an Agy process and a native session. Proxy, sign-in and CLI
-// changes clear the cache, so a good catalog can live for hours and failures back off.
 const DISCOVERY_SUCCESS_TTL_MS = 6 * 60 * 60_000;
 const DISCOVERY_FAILURE_TTL_MS = 30_000;
 const DISCOVERY_FAILURE_MAX_TTL_MS = 10 * 60_000;
 let discoveryFailures: { scope: string; count: number } | undefined;
-// Each quota read starts a full agy process (about 5 s) and the overview rebuilds on every
-// task run/idle change, so a short cache started roughly 600 processes a day. Quota only moves
-// when Agy is used: a finished Agy turn marks the cache stale, and otherwise a read stays good
-// until the next quota window resets. Failures back off instead of retrying every rebuild.
 const QUOTA_FRESH_MS = 10 * 60_000;
 const QUOTA_FORCE_MIN_AGE_MS = 30_000;
 const QUOTA_RETRY_MS = 60_000;
 const QUOTA_RETRY_MAX_MS = 15 * 60_000;
-/** Each `--print /usage` run leaves a `cli-*.log` in the quota state dir. */
 const KEPT_QUOTA_CLI_LOGS = 5;
 let quota: {
   scope: string;
@@ -170,7 +150,6 @@ let quota: {
   snapshot: AntigravityQuotaSnapshot | null;
 } | undefined;
 let quotaRead: { scope: string; token: symbol; promise: Promise<AntigravityQuotaSnapshot | null> } | undefined;
-/** Bumped when an Agy turn ends; a read that started earlier may predate that turn's usage. */
 let quotaGeneration = 0;
 
 export function antigravityQuotaAvailable(): boolean {
@@ -272,8 +251,6 @@ async function checkLatestAntigravityCliVersion(fetchImpl?: typeof globalThis.fe
       if (!latestVersion) throw new Error('Invalid Agy CLI manifest');
       cliLatestCache = { latestVersion, checkedAt: Date.now(), checkFailed: false };
     } catch {
-      // Keep the last known version and check time so the menu still shows what
-      // we last saw, while checkFailed disables update until a check succeeds.
       cliLatestCache = { ...cliLatestCache, checkFailed: true };
     }
   })();
@@ -376,7 +353,6 @@ function invalidateOwnAntigravityQuota(): void {
   if (quota) quota = { ...quota, expiresAt: 0 };
 }
 
-/** Marks the cached quota stale so the next read reflects usage from a turn that just ended. */
 export function invalidateAntigravityQuota(): void {
   invalidateOwnAntigravityQuota();
   invalidateAgyAccountQuotas();
@@ -403,7 +379,7 @@ export function subscribeAntigravityQuotaChanged(
 
 function notifyAntigravityQuotaChanged(payload: AntigravityQuotaChangePayload): void {
   for (const listener of quotaListeners) {
-    try { listener(payload); } catch { /* ignore listener errors */ }
+    try { listener(payload); } catch { }
   }
 }
 
@@ -425,7 +401,6 @@ function persistAntigravityQuota(snapshot: AntigravityQuotaSnapshot): void {
   try {
     atomicWriteFileSync(quotaCachePath(), JSON.stringify(snapshot));
   } catch {
-    /* Non-fatal: disk SWR cache is best-effort. */
   }
 }
 
@@ -433,7 +408,6 @@ function clearPersistedAntigravityQuota(): void {
   try {
     rmSync(quotaCachePath(), { force: true });
   } catch {
-    /* ignore */
   }
 }
 
@@ -454,8 +428,6 @@ function startLiveAntigravityQuotaRead(scope: string, bin: string): Promise<Anti
       const version = await readAntigravityCliVersion(bin);
       if (version) supported = supportsAntigravityQuota(version);
       if (supported && isCurrent()) {
-        // A cold /usage read can take about 20s. Leave shutdown headroom
-        // within the existing 30s device-link deadline, including the version check.
         const { stdout } = await exec(bin, [
           `--gemini_dir=${dir}`, '--settings', JSON.stringify({ useG1Credits: readConfiguredUseG1Credits() }),
           '--output-format', 'json', '--print-timeout', '20s', '--print', '/usage',
@@ -464,19 +436,17 @@ function startLiveAntigravityQuotaRead(scope: string, bin: string): Promise<Anti
         });
         nextSnapshot = parseAntigravityQuota(stdout, Date.now());
       }
-    } catch { /* Raw CLI output may contain account or proxy diagnostics. */ }
+    } catch { }
     if (!isCurrent()) return null;
     const readAt = Date.now();
     const previous = quota?.scope === scope ? quota : undefined;
     const futureResets = nextSnapshot?.windows.flatMap(w => w.resetsAtMs && w.resetsAtMs > readAt ? [w.resetsAtMs] : []) ?? [];
     const connected = supported !== false && (!!nextSnapshot || !!previous?.connected ||
       (supported === true && currentModels().length > 0));
-    // An older CLI without /usage is not a failure to retry soon.
     const failures = nextSnapshot || supported === false ? 0 : (previous?.failures ?? 0) + 1;
     const expiresAt = nextSnapshot
       ? Math.min(readAt + QUOTA_FRESH_MS, ...futureResets)
       : readAt + (supported === false ? QUOTA_FRESH_MS : Math.min(QUOTA_RETRY_MS * 2 ** Math.max(0, failures - 1), QUOTA_RETRY_MAX_MS));
-    // A turn ended while this read ran: keep the reading, but read again next time.
     quota = {
       scope,
       readAt,
@@ -499,12 +469,6 @@ function startLiveAntigravityQuotaRead(scope: string, bin: string): Promise<Anti
   return promise;
 }
 
-/**
- * Cached `agy /usage` snapshot. `force` (an explicit refresh in the quota overview) skips the
- * cache unless the last read is under 30 s old, so repeated clicks do not start more processes.
- * A reading persisted by an earlier run is returned at once on the first read of this run while
- * a live read refreshes it in the background; after that the cache rules above apply.
- */
 export async function readAntigravityQuota(options: { force?: boolean } = {}): Promise<AntigravityQuotaSnapshot | null> {
   const bin = executable;
   if (!bin) return null;
@@ -521,14 +485,12 @@ export async function readAntigravityQuota(options: { force?: boolean } = {}): P
     return cached.snapshot;
   }
   if (!options.force && cached?.snapshot && cached.connected && cached.readAt === 0) {
-    // SWR: return persisted/stale snapshot immediately while coalescing a live refresh in the background.
     void startLiveAntigravityQuotaRead(scope, bin).catch(() => undefined);
     return cached.snapshot;
   }
   return startLiveAntigravityQuotaRead(scope, bin);
 }
 
-/** Schedules a debounced background `/usage` refresh after an Agy turn settles. */
 export function scheduleAntigravityQuotaRefresh(): void {
   const bin = executable;
   if (!bin || quotaRefreshTimer) return;
@@ -557,12 +519,10 @@ function currentTierName(): string | undefined {
   return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.tierName : undefined;
 }
 
-/** The Google account of agy's global sign-in, when the last model check found it. */
 export function antigravityAccountEmail(): string | undefined {
   return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.email : undefined;
 }
 
-/** The plan of agy's global sign-in, e.g. `Google AI Ultra`. */
 export function antigravityTierName(): string | undefined {
   return currentTierName();
 }
@@ -606,8 +566,6 @@ export function antigravityModelDiscoveryFailure(): ProviderModelDiscoveryFailur
 function discoveryFailureKind(error: unknown): ProviderModelDiscoveryFailure['kind'] {
   if (!error || typeof error !== 'object') return 'upstream';
   const failure = error as { message?: string; name?: string; stdout?: string; stderr?: string; code?: string | number; killed?: boolean; signal?: string };
-  // Match CLI diagnostics here and publish only the category. The original output
-  // can contain private account or proxy information.
   const output = `${failure.stderr ?? ''}\n${failure.stdout ?? ''}\n${failure.message ?? ''}`;
   if (failure.name === 'AcpAuthRequiredError' || /please sign in to view available models|authentication expired/i.test(output)) return 'unauthorized';
   if (/user location is not supported/i.test(output)) return 'regionBlocked';
@@ -637,7 +595,6 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
     try {
       const probe = path.join(scope, 'discovery');
       await mkdir(probe, { recursive: true, mode: 0o700 });
-      // Discovery must not trigger a background CLI self-update mid-probe.
       const env = { ...configuredEnvironment(), AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
       const rawCapabilities = await probeAntigravityCatalog(bin, probe, env, {
         onMeta: ({ tier, email }) => { discoveredTier = tier?.name; discoveredEmail = email; },
@@ -647,8 +604,6 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
       capabilities = enriched.capabilities;
       runtimeVerifiedContextModels = enriched.runtimeVerifiedContextModels;
       if (!capabilities.availableModels.length) {
-        // An empty ACP catalog has no reason attached. Only then ask the CLI for
-        // the sign-in or network diagnostic; the model list and controls use ACP.
         if (discovery?.token !== token || scope !== ownerScopedUserDataPath('antigravity')) return false;
         await exec(bin, [`--gemini_dir=${probe}`, 'models'], {
           cwd: probe, env, timeout: 10_000, maxBuffer: 512 * 1024,
@@ -661,8 +616,6 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
     if (discovery?.token !== token || scope !== ownerScopedUserDataPath('antigravity')) return false;
     const now = Date.now();
     const failure = failureKind ? { kind: failureKind, at: new Date(now).toISOString() } : null;
-    // Last known models remain useful after a failed manual refresh, except when
-    // the CLI explicitly reports that it cannot use the saved sign-in.
     const retainPrevious = !!(failure && failure.kind !== 'unauthorized' && discovery.retainOnFailure && snapshot?.scope === scope);
     const retainedCapabilities = retainPrevious ? snapshot?.capabilities : failure ? undefined : capabilities;
     const retainedVerified = retainPrevious ? snapshot?.runtimeVerifiedContextModels : failure ? undefined : runtimeVerifiedContextModels;
@@ -690,7 +643,6 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
   return options.waitForDiscovery ? promise : currentModels().length > 0;
 }
 
-/** Models of the "Agy" source: agy's own sign-in, or an added account of the pool while it has none. */
 function poolCapabilities(): Capabilities | undefined {
   const own = currentCapabilities();
   return own?.availableModels.length ? own : agyPoolModelsFallback()?.capabilities ?? own;
@@ -790,10 +742,6 @@ export interface AntigravityOrchestratorExecutorState {
   options: Array<{ id: string; label: string }>;
 }
 
-/**
- * Returns Cindy's sparse `orchestratorExecutorModel` override, the native Antigravity App
- * setting from `~/.gemini/config/config.json`, and discovered non-orchestrator executor options.
- */
 export async function readAntigravityOrchestratorExecutorState(): Promise<AntigravityOrchestratorExecutorState> {
   const override = readConfiguredOrchestratorExecutor() ?? '';
   const nativeConfigPath = path.join(homedir(), '.gemini', 'config', 'config.json');
@@ -825,13 +773,9 @@ export async function readAntigravityOrchestratorExecutorState(): Promise<Antigr
 
 export function buildAntigravityAgent(
   logger: AgentDeps['logger'], providers: McpProvider[] = [], makerMemory?: AgentDeps['makerMemory'],
-  /** Cindy Auto-review for permission requests Agy escalates while the task is in Auto. */
   reviewAutoPermissionAction?: AgentDeps['reviewAutoPermissionAction'],
-  /** Shared/project/managed Skill list matching Pi's discovery and Cindy's enable switches. */
   listSessionSkills?: AntigravityAgentDeps['listSessionSkills'],
-  /** Cindy's app version, reported to Agy as ACP `clientInfo.version`. */
   appVersion?: string,
-  /** Host capture behind the "files changed in this turn" card and its Undo. */
   turnChangeCapture?: AgentDeps['turnChangeCapture'],
 ) {
   clientVersion = appVersion;
@@ -891,15 +835,12 @@ export function buildAntigravityAgent(
       try {
         await mkdir(stateDir, { mode: 0o700, recursive: true });
         if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
-        // The Google account the pool chose: links to an added account's sign-in, or none for agy's own.
         const account = opts[NATIVE_SUBSCRIPTION_ACCOUNT];
         account?.assertCurrent?.();
         const accountEnv = await prepareAgyTaskAccount(stateDir, account);
         if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
         const env = accountEnv ? { env: accountEnv } : {};
         if (opts.deviceHosted) {
-          // Device-hosted tasks reach the task computer's MCP servers (`cindy_exec`, etc.)
-          // through the task's loopback tunnel; never expose this computer's local MCP bridge.
           return { stateDir, dispose: release, servers: [], ...env };
         }
         const bridge = await getPiExtraSpawnConfig(providers, logger, {
@@ -910,10 +851,6 @@ export function buildAntigravityAgent(
           vendorOptions: opts.vendorOptions,
           memoryEnabled: memory.enabled,
           memoryScopeKey: memory.scopeKey,
-          // cindy_computer: without it a local Agy task can only drive the desktop through the
-          // raw cua-driver CLI, which skips Cindy's Computer Use switch, guards and Locked use
-          // (docs/product-rules/locked-use.md). Every call still passes Cindy's Computer Use
-          // switch; device-hosted tasks return above and never get this computer's tools.
           allowedServerNames: memory.enabled
             ? ['cindy_helper', 'cindy', 'cindy_computer', 'cindy_memory']
             : ['cindy_helper', 'cindy', 'cindy_computer'],

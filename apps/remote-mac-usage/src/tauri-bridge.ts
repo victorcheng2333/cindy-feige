@@ -43,8 +43,6 @@ window.addEventListener('DOMContentLoaded', () => {
   if (window.__TAURI__) void window.__TAURI__.core.invoke('cat_ready');
 }, { once: true });
 
-// WKWebView on macOS may not initiate HTML5 dragstart on <button draggable="true">.
-// Provide a pointer-driven fallback that dispatches standard DragEvents when native drag does not start.
 let pointerDrag: { handle: HTMLElement; startX: number; startY: number; active: boolean; nativeStarted: boolean } | null = null;
 
 document.addEventListener('dragstart', () => {

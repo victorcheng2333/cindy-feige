@@ -16,16 +16,13 @@ interface Dependencies {
   fetch?: typeof fetch; createLink?: (getToken: () => Promise<string | null>) => Link;
 }
 const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, login: { kind: 'idle' }, devices: [], updatedAt: null, demo: false, selectedDeviceIds: [], deviceOrder: [] });
-// Existing remote quota scope: older hosts ignore it; pooled hosts keep these
-// account cards independent of whether the default account accepts new work.
 const DEFAULT_ACCOUNT_USAGE_SCOPE = 'default-subscription-account';
-// 与 Cindy 一致：系统「电脑名称」，取不到退回主机名；进程内只取一次。
 let viewerNameCache: string | null = null;
 function viewerName(): string {
   if (viewerNameCache) return viewerNameCache;
   let computer = '';
   try { computer = execFileSync('/usr/sbin/scutil', ['--get', 'ComputerName'], { encoding: 'utf8', timeout: 3000 }).trim(); }
-  catch { /* 取不到时退回主机名 */ }
+  catch { }
   return viewerNameCache = composeViewerName(computer || hostname().replace(/\.local$/, ''));
 }
 export class UsageService {

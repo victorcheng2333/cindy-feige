@@ -23,9 +23,6 @@ it('does not use background activity as the foreground turn', () => {
   expect(companionWorkingPhase([row('user'), row('tool_use', { toolName: 'bot_memory', input: { action: 'delete' } }, { agentMeta: { turnScope: 'background' } })]).phase).toBe('thinking');
 });
 
-// #8894 mobile follow-up: the ordinary composer used a fixed Thinking label.
-// Existing companion tests allow settled text; ordinary tasks must require live
-// text and distinguish tool execution from returned results. Tier: unit.
 it('uses processing between events and only calls live text a reply', () => {
   expect(taskWorkingPhase('Generating...', [], null)).toBe('processing');
   expect(taskWorkingPhase('Working...', [row('user'), row('assistant', 'done')], null)).toBe('processing');

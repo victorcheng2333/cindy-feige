@@ -13,7 +13,6 @@ function formatCachePercent(rate: number): string {
   return Math.abs(pct - Math.round(pct)) < 0.05 ? `${Math.round(pct)}%` : `${pct.toFixed(1).replace(/\.0$/, '')}%`;
 }
 
-/** Format a token count with K/M suffix: 200000 → "200K", 1000000 → "1M". */
 export function formatTokenCount(n: number): string {
   if (n >= 1_000_000) {
     const m = n / 1_000_000;
@@ -26,10 +25,6 @@ export function formatTokenCount(n: number): string {
   return n.toString();
 }
 
-/**
- * 从 maker capabilities cache 查模型 contextWindow。
- * 拿不到时返回 undefined，由 display resolver 兜底到 200K。
- */
 export function getModelContextWindow(
   model: string,
   vendorKey: 'cc' | 'codex' | 'pi' | 'antigravity',
@@ -64,15 +59,11 @@ export function ContextCapacityRing({
   contextTokens: number;
   model: string;
   vendorKey: 'cc' | 'codex' | 'pi' | 'antigravity';
-  /** SDK-reported context window; 0 = not yet known → use hardcoded fallback. */
   sdkContextWindow: number;
-  /** ACP has no built-in model budget. Only the agent knows its actual window. */
   reportedOnly?: boolean;
   verifiedContextWindow?: number | null;
-  /** device-link 远程会话所属被控端 id;按被控端能力查 contextWindow(本机会话 undefined,行为不变)。 */
   deviceId?: string;
   hideLocalPricing?: boolean;
-  /** 提供时在圆环浮层里显示手动压缩操作，沿用已有确认流程。 */
   onCompact?: () => void;
   providers?: ComponentProps<typeof ContextWindowBudgetChip>['providers'];
   disabled?: boolean;
@@ -98,23 +89,22 @@ export function ContextCapacityRing({
     nativeContextPending: codexContext?.pendingApply,
     modelContextWindow: getModelContextWindow(model, vendorKey, deviceId),
   });
+  const hasUsage = contextWindow > 0 && Number.isFinite(contextTokens)
+    && (contextTokens > 0 || (reportedOnly && contextTokens === 0));
   const pct =
-    contextWindow > 0
+    hasUsage
       ? Math.min(Math.max(Math.round((contextTokens / contextWindow) * 100), 0), 100)
       : 0;
 
-  // Ring geometry: outer diameter 20px, strokeWidth 2.5
   const size = 20;
   const strokeWidth = 2.5;
-  const radius = (size - strokeWidth) / 2; // 8.75
+  const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (circumference * pct) / 100;
 
-  // Agy compacts at about half of its window, long before the generic 70% warning.
   const agyCompactAt = vendorKey === 'antigravity' ? antigravityAutoCompactTokens(contextWindow) : 0;
   const nearAgyCompaction = agyCompactAt > 0 && contextTokens >= agyCompactAt * 0.8;
 
-  // Color thresholds per spec
   const fillColor =
     pct > 90
       ? 'var(--error-flat)'
@@ -124,7 +114,7 @@ export function ContextCapacityRing({
 
   const usedTokens = Math.max(0, contextTokens);
   const tooltipText =
-    contextWindow > 0
+    hasUsage
       ? `Context — ${formatTokenCount(usedTokens)} / ${formatTokenCount(contextWindow)} (${pct}%)`
       : 'No context data yet';
 
@@ -138,7 +128,6 @@ export function ContextCapacityRing({
         aria-hidden="true"
         focusable="false"
       >
-        {/* Track (background circle) */}
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -147,7 +136,6 @@ export function ContextCapacityRing({
           stroke="var(--msg-tool-card-border)"
           strokeWidth={strokeWidth}
         />
-        {/* Fill arc — starts at 12 o'clock, sweeps clockwise */}
         <circle
           cx={size / 2}
           cy={size / 2}
@@ -162,13 +150,13 @@ export function ContextCapacityRing({
         />
       </svg>
       <span className="text-12 font-medium leading-none" style={{ color: fillColor }}>
-        {contextWindow > 0 ? `${pct}%` : '—'}
+        {hasUsage ? `${pct}%` : '—'}
       </span>
     </>
   );
 
   const statusKey =
-    contextWindow <= 0
+    !hasUsage
       ? 'unknown'
       : pct > 90
         ? 'nearLimit'
@@ -190,9 +178,9 @@ export function ContextCapacityRing({
         <div className="flex items-end justify-between gap-3">
           <div className="flex items-baseline gap-1 tabular-nums text-[var(--text-primary)]">
             <span className="text-28 font-medium leading-none tracking-tight">
-              {contextWindow > 0 ? pct : '—'}
+              {hasUsage ? pct : '—'}
             </span>
-            {contextWindow > 0 && <span className="text-16">%</span>}
+            {hasUsage && <span className="text-16">%</span>}
             <span className="ml-1 text-12 text-[var(--text-secondary)]">
               {t('ccAgent.contextRingPanel.used')}
             </span>
@@ -201,7 +189,7 @@ export function ContextCapacityRing({
             {t(`ccAgent.contextRingPanel.${statusKey}`)}
           </span>
         </div>
-        {contextWindow > 0 && (
+        {hasUsage && (
           <>
             <div
               role="progressbar"
@@ -218,15 +206,16 @@ export function ContextCapacityRing({
             </div>
             <p className="mt-2 text-11 tabular-nums text-[var(--text-secondary)]">
               {t('ccAgent.contextRingPanel.tokens', {
-                used: formatTokenCount(usedTokens),
-                total: formatTokenCount(contextWindow),
+                used: usedTokens.toLocaleString(appI18n.language),
+                total: contextWindow.toLocaleString(appI18n.language),
+                remaining: Math.max(0, contextWindow - usedTokens).toLocaleString(appI18n.language),
               })}
             </p>
           </>
         )}
-        {(contextWindow <= 0 || (pct <= 70 && !nearAgyCompaction)) && (
+        {(!hasUsage || (pct <= 70 && !nearAgyCompaction)) && (
           <p className="mt-2 text-12 leading-relaxed text-[var(--text-secondary)]">
-            {t(`ccAgent.contextRingPanel.${contextWindow <= 0 ? 'unknownHint' : 'continueHint'}`)}
+            {t(`ccAgent.contextRingPanel.${!hasUsage ? 'unknownHint' : 'continueHint'}`)}
           </p>
         )}
       </div>

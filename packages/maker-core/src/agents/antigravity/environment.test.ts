@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { antigravityEnv } from './environment.js';
 
-// Unit coverage for the CLI environment boundary. Conflicting inherited values must
-// stay unchanged in the parent while both agy subprocess entry points see the override.
 describe('Antigravity child environment', () => {
   it('uses an optional override and retains existing bypass rules without exporting unrelated secrets', () => {
     const parent = {
@@ -55,8 +53,6 @@ describe('Antigravity child environment', () => {
     );
   });
 
-  // Tier: unit. Production entry: `antigravityEnv`.
-  // Gap: GCP ADC variables must pass through only when `AGY_ADC_AUTH=true` is explicitly set.
   it('passes through GCP ADC environment variables only when AGY_ADC_AUTH=true', () => {
     const base = {
       GOOGLE_CLOUD_PROJECT: 'proj-1',

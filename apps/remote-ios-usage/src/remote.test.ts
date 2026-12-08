@@ -1,5 +1,3 @@
-// Unit: the new controller must keep account ownership, partial failures and
-// logout fencing. Existing Mobile tests do not exercise this independent client.
 import { beforeEach, expect, it, vi } from "vitest";
 const vault = vi.hoisted(() => new Map<string, string>());
 vi.mock("expo-secure-store", () => ({
@@ -25,10 +23,6 @@ const make = () => {
   r.connect = vi.fn(async () => ({ openLink: vi.fn(), invoke }) as any);
   return { r, invoke };
 };
-// Unit regression: usage() must show a paused default account's own quota.
-// Existing cases always returned quota for default calls, hiding the pool's null
-// reply. Minimal input: one default provider whose pool is unavailable, but whose
-// existing explicit account scope still returns a five-hour window.
 it.each([
   ["anthropic", "claude", ["anthropic", false, "default-subscription-account"]],
   ["openai", "codex", ["openai", "default-subscription-account"]],
@@ -87,8 +81,6 @@ it("does not send a new invoke after logout during connection", async () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-// User-reported regression: cold launch and Back must not destroy a saved login.
-// Minimal input: a valid vault session plus a failed refresh; no real keychain/network.
 const tokens = {
   accessToken: "test-access",
   refreshToken: "test-refresh",
@@ -215,7 +207,6 @@ it("reads ChatGPT generic quota instead of the most recent model-specific bucket
   ]);
 });
 
-// Mixed host catalog order must not interleave services in the phone overview.
 it("groups Anthropic accounts before OpenAI while retaining order within each service", async () => {
   const { r, invoke } = make();
   const providers = [
@@ -276,9 +267,6 @@ it("blocks a new refresh while keychain deletion is pending so logout cannot res
   expect(restarted.tokens).toBeNull();
 });
 
-// Unit regression for the user's screenshot: the Mac viewer appeared as a computer.
-// The existing account-query cases never exercise the device directory. A viewer ID
-// plus a real offline/disabled host is the minimum distinction; no real network.
 it("hides Mac quota viewers by device identity while keeping real offline and disabled computers", async () => {
   const remote = new Remote({} as CindyAuthClient);
   await remote.saveSession(tokens);
@@ -299,8 +287,6 @@ it("hides Mac quota viewers by device identity while keeping real offline and di
   } finally { vi.unstubAllGlobals(); }
 });
 
-// New preference persistence: only the device ID and its owner are stored. Existing
-// login tests do not cover the route restored after cold launch. Tier: unit, fake vault.
 it("restores the last device across instances and remembers an explicit return to Home", async () => {
   const remote = new Remote({} as CindyAuthClient);
   await remote.saveSession(tokens);
@@ -333,8 +319,6 @@ it("ignores corrupt route data without discarding the saved login", async () => 
   expect(remote.tokens).toEqual(tokens);
 });
 
-// Unit: the actual same-account request must preserve model groups, a genuine
-// zero and missing windows independently.
 it("loads agy periods through the dedicated read without adding absent windows", async () => {
   const { r, invoke } = make();
   invoke.mockImplementation(async (_d, request) => ({ ok: true, result:

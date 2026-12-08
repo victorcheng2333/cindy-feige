@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveVoiceHoldZoneForEvent } from '@/session/voiceHoldGesture';
 
-// 按住说话松手判定(2026-11-14 用户要求对齐微信):浮层与松手共用这份几何,
-// 判错区域会直接把用户想取消的录音发出去。tier: unit。
-// 场景:390×844 窗口,收起态输入框在底部中间 (195, 780) 被长按。
 const window = { width: 390, height: 844 };
 const start = { startPageX: 195, startPageY: 780 };
 const zoneAt = (pageX: number, pageY: number, frame: { x: number; y: number; width: number; height: number } | null = null) =>
@@ -32,7 +29,6 @@ describe('voice hold release zone', () => {
   });
 
   it('measures zones relative to the overlay frame when it is offset in the window', () => {
-    // 分屏 / 侧栏布局:浮层从窗口 x=300 开始,宽 390。左右分界在窗口 x=495。
     const frame = { x: 300, y: 0, width: 390, height: 844 };
     const at = (pageX: number, pageY: number) =>
       resolveVoiceHoldZoneForEvent({ frame, window, startPageX: 495, startPageY: 780, pageX, pageY });

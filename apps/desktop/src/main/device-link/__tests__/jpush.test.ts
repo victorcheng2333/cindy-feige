@@ -1,8 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { registerJPushPeer, enqueueJPush } from '../jpush';
 
-// unit: host persistence/owner isolation and recipient validation; mobileNotify tests are pure
-// payload tests. Minimum failure: account B must not read or send account A's registered alias.
 const state = vi.hoisted(() => ({ owner: 'one', generation: 1, pending: false, store: new Map<string, string>() }));
 vi.mock('electron', () => ({ app: { getAppPath: () => '/not-a-checkout' } }));
 vi.mock('../../logger.js', () => ({ createLogger: () => ({ warn: vi.fn() }) }));

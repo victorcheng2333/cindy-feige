@@ -83,8 +83,6 @@ describe('multi-device provider rows during real catalog refresh', () => {
     expect(f.result.current.get('a')?.loading).toBe(false);
   });
 
-  // unit regression: existing coverage kept hooks mounted. New opens during a held
-  // refresh must retain rows/capabilities without treating them as authoritative.
   it('keeps display snapshots when the picker and selected model remount during refresh', async () => {
     const f = await fixture();
     const selected = renderHook(() => ({
@@ -165,8 +163,6 @@ describe('multi-device provider rows during real catalog refresh', () => {
     expect(f.result.current.get('a')?.providers.map(p => p.id)).toEqual(['latest']);
   });
 
-  // Gap (2026-11-23): a refresh that timed out once dropped that computer's rows from the picker
-  // rail (and greyed its favorites) until the next successful refresh. Minimal input: refresh → timeout.
   it('keeps retained rows through a temporary refresh failure without reporting a failed source', async () => {
     const f = await fixture();
     const { done } = await f.start();
@@ -178,8 +174,6 @@ describe('multi-device provider rows during real catalog refresh', () => {
     expect(f.result.current.get('a')?.providers.map(p => p.id)).toEqual(['xd', 'ollama']);
   });
 
-  // A new subscriber missed the disconnect event. Exercise the real multi-device hook
-  // and shard state to prove its retained source settles without any catalog RPC.
   it('settles a retained source when a new picker subscribes after disconnect', async () => {
     const f = await fixture();
     const { remoteProjectsStore } = await import('@/features/device-link/remoteProjectsStore');

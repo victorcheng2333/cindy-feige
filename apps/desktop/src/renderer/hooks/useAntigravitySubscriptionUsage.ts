@@ -33,16 +33,11 @@ const local = createSubscriptionUsageCache<QuotaRead>(() => ({
     const onChanged = window.electronAPI?.maker?.usage?.onAntigravitySubscriptionChanged;
     if (!onChanged) return () => {};
     return onChanged(value => {
-      // Pushes carry agy's own sign-in only.
       if ((value as Partial<AntigravitySubscriptionUsageRead> | null)?.providerId !== AGY_PROVIDER_ID) return;
       listener({ snapshot: decodeQuota(value) });
     });
   },
 }));
-/**
- * A source's own account (an account taken out of Agy's pool), or the pool account one task runs on
- * (`sessionId`): one cache each, read when their quota card opens.
- */
 const localAccounts = new Map<string, ReturnType<typeof createSubscriptionUsageCache<QuotaRead>>>();
 function localAccountCache(providerId: string, sessionId?: string) {
   const key = sessionId ? `${providerId}\u0000${sessionId}` : providerId;
@@ -73,10 +68,6 @@ const remote = createRemoteDeviceUsageMirror<QuotaRead>({
   clearOnReadFailure: true,
 });
 
-/**
- * `providerId`: an account taken out of Agy's pool; otherwise agy's own sign-in. With `sessionId`, a
- * task on this computer shows the pool account it runs on.
- */
 export function useAntigravitySubscriptionUsage(
   enabled: boolean,
   deviceId: string | null,
@@ -87,11 +78,9 @@ export function useAntigravitySubscriptionUsage(
   const task = !deviceId && sessionId ? sessionId : undefined;
   const source = isBuiltinAgyProviderId(providerId) ? providerId : AGY_PROVIDER_ID;
   const localAgy = local.useSnapshot(enabled && !deviceId && !account && !task, { live: true });
-  // A stable cache per account keeps the hook order fixed.
   const accountCache = localAccountCache(task ? source : account ?? AGY_PROVIDER_ID, task);
   const localAccount = accountCache.useSnapshot(enabled && !deviceId && (!!account || !!task), { live: false });
   const remoteDevice = enabled ? deviceId : null;
-  // Subscribe to request state before the mirror's mount effect starts the read.
   const remoteState = remote.useReadState(remoteDevice, account);
   const remoteSnapshot = remote.useMirror(remoteDevice, account, { poll: false, live: true });
   const read = deviceId ? remoteSnapshot : account || task ? localAccount : localAgy;

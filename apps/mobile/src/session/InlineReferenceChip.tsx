@@ -5,7 +5,6 @@ import { mobileInteractionStyles } from '@/components/mobileInteractionStyles';
 import { fontWeight, lineHeight, radius, spacing, typeScale, useThemedStyles, type ThemeColors } from '@/theme';
 import { useUserBubbleChipColors } from '@/theme/userBubblePreference';
 
-/** Shared compact pill shell for composer-adjacent and sent-message references. */
 export function InlineReferenceChip({
   accessibilityLabel,
   icon,
@@ -21,12 +20,9 @@ export function InlineReferenceChip({
   maxWidth?: number;
   onPress?: () => void;
   testID?: string;
-  /** Underline the label: the chat's only "this opens something" signal (DESIGN.md §14.5). */
   underline?: boolean;
 }) {
   const styles = useThemedStyles(makeStyles);
-  // Inside the user's own tinted bubble: a deeper step of the bubble hue, not the
-  // theme's opaque neutral chip (2026-11-15). Elsewhere the theme chip stays.
   const tint = useUserBubbleChipColors();
   const tintStyle = tint ? { backgroundColor: tint.background, borderColor: tint.border } : null;
   const content = (

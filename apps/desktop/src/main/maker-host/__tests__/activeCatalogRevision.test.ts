@@ -21,7 +21,6 @@ import {
 } from '../active-catalog.js';
 
 describe('active catalog revision', () => {
-  // Tier: unit. A cached catalog must neither hide newly discovered SDK models nor retain another owner's models.
   it('reads account-scoped local models outside the shared catalog cache and publishes revisions', () => {
     let ids = ['first-model'];
     setLocalHarnessProviderReader(() => ({
@@ -37,7 +36,7 @@ describe('active catalog revision', () => {
     ids = ['second-model'];
     notifyLocalHarnessProviderChanged();
     expect(listener.mock.results[0]?.value).toEqual(['second-model']);
-    ids = []; // Owner changed before that owner's discovery completes.
+    ids = [];
     expect(read()).toEqual([]);
   });
   afterEach(() => {
@@ -228,9 +227,6 @@ describe('active catalog revision', () => {
   });
 
   it('refreshes xAI catalog metadata and routing without replacing other providers', () => {
-    // registry-free 克隆：server Catalog 可更新 xAI routing/metadata；账号快照只在
-    // computeMerged 阶段决定 membership。这里隔离 registry 实体化层，只验证 provider
-    // plane 更新不会连带替换其他 provider。
     const current = structuredClone(BUNDLED_CATALOG);
     delete (current as { modelRegistry?: unknown }).modelRegistry;
     const incoming = structuredClone(current);

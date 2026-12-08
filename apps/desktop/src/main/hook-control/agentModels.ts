@@ -8,7 +8,6 @@ export async function listHookAgentModels() {
   const providers = await ports.listProviders(true);
   const visibility = await ports.prepareModelVisibility();
   const maker = ports.maker();
-  // IM /model 卡与应用内选择器同口径:只列这台电脑上开着的 Harness(按敲指令那一刻现读)。
   return selectableHarnesses(maker.listAvailableAgents()).map(agentKind => {
     const models = visibleModelUnion(providers, agentKind, (providerId, model) =>
       isModelVisible(visibility(agentKind, providerId, model.id), model.defaultEnabled));

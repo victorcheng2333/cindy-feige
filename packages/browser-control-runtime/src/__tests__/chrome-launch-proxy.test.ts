@@ -53,13 +53,6 @@ describe('managed Chrome proxy launch arguments', () => {
     expect(args).not.toContain('--headless=new');
   });
 
-  // Regression: Chrome 156 on macOS accepts normal Quit but stays alive when
-  // --no-startup-window is paired with CDP. Exercise the production launch-argv
-  // contract: macOS must suppress startup UI without that automation keep-alive.
-  // Explicitly select the same profile to avoid Chrome's deferred activation
-  // of the first background tab after a restart with previously open windows.
-  // The previous Linux-only matrix missed it; headed darwin is the minimal
-  // failing input. Unit tier; real Quit/focus checks use an isolated Chrome.
   it('keeps macOS startup silent while allowing normal application Quit', () => {
     const args = launchArgs([], false, 'darwin');
     expect(args).toContain('--silent-launch');
@@ -69,21 +62,12 @@ describe('managed Chrome proxy launch arguments', () => {
     expect(args).not.toContain('--headless=new');
   });
 
-  // Chromium honours only the last --disable-features switch (checked on
-  // Chrome 158) and host extraArgs land after the vendored one, so a host that
-  // disables one more feature must not switch the launch defaults back on.
-  // Production entry: managedChromeDisableFeaturesArg through the real launch
-  // argv. No other case covers feature switches, and a vendor sync that adds or
-  // drops a default would otherwise go unnoticed. Minimal input: one host
-  // feature. Unit tier.
   it('keeps the launch defaults disabled when a host disables one more feature', () => {
     const prefix = '--disable-features=';
     const lists = launchArgs([managedChromeDisableFeaturesArg(['HostFeature'])])
       .filter((arg) => arg.startsWith(prefix))
       .map((arg) => arg.slice(prefix.length).split(','));
     expect(lists.length).toBeGreaterThan(1);
-    // Equality, not containment: a default the vendor drops must not stay
-    // disabled only because the host list still names it.
     expect(new Set(lists.at(-1))).toEqual(new Set([...lists.slice(0, -1).flat(), 'HostFeature']));
   });
 
@@ -112,10 +96,6 @@ describe('managed Chrome proxy launch arguments', () => {
   });
 
   it('treats a PAC-only launch as the explicit proxy route', () => {
-    // The host emits only `--proxy-pac-url` for a proxied start (Chromium
-    // ignores `--proxy-server` next to a PAC). That single flag must be enough
-    // to suppress the direct-mode default and to count as explicit routing
-    // for the navigation guard's proxy-mode detection.
     const pacArg = 'data:application/x-ns-proxy-autoconfig;base64,ZnVuY3Rpb24gRmluZFByb3h5Rm9yVVJMKCl7fQ==';
     const args = launchArgs([`--proxy-pac-url=${pacArg}`]);
     expect(args).not.toContain('--no-proxy-server');

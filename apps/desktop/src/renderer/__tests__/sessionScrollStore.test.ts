@@ -67,14 +67,10 @@ describe('session automatic history load memory', () => {
 
     markSessionAutomaticHistoryLoadCompleted(SESSION_A);
 
-    // 真实卸载顺序是先完成自动加载,再由 layout cleanup 保存滚动快照。
-    // 保存快照不能把已完成标记覆盖掉。
     saveSessionScroll(SESSION_A, bottomSnapshot);
 
-    // 切到另一个 Worker 不会继承 A 的预算。
     expect(restoreSessionAutomaticHistoryLoadAttempts(SESSION_B, MAX_AUTO_LOAD_ATTEMPTS)).toBe(0);
 
-    // 再切回 A 时,即使仍是“视口未撑满 + DB 有更早历史”,也不重拉同一页。
     const remountAttempts = restoreSessionAutomaticHistoryLoadAttempts(
       SESSION_A,
       MAX_AUTO_LOAD_ATTEMPTS,
@@ -105,7 +101,6 @@ describe('session automatic history load memory', () => {
       }),
     ).toBe(false);
 
-    // 自动预算耗尽不参与用户意图判定;用户继续向上翻仍然可以加载。
     expect(
       decideUserIntentFillAction({
         scrollHeight: 600,
@@ -117,7 +112,6 @@ describe('session automatic history load memory', () => {
       }),
     ).toBe('load-from-db');
 
-    // 自动补载标记与滚动快照共存在同一份 session view memory 中。
     expect(readSessionScroll(SESSION_A)).toEqual(bottomSnapshot);
   });
 
@@ -199,7 +193,6 @@ describe('session automatic history load memory', () => {
 });
 
 describe('sessionTailReadStore', () => {
-  // 测试价值:验证实时视图挂载、多视图聚合与切离后快照回退的组合规则。
   it('falls back to persisted scroll snapshot when unmounted and honors live multi-view bottom state', () => {
     expect(isSessionScrolledUpInHistory(SESSION_A)).toBe(false);
 
@@ -214,11 +207,9 @@ describe('sessionTailReadStore', () => {
     setSessionTailReadState(SESSION_A, view1, false);
     expect(isSessionScrolledUpInHistory(SESSION_A)).toBe(true);
 
-    // 任意可见视图贴底即视为在读最新回复。
     setSessionTailReadState(SESSION_A, view2, true);
     expect(isSessionScrolledUpInHistory(SESSION_A)).toBe(false);
 
-    // 第二个视图离开或隐藏后，重新按首个上滑视图判定；全数清理后回退至快照。
     clearSessionTailReadState(SESSION_A, view2);
     expect(isSessionScrolledUpInHistory(SESSION_A)).toBe(true);
 

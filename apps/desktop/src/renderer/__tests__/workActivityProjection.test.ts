@@ -191,9 +191,6 @@ describe('projectWorkActivities', () => {
     expect(projection.isPureExploration).toBe(false);
   });
 
-  // Tier: unit. Production entry: `extractThinkingPhaseTitle` + `groupWorkActivityPhases` + `shouldGroupWorkActivityPhases`.
-  // Gap: multi-phase Agy/ACP runs alternate thinking blocks and tool batches; grouping must anchor each phase to its thought title.
-  // Minimal failing input: two thinking blocks each followed by tool calls.
   it('groups multi-phase thinking and tool runs into titled phases', () => {
     expect(extractThinkingPhaseTitle('**Inspect translator.ts first.** Then check tests.\nSecond line'))
       .toBe('Inspect translator.ts first.');
@@ -234,11 +231,6 @@ describe('projectWorkActivities', () => {
     expect(phases[1]?.tools.map((item) => item.key)).toEqual(['c1']);
   });
 
-  // Tier: unit. Production entry: `projectWorkActivities` + `groupWorkActivityPhases` + `groupOuterWorkStages`.
-  // Gap: consecutive same-intent tool rounds with noisy CoT thinking must merge into cohesive semantic stages
-  // rather than splitting on every thinking block; `update_focus` must anchor stages without polluting tools;
-  // outer progress+group pairs must flatten into a single-level stage list.
-  // Minimal failing input: multi-thought explore->edit->verify stream, update_focus call, and 2 progress+group pairs.
   it('clusters same-intent rounds, smooths mid-edit reads, handles update_focus, and flattens outer stages', () => {
     const projection = projectWorkActivities([
       {
@@ -285,18 +277,14 @@ describe('projectWorkActivities', () => {
     const phases = groupWorkActivityPhases(projection.activities);
     expect(shouldGroupWorkActivityPhases(phases)).toBe(true);
     expect(phases).toHaveLength(3);
-    // Explore phase merges both explore rounds and suppresses conversational CoT filler title.
     expect(phases[0]?.kind).toBe('explore');
     expect(phases[0]?.title).toBeUndefined();
     expect(phases[0]?.tools.map((item) => item.key)).toEqual(['c-status', 'r-1', 'r-2']);
-    // Mid-edit single read is folded into the surrounding edit phase; bold heading is extracted.
     expect(phases[1]).toMatchObject({ kind: 'edit', title: 'Apply fix to a.ts' });
     expect(phases[1]?.tools.map((item) => item.key)).toEqual(['e-1', 'r-3', 'e-2']);
-    // Verification phase classified via command text even when toolSummary is present.
     expect(phases[2]).toMatchObject({ kind: 'verify', title: 'Run tests to verify.' });
     expect(phases[2]?.tools.map((item) => item.key)).toEqual(['c-test']);
 
-    // `update_focus` creates explicit stage boundaries without appearing as a tool row.
     const focusProjection = projectWorkActivities([
       segment('seg-f1', [
         tool('f-1', 'update_focus', { focus: 'Inspecting grouping pipeline' }),
@@ -312,7 +300,6 @@ describe('projectWorkActivities', () => {
     expect(shouldGroupWorkActivityPhases(focusPhases)).toBe(true);
     expect(focusPhases.map((p) => p.title)).toEqual(['Inspecting grouping pipeline', 'Checking tests']);
 
-    // Outer progress + inner group flattening produces 2 flat stages; 1 pair stays nested (null).
     const flattened = groupOuterWorkStages([
       { kind: 'progress', key: 'p1', progressText: '排查消息分组逻辑' },
       { kind: 'group', key: 'g1', durationMs: 6_000, children: [segment('s1', [tool('or-1', 'Read a.ts', { acpKind: 'read', Path: '/repo/a.ts' })])] },
@@ -329,7 +316,6 @@ describe('projectWorkActivities', () => {
     ], false);
     expect(singlePair).toBeNull();
 
-    // Long (>88 chars) or link-bearing assistant progress must not be silently truncated/stripped.
     const longProgress = groupOuterWorkStages([
       { kind: 'progress', key: 'p1', progressText: 'a'.repeat(95) },
       { kind: 'group', key: 'g1', durationMs: 6_000, children: [segment('s1', [tool('or-1', 'Read a.ts', { acpKind: 'read', Path: '/repo/a.ts' })])] },

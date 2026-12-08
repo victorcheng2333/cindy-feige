@@ -20,12 +20,10 @@ let onInvalidated: (providerId: string) => void = () => {};
 export function setSubscriptionAccountInvalidatedHandler(handler: typeof onInvalidated): void {
   onInvalidated = handler;
 }
-/** Account replacement/removal invalidates membership, never another connection's catalog. */
 export function clearSubscriptionAccountDiscoveredModels(providerId: string): Promise<void> {
   setDiscoveredProviderModels(providerId, 'claude-code', []);
   setXaiDiscoveredModels(null, providerId);
   if (subscriptionAccountKind(providerId) === 'xai') {
-    // Share the discovery writer's queue so an older pending write cannot recreate the LKG.
     return discardXaiModelsDiskCache({
       getScopeKey: () => `${activeOwnerScopeKey()}:${providerId}`,
       cacheFilePath: () => ownerScopedUserDataPath('model-discovery', `${providerId}-models.json`),
@@ -148,7 +146,6 @@ export async function loginSubscriptionAccount(
         return { ok: false, reason: 'login_cancelled' };
       }
     }
-    // Profile backfill is deferred to the account refresher after the login transaction commits.
     return { ...result, firstLogin: before === null, rollbackCredentials };
   } catch (error) {
     restoreWrittenCredentials();
@@ -160,9 +157,6 @@ export async function loginSubscriptionAccount(
 export function removeSubscriptionAccountCredentialsReversibly(providerId: string): (() => boolean) | Promise<() => Promise<boolean>> {
   if (subscriptionAccountKind(providerId) === 'claude') return (async () => {
     const scope = activeOwnerScopeKey();
-    // This is the retired Cindy-owned blob, never the CLI's credential store.
-    // Stage its removal before deletion commits so failures cannot leave a
-    // credential with no connection or an unrecorded promise to retry it later.
     const legacy = genericOAuthSecretIo.readStrict(providerId);
     const restoreNative = await disconnectClaudeAccountReversibly(providerId);
     if (activeOwnerScopeKey() !== scope || isAppSessionBoundaryPending()) {

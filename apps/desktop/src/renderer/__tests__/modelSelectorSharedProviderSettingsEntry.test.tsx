@@ -1,14 +1,9 @@
 // @vitest-environment jsdom
-/**
- * 模型面板底部「配置模型」：本机目录与分享来的供应商显示，点分享来的供应商时带上分享 id，
- * 设置页直接选中那一条(provider-sharing.md §5.2)。自己其他电脑与被控电脑上的目录要到那台电脑上改，不显示。
- */
 import type { ModelSelectorContentBaseProps } from '../components/new-chat/ModelSelector';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The shared-quota rail observes auth; this component fixture has no auth host.
 vi.mock('@/contexts/AuthContext', () => ({ useOptionalAuthUser: () => null, useOptionalAuthDeviceId: () => null }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
@@ -161,7 +156,6 @@ function renderPanel(
   const onUnifiedSelect = vi.fn(async () => true);
   const panel = () => React.createElement(ModelSelectorContent, {
       purpose: 'chat',
-      // This suite also exercises the retained unified panel's source rail.
       unifiedPanel: true,
       modelId: 'a-model',
       effort: 'high',
@@ -206,8 +200,6 @@ afterEach(() => {
 });
 
 describe('模型面板底部「配置模型」', () => {
-  // Unit / #10826: a known share with no cached catalog must expose retry and
-  // recover selection. Existing fixtures only exercised already-loaded shares.
   it.each([undefined, 'device-b'])('keeps a first-load failed share browsable and retries on its catalog host (%s)', async (catalogHostDeviceId) => {
     catalogs.shareError = 'share catalog unavailable';
     const membership = Promise.withResolvers<{ ok: true }>();
@@ -241,9 +233,6 @@ describe('模型面板底部「配置模型」', () => {
       providerId: 's-shared', modelId: 's-model', agentDevice: share,
     }));
   });
-  // Gap (2026-11-23 real run): once the sharer's computer went offline its provider read as
-  // disconnected, the share had no listed models and vanished from the rail, coming back with the
-  // owner's presence. Minimal input: an active share whose owner is offline and provider disconnected.
   it('keeps a share whose owner computer is offline in the rail and explains it instead of an empty list', async () => {
     catalogs.byDevice['share:abc'] = [{ ...(catalogs.byDevice['share:abc'][0] as object), connected: false }];
     shareState.received = [{ shareId: 'abc', memberId: 'm', providerId: 's-shared', providerLabel: 'S Shared',
@@ -255,8 +244,6 @@ describe('模型面板底部「配置模型」', () => {
     expect(screen.queryByText('newChat.modelSelector.search.noResults')).toBeNull();
   });
 
-  // Review (#12246): keeping an offline share must not bring back a share its owner hid from the
-  // picker. Minimal input: the same offline share, with its provider marked hidden.
   it('does not bring a hidden share back into the rail while its owner computer is offline', () => {
     catalogs.byDevice['share:abc'] = [{ ...(catalogs.byDevice['share:abc'][0] as object), connected: false, hidden: true }];
     shareState.received = [{ shareId: 'abc', memberId: 'm', providerId: 's-shared', providerLabel: 'S Shared',
@@ -306,9 +293,6 @@ describe('模型面板底部「配置模型」', () => {
   });
 });
 
-// Regression: legacy picker omitted the remote source entry and execution device.
-// Tier: standard. Existing tests covered only the unified rail; click the real
-// legacy source selector and model row to verify the submitted route.
 describe('旧版选择器分享来源', () => {
   async function selectShare() {
     await act(async () => {
@@ -345,9 +329,6 @@ describe('旧版选择器分享来源', () => {
   });
 });
 
-// Unit: the combined composer must distinguish identical provider/model IDs on
-// different computers. Existing source-switch tests never render them together.
-// Select the other copy and assert its execution device and own effort defaults.
 describe('合并供应商列表', () => {
   it('当前 Harness 在所有来源都没有模型时显示空态', () => {
     renderPanel({ devices: [share] }, {
@@ -400,10 +381,6 @@ describe('合并供应商列表', () => {
   });
 });
 
-// Regression 121c3603752: compact task picker hid the harness tabs. Existing
-// combined-list tests only select same-harness draft rows. Unit: render the real
-// task picker, switch its tab, and verify local handoff / remote relocation.
-// Standalone Vitest run: 3.64s (12 tests, 397ms execution).
 describe('精简任务列表跨 harness 切换', () => {
   it.each(['codex', 'pi'] as const)('浏览 %s 保留合并来源，选模型后才登记切换', async agent => {
     const originalLocal = catalogs.local;
@@ -448,10 +425,6 @@ describe('精简任务列表跨 harness 切换', () => {
   });
 });
 
-// Unit: 2026-11-15 new-task parity. Existing cases cover session handoff only.
-// Minimal input: compact draft with a Codex model and Pi disabled; browsing
-// restores the parent-owned draft selection, and model selection emits the full tuple.
-// Focused run: 5.16s wall clock, 135ms test execution.
 describe('新任务引擎标签', () => {
   it('切引擎恢复草稿选择，继续选模型提交完整配置，并隐藏关闭的 Pi', async () => {
     const originalLocal = catalogs.local;
@@ -491,12 +464,6 @@ describe('新任务引擎标签', () => {
   });
 });
 
-// Unit regression (2026-11-23): opening or switching to Agy in the compact picker
-// mounted other computers whose catalog was loading/errored or selected for another
-// Harness, firing antigravity capability reads and flashing remote load errors for
-// computers that never shared Agy. Minimal input: a local Agy model plus an own
-// computer (Studio) that does not share Agy (loading, errored, or selected on Claude)
-// and a failed share. Tier: unit (in-memory provider fixtures).
 describe('Agy 列表不误查未共享 Agy 的远程电脑', () => {
   const localAgyProvider = {
     id: 'antigravity', name: 'Agy', source: 'builtin', agents: ['antigravity'],

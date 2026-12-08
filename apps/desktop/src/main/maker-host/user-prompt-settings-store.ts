@@ -1,17 +1,3 @@
-/**
- * user-prompt-settings-store —— 用户自定义提示词（Settings > Personalization）的
- * main 端按 owner 隔离持久化 source of truth。
- *
- * 背景:
- *  - 旧实现仅保存在 renderer localStorage (`userPrompt.value.<ownerId>`)，
- *    定时任务、个人 IM、官方 hook、远端/恢复任务等 main 侧发起的会话无法读取。
- *  - 这里按与 memory-settings-store 相同的 owner-scoped 布局落盘，供
- *    bootstrapSession、AgentRuntimeConfig 实时 getter 与 renderer 启动同步共用。
- *
- * 文件: <ownerRoot>/user-prompt-settings.json (未登录回落 <userData>/user-prompt-settings.json)
- *   { "value": "..." }
- */
-
 import path from 'node:path';
 
 import { desktopMakerLogger } from './logger-adapter.js';
@@ -25,7 +11,6 @@ import { userDataPath } from '../userDataPath.js';
 
 const log = desktopMakerLogger.child('user-prompt-settings-store');
 
-/** Keep in lockstep with `renderer/lib/userPrompt.constants.ts`. */
 export const USER_PROMPT_MAX_LENGTH = 8000;
 
 export interface UserPromptSettings {
@@ -95,11 +80,6 @@ export function writeUserPrompt(
   return currentStore(options?.rootPath).readState();
 }
 
-/**
- * One-time migration from legacy renderer-only localStorage (`userPrompt.value.<owner>`).
- * Writes only when main does not yet have an explicit record for this owner, so an
- * intentional clear on main is never resurrected by a stale renderer value.
- */
 export function migrateLegacyUserPrompt(
   legacyValue: string,
   options?: { rootPath?: string },

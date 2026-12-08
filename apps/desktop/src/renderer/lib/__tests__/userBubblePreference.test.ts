@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
 
-/**
- * 电脑端气泡颜色偏好:默认不着色;localStorage 只存 override;切回默认删除 key。
- */
-
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 

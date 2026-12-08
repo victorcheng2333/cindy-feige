@@ -6,7 +6,6 @@ import type { CustomProviderConfig } from '@cindy/model-providers';
 import type { VertexServiceAccountSave, VertexServiceAccountSelection } from '../../shared/vertexServiceAccount.js';
 
 const MAX_BYTES = 64 * 1024;
-/** Read only a bounded regular file; never forward JSON/parser/crypto errors containing input. */
 export async function inspectVertexServiceAccount(path: string): Promise<{ project: string }> {
   if (!isAbsolute(path)) throw new Error('Select an absolute service account file');
   const file = await open(path, 'r');
@@ -28,7 +27,6 @@ export async function inspectVertexServiceAccount(path: string): Promise<{ proje
 }
 
 type Scope = { sender: unknown; owner: string };
-/** Bounded ephemeral grants; raw paths from renderer are never accepted as file authorization. */
 export function createVertexServiceAccountSelections() {
   const selections = new Map<string, Scope & { path: string; expires: number }>();
   return {
@@ -45,8 +43,6 @@ export function createVertexServiceAccountSelections() {
       const grant = selections.get(input.selectionId);
       if (!grant || grant.sender !== scope.sender || grant.owner !== scope.owner || grant.expires < Date.now()) throw new Error('Service account selection expired');
       await inspectVertexServiceAccount(grant.path);
-      // References travel through the existing loopback authorization carrier: keep it ASCII,
-      // including when the user's selected filename contains Chinese or other Unicode.
       const key = VERTEX_SERVICE_ACCOUNT_PREFIX + JSON.stringify({ credentialsPath: grant.path, project: input.project, location: input.location })
         .replace(/[^\x20-\x7e]/g, character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
       for (const runtime of Object.values(config.runtimes)) {

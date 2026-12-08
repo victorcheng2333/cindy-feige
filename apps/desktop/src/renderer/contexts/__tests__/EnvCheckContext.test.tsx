@@ -1,11 +1,4 @@
 // @vitest-environment jsdom
-//
-// EnvCheckContext 启动检查时序回归。
-//
-// 背景(2026-07):热更 zip 与 agent 二进制共用 main 侧单槽(maxConcurrent=1)
-// FIFO 下载调度器,物理串行。splash 进度条必须跟随"当前真正在下载的那一段",
-// 段切换无动画归零;终态(failed)不被乱序尾包刷掉。应用热更不再作为启动门:
-// 二进制检查通过后必须进入 passed,即使热更进度或失败事件先到达。
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,8 +8,6 @@ vi.mock('@/lib/secondaryWindow', () => ({ isSecondaryWindow: () => false }));
 vi.mock('@/lib/sidebarWindow', () => ({ isSidebarWindow: () => false }));
 
 import { EnvCheckProvider, useEnvCheck } from '../EnvCheckContext';
-
-/* ── 可控 electronAPI mock ── */
 
 interface Deferred<T> {
   resolve: (v: T) => void;
@@ -60,13 +51,6 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   <EnvCheckProvider>{children}</EnvCheckProvider>
 );
 
-/**
- * 挂载 provider 并手动发起一轮完整 checkEnvironment。
- *
- * 注意:vitest 下 import.meta.env.DEV === true,mount 时的 auto-check effect 走
- * dev 短路径,只消费 envCheckCalls[0](本文件永不 resolve 它,让它悬着)。
- * 手动调用只再跑二进制检查(envCheckCalls[1]);启动不再调用 checkAppUpdate。
- */
 async function mountAndKick() {
   const view = renderHook(() => useEnvCheck(), { wrapper });
   await waitFor(() => expect(envCheckCalls.length).toBe(1));
@@ -79,8 +63,6 @@ async function mountAndKick() {
 }
 
 describe('EnvCheckContext dev 短路径的 ripgrep fail-fast (#1956)', () => {
-  // vitest 下 import.meta.env.DEV === true,mount 的 auto-check 走 dev 短路径,
-  // 只消费 envCheckCalls[0]。
   it('dev:ripgrep failed 进 failed 态,不被 dev 的无条件放行吞掉', async () => {
     const view = renderHook(() => useEnvCheck(), { wrapper });
     await waitFor(() => expect(envCheckCalls.length).toBe(1));

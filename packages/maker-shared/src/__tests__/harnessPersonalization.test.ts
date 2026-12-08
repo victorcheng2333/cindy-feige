@@ -1,8 +1,3 @@
-/**
- * Tier: unit.
- * Production entry: `@cindy/maker-shared` harness personalization matrix & list formatter.
- * Protects SSOT consistency between supported harness capabilities and localized UI lists.
- */
 import { describe, expect, it } from 'vitest';
 import {
   HARNESS_PERSONALIZATION_ORDER,
@@ -19,7 +14,6 @@ describe('harnessPersonalization SSOT', () => {
     expect([...HARNESS_PERSONALIZATION_ORDER].sort()).toEqual(
       Object.keys(HARNESS_PERSONALIZATION_SUPPORT).sort(),
     );
-    // Agy takes the shared instructions and memory through its ACP system-prompt append.
     expect(getUserPromptSupportedHarnesses()).toEqual(['claude-code', 'codex', 'pi', 'antigravity']);
     expect(getMakerMemorySupportedHarnesses()).toEqual(['claude-code', 'codex', 'pi', 'antigravity']);
     expect(getMakerMemoryUnsupportedHarnesses()).toEqual([]);

@@ -38,11 +38,6 @@ export function nativeSubscriptionUsageToTokens(raw: unknown): {
   };
 }
 
-/**
- * Manufacturer API-equivalent value belongs only to subscription estimates.
- * Persist token facts per model and per task; apply a value-estimate only when
- * the model's standard API tariff is unambiguous across buckets.
- */
 export async function recordSessionNativeSubscriptionTurnUsage(
   deps: RecordSessionNativeSubscriptionTurnUsageDeps,
   session: Session,
@@ -71,7 +66,6 @@ export async function recordSessionNativeSubscriptionTurnUsage(
   try {
     model = await modelPromise;
   } catch {
-    // Keep the token fact even when the model cannot be read.
   }
   if (!isDataOwnerBroadcastScopeCurrent(owner)) return;
 
@@ -87,8 +81,6 @@ export async function recordSessionNativeSubscriptionTurnUsage(
   await recordModelTurnUsage({
     sessionId: session.id,
     agentKind: source,
-    // Preserve separate counters for Agy turns whose tariff was unavailable.
-    // History can estimate those tokens when a dated quote becomes available.
     model: money?.amount ? nativeSubscriptionUsageModelKey(model) : model,
     money: money ?? deps.unpricedSubscriptionValueMarker(),
     inputTokensDelta: tokens.inputTokens,

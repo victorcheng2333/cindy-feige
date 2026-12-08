@@ -1,15 +1,3 @@
-/**
- * Read-only inspection of Antigravity CLI's per-task `--gemini_dir` state.
- *
- * Agy stores native conversation trajectories in SQLite (`conversations/<id>.db`),
- * inbox wake messages in `brain/<id>/.system_generated/messages/`, detached child
- * records in `brain/<id>/.system_generated/subagents/`, and transcripts in
- * `brain/<id>/.system_generated/logs/transcript.jsonl`.
- *
- * Every path lookup verifies that no component under `stateDir` is a symlink so
- * a task can only read its own unlinked runtime files. Every read is best-effort
- * and fails closed to "unknown" when files or SQLite bindings are unavailable.
- */
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -19,7 +7,6 @@ import type { AcpTurnOutcome } from '../agy-acp/translator.js';
 
 export const AGY_INVALID_THINKING_SIGNATURE_REASON = 'agy-invalid-thinking-signature';
 
-/** Minimal read-only SQLite interface satisfied by both `better-sqlite3` and `node:sqlite`. */
 export interface ReadonlySqliteDatabase {
   prepare(sql: string): { get(...params: unknown[]): unknown };
   exec?(sql: string): unknown;
@@ -29,11 +16,8 @@ export interface ReadonlySqliteDatabase {
 
 export type OpenReadonlySqlite = (filePath: string) => ReadonlySqliteDatabase;
 
-// CORTEX_STEP_TYPE_ERROR_MESSAGE and CORTEX_STEP_TYPE_PLANNER_RESPONSE in Agy trajectory DB.
 const ERROR_STEP_TYPE = 17;
 const PLANNER_RESPONSE_STEP_TYPE = 15;
-// CORTEX_STEP_TYPE_CHECKPOINT: the step a native compaction writes. Matched every `CHECKPOINT`
-// record of `transcript.jsonl` across 14 real compactions (agy 1.5.18, 2026-11-28).
 const CHECKPOINT_STEP_TYPE = 23;
 const MAX_ERROR_PAYLOAD_BYTES = 16_384;
 const NATIVE_SESSION_ID = /^[A-Za-z0-9-]{1,128}$/;
@@ -99,15 +83,11 @@ async function resolveSqliteOpener(injected?: OpenReadonlySqlite): Promise<OpenR
       return cachedNodeSqliteOpener;
     }
   } catch {
-    // Electron or older runtimes may not expose `node:sqlite`; host injects better-sqlite3.
   }
   cachedNodeSqliteOpener = null;
   return null;
 }
 
-/**
- * Verifies every path segment below `root` exists, is not a symlink, and matches the expected type.
- */
 export async function resolveAntigravityManagedPath(
   root: string,
   segments: readonly string[],
@@ -145,7 +125,6 @@ export async function resolveAntigravityDataSubdir(stateDir: string): Promise<st
 
 const resolveDataSubdir = resolveAntigravityDataSubdir;
 
-/** Parses `quotaResetTimeStamp`, `quotaResetDelay`, or `retryDelay` into a unix ms timestamp. */
 export function parseAntigravityResetAtMs(text: string, nowMs = Date.now()): number | undefined {
   const timestamp = RESET_TIMESTAMP.exec(text)?.[1];
   if (timestamp) {
@@ -191,10 +170,6 @@ function matchStatusOrApiError(text: string): { httpStatus: string; message: str
   return null;
 }
 
-/**
- * Classifies an error diagnostic from either a streamed `⚠ ...` assistant message or
- * the native SQLite `CORTEX_STEP_TYPE_ERROR_MESSAGE` step payload.
- */
 export function classifyAntigravityErrorText(
   text: string,
   options: { requireWarningPrefix?: boolean; reachedModel?: boolean; nowMs?: number } = {},
@@ -204,10 +179,7 @@ export function classifyAntigravityErrorText(
   const nowMs = options.nowMs ?? Date.now();
   const usageResetAt = parseAntigravityResetAtMs(diagnostic, nowMs);
 
-  // agy replies with just this line (as `end_turn`) when Google wants the account re-verified.
   if (/^⚠\uFE0F?\s*Verification Required\s*$/i.test(diagnostic)) {
-    // Same contract as the generic ACP engine: clients localize it into verification guidance
-    // and treat it as an account failure (`isAcpAccountVerificationRequiredError`).
     return { error: ACP_ACCOUNT_VERIFICATION_REQUIRED_MESSAGE, reason: 'acp-auth-required' };
   }
 
@@ -316,16 +288,16 @@ function readDbWithTimeout<T>(
   try {
     db = openSqlite(filePath);
     if (typeof db.pragma === 'function') {
-      try { db.pragma('busy_timeout = 100'); } catch { /* ignore */ }
+      try { db.pragma('busy_timeout = 100'); } catch { }
     } else if (typeof db.exec === 'function') {
-      try { db.exec('PRAGMA busy_timeout = 100'); } catch { /* ignore */ }
+      try { db.exec('PRAGMA busy_timeout = 100'); } catch { }
     }
     const hasSteps = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'").get() !== undefined;
     return hasSteps ? read(db) : undefined;
   } catch {
     return undefined;
   } finally {
-    try { db?.close(); } catch { /* ignore */ }
+    try { db?.close(); } catch { }
   }
 }
 
@@ -350,12 +322,6 @@ function readLastStepAfter(db: ReadonlySqliteDatabase, startIndex: number): Last
   return { type: row.type, payload, reachedModel };
 }
 
-/**
- * Watches the session's native SQLite trajectory across a single `session/prompt`.
- * Returns a checker called when `session/prompt` resolves so fake `end_turn` failures
- * (including mid-turn errors, quota reset timestamps, and corrupted Claude thinking signatures)
- * are promoted to real terminal errors.
- */
 export async function watchAntigravityPromptOutcome(options: {
   stateDir: string;
   sessionId: string;
@@ -402,7 +368,6 @@ export async function watchAntigravityPromptOutcome(options: {
     }
     startIndex = idx;
   } else if (initialSubdir) {
-    // Reject if an entry already exists at that path as a symlink or directory.
     const rawPath = path.join(options.stateDir, initialSubdir, 'conversations', `${options.sessionId}.db`);
     const present = await fsp.lstat(rawPath).then(() => true, () => false);
     if (present) {
@@ -441,8 +406,6 @@ export async function watchAntigravityPromptOutcome(options: {
       reachedModel: step.reachedModel,
       nowMs,
     });
-    // Classify concrete SQLite errors (broken thinking signature, auth, region, model, API errors)
-    // before falling back to quota exhaustion on `refusal`.
     if (stopReason === 'refusal' && (!classified || (classified.reason === 'acp-request-failed' && !matchStatusOrApiError(text)))) {
       const usageResetAt = parseAntigravityResetAtMs(text, nowMs);
       return {
@@ -456,21 +419,12 @@ export async function watchAntigravityPromptOutcome(options: {
   };
 }
 
-/** Native compaction steps recorded in a session's trajectory after a known step index. */
 export interface AntigravityCheckpointScan {
-  /** Highest step index in the trajectory (-1 when it has no steps yet). */
   lastIndex: number;
-  /** Number of CHECKPOINT steps after `afterIndex`. */
   checkpointCount: number;
-  /** Step index of the newest CHECKPOINT after `afterIndex`. */
   lastCheckpointIndex?: number;
 }
 
-/**
- * Reads the CHECKPOINT (native compaction) steps the session's SQLite trajectory recorded after
- * `afterIndex`. `agy acp` sends no ACP notification when it compacts on its own, so this is the
- * only record of it. Returns undefined when the trajectory cannot be read.
- */
 export async function readAntigravityCheckpointSteps(options: {
   stateDir: string;
   sessionId: string;
@@ -613,7 +567,6 @@ async function readLatestTranscriptWakeAtMs(
           latestWakeAtMs = createdAtMs;
         }
       } catch {
-        // Ignore truncated or malformed JSONL lines.
       }
     }
     return latestWakeAtMs;
@@ -659,7 +612,7 @@ async function readInboxSummary(
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
             readReceipts = parsed as Record<string, unknown>;
           }
-        } catch { /* ignore malformed receipts */ }
+        } catch { }
       }
     }
   }
@@ -718,34 +671,13 @@ async function readInboxSummary(
 }
 
 export interface AntigravityBackgroundState {
-  /** True when Agy has an unread high-priority wake or dequeued SYSTEM_MESSAGE awaiting a planner reply. */
   pendingReply: boolean;
-  /** True when transcript tail stops on an intermediate `GENERIC` or tool-calling `PLANNER_RESPONSE` step. */
   hasPendingTranscriptStep: boolean;
-  /**
-   * True when at least one detached subagent recorded under `.system_generated/subagents/` has
-   * neither reported back to the parent inbox nor entered a terminal state; false when subagent
-   * records exist and all of them have finished; null when no native subagent records are present.
-   */
   activeSubagents: boolean | null;
-  /**
-   * True when at least one detached subagent record remains non-terminal (`SUBAGENT_STATE_ALIVE`
-   * etc.) after reporting back without being cancelled by a system stop notice.
-   */
   hasIdleAliveSubagents: boolean;
-  /**
-   * Newest unix ms timestamp at which a finished/reported detached subagent completed
-   * (present only when `activeSubagents === false`). Lets the session distinguish a subagent
-   * that already finished after the current turn's launch from a stale finished child left
-   * behind by an earlier turn.
-   */
   latestSubagentFinishedAtMs?: number;
 }
 
-/**
- * Inspects Agy's native inbox, transcript tail, and detached subagent records read-only to
- * determine whether background work or an autonomous wakeup reply is still pending.
- */
 export async function readAntigravityBackgroundState(
   stateDir: string,
   sessionId: string,
@@ -820,9 +752,6 @@ export async function readAntigravityBackgroundState(
           continue;
         }
         if (latestReportAtMs !== undefined) {
-          // A `SUBAGENT_STATE_ALIVE` child that already reported back can later be revived via
-          // `send_message`. Treat it as running again if its own inbox has an unread or newer
-          // high-priority wake, or its transcript has a wake entry newer than its latest report.
           let revived = false;
           if (NATIVE_SESSION_ID.test(convId)) {
             const childInbox = await readInboxSummary(stateDir, subdir, convId);
@@ -858,10 +787,6 @@ export async function readAntigravityBackgroundState(
             continue;
           }
         }
-        // Agy leaves `subagents/<childId>.json` in `SUBAGENT_STATE_ALIVE` after user
-        // force-cancellation or server restart and writes a low-priority `sender: "system"`
-        // stop notice to the parent inbox instead. Ignore children whose last activity is
-        // at or before that notice so stale subagents never pin future turns open.
         if (inbox.systemStopAtMs !== undefined) {
           const childTail = NATIVE_SESSION_ID.test(convId)
             ? await readLastTranscriptLine(stateDir, subdir, convId)

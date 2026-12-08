@@ -1,8 +1,3 @@
-/**
- * macOS host: what a Mac controller needs to open this Mac in the system
- * Screen Sharing app (`vnc://`). Cindy only reports it; the connection, sign-in
- * and saved password stay entirely between the two Screen Sharing apps.
- */
 import type { RemoteDesktopSystemScreenSharing } from '@cindy/device-link';
 import { app } from 'electron';
 import { execFile } from 'node:child_process';
@@ -12,7 +7,6 @@ import os from 'node:os';
 export const SCREEN_SHARING_PORT = 5900;
 const MAX_HOSTS = 8;
 
-/** Resolves whether something accepts TCP connections at host:port within the timeout. */
 export function probeTcp(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host, port });
@@ -48,7 +42,6 @@ function ipv4Addresses(): string[] {
   return out;
 }
 
-/** This Mac can take part in High Performance screen sharing (either end). */
 export function supportsHighPerformance(): boolean {
   const appleSilicon = process.arch === 'arm64' || app.runningUnderARM64Translation;
   const major = Number(process.getSystemVersion().split('.')[0]);

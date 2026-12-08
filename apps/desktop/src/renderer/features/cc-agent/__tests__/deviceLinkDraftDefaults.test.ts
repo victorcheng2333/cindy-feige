@@ -38,7 +38,6 @@ function provider(id: string, model: CatalogModel): ProviderView {
   } as unknown as ProviderView;
 }
 
-// 最小被控端 capabilities:两模型(Opus 支持 fast + 多 effort 档;Haiku 无 effort/fast)。
 function caps(overrides: Partial<AgentCapabilities> = {}): AgentCapabilities {
   return {
     availableModels: [
@@ -84,7 +83,6 @@ describe('resolveDeviceLinkDraftDefaults', () => {
     const host = { ...provider('xd', haiku), agents: ['claude-code'] as AgentKind[],
       routing: { 'claude-code': { upstream: 'https://example.test', authStrategy: 'none' as const } },
       models: { 'claude-code': [haiku] } };
-    // Older hosts return unfiltered models plus a separate visibility map.
     const oldHost = { ...host, models: { 'claude-code': [providerModel(qwen, [], null), haiku] } };
     const oldCatalog = visibleRemoteDraftProviders([oldHost], 'claude-code', { ['claude-code:xd:' + qwen]: false });
     expect(resolveDeviceLinkDraftDefaults(capabilities, { model: qwen, providerId: 'xd' }, undefined, 'claude-code', oldCatalog).model).toBe(haiku.id);
@@ -114,21 +112,21 @@ describe('resolveDeviceLinkDraftDefaults', () => {
 
   it('remoteDraft=null(旧版被控端/拉取失败)→ 回落被控端 capabilities 默认,绝不取本地', () => {
     const sel = resolveDeviceLinkDraftDefaults(caps(), null);
-    expect(sel.model).toBe('claude-opus-4-8'); // availableModels[0]
-    expect(sel.effort).toBe('high'); // 该模型 defaultEffort
-    expect(sel.fastMode).toBe(false); // 草稿没开 → 关
-    expect(sel.permissionMode).toBeUndefined(); // 无草稿权限 → 由 ChatInput 回落
+    expect(sel.model).toBe('claude-opus-4-8');
+    expect(sel.effort).toBe('high');
+    expect(sel.fastMode).toBe(false);
+    expect(sel.permissionMode).toBeUndefined();
     expect(sel.providerId).toBeNull();
   });
 
   it('被控端草稿 model 不在清单 → reconcile 到 availableModels[0] + 其默认 effort', () => {
     const sel = resolveDeviceLinkDraftDefaults(caps(), {
-      model: 'gpt-5.4', // 被控端 claude agent 不 offer
+      model: 'gpt-5.4',
       effort: 'low',
       fastMode: true,
     });
     expect(sel.model).toBe('claude-opus-4-8');
-    expect(sel.effort).toBe('high'); // 'low' 不被 Opus 支持 → defaultEffort
+    expect(sel.effort).toBe('high');
   });
 
   it('被控端明确未选过模型 → 初始 seed 优先采用其区域目录默认', () => {
@@ -212,7 +210,7 @@ describe('resolveDeviceLinkDraftDefaults', () => {
   it('effort 不被目标模型支持 → 落该模型 defaultEffort', () => {
     const sel = resolveDeviceLinkDraftDefaults(caps(), {
       model: 'claude-opus-4-8',
-      effort: 'low', // Opus 只支持 high/xhigh
+      effort: 'low',
     });
     expect(sel.effort).toBe('high');
   });
@@ -307,13 +305,11 @@ describe('resolveDeviceLinkDraftDefaults', () => {
   });
 
   it('模型不支持 fast(或被控端 agent 无 fast 能力)→ fastMode 强制 false', () => {
-    // 选中无 fast 的 Haiku
     const a = resolveDeviceLinkDraftDefaults(caps(), {
       model: 'claude-haiku-4-5',
       fastMode: true,
     });
     expect(a.fastMode).toBe(false);
-    // agent 整体无 fast 能力
     const b = resolveDeviceLinkDraftDefaults(caps({ hasFastMode: false }), {
       model: 'claude-opus-4-8',
       fastMode: true,
@@ -324,27 +320,26 @@ describe('resolveDeviceLinkDraftDefaults', () => {
   it('被控端不支持的 permission 档 → undefined(交 ChatInput 回落)', () => {
     const sel = resolveDeviceLinkDraftDefaults(caps(), {
       model: 'claude-opus-4-8',
-      permissionMode: 'plan', // 不在被控端 permissionModes
+      permissionMode: 'plan',
     });
     expect(sel.permissionMode).toBeUndefined();
   });
 
-  // ─── targetModel:切到列表里其它模型时,还原被控端 per-model 记忆 ───────────────
   it('切到非当前选中模型 → 用被控端 per-model 记忆,而非沿用上一个模型', () => {
     const sel = resolveDeviceLinkDraftDefaults(
       caps(),
       {
-        model: 'claude-haiku-4-5', // 被控端当前选中 = Haiku(无 effort/fast)
+        model: 'claude-haiku-4-5',
         effort: undefined,
         fastMode: false,
-        effortByModel: { 'claude-opus-4-8': 'xhigh' }, // 被控端为 Opus 记的档
+        effortByModel: { 'claude-opus-4-8': 'xhigh' },
         fastModeByModel: { 'claude-opus-4-8': true },
       },
-      'claude-opus-4-8', // 用户在草稿里切到 Opus
+      'claude-opus-4-8',
     );
     expect(sel.model).toBe('claude-opus-4-8');
-    expect(sel.effort).toBe('xhigh'); // 来自 effortByModel[Opus],非当前选中 Haiku 的值
-    expect(sel.fastMode).toBe(true); // 来自 fastModeByModel[Opus]
+    expect(sel.effort).toBe('xhigh');
+    expect(sel.fastMode).toBe(true);
   });
 
   it('切到的模型被控端无 per-model 记忆 → 回落该模型 capabilities 默认', () => {
@@ -353,7 +348,7 @@ describe('resolveDeviceLinkDraftDefaults', () => {
       { model: 'claude-haiku-4-5', effortByModel: {}, fastModeByModel: {} },
       'claude-opus-4-8',
     );
-    expect(sel.effort).toBe('high'); // Opus defaultEffort
+    expect(sel.effort).toBe('high');
     expect(sel.fastMode).toBe(false);
   });
 
@@ -362,14 +357,14 @@ describe('resolveDeviceLinkDraftDefaults', () => {
       caps(),
       {
         model: 'claude-opus-4-8',
-        effort: 'xhigh', // 激活档
+        effort: 'xhigh',
         fastMode: true,
-        effortByModel: { 'claude-opus-4-8': 'high' }, // 记忆里是 high(与激活档不同)
+        effortByModel: { 'claude-opus-4-8': 'high' },
         fastModeByModel: { 'claude-opus-4-8': false },
       },
-      'claude-opus-4-8', // 切回当前模型
+      'claude-opus-4-8',
     );
-    expect(sel.effort).toBe('xhigh'); // 用激活档,不是记忆的 high
+    expect(sel.effort).toBe('xhigh');
     expect(sel.fastMode).toBe(true);
   });
 
@@ -416,7 +411,6 @@ describe('resolveDeviceLinkDraftDefaults', () => {
       undefined,
       'claude-code',
     );
-    // effort 取权威槽;fast 权威槽没记 → 回落来源副本。
     expect(sel.effort).toBe('xhigh');
     expect(sel.fastMode).toBe(true);
   });
@@ -486,16 +480,7 @@ describe('shouldReseedDeviceLinkDraftDefaults', () => {
     ).toBe(true);
   });
 
-  /**
-   * 统一面板的跨引擎选择(2026-08-17 review 第三轮 G1)。
-   *
-   * 「新目标一律重种」这条本身没错 —— 错的是**谁先到**:控制端在远程草稿里跨引擎选了一行,
-   * switchVendor 让下一帧的 agent 变成目标引擎,seed key 随之变新,于是这条规则拿被控端的
-   * 远程默认值把用户刚点的模型盖掉。修法是让那次显式选择**前置**把 key 推到目标引擎,
-   * 这一组就是那前后两种输入的对照。
-   */
   it('treats a cross-engine pick as its own seed once the key was advanced', () => {
-    // 没前置(旧行为):agent 一变就是「新目标」→ 无条件重种 → 用户刚选的模型被远程默认覆盖。
     expect(
       shouldReseedDeviceLinkDraftDefaults({
         currentSeedKey: 'device-a:claude-code',
@@ -505,8 +490,6 @@ describe('shouldReseedDeviceLinkDraftDefaults', () => {
         remoteModelChosenByUser: true,
       }),
     ).toBe(true);
-    // 前置之后:同一目标 + 控制端已编辑 → 不重种。目标引擎的 capabilities 到货那一帧只做
-    // 合法性夹紧(保留 current.model),用户的选择留在草稿里。
     expect(
       shouldReseedDeviceLinkDraftDefaults({
         currentSeedKey: 'device-a:codex',
@@ -516,7 +499,6 @@ describe('shouldReseedDeviceLinkDraftDefaults', () => {
         remoteModelChosenByUser: true,
       }),
     ).toBe(false);
-    // 重复渲染 / 重复播种窗口:key 已被显式选择占住,后续每一帧都判成同一目标,同样不重种。
     expect(
       shouldReseedDeviceLinkDraftDefaults({
         currentSeedKey: 'device-a:codex',
@@ -526,7 +508,6 @@ describe('shouldReseedDeviceLinkDraftDefaults', () => {
         remoteModelChosenByUser: false,
       }),
     ).toBe(false);
-    // 换设备仍然照常重种(这次前置只影响「同设备换引擎」,不能顺手把换机也挡掉)。
     expect(
       shouldReseedDeviceLinkDraftDefaults({
         currentSeedKey: 'device-a:codex',
@@ -539,9 +520,6 @@ describe('shouldReseedDeviceLinkDraftDefaults', () => {
   });
 });
 
-// 回归:在远程电脑上选项目(设备域浏览器)时，新设备快照与切设备同批到达，旧实现的
-// 「先镜像、后重置」两段 effect 把被控端已勾选的 worktree 压回未勾选，会话于是不建
-// worktree、落在被控端仓库当前(默认)分支上，用户选的源分支被静默忽略。
 describe('resolveDeviceLinkWorktreeEnabled', () => {
   const ready = (worktreeEnabled?: boolean) => ({
     status: 'ready' as const,
@@ -607,10 +585,6 @@ function catalogProvider(id: string, agent: ModelAgent, models: CatalogModel[], 
 
 const CLOUD_DEVICE = 'cloud-device-0123456789abcdef01234567';
 
-/**
- * 测试价值:生产入口 resolveDeviceLinkDraftDefaults;托管云实例按已连接目录选模型并配对来源,
- * 其它电脑有供应商目录时尊重可选模型但不改写来源,仅旧端无目录时回退 capabilities 口径。tier:unit。
- */
 describe('only a managed cloud instance pairs its source from the connected catalog', () => {
   const coldSeed = { model: 'claude-opus-4-8', modelChosenByUser: false } as const;
   const providers = () => [

@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// Unit: exercise the new-chat hook and real creation payload. The old mobile
-// path had no way to start agy while typing or discard an unclaimed receipt.
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';

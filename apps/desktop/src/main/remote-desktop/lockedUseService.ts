@@ -23,9 +23,7 @@ import { LockedUseController, type LockedUseRefusal } from './lockedUse';
 
 const log = createLogger('remote-desktop:locked-use');
 const exec = promisify(execFile);
-/** Secure keyboard input is checked this often while Locked use holds the Mac. */
 const TICK_MS = 1_000;
-/** The saved-password check spawns the signed helper; reuse its answer briefly. */
 const STATUS_CACHE_MS = 30_000;
 
 export interface LockedUseServiceDeps {
@@ -33,17 +31,11 @@ export interface LockedUseServiceDeps {
   writeEnabled(enabled: boolean): void;
   realm(): 'global' | 'cn';
   screenLocked(): boolean;
-  /** Host facts only (docs/product-rules/locked-use.md「谁能触发解锁」). */
   allowed(sessionId: string): Promise<boolean>;
   running(sessionId: string): boolean;
-  /** A remote desktop or screen viewer is connected to this computer. */
   remoteViewer(): boolean;
 }
 
-/**
- * An established macOS Screen Sharing (VNC, port 5900) connection. Unreadable counts as one.
- * Other remote-control apps are not detected (docs/product-rules/locked-use.md).
- */
 async function systemScreenShared(): Promise<boolean> {
   try {
     const { stdout } = await exec('/usr/sbin/netstat', ['-an', '-p', 'tcp'], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 });
@@ -53,10 +45,6 @@ async function systemScreenShared(): Promise<boolean> {
   }
 }
 
-/**
- * Some app has secure keyboard input on (the console session lists its PID). Unreadable
- * counts as on: Locked use then locks rather than trust a cover it cannot check.
- */
 async function secureKeyboardInput(): Promise<boolean> {
   try {
     const { stdout } = await exec('/usr/sbin/ioreg', ['-n', 'Root', '-d1'], { timeout: 3000, maxBuffer: 1024 * 1024 });
@@ -69,7 +57,6 @@ async function secureKeyboardInput(): Promise<boolean> {
   }
 }
 
-/** macOS 14+, the same floor as the privacy screen it covers with. */
 export function supportsLockedUse(): boolean {
   return process.platform === 'darwin' && supportsAwayGuard();
 }
@@ -87,11 +74,6 @@ async function readNativeStatus(force = false): Promise<{ saved: boolean; access
   return status;
 }
 
-/**
- * Before a computer tool call: a local Agent task's id, or null for a plugin's own call.
- * False when the call must not run because Locked use holds this Mac for other tasks. A
- * Mac that stays locked is reported by the tool itself (`screen_locked`) with the hint.
- */
 export async function prepareLockedDesktop(sessionId: string | null): Promise<boolean> {
   const target = controller;
   if (!target) return true;
@@ -105,7 +87,6 @@ export async function prepareLockedDesktop(sessionId: string | null): Promise<bo
     return true;
   } catch (error) {
     log.warn('locked use prepare failed', error);
-    // Never let an unknown state open the Mac to a caller Locked use did not admit.
     return !target.holdsDesktop;
   }
 }
@@ -120,7 +101,6 @@ const HINTS: Record<LockedUseRefusal, string> = {
   remote_viewer: 'A remote desktop or Screen Sharing connection is open to this Mac, so Cindy does not unlock it; the owner can unlock from that connection.',
 };
 
-/** Extra hint for the Agent when the screen stays locked. */
 export function lockedUseHint(): string | undefined {
   const reason = controller?.refusal();
   return reason ? HINTS[reason] : undefined;
@@ -140,7 +120,6 @@ export async function readLockedUseState(): Promise<LockedUseState> {
   return {
     available: true,
     enabled,
-    // The setting is on but the saved password went away (changed login password).
     needsSetup: deps.enabled() && native !== null && !native.saved,
     accessibility: native === null ? 'unknown' : native.accessibility ? 'granted' : 'missing',
     paused: enabled && controller?.isPaused === true,
@@ -169,7 +148,6 @@ export function startLockedUse(deps: LockedUseServiceDeps): void {
         const result = (await remoteCredentialHost.lockedUseCall(deps.realm(), 'lockedUseUnlock')) as Record<string, unknown>;
         if (result?.unlocked !== true) throw new Error('CREDENTIAL_UNLOCK_UNAVAILABLE');
       } finally {
-        // A rejected password is deleted natively; read the status again next time.
         status = null;
       }
     },
@@ -187,7 +165,6 @@ export function startLockedUse(deps: LockedUseServiceDeps): void {
   timer.unref();
 }
 
-/** Settings → General → When You're Away. Local app renderer only; not a device-link capability. */
 export function registerLockedUseIpc(): void {
   ipcMain.handle(LOCKED_USE_GET_STATE_CHANNEL, (event) => {
     assertTrustedAppRendererEvent(event);
@@ -210,7 +187,6 @@ export function registerLockedUseIpc(): void {
       return readLockedUseState();
     }
     try {
-      // The signed helper shows the native password field; the password never reaches Main.
       await remoteCredentialHost.lockedUseCall(deps.realm(), 'lockedUseSetup', {
         locale: getResolvedMainLocale(),
         theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',

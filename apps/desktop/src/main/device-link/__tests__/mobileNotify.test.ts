@@ -4,8 +4,6 @@ import { NOTIFY_TITLE_MAX_LENGTH, NOTIFY_BODY_MAX_LENGTH, NOTIFY_DEEP_LINK_MAX_L
 import { mobileNotificationIdentity, MobileNotifyDeduper, buildBotGroupNotifyPayload, buildPermissionAlert, buildQuestionAlert, buildSessionNotifyPayload, shouldSuppressForActivity } from '../mobileNotify';
 import { buildJPushRequest, sendJPush } from '../jpushSender';
 
-// unit: credential/owner and APNs protocol boundaries; the original tests only build notify frames.
-// Minimal cases: private preview, stale owner before POST, vendor failure reflecting credentials.
 describe('personal JPush delivery', () => {
   const registration = { appKey: 'a'.repeat(24), alias: `cindy_${'b'.repeat(32)}`, production: false, preview: true };
   const payload = buildSessionNotifyPayload({ sessionId: 's1', title: 'Private title', kind: 'done', selfDeviceId: 'd1', fallbackBody: 'Private result' });
@@ -14,7 +12,6 @@ describe('personal JPush delivery', () => {
     expect(full.notification.ios.alert).toEqual({ title: 'Cindy', body: 'Cindy' });
     expect(full.notification.ios.extras.cindyPreview?.body).toBe('Private result');
     expect(full.options.apns_production).toBe(false);
-    // JPush REST uses the hyphenated APNs field; an underscore is rejected (1009).
     expect(full.notification.ios['mutable-content']).toBe(true);
     expect(full.audience).toEqual({ alias: [registration.alias] });
     const privateRequest = JSON.stringify(buildJPushRequest({ ...registration, preview: false }, payload));
@@ -34,7 +31,6 @@ describe('personal JPush delivery', () => {
     expect(await sendJPush(credentials, registration, payload, { fetch: request, isCurrent: () => true })).toBe('no-target');
     expect(calls).toBe(1);
   });
-  // A failed real delivery was unclassifiable. Keep numeric diagnostics, never reflected content.
   it.each([1004, 'reflected secret', null])('does not expose an upstream error body (code=%s)', async (code) => {
     await expect(sendJPush({ appKey: registration.appKey, masterSecret: 'fake' }, registration, payload, {
       isCurrent: () => true,
@@ -49,9 +45,6 @@ describe('personal JPush delivery', () => {
   });
 });
 
-// 测试价值：生产入口 sendMobileSessionNotify 使用该判据决定 relay 是否接收通知；
-// Bug #10944；原有 notifier 测试只验证调用分发，不覆盖 Agent Island attention 过滤；
-// 最小失败输入为 completed + attention=false 的已配置调度通知；tier=unit；单独运行 2.06s。
 describe('shouldSuppressForActivity', () => {
   it('keeps explicit schedule alerts even when the task activity projection has no attention', () => {
     expect(shouldSuppressForActivity('done', { phase: 'completed', attention: false }, true)).toBe(false);
@@ -62,9 +55,6 @@ describe('shouldSuppressForActivity', () => {
 });
 
 describe('buildSessionNotifyPayload', () => {
-  // #9423, unit: prior fixtures always made the sender and task owner the same device.
-  // A forwarded frame must open the owner and share its APNs merge key, across both push transports.
-  // Standalone vitest run: 0.68s (2026-11-09).
   it('uses the task owner for links, sender identity and merging forwarded pushes', () => {
     const opts = { sessionId: 'task', title: 'Task', kind: 'done' as const, selfDeviceId: 'host-b', fallbackBody: 'Done', teammateBotId: 'bot' };
     const direct = buildSessionNotifyPayload(opts);
@@ -149,7 +139,6 @@ describe('buildSessionNotifyPayload', () => {
     expect(a).toMatch(/^[0-9a-f]{32}$/);
     expect(Buffer.byteLength(a, 'utf8')).toBeLessThanOrEqual(64);
     expect(a).not.toBe(b);
-    // 同输入确定性(轮换/重发时系统层才能正确合并)
     expect(buildSessionNotifyPayload(longDevice).collapseId).toBe(a);
   });
 
@@ -168,7 +157,6 @@ describe('buildSessionNotifyPayload', () => {
     expect(Object.fromEntries(query)).toEqual({
       deviceId: 'desktop-abcd', resourceCollectionId: 'teammates', resourceId: 'bot/1', resourceKind: 'bot',
     });
-    // Ordinary tasks keep the original link.
     expect(buildSessionNotifyPayload(base).deepLink).toBe('/sessions/session-1234?deviceId=desktop-abcd');
   });
 
@@ -225,7 +213,6 @@ describe('MobileNotifyDeduper', () => {
 it('uses final-message identity for completed replies, allowing distinct replies within five seconds', () => {
   const dedupe = new MobileNotifyDeduper();
   expect(dedupe.shouldSend('bot', 'done', 100, 'answer-1')).toBe(true);
-  // A relay rejection leaves the first answer eligible for a later attempt.
   expect(dedupe.shouldSend('bot', 'done', 101, 'answer-1')).toBe(true);
   dedupe.recordSent('bot', 'done', 101, 'answer-1');
   expect(dedupe.shouldSend('bot', 'done', 102, 'answer-1')).toBe(false);
@@ -267,13 +254,6 @@ it('shares one exact event identity across mirrored senders but not newer events
   expect(mobileNotificationIdentity('host', 'task', 'done', 'turn:1:3')).not.toBe(id);
 });
 
-// 测试价值
-// - 生产入口与可观察结果：buildPermissionAlert / buildSessionNotifyPayload 决定手机通知上是否出现「批准」
-//   以及正文写什么；手机和手表上点「批准」会直接放行电脑上的这次操作。
-// - 规则依据：docs/product-rules/notification-actions.md（看不全、说不清或高风险的操作不能在通知上批准）。
-// - 现有覆盖缺口：此前通知没有按钮，没有任何用例约束这条边界。
-// - 最小失败输入：超长命令、高风险命令、原始 MCP 参数各一条；任一条带出 action 即越界。
-// - tier：unit，纯函数。
 describe('buildPermissionAlert', () => {
   const question = (kind: string, plugin?: string) => `Q:${kind}${plugin ? `:${plugin}` : ''}`;
   const request = (toolName: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -329,8 +309,6 @@ describe('buildSessionNotifyPayload 的通知按钮', () => {
   });
 });
 
-// 提问通知:生产入口 buildQuestionAlert / buildSessionNotifyPayload,决定手机通知上写什么问题、给哪些选项按钮。
-// 规则依据 docs/product-rules/notification-actions.md「提问」;此前提问的通知只有固定文案,没有任何用例。
 describe('buildQuestionAlert', () => {
   const ask = (question: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     ({ kind: 'ask_user_question', requestId: 'q-1', questions: [question], ...extra });

@@ -1,10 +1,3 @@
-/**
- * Tier: unit.
- * Production entry: `@cindy/maker-shared/agent-placement`, used by the Desktop switch
- * handler and the Mobile picker. Regression (2026-11-21): a local task whose Claude
- * Agent borrowed another computer's source could not switch to Agy, because callers
- * treated the Agent runtime device as the task's location.
- */
 import { describe, expect, it } from 'vitest';
 import {
   TASK_COMPUTER_ONLY_AGENT_KINDS,

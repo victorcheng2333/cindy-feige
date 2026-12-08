@@ -4,9 +4,6 @@ import { computePriceQuoteTurnMoney } from './turnCostCalculator.js';
 
 export type NativeSubscriptionProvider = 'antigravity';
 
-// Agy Orchestrator models only report aggregated tokens under the orchestrator ID
-// without a per-executor breakdown. Map them to their underlying main model's official
-// API tariff as a reference value estimate unless the registry defines an explicit entry.
 const ANTIGRAVITY_ORCHESTRATOR_REFERENCE_MODELS: Readonly<Record<string, string>> = {
   'gemini-pro-orchestrator-neon': 'gemini-4-neon',
   'gemini-pro-orchestrator': 'gemini-4-carbon',
@@ -15,7 +12,6 @@ const ANTIGRAVITY_ORCHESTRATOR_REFERENCE_MODELS: Readonly<Record<string, string>
 
 function uniqueBaseModel(registry: ModelRegistry | undefined, modelId: string) {
   const exact = registry?.baseModels?.filter(m => m.id === modelId || m.aliases.includes(modelId)) ?? [];
-  // The harnesses use bare IDs. Only accept a unique, exact model identity.
   const candidates = exact.length ? exact : modelId.includes('/') ? [] :
     registry?.baseModels?.filter(m => m.id.slice(m.id.indexOf('/') + 1) === modelId) ?? [];
   return candidates.length === 1 ? candidates[0] : undefined;
@@ -67,7 +63,6 @@ function referenceQuote(
   };
 }
 
-/** Standard manufacturer API prices for display alongside a native subscription. */
 export function nativeSubscriptionReferenceQuote(
   registry: ModelRegistry | undefined,
   providerId: NativeSubscriptionProvider,
@@ -79,8 +74,6 @@ export function nativeSubscriptionReferenceQuote(
   return referenceQuote(providerId, modelId, base, at);
 }
 
-/** The native adapters report aggregate tokens. Every possible request size
- * must have a matching tariff with the same rates for the buckets used. */
 export function nativeSubscriptionApiValue(
   registry: ModelRegistry | undefined,
   providerId: NativeSubscriptionProvider,

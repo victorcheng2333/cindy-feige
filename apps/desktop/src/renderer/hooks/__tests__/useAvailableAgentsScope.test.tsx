@@ -1,8 +1,4 @@
 // @vitest-environment jsdom
-// Unit regression: the first render after changing catalog ownership must never
-// expose the previous computer's roster as loaded. Otherwise the New-page
-// fallback effect can undo a click on local Agy using Shared Mac's Claude roster.
-// Existing tests refresh one target; these cover cold and cached target changes.
 import React, { useEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -29,8 +25,6 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-// Unit regression: a remote roster advertised an additional harness alongside an unknown id;
-// expose supported harnesses without accepting unknown ids.
 it('preserves Antigravity in the remote selectable roster', async () => {
   api.deviceLink.invoke.mockResolvedValue(['claude-code', 'antigravity', 'unknown-engine']);
   const hook = renderHook(() => useAvailableAgents('shared-computer'));
@@ -60,8 +54,6 @@ it.each([false, true])('does not use the remote roster on the first local render
   await waitFor(() => expect(hook.result.current.availableVendors.has('antigravity')).toBe(true));
 });
 
-// Same selector, store and availability fallback as NewMakerDraftRoute. The IPC
-// fixture deliberately offers only Claude remotely, with Agy on this Mac.
 it('clicking Agy in the New-page selector leaves shared Claude and can switch back', async () => {
   patchDraft({ agentDeviceId: 'shared-computer', agentDeviceName: 'Shared Mac' });
   function NewDraftPicker() {

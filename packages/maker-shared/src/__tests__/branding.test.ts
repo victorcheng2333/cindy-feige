@@ -15,9 +15,6 @@ import {
   pluginEngineProviderIconDataUrl,
 } from '../branding.js';
 
-// Unit: the display matchers power installed plugin cards and engine/quota rows.
-// PR #12735 missed modern root and namespaced installation keys, leaving the
-// generic icon in those views. Bare IDs alone could not reproduce this fallback.
 describe('Antigravity display identity', () => {
   it.each(['agy-plugin', '_root__agy-plugin', '_ns__local__agy-plugin', '_ns__example-org__agy-plugin'])(
     'recognizes the installed plugin and its provider for %s',
@@ -55,13 +52,11 @@ describe('Antigravity display identity', () => {
     expect(pluginEngineHarnessName(agy)).toBe(ANTIGRAVITY_HARNESS_NAME);
     expect(pluginEngineHarnessIconDataUrl(agy)).toBe(ANTIGRAVITY_MARK_DATA_URL);
 
-    // Legacy Antigravity default provider names normalize to Google Gemini while custom renames stay intact.
     expect(normalizeAntigravityProviderName('Antigravity')).toBe('Google Gemini');
     expect(normalizeAntigravityProviderName('Antigravity · dash@google.com')).toBe('Google Gemini · dash@google.com');
     expect(normalizeAntigravityProviderName('Antigravity 2')).toBe('Google Gemini 2');
     expect(normalizeAntigravityProviderName('Work Gemini')).toBe('Work Gemini');
 
-    // Other plugin engines keep their own name and icon on both provider and harness surfaces.
     const other = {
       ghostId: '_root__dsh-acp',
       providerId: 'acp-plugin:_root__dsh-acp:dsh',
@@ -75,8 +70,6 @@ describe('Antigravity display identity', () => {
   });
 });
 
-// Unit: Google accounts added to the built-in Agy are separate model sources. The id shape is the
-// only thing that tells them apart from other providers, so near misses must stay out.
 describe('built-in Agy model sources', () => {
   it('accepts Agy and the accounts added to it', () => {
     expect(isBuiltinAgyProviderId('antigravity')).toBe(true);

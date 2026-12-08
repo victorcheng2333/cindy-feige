@@ -1,14 +1,3 @@
-/**
- * Shapes an Agy `session/request_permission` tool call for Cindy's permission card.
- *
- * Cindy's card, mobile notification and IM card summarise a request by tool name
- * (`describePermissionAction` in maker-shared): `Bash` + `command`, `Read`/`Edit` +
- * `file_path`, `mcp__<server>__<tool>`. Agy names a call by its English title ("Run npm
- * test") and uses its own input keys (`CommandLine`, `Path`, `{ ServerName, ToolName,
- * Arguments }`), so its cards fell back to the title and a JSON dump. This maps the ACP
- * `kind` and Agy's keys onto those names. Only the card changes: tool cards, history and
- * Auto-review keep reading the raw tool call.
- */
 import { readAgyMcpCall } from './mcp-call.js';
 import { acpToolDisplayName } from './translator.js';
 import type { AcpToolCallFields } from './protocol.js';

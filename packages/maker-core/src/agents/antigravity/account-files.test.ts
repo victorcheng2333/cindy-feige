@@ -11,8 +11,6 @@ import {
   snapshotAgyStoreFiles,
 } from './account-files.js';
 
-// Unit: an added Agy account's sign-in reaches a task only through links, and a task on agy's
-// global sign-in must never keep an added account's files (agy could move them into the keychain).
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'agy-accounts-')); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
@@ -65,7 +63,6 @@ describe('task folders', () => {
     expect(await readlink(link)).toBe(path.join(agyAppDataDir(account), 'token'));
     expect(await readFile(link, 'utf8')).toBe('account');
     await expect(lstat(path.join(agyAppDataDir(task), 'other_token'))).rejects.toThrow();
-    // The task keeps its own installation unless the account needs it.
     expect(await readFile(path.join(agyAppDataDir(task), 'installation_id'), 'utf8')).toBe('task-install');
   });
 

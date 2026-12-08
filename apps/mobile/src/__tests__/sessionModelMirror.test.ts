@@ -1,7 +1,3 @@
-/**
- * sessionModelMirror 单测:会话隔离、增量 push 应用(非法 payload 忽略)、clearSessionMirror、
- * accessors 乐观写 + onWrite 触发。node env,mock react(只用非 hook API)。
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('react', () => ({ useSyncExternalStore: vi.fn() }));
@@ -15,7 +11,6 @@ import {
 } from '@/session/sessionModelMirror';
 
 describe('sessionModelMirror', () => {
-  // Unit: reopening a task must restore host presets and honor global presets over legacy replicas.
   it('restores host presets after reentry and honors global presets over legacy replicas', async () => {
     const onWrite = vi.fn();
     const acc = makeSessionMirrorAccessors('s1', onWrite);
@@ -33,8 +28,6 @@ describe('sessionModelMirror', () => {
     expect(onWrite).not.toHaveBeenCalled();
   });
 
-  // Unit: a snapshot requested before an edit must not undo that newer edit,
-  // even if the value changed away and back while the read was pending.
   it('preserves in-flight edits while refreshing other host fields and deleted overrides', async () => {
     const acc = makeSessionMirrorAccessors('s1', vi.fn());
     applySessionModelPrefPush({ sessionId: 's1', agent: 'codex', providerId: 'openai', model: 'gpt-5.5', effort: 'medium' });
@@ -54,8 +47,6 @@ describe('sessionModelMirror', () => {
     expect(acc.getFast('codex', 'openai', 'removed')).toBeUndefined();
   });
 
-  // Unit: write IPC acknowledges broadcasting before the renderer cache catches up.
-  // A later read may still contain old values; only a matching echo confirms the edit.
   it('keeps unconfirmed writes across refresh and accepts later confirmed host changes', async () => {
     const acc = makeSessionMirrorAccessors('s1', vi.fn());
     acc.setEffort('codex', 'openai', 'gpt-5.5', 'medium');
@@ -75,8 +66,6 @@ describe('sessionModelMirror', () => {
     expect(acc.getEffort('codex', 'openai', 'gpt-5.5')).toBeUndefined();
   });
 
-  // Unit: leaving a task/account cancels its read; a late response must not
-  // recreate a cleared mirror or overwrite the next visit's host values.
   it('ignores cancelled refreshes and tolerates hosts without snapshots', async () => {
     const acc = makeSessionMirrorAccessors('s1', vi.fn());
     let resolve!: (value: unknown) => void;
@@ -129,7 +118,7 @@ describe('sessionModelMirror', () => {
       sessionId: 's1', agent: 'codex', providerId: 'xd', model: 'gpt-5.5', fast: true,
     });
     expect(acc.getFast('codex', 'xd', 'gpt-5.5')).toBe(true);
-    expect(acc.getEffort('codex', 'xd', 'gpt-5.5')).toBe('medium'); // 增量不清旧值
+    expect(acc.getEffort('codex', 'xd', 'gpt-5.5')).toBe('medium');
 
     applySessionModelPrefPush({
       sessionId: 's1', agent: 'pi', providerId: 'openai', model: 'gpt-5.6', effort: 'high', fast: true,

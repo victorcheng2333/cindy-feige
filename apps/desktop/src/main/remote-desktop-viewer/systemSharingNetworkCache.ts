@@ -7,7 +7,6 @@ export type MeasuredSharingQuality = 'good' | 'limited';
 const TTL_MS = 60 * 60 * 1000;
 const MAX_ENTRIES = 128;
 
-/** Only route identity fields: route counters/expiry would create false cache misses. */
 function routeIdentity(host: string): Promise<string | null> {
   return new Promise((resolve) => {
     execFile(
@@ -27,9 +26,6 @@ function routeIdentity(host: string): Promise<string | null> {
   });
 }
 
-/** Local-only snapshot, never logged or persisted. Include the underlay's default route:
- * a Tailscale address/interface can stay unchanged when Wi-Fi changes to a hotspot.
- * Failed route discovery means no reuse, not evidence that the network is slow. */
 export async function readSharingNetworkFingerprint(host: string): Promise<string | null> {
   if (process.platform !== 'darwin') return null;
   try {
@@ -69,7 +65,6 @@ interface Entry {
   measuredAt: number;
 }
 
-/** Ephemeral controller-side evidence, separate from durable user preferences. */
 export class SystemSharingNetworkCache {
   private owner = '';
   private epoch = 0;
@@ -126,7 +121,6 @@ export class SystemSharingNetworkCache {
     if (existing && existing.measuredAt > context.started) return;
     if (!existing && this.entries.size >= MAX_ENTRIES)
       this.entries.delete(this.entries.keys().next().value!);
-    // Age starts with the measurement, never with a cache hit or failed retry.
     this.entries.set(context.device, {
       network: context.network,
       quality,

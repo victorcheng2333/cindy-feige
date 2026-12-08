@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// Unit: the real settings controls must persist valid rates, reject zero and reset.
-// Existing formatting tests do not exercise SettingsTextInput's string onChange contract.
-// Minimal regression input: edit 6.7 to 7 then blur. Separate file needs a DOM environment.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MoneyDisplaySection } from '../MoneyDisplaySection';

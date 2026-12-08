@@ -26,8 +26,6 @@ describe('useComposerFollowUpPreference', () => {
     expect(result.current.isCustomized).toBe(false);
   });
 
-  // Unit preference upgrade: existing fork users must keep their steer choice, but
-  // a newer preference or a later reset must not resurrect the legacy selection.
   it.each([null, 'queue'] as const)('migrates the legacy key with current preference %s', (current) => {
     const legacyKey = 'chat.runningSendPreference';
     localStorage.setItem(legacyKey, 'steer');

@@ -17,12 +17,10 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** Allocate a stable per-mount view ID for tail read tracking. */
 export function allocateSessionTailViewId(): string {
   return `tail-view-${nextViewId++}`;
 }
 
-/** Record whether a visible mounted chat view is currently reading near the tail. */
 export function setSessionTailReadState(
   sessionId: string,
   viewId: string,
@@ -39,7 +37,6 @@ export function setSessionTailReadState(
   emit();
 }
 
-/** Remove a mounted chat view's tail read registration on unmount or hide. */
 export function clearSessionTailReadState(sessionId: string, viewId: string): void {
   const views = activeViewsBySession.get(sessionId);
   if (!views || !views.delete(viewId)) return;
@@ -47,11 +44,6 @@ export function clearSessionTailReadState(sessionId: string, viewId: string): vo
   emit();
 }
 
-/**
- * Returns true when the reader has scrolled up in history instead of viewing the bottom.
- * When live visible stream mounts exist for the session, at least one view at the bottom
- * counts as reading the tail; otherwise falls back to the persisted scroll snapshot.
- */
 export function isSessionScrolledUpInHistory(sessionId: string | null | undefined): boolean {
   if (!sessionId) return false;
   const views = activeViewsBySession.get(sessionId);
@@ -64,7 +56,6 @@ export function isSessionScrolledUpInHistory(sessionId: string | null | undefine
   return readSessionScroll(sessionId)?.isNearBottom === false;
 }
 
-/** Reactive subscription returning whether the session is currently scrolled up in history. */
 export function useIsSessionScrolledUpInHistory(
   sessionId: string | null | undefined,
 ): boolean {
@@ -75,7 +66,6 @@ export function useIsSessionScrolledUpInHistory(
   );
 }
 
-/** Filter split-pane Agent Island visible session lists to exclude sessions scrolled up in history. */
 export function useAtBottomVisibleSessions(
   visibleSessions: string | string[] | null,
 ): string | string[] | null {
@@ -102,7 +92,6 @@ export function useAtBottomVisibleSessions(
   }, [isArray, snapshotKey, visibleSessions]);
 }
 
-/** Clear all mounted tail registrations in tests. */
 export function __resetSessionTailReadStoreForTests(): void {
   activeViewsBySession.clear();
   emit();

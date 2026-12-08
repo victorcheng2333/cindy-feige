@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-// Production entry: useNewSessionAgentRoster -> visible new-task harness options.
-// Bug: revalidation cleared the roster, making Pi/Agy tabs alternate.
-// Gap: newSession.test only checks static option filtering/wiring, not async refresh.
-// Minimum input: known [codex,antigravity], one pending refresh (then failure/change).
-// Tier: unit, real hook with deferred transport; standalone vitest wall time: 2.42s (2026-11-15).
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -56,10 +51,6 @@ it('keeps confirmed tabs during refresh/failure, then applies actual harness cha
   expect(page.visible).toEqual(['codex', 'pi']);
 });
 
-// Bug: a failed capability read discarded a successful host roster and
-// restored hidden Pi through the unknown-roster fallback. Existing cases only
-// fail the roster read. Minimum input: [codex,antigravity], capability rejection.
-// Tier: unit; exercise the production hook and visible option filtering.
 it('keeps host harness preferences when the Agy capability read fails', async () => {
   const page = mount();
   page.bindings.maker.getCapabilities.mockRejectedValue(new Error('unsupported'));
@@ -88,8 +79,6 @@ it.each(['device', 'account'] as const)('isolates %s changes and ignores late ol
   expect(page.visible).toEqual(['pi']);
 });
 
-// Unit: an older host may list unknown engines, but agy only becomes a new-task
-// choice after the selected Mac explicitly advertises same-account creation.
 it('gates agy on the selected Mac capability', async () => {
   const page = mount({});
   await page.render();

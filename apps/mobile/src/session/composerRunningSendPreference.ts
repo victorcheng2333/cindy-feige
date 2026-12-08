@@ -1,10 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-/**
- * 任务运行时点发送的默认方式:排队等这一轮结束,或插话进当前这一轮。与桌面
- * 「任务运行时发送新消息」同义;本机偏好,只存 override(缺省 = 排队)。
- */
 export type ComposerRunningSendPreference = 'queue' | 'steer';
 
 export const COMPOSER_RUNNING_SEND_OPTIONS: readonly ComposerRunningSendPreference[] = ['queue', 'steer'];
@@ -33,7 +29,6 @@ function load() {
     const initialRevision = revision;
     loaded = AsyncStorage.getItem(key)
       .then((raw) => {
-        // 读盘期间用户已改过,以用户的选择为准。
         if (initialRevision === revision) {
           current = parse(raw);
           notify();

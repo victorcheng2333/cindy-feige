@@ -10,9 +10,6 @@ vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
 vi.mock('node:os', () => ({ networkInterfaces: vi.fn() }));
 afterEach(() => vi.restoreAllMocks());
 
-// Unit: new cache behavior needs monotonic time and local OS route responses, unlike existing
-// viewer tests. Minimal regressions: a hit extending TTL, a failed retry replacing good evidence,
-// route-only changes behind an unchanged VPN interface, or a late probe resurrecting cleared data.
 it('expires exactly one hour after measuring; hits and failed probes do not renew evidence', () => {
   let time = 0;
   const cache = new SystemSharingNetworkCache(() => time);

@@ -42,9 +42,6 @@ function message(id: string, patch: Partial<TestMessage> = {}): TestMessage {
 }
 
 describe('messagePresentation', () => {
-  // Unit: plugin/MCP content mentioning errors is data, not execution status.
-  // Previous content-tool cases covered Read/Search only. Preserve explicit MCP
-  // failure signals while a successful skill/document response stays neutral.
   it.each([
     ['{"ok":true,"result":"遇到错误时重试；失败记录保留"}', false],
     ['Available skills\nError handling and timeout recovery', false],
@@ -52,7 +49,6 @@ describe('messagePresentation', () => {
     ['{"isError":true,"content":[{"type":"text","text":"Unavailable"}]}', true],
     ['{"ok":false,"error":"Unavailable"}', true],
     ['Error: permission denied', true],
-    // Imported Claude history keeps result text without the original is_error.
     ['MCP error -32603: request failed', true],
     ['MCP error: request failed', true],
     ['Available skills\nMCP error -32603: request failed is a recovery example', false],
@@ -167,7 +163,6 @@ describe('messagePresentation', () => {
       align: 'right',
       buttonSize: 24,
       iconSize: 14,
-      // Desktop user row: [time][copy][fork][edit][more]; edit only on the last user message.
       items: ['time', 'copy', 'fork', 'edit', 'more'],
     });
 
@@ -254,7 +249,6 @@ describe('messagePresentation', () => {
   });
 
   it('renders humanized tool row labels from tool_use descriptors (issue #450 mobile)', () => {
-    // Bash 带模型 description:独立成句,命令原文降为次要细节。
     expect(summarizeToolRowPresentation(message('bash-desc', {
       source: {
         clientId: 'bash-desc',
@@ -269,7 +263,6 @@ describe('messagePresentation', () => {
       detail: 'rg -n useMemo src/renderer | head -40',
     });
 
-    // codex exec 无 description:commandActions 意图 → 意图动词 + 目标。
     expect(summarizeToolRowPresentation(message('exec-intent', {
       label: 'exec',
       source: {
@@ -288,7 +281,6 @@ describe('messagePresentation', () => {
       detail: 'rg -n useMemo src/renderer',
     });
 
-    // 本地规则兜底(Claude 漏填 description):cat → 读取 <文件名>。
     expect(summarizeToolRowPresentation(message('bash-cat', {
       source: {
         clientId: 'bash-cat',
@@ -312,7 +304,6 @@ describe('messagePresentation', () => {
       })).label).toBe(label);
     }
 
-    // Git 命令使用稳定的人话标题，真实命令留在次行。
     const shortRow = summarizeToolRowPresentation(message('bash-raw', {
       source: {
         clientId: 'bash-raw',
@@ -323,7 +314,6 @@ describe('messagePresentation', () => {
     expect(shortRow.label).toBe('查看工作区状态');
     expect(shortRow.detail).toBe('git status');
 
-    // 解析不出的命令回退「运行命令」，次行仍保留原文供审计。
     const longCommand = 'docker run --rm -v /repo:/w -w /w node:22 bash -lc "pnpm install --frozen-lockfile && pnpm build"';
     const longRow = summarizeToolRowPresentation(message('bash-long', {
       source: {
@@ -335,7 +325,6 @@ describe('messagePresentation', () => {
     expect(longRow.label).toBe('运行命令');
     expect(longRow.detail).toBe(longCommand);
 
-    // intent 无 target 时首行只显示完整意图标题，次行保留真实命令。
     const longTestCommand = 'pnpm --filter @cindy/maker-shared exec vitest run src/__tests__/messagePresentation.test.ts --reporter verbose';
     const longIntentRow = summarizeToolRowPresentation(message('bash-long-test', {
       source: {
@@ -347,7 +336,6 @@ describe('messagePresentation', () => {
     expect(longIntentRow.label).toBe('运行测试');
     expect(longIntentRow.detail).toBe(longTestCommand);
 
-    // MCP 工具:调用 server · tool(下划线转空格)。
     expect(summarizeToolRowPresentation(message('mcp-1', {
       label: 'mcp__lizi_feishu__read_by_url',
       source: {
@@ -357,7 +345,6 @@ describe('messagePresentation', () => {
       },
     })).label).toBe('调用 lizi_feishu · read by url');
 
-    // 文件工具:动词 + 文件名,完整路径进 detail。
     expect(summarizeToolRowPresentation(message('read-1', {
       label: 'Read',
       source: {
@@ -411,31 +398,26 @@ describe('messagePresentation', () => {
   });
 
   it('routes all wording channels through an injected ToolRowWording (island i18n)', () => {
-    // 假英文表:三个通道(verb / intentVerb / updateFilesLabel)各自可被注入方接管。
     const wording: ToolRowWording = {
       verb: (key) => `verb:${key}`,
       intentVerb: (action) => `intent:${action}`,
       updateFilesLabel: (count) => `updated ${count} files`,
     };
 
-    // verb 通道:file 描述符。
     expect(summarizeToolUseText('Read', { file_path: '/repo/src/app.ts' }, { wording })).toEqual({
       label: 'verb:read app.ts',
       detail: '/repo/src/app.ts',
     });
 
-    // intentVerb 通道:命令意图。
     expect(summarizeToolUseText('exec', { command: 'git status' }, { wording })).toEqual({
       label: 'intent:gitStatus',
       detail: 'git status',
     });
 
-    // verb 通道:无法分类命令回退 runCommand。
     expect(summarizeToolUseText('Bash', {
       command: 'docker run --rm -v /repo:/w node:22 bash -lc "true"',
     }, { wording }).label).toBe('verb:runCommand');
 
-    // updateFilesLabel 通道:fileChange 多文件。
     expect(summarizeToolUseText('file_change', {
       changes: [
         { path: '/repo/a.ts', kind: { type: 'update' }, diff: '-a\n+b' },
@@ -443,10 +425,8 @@ describe('messagePresentation', () => {
       ],
     }, { wording }).label).toBe('updated 2 files');
 
-    // verb 通道:todo 槽(灵动岛绑 agentIsland.native.updatingTasks 的注入点)。
     expect(summarizeToolUseText('TodoWrite', { todos: [] }, { wording }).label).toBe('verb:updateTodos');
 
-    // 不注入时默认中文表(mobile / IM 零变化,与上方既有用例同一事实)。
     expect(summarizeToolUseText('TodoWrite', { todos: [] }).label).toBe('更新待办');
   });
 
@@ -457,7 +437,6 @@ describe('messagePresentation', () => {
     expect(summarizeToolRowPresentation(pending, { isSessionStreaming: true }).status).toBe('running');
     expect(summarizeToolRowPresentation(pending, { isSessionStreaming: false }).status).toBe('done');
     expect(summarizeToolRowPresentation(settled, { isSessionStreaming: true }).status).toBe('done');
-    // 无 settled 信号的历史消息恒 done,防永久转圈。
     expect(summarizeToolRowPresentation(message('bash-legacy'), { isSessionStreaming: true }).status).toBe('done');
 
     const group: MessageRenderToolGroupItem<TestMessage> = {
@@ -507,8 +486,6 @@ describe('messagePresentation', () => {
     expect(todoStatusPresentation('pending')).toEqual({ status: 'pending' });
   });
 
-  // 依据:节奏条 / 步骤行把成功的命令标成失败(输出里出现 error、failed、0 failed 等字样即标红)。
-  // 入口 isToolErrorLike 是执行类工具行与工作节奏共用的失败判定;最小失败输入见 `成功输出` 各行。
   it.each([
     ['结构化错误记录', '{"status":"failed"}', true],
     ['非空 errors 数组', '{"errors":["boom"]}', true],
@@ -527,7 +504,6 @@ describe('messagePresentation', () => {
   });
 
   it('does not flag content-output tools (read/search/web) as errors by result keywords', () => {
-    // Read 的结果是文件内容:文档里出现"失败/error"字样 ≠ 工具失败(实踩:读 PR 模板被标红)。
     const readDoc = summarizeToolRowPresentation(message('read-doc', {
       label: 'Read',
       source: {
@@ -539,7 +515,6 @@ describe('messagePresentation', () => {
     }));
     expect(readDoc.hasError).toBe(false);
 
-    // Grep 搜索 "error" 的命中结果同理不是错误。
     const grepHits = summarizeToolRowPresentation(message('grep-err', {
       label: 'Grep',
       source: {
@@ -551,7 +526,6 @@ describe('messagePresentation', () => {
     }));
     expect(grepHits.hasError).toBe(false);
 
-    // 结构化错误记录仍然生效(读文件真失败时 result 是错误 JSON)。
     const readFailed = summarizeToolRowPresentation(message('read-fail', {
       label: 'Read',
       source: {
@@ -563,7 +537,6 @@ describe('messagePresentation', () => {
     }));
     expect(readFailed.hasError).toBe(true);
 
-    // 真实失败的纯文本形态也要保住:<tool_use_error> 标记 / 首行以失败句式开头。
     const readToolUseError = summarizeToolRowPresentation(message('read-tue', {
       label: 'Read',
       source: {
@@ -597,7 +570,6 @@ describe('messagePresentation', () => {
     }));
     expect(fetchFailed.hasError).toBe(true);
 
-    // 中文失败句式:全角冒号「错误：」也要命中(字符类 U+FF1A + U+003A)。
     const readZhFailed = summarizeToolRowPresentation(message('read-zh-fail', {
       label: 'Read',
       source: {
@@ -609,12 +581,10 @@ describe('messagePresentation', () => {
     }));
     expect(readZhFailed.hasError).toBe(true);
 
-    // 命令类工具多认一条:行首的退出码(无 <tool_use_error> 标记的历史里命令失败的形态)。
     const bashFailed = summarizeToolRowPresentation(message('bash-fail', {
       secondaryBody: 'Exit code 2\nerror TS2304: Cannot find name',
     }));
     expect(bashFailed.hasError).toBe(true);
-    // 同样的文本出现在读文件的结果里只是内容。
     const readLog = summarizeToolRowPresentation(message('read-log', {
       label: 'Read',
       source: {
@@ -755,11 +725,19 @@ describe('messagePresentation', () => {
     expect(summarizeToolRowPresentation(readTool).label).toBe('读取 app.ts');
     expect(summarizeToolRowPresentation(readTool, { wording: enWording }).label).toBe('Read app.ts');
     expect(summarizeToolRowPresentation(readTool, { wording: enWording }).label).not.toContain('读取');
+
+    const sleepTool = message('sleep-en', {
+      label: 'sleep',
+      source: {
+        clientId: 'sleep-en',
+        content: { toolName: 'sleep', input: { durationMs: 45_000 } },
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    });
+    expect(summarizeToolRowPresentation(sleepTool).label).toBe('等待 45s');
+    expect(summarizeToolRowPresentation(sleepTool, { wording: enWording }).label).toBe('verb:wait 45s');
   });
 
-  // Tier: unit. Production entry: `summarizeToolGroupPresentation`.
-  // Gap: ACP/Antigravity tools use dynamic human titles in `label`; group summary must classify via `input.acpKind`.
-  // Minimal failing input: a tool_group of ACP read/execute/search calls with dynamic labels.
   it('groups ACP tools by input.acpKind in tool_group summary', () => {
     const group: MessageRenderToolGroupItem<TestMessage> = {
       type: 'tool_group',
@@ -795,9 +773,6 @@ describe('messagePresentation', () => {
     expect(summarizeToolGroupPresentation(group).title).toBe('运行 1 条命令、读取 1 个文件 和 执行搜索');
   });
 
-  // Tier: unit. Production entry: `summarizeWorkGroupToolActions`.
-  // Gap: completed WorkGroup headers need mixed-action summaries across nested work_groups.
-  // Minimal failing input: a nested work_group containing edit + read + execute tools.
   it('summarizes mixed tool actions recursively across nested work groups', () => {
     const innerGroup: MessageRenderToolGroupItem<TestMessage> = {
       type: 'tool_group',

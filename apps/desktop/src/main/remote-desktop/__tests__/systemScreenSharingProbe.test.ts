@@ -11,10 +11,6 @@ vi.mock('node:net', async (original) => {
   return { default: { ...actual, createServer: vi.fn(), createConnection: vi.fn() } };
 });
 
-// Unit: real ephemeral signatures and host/client entry points over in-memory sockets.
-// New behavior: verify the selected Cindy peer at a private IP without OS credentials.
-// Existing viewer tests mock TCP reachability and cannot catch forged/replayed proofs,
-// endpoint-address mismatches, stale listeners or cross-controller cleanup.
 class Socket extends EventEmitter {
   localAddress = '10.0.0.8';
   other?: Socket;

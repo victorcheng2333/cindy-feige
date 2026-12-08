@@ -16,7 +16,6 @@ const providers = [{
   auth: { method: 'oauth' }, routing: { antigravity: {} }, connected: true,
   models: { antigravity: [{ id: 'agy-fixture', name: 'Antigravity fixture', contextWindow: 0, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' }] },
 }] as unknown as ProviderView[];
-// The parent owns per-Harness draft memory, as NewMakerDraftRoute does.
 function DraftModelSelector(props: ComponentProps<typeof ModelSelector>) {
   const [vendor, setVendor] = useState<'cc' | 'codex' | 'pi' | 'antigravity'>('cc');
   const rememberedModels = { cc: modelId, codex: 'gpt-fixture', pi: 'pi-fixture', antigravity: 'agy-fixture' };

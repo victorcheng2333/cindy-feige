@@ -105,7 +105,6 @@ async fn storage_encrypts_restores_and_respects_keychain_availability() {
     assert!(raw.starts_with("enc:"));
     assert_eq!(store.load().await.unwrap(), Some(tok));
 
-    // Refuses write when encryption unavailable
     let dir2 = TempDirGuard::new("qcat-rust-nokey");
     let unavailable = FakeCipher::new(false);
     let store2 = EncryptedSessionStore::new(&dir2.0, unavailable);
@@ -125,7 +124,6 @@ async fn storage_preserves_corrupt_file_and_restores_legacy_view() {
     assert!(err.contains("原文件已保留"));
     assert_eq!(std::fs::read(dir.0.join("session.enc")).unwrap(), b"corrupt-bytes");
 
-    // Legacy single-device view.json compatibility
     std::fs::write(
         dir.0.join("view.json"),
         r#"{"ownerId":"fake-member","deviceId":"fake-mac"}"#,
@@ -183,7 +181,6 @@ fn quota_parsing_and_codex_buckets_match_contract() {
         "当前未使用 · 来源未返回重置时间"
     );
 
-    // Independent account requires matching providerId
     let second_provider = serde_json::from_value::<serde_json::Map<String, Value>>(json!({
         "id": "second",
         "name": "第二账号",
@@ -198,7 +195,6 @@ fn quota_parsing_and_codex_buckets_match_contract() {
     )
     .is_err());
 
-    // Generic codex bucket preferred ahead of model-specific spark bucket
     let openai_provider = serde_json::from_value::<serde_json::Map<String, Value>>(json!({
         "id": "openai",
         "name": "ChatGPT",
@@ -471,7 +467,6 @@ async fn service_reads_default_scope_isolates_failed_peers_and_discards_late_log
         vec![json!("anthropic"), json!(false), json!("default-subscription-account")]
     )));
 
-    // Concurrent selection + ordering persistence
     let s1 = svc.clone();
     let s2 = svc.clone();
     tokio::join!(
@@ -482,7 +477,6 @@ async fn service_reads_default_scope_isolates_failed_peers_and_discards_late_log
     assert_eq!(saved.device_ids, vec!["a".to_string()]);
     assert_eq!(saved.device_order, vec!["fail-peer".to_string(), "a".to_string()]);
 
-    // Transient refresh failure keeps session; revoked refresh clears session (fresh instance with fresh_at=0)
     let store2 = Arc::new(MockStore {
         tokens: StdMutex::new(Some(fake_tokens("fake-member"))),
         view: StdMutex::new(None),
@@ -549,7 +543,6 @@ async fn service_closes_peer_without_background_capability_and_handles_sso_poll(
         .unwrap_or("")
         .contains("更新"));
 
-    // SSO poll waits after macOS open resolves
     let (_tx, rx) = watch::channel(false);
     let open: OpenUrlFn = Box::new(|_| Box::pin(async { Ok(()) }));
     let outcome = login_sso(auth.as_ref(), "conn", rx, &open).await.unwrap();
@@ -709,7 +702,6 @@ async fn service_discovers_antigravity_and_keeps_stale_quota_on_error() {
             .collect::<Vec<_>>(),
         vec![ServiceKind::Claude, ServiceKind::ChatGPT, ServiceKind::Antigravity]
     );
-    // Model groups and periods are independent. A missing window is not 0%.
     let agy = &snap.devices[0].accounts[2];
     assert_eq!(agy.windows.len(), 3);
     assert_eq!(agy.windows[0].minutes, Some(300));
@@ -735,8 +727,6 @@ async fn service_discovers_antigravity_and_keeps_stale_quota_on_error() {
     assert_eq!(agy_stale.error.as_deref(), Some("本次刷新失败，显示上次读取的额度。"));
 }
 
-// 两台猫猫都上报「猫猫 Mac」，设备列表里分不清（用户反馈 2026-12-06）。
-// Unit: pure name composition; the ComputerName lookup itself is a system call.
 #[test]
 fn viewer_name_carries_the_computer_name_within_the_device_name_cap() {
     use crate::device_link::compose_viewer_name;
@@ -782,7 +772,6 @@ impl DeviceLinkSession for PoolMockLink {
                 "providers": [
                     { "id": "anthropic", "name": "Claude", "connected": true, "subscriptionAccountPool": "anthropic",
                       "auth": { "native": "claude", "method": "oauth" } },
-                    // A source merged into the pool: its account is listed under the pool.
                     { "id": "anthropic-merged1", "name": "Claude old", "connected": true, "subscriptionPoolAlias": true,
                       "auth": { "native": "claude", "method": "oauth" } }
                 ]
@@ -832,9 +821,6 @@ impl DeviceLinkSession for PoolMockLink {
     fn stop(&self) {}
 }
 
-// 用户反馈 2026-12-07：猫猫只读每个供应商的一份额度，Claude / OpenAI 账号池与内置 Agy 账号池
-// （Cindy 5833186ba3）里的其他账号都看不到。Unit: the production refresh path against a fake peer.
-// Minimal input: a provider list with a pooled `anthropic`, plus a two-account Agy pool.
 #[tokio::test]
 async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cindy() {
     let store = Arc::new(MockStore {
@@ -866,7 +852,6 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
 
     let accounts = svc.snapshot().await.devices[0].accounts.clone();
     let names: Vec<&str> = accounts.iter().map(|a| a.name.as_str()).collect();
-    // Same accountKey shows once; the merged alias is not read again; Agy lists both Google accounts.
     assert_eq!(names, vec![
         "Claude · a@example.com", "Claude · 工作号", "Claude · c@example.com",
         "Agy · g1@gmail.com", "Agy · g2@gmail.com",
@@ -886,12 +871,10 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
     assert_eq!(accounts[4].windows[0].label.as_deref(), Some("Claude and GPT models"));
     assert_eq!(accounts[4].windows[0].remaining, 0.0);
     let calls = link.calls.lock().unwrap().clone();
-    // A pool read replaces the provider-level reads; nothing reads the merged alias.
     assert!(!calls.iter().any(|(channel, _)| channel == "maker:usage:antigravity-subscription"
         || channel == "maker:usage:claude-subscription"));
     assert!(!calls.iter().any(|(_, args)| args.iter().any(|arg| arg.to_string().contains("anthropic-merged1"))));
 
-    // An older Cindy without the pool read keeps the provider-level cards.
     link.old_host.store(true, Ordering::SeqCst);
     link.calls.lock().unwrap().clear();
     svc.refresh().await;

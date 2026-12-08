@@ -67,7 +67,6 @@ async function resolveBinary(): Promise<string> {
       await exec('/usr/bin/codesign', credentialVerificationArguments(binary, signingIdentity), { timeout: 15_000 });
       return binary;
     } catch {
-      /* Build and sign this exact native source; never run an ad-hoc cache. */
     }
     await fs.mkdir(directory, { recursive: true });
     const source = await fs.mkdtemp(path.join(directory, 'compile-'));
@@ -84,8 +83,6 @@ async function resolveBinary(): Promise<string> {
         ),
       );
       const temporary = `${binary}.${process.pid}.tmp`;
-      // Keep dependency checkouts and compiler modules across source revisions. Hold the
-      // lock through the copy so another process cannot replace this build's product.
       await withCrossProcessLock(path.join(cache, 'swiftpm.lock'), { label: 'credential build', waitMs: 0 }, async ({ held }) => {
         const scratch = held ? path.join(cache, 'swiftpm', process.arch) : path.join(source, '.build');
         const args = ['build', '--package-path', source, '--scratch-path', scratch, '-c', 'release'];
@@ -115,7 +112,6 @@ type Pending = {
   reject(error: Error): void;
   timer: ReturnType<typeof setTimeout>;
 };
-/** Stdio is authenticated in native code. This class never receives a password. */
 export class RemoteCredentialHost {
   private child: ChildProcessWithoutNullStreams | null = null;
   private starting: Promise<void> | null = null;
@@ -137,7 +133,6 @@ export class RemoteCredentialHost {
     | undefined;
   onInvalidated: (() => void) | undefined;
 
-  /** Dedicated controller instances use the same signed pipe, never the host singleton. */
   async viewerCall(
     realm: 'global' | 'cn',
     method: string,
@@ -157,10 +152,6 @@ export class RemoteCredentialHost {
     );
   }
 
-  /**
-   * Locked use (docs/product-rules/locked-use.md), macOS only: this Mac's own saved login
-   * password. The password stays inside the signed helper; Main only sees fixed results.
-   */
   async lockedUseCall(
     realm: 'global' | 'cn',
     method: 'lockedUseStatus' | 'lockedUseSetup' | 'lockedUseForget' | 'lockedUseUnlock' | 'lockedUseCancel',
@@ -168,7 +159,6 @@ export class RemoteCredentialHost {
   ): Promise<unknown> {
     if (process.platform !== 'darwin') throw new Error('CREDENTIAL_UNAVAILABLE');
     this.configuredRealm ??= realm;
-    // Setup waits for the owner typing; unlock includes waking the display and loginwindow.
     const timeout = method === 'lockedUseSetup' ? 300_000 : method === 'lockedUseUnlock' ? 45_000 : 20_000;
     return this.call(method, args, timeout);
   }
@@ -241,7 +231,6 @@ export class RemoteCredentialHost {
       body = await execute(JSON.parse(received.body));
     } catch (error) {
       success = false;
-      // Ordinary desktop error codes only. Raw native/OS errors never cross.
       const message =
         error instanceof Error && /^[A-Z][A-Z0-9_]{1,100}$/.test(error.message)
           ? error.message
@@ -307,8 +296,6 @@ export class RemoteCredentialHost {
   }
   private async refresh(afterCommand = false): Promise<void> {
     const epoch = this.epoch;
-    // Security.framework can block the helper while macOS asks for Keychain
-    // approval. Never queue a shorter-lived poll behind that system dialog.
     while (this.authorizations.size || this.polling) {
       if (!afterCommand) return;
       await Promise.allSettled([...this.authorizations, this.polling]);
@@ -388,7 +375,7 @@ export class RemoteCredentialHost {
           }
         }
       });
-      child.stderr.resume(); // Never forward native diagnostics into app logs.
+      child.stderr.resume();
       child.on('error', () => {
         if (this.child === child) this.dispose();
       });
@@ -450,8 +437,6 @@ export class RemoteCredentialHost {
           return result;
         },
         (error) => {
-          // Temporary development diagnosis: fixed operation/code only, no payload,
-          // password, identity descriptor, account, device ID or raw OS error text.
           const code =
             error instanceof Error && /^CREDENTIAL_[A-Z_]+$/.test(error.message)
               ? error.message

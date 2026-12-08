@@ -6,7 +6,6 @@ import { createLogger } from '../logger.js';
 
 const log = createLogger('agy-task-state');
 
-/** The owner's Agy data root. Capture it while that owner is current; later paths derive from it. */
 export function antigravityOwnerRoot(): string {
   return ownerScopedUserDataPath('antigravity');
 }
@@ -24,12 +23,10 @@ interface TaskState {
   users: number;
   removeRequested: boolean;
   removing?: Promise<void>;
-  /** Settles when a deferred removal finishes, so callers do not report a delete too early. */
   removed?: { promise: Promise<void>; resolve: () => void };
   legacyRoot?: string;
 }
 
-/** A delete waits this long for the task's agy to exit; removal still completes later. */
 const REMOVAL_WAIT_MS = 30_000;
 
 const tasks = new Map<string, TaskState>();
@@ -60,10 +57,6 @@ export function retainAntigravityTaskState(sessionId: string): () => void {
   };
 }
 
-/**
- * `ownerRoot` comes from `antigravityOwnerRoot()` captured when the delete began, so
- * an account switch during the delete still reclaims the deleting owner's folders.
- */
 export async function removeAntigravityTaskState(
   sessionId: string, legacyWorkingDir?: string | null, ownerRoot = antigravityOwnerRoot(),
 ): Promise<void> {
@@ -77,8 +70,6 @@ export async function removeAntigravityTaskState(
   tasks.set(root, task);
   const now = removeWhenIdle(root, task);
   if (now) { await now; return; }
-  // Active processes release their own lease after they actually exit; wait for that
-  // removal, bounded so a stuck process cannot hold the caller.
   if (!task.removed) {
     let resolve!: () => void;
     const promise = new Promise<void>(done => { resolve = done; });

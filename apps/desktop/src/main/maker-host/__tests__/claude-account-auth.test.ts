@@ -1,10 +1,3 @@
-/**
- * Value: loginClaudeAccount/readClaudeAccountContext/disconnect grant a specific CLI home.
- * Rule: credentials-and-local-storage; CLI owns all credential material.
- * Gap: native CLI tests don't exercise owner-scoped durable connection transactions.
- * Minimal failures: late login after owner switch, A→B replacement, cancelled accepted login.
- * Tier: unit; fake CLI and one small private temp tree, no credentials or user HOME reads.
- */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,7 +147,7 @@ describe('managed Claude accounts', () => {
   });
 
   it('recovery never logs out the committed home, while failed old-home cleanup remains retryable', async () => {
-    await loginClaudeAccount('claude-a', () => true); // Simulate crash before afterCommit.
+    await loginClaudeAccount('claude-a', () => true);
     const oldHome = claudeAccountHome('claude-a');
     expect(await retryClaudeAccountCleanups()).toBe(0);
     expect(h.logout).not.toHaveBeenCalled();
@@ -187,7 +180,6 @@ describe('managed Claude accounts', () => {
     await disconnectClaudeAccountReversibly('claude-a');
     await retryClaudeAccountCleanups(new Set(['claude-a']));
     expect(h.logout).not.toHaveBeenCalled();
-    // The DB deletion committed, but the application stopped before finalization.
     await retryClaudeAccountCleanups(new Set());
     expect(h.logout).toHaveBeenCalledWith(home);
     expect(fs.existsSync(home)).toBe(true);
@@ -212,7 +204,6 @@ describe('managed Claude accounts', () => {
     expect(claudeAccountState('claude-a')).toMatchObject({ authenticated: false, errorReason: 'oauth_expired' });
   });
 
-  // These exercise account attribution rather than the separately tested SDK response parser.
   it('discards a late model probe after relogin and keeps other account catalogs intact', async () => {
     await loginClaudeAccount('claude-a', () => true);
     await loginClaudeAccount('claude-b', () => true);
@@ -232,7 +223,6 @@ describe('managed Claude accounts', () => {
     expect(h.models).not.toHaveBeenCalled();
     noteManagedClaudeModels([{ id: 'b-model' }], { providerId: 'claude-b', runtime: await readClaudeAccountContext('claude-b') });
     expect(h.models).toHaveBeenLastCalledWith('claude-b', 'claude-code', [{ id: 'b-model' }]);
-    // Drain its optional cache write before removing the fixture.
     await vi.waitFor(() => expect(fs.existsSync(path.join(h.root, h.owner, 'model-discovery', 'claude-b-cli-models.json'))).toBe(true));
   });
 
@@ -271,10 +261,6 @@ describe('managed Claude accounts', () => {
     expect(publish.mock.calls.map(call => call[0])).toEqual(['claude-b']);
   });
 
-  // Regression: a status-only SDK event erased both known quota windows until the
-  // next full refresh. Shared merge tests missed this managed-account entry point.
-  // Unit: seed through the production reader, then emit status-only/single-window
-  // events; repeat after cache eviction to cover a first event after app restart.
   it.each(['memory', 'disk'])('retains %s quota windows when SDK events omit them', async cache => {
     await loginClaudeAccount('claude-a', () => true);
     const runtime = await readClaudeAccountContext('claude-a');
@@ -293,12 +279,10 @@ describe('managed Claude accounts', () => {
       rateLimitStatus: 'allowed',
     }));
     await noteManagedClaudeRateLimit({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42 }, { providerId: 'claude-a', runtime });
-    // A partial SDK event cannot replace the active endpoint window's percentage.
     expect(publish).toHaveBeenLastCalledWith('claude-a', expect.objectContaining({
       fiveHour: expect.objectContaining({ utilization: 7, utilizationSource: 'oauth-endpoint' }),
       sevenDay: expect.objectContaining({ utilization: 21 }),
     }));
-    // An explicit window rollover updates that window without clearing the weekly one.
     await noteManagedClaudeRateLimit({ status: 'allowed', rateLimitType: 'five_hour', utilization: 0.42,
       resetsAt: Date.parse('2099-01-01T05:00:00Z') / 1000 }, { providerId: 'claude-a', runtime });
     expect(publish).toHaveBeenLastCalledWith('claude-a', expect.objectContaining({

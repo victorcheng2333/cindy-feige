@@ -39,7 +39,6 @@ installJPushRuntime(jpushLifecycle);
 
 export function subscribeJPush(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
-/** Reject notification taps for a former account/preview generation. */
 export function acceptsJPushResponse(response: unknown): boolean {
   const r = response as { notification?: { request?: { content?: { data?: Record<string, unknown> }; trigger?: { payload?: Record<string, unknown> } } } } | null;
   const request = r?.notification?.request;

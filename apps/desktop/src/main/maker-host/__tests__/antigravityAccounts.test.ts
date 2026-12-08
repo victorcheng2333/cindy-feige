@@ -1,14 +1,3 @@
-/**
- * The built-in Agy's Google accounts in the engine account pool (2026-12-06).
- *
- * - Rules: docs/product-rules/subscription-account-pools.md 插件引擎的账号 (the same pool rules as
- *   plugin engines); an added account never touches agy's own (keychain) sign-in; one Google account
- *   is one pool member; accounts of the release before the pool move into it and keep their tasks.
- * - Minimal failing inputs: a fresh folder that is already signed in; the sign-in only works with the
- *   installation id linked; the same Google account added twice or as agy's own; a v1 account list
- *   with its own folder and a task on its old source; a resumed task whose account was paused.
- * - tier: unit (in-memory settings files, fake agy CLI calls; folders in a mkdtemp directory).
- */
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -98,7 +87,6 @@ const CATALOG: Capabilities = {
 const onChanged = vi.fn();
 const signInOwn = vi.fn();
 
-/** What agy's browser sign-in leaves in the folder it signed in. */
 async function signInWrites(token: string) {
   fixture.accountCommand.mockImplementationOnce(async ({ directory }: { directory: string }) => {
     await mkdir(agyAppDataDir(directory), { recursive: true });
@@ -109,7 +97,6 @@ async function signInWrites(token: string) {
 
 const poolIds = () => readPluginEnginePool(BUILTIN_AGY_ENGINE_KEY)?.accounts.map(account => account.id) ?? ['default'];
 
-/** Settings' "add account" (the pool's own command); the new pool id, or the failure reason. */
 async function addThroughPool(): Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
   const before = new Set(poolIds());
   try {
@@ -165,8 +152,6 @@ afterEach(async () => {
   await rm(fixture.root, { recursive: true, force: true });
 });
 
-// Unit: an added Google account must never touch agy's own sign-in. Sign-in only keeps an account
-// whose folder started signed out and whose files work from a task-like folder.
 describe('adding an Agy account to the pool', () => {
   it('signs in with file token storage into a pool account folder', async () => {
     const id = await addAccount('person@example.com', 'account-token');
@@ -179,7 +164,6 @@ describe('adding an Agy account to the pool', () => {
     expect((await poolView()).accounts).toEqual(expect.arrayContaining([
       expect.objectContaining({ id, identity: 'person@example.com', status: 'ready' }),
     ]));
-    // Pool members are not sources of their own; only an account taken out is.
     expect(accounts.agyAccountProviders()).toEqual([]);
     expect(await readFile(path.join(agyAppDataDir(accounts.agyAccountDir(id)), 'token'), 'utf8')).toBe('account-token');
     const root = path.dirname(accounts.agyAccountDir(id));
@@ -236,7 +220,6 @@ describe('task folders', () => {
     expect(poolIds()).toEqual(['default']);
     await expect(lstat(account.configDir)).rejects.toThrow();
     await expect(accounts.prepareAgyTaskAccount(task, account)).rejects.toThrow(/removed/);
-    // A removed account's file names are still cleared from tasks on agy's own sign-in.
     await writeFile(path.join(agyAppDataDir(task), 'token'), 'stale copy');
     await accounts.prepareAgyTaskAccount(task, undefined);
     await expect(lstat(path.join(agyAppDataDir(task), 'token'))).rejects.toThrow();
@@ -246,7 +229,6 @@ describe('task folders', () => {
 type FakeHandle = { close(): Promise<void> };
 type FakeAgent = { startSession(options: Record<string, unknown>): Promise<FakeHandle> };
 
-/** A stand-in for the Agy agent that records the account each start was given. */
 function fakeAgy(config?: { historyFollowsTask?: boolean }) {
   const started: Array<{ configDir: string; defaultProfile?: boolean } | undefined> = [];
   const agent = withPluginEngineAccounts({
@@ -277,7 +259,6 @@ describe('tasks on the pool', () => {
     const first = await agent.startSession({ sessionId: 'task-1', providerId: 'antigravity', model: 'gemini-fixture' });
     expect(started[0]).toMatchObject({ configDir: accounts.agyAccountDir(id), defaultProfile: false });
     expect(readPluginEngineBinding(BUILTIN_AGY_ENGINE_KEY, 'task:task-1')?.accountId).toBe(id);
-    // The conversation lives in the task's folder: no native binding ties it to the account.
     expect(readPluginEngineBinding(BUILTIN_AGY_ENGINE_KEY, 'native:native-1')).toBeUndefined();
     await first.close();
 
@@ -305,7 +286,6 @@ describe('tasks on the pool', () => {
     const lease = await acquirePluginEngineAccount('antigravity', 'gemini-fixture', ['task:t1'], { resuming: false });
     expect(lease!.accountId).toBe(id);
     await lease!.bind(['task:t1']);
-    // The terminal error Agy reports when its quota refuses a turn.
     expect(lease!.observeFailure({
       error: 'You have reached your Antigravity quota for this period.',
       reason: 'agy-rate-limited',
@@ -323,7 +303,6 @@ describe('tasks on the pool', () => {
     expect(readPluginEngineBinding(BUILTIN_AGY_ENGINE_KEY, 'task:t1')?.accountId).toBe('default');
     expect(rebuild).toHaveBeenCalledOnce();
 
-    // A row of another engine kind that names the Agy source is not an Agy task.
     const other = async () => ({ ...row, agentKind: 'acp' });
     expect(await preparePluginEngineAccountForSend('t1', { readSession: other, isRunning: () => false, rebuild })).toBe(false);
   });
@@ -359,8 +338,6 @@ describe('accounts of the release before the pool', () => {
     expect((await poolView()).accounts).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: migrated.id, identity: 'old@example.com' }),
     ]));
-    // The old source is an alias of the pool: listed (hidden in the picker) so its tasks still resolve,
-    // with the pool's models and connection.
     expect(accounts.isAgyPoolAlias('antigravity-abcd1234')).toBe(true);
     expect(accounts.isAgyPoolAlias('antigravity')).toBe(false);
     const main = { id: 'antigravity', name: 'Agy', source: 'builtin', agents: ['antigravity'], auth: { method: 'oauth' },
@@ -369,7 +346,6 @@ describe('accounts of the release before the pool', () => {
       expect.objectContaining({ id: 'antigravity-abcd1234', name: 'Agy', models: main.models }),
     ]);
 
-    // Running again adds nothing.
     accounts.resetAgyAccountsForTest();
     await runPluginEngineAccountCommand({ action: 'read', providerId: 'antigravity' });
     expect(readPluginEnginePool(BUILTIN_AGY_ENGINE_KEY)!.accounts).toHaveLength(2);
@@ -401,7 +377,6 @@ describe('models, identity and usage', () => {
     await expect(accounts.readAgyAccountConnection(id, { allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(true);
     resetPluginEngineAccountsRuntimeForTests();
     expect((await poolView()).accounts.find(account => account.id === id)).toMatchObject({ plan: 'Google AI Pro', status: 'ready' });
-    // agy's own sign-in has no models: the "Agy" source runs on the added account's.
     expect(accounts.agyPoolModelsFallback()?.capabilities.availableModels.map(model => model.id))
       .toEqual(['gemini-fixture', 'claude-fixture']);
 

@@ -24,11 +24,8 @@ const TRANSPORT_ACK_CHANNEL: &str = "__cindy/device-link/transport-ack";
 const MAX_TRANSPORT_CHUNK_BYTES: usize = 128 * 1024;
 const MAX_TRANSPORT_REASSEMBLY_BYTES: usize = 16 * 1024 * 1024;
 const VIEWER_NAME_FALLBACK: &str = "猫猫 Mac";
-/// 与 Cindy 设备名上限一致（按 UTF-16 计，同 JS 的 length）。
 const VIEWER_NAME_MAX_UTF16: usize = 64;
 
-/// 上报给同账号电脑的名字。带上本机电脑名，多台猫猫在设备列表里才分得清；
-/// 取法与 Cindy 一致：系统「电脑名称」，取不到退回主机名。整个进程只取一次。
 fn viewer_name() -> &'static str {
     static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     NAME.get_or_init(|| compose_viewer_name(local_computer_name().as_deref()))
@@ -67,7 +64,6 @@ fn local_computer_name() -> Option<String> {
         .filter(|s| !s.is_empty());
     scutil.or_else(|| {
         let mut buf = [0u8; 256];
-        // SAFETY: buf is writable for its full length; gethostname NUL-terminates on success.
         let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
         if rc != 0 {
             return None;
@@ -178,9 +174,6 @@ impl PeerTransport {
     }
 
     fn reset_for_disconnect(&mut self) {
-        // Rotate the outbound stream so Cindy does not treat the next open as
-        // duplicateOpen on the previous generation and drop later invokes
-        // (slow quota invokes used to disappear).
         self.local_stream_id = Uuid::new_v4().to_string();
         self.next_seq = 1;
         self.reliable = false;
@@ -539,9 +532,6 @@ async fn run_actor(
                         ActorCommand::OpenLink { dst, reply } => {
                             let peer = peers.entry(dst.clone()).or_insert_with(PeerTransport::new);
                             peer.reset_for_disconnect();
-                            // Advertise reliable on this open, so wrapped link-accept
-                            // frames from Cindy can be decoded before the accept handler
-                            // would otherwise set the flag.
                             peer.reliable = true;
                             let req_id = Uuid::new_v4().to_string();
                             let open_env = WireEnvelope {
@@ -726,7 +716,6 @@ fn handle_inbound_envelope(
         return acks;
     }
 
-    // Check if wrapped in reliable-transport-v1
     if let (Some(src), Some(payload_obj)) = (env.src.as_deref(), env.payload.as_ref().and_then(Value::as_object)) {
         if let Some(meta) = payload_obj.get(TRANSPORT_MARKER).and_then(Value::as_object) {
             if meta.get("version").and_then(Value::as_u64) == Some(1) {
@@ -901,8 +890,6 @@ fn deliver_logical_frame(
                     peer.ready.clear();
                     peer.assemblies.clear();
                 } else {
-                    // A wrapped accept has already advanced this stream. Its
-                    // advertised base is a lower bound, not a rewind point.
                     peer.last_delivered_seq = peer.last_delivered_seq.max(base_seq - 1);
                 }
                 if accepted
@@ -929,21 +916,14 @@ fn deliver_logical_frame(
 mod transport_tests {
     use super::*;
 
-    // Unit regression: production inbound dispatch must deliver quota replies after
-    // a reconnect and after a wrapped accept. Service fakes cannot cover wire ordering.
-    // Minimal input: one delivered old seq, or accept seq=1 followed by reply seq=2.
     fn inbound(kind: &str, id: &str, seq: u64, payload: Value) -> WireEnvelope {
         let mut frame = encode_reliable_envelopes("cat", kind, id, &payload, "host-stream", seq)
             .unwrap().remove(0);
         frame.src = Some("host".to_string());
-        // Real senders may retain earlier pending frames as the advertised base.
         frame.payload.as_mut().unwrap()[TRANSPORT_MARKER]["baseSeq"] = json!(1);
         frame
     }
 
-    // Unit protocol regression: a background-only host must not receive reliable
-    // invoke wrappers after a plain accept. Service mocks never negotiate transport.
-    // Minimal input: the provisional reliable flag plus an accept without that capability.
     #[test]
     fn plain_accept_disables_unnegotiated_reliable_transport() {
         let mut peer = PeerTransport::new();

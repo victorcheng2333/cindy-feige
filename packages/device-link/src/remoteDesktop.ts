@@ -13,12 +13,9 @@ import {
   isDesktopIceRouteOverride,
   type DesktopIceRouteOverride,
 } from "./remoteDesktopIceConfig";
-/** Additive, same-account business channel. Never broadcast screen data or input. */
 export const REMOTE_DESKTOP_CHANNEL = "device-link:remote-desktop:v1";
 export const REMOTE_DESKTOP_LEASE_MS = 12_000;
-/** Leave time for the next 3s renewal tick inside the unchanged lease. */
 export const REMOTE_DESKTOP_HEARTBEAT_TIMEOUT_MS = 5_000;
-/** Human inactivity, independent of transport heartbeats. Zero disables it. */
 export const REMOTE_DESKTOP_IDLE_MINUTES = [0, 1, 5, 10, 15, 30] as const;
 export const REMOTE_DESKTOP_DEFAULT_IDLE_MINUTES = 5;
 export function isRemoteDesktopIdleMinutes(value: unknown): value is number {
@@ -31,13 +28,6 @@ export const REMOTE_DESKTOP_MAX_FRAME_BYTES = 180_000;
 
 export const REMOTE_DESKTOP_MAX_CLIPBOARD_CHARS = 16_384;
 
-/**
- * `viewedBy` on start / heartbeat: opaque tokens of the computers that are,
- * directly or through a chain of viewers, watching the requesting computer's
- * whole desktop. A host that finds its own token there would show itself
- * inside itself (an endless mirror), so it refuses with `DESKTOP_VIEW_LOOP`.
- * Optional and additive: older hosts ignore it, older viewers omit it.
- */
 export const REMOTE_DESKTOP_VIEWED_BY_MAX = 16;
 export const REMOTE_DESKTOP_VIEW_TOKEN = /^[a-f0-9]{32}$/;
 
@@ -48,13 +38,11 @@ export type DesktopInput =
   | { kind: "key"; code: string; down: boolean }
   | { kind: "text"; text: string }
   | { kind: "release" }
-  /** Live screen leases only: every current contact, 0..1 in the shown picture. */
   | {
       kind: "touch";
       touches: LiveScreenTouch[];
       edge?: LiveScreenEdge;
     }
-  /** Live screen leases only: a button the screen's descriptor lists. */
   | { kind: "press"; button: string };
 
 export type LiveScreenTouchPhase =
@@ -177,12 +165,10 @@ export function isDesktopInput(value: unknown): value is DesktopInput {
   }
 }
 
-/** Input kinds that act on a plugin-provided live screen, never the desktop. */
 export function isLiveScreenOnlyInput(input: DesktopInput): boolean {
   return input.kind === "touch" || input.kind === "press";
 }
 
-/** Viewer intent; the host owns the concrete encoder and capture parameters. */
 export type RemoteDesktopVideoQuality = "auto" | "saver" | "hd";
 export const REMOTE_DESKTOP_VIDEO_QUALITIES: readonly RemoteDesktopVideoQuality[] =
   ["auto", "saver", "hd"];
@@ -195,7 +181,6 @@ type LegacyVideoBitrate = 0 | 2_000_000 | 8_000_000 | 20_000_000;
 const LEGACY_BITRATES: readonly number[] = [
   0, 2_000_000, 8_000_000, 20_000_000,
 ];
-/** Older hosts only accept `bitrate` and ignore `quality`; send both. */
 export function remoteDesktopVideoSettingsWire(
   settings: RemoteDesktopVideoSettings,
 ): RemoteDesktopVideoSettings & { bitrate: LegacyVideoBitrate } {
@@ -215,7 +200,6 @@ export interface RemoteDesktopDisplayMode {
   width: number;
   height: number;
   current: boolean;
-  /** Reported by the host OS; absent on older hosts or when unknown. */
   native?: boolean;
 }
 export interface RemoteDesktopDisplay {
@@ -229,25 +213,14 @@ export interface RemoteDesktopWindow {
   title: string;
   app: string;
 }
-/**
- * macOS host: how a Mac controller can reach the system Screen Sharing service
- * (`vnc://`) directly. Only informs the controller's choice; Cindy never relays it.
- */
 export interface RemoteDesktopSystemScreenSharing {
-  /** The host's Screen Sharing service accepts connections on port 5900. */
   listening: boolean;
-  /** Addresses to try in order: the Bonjour `.local` name, then IPv4 addresses. */
   hosts: string[];
-  /** Login name prefilled in the Screen Sharing sign-in prompt. */
   user: string;
-  /** Apple silicon on macOS 14 or later, as High Performance requires. */
   highPerformance: boolean;
-  /** Supports short-lived address verification before direct IP connections. */
   addressVerification?: 1;
-  /** Bounded direct-path quality probe; never sent to older hosts. */
   networkProbe?: 1;
 }
-/** One-use token for a bounded direct network sample, delivered over the authenticated channel. */
 export interface SystemScreenSharingNetworkProbe {
   version: 1;
   id: string;
@@ -255,7 +228,6 @@ export interface SystemScreenSharingNetworkProbe {
   udpPort: number;
   token: string;
 }
-/** Ephemeral public key delivered over the authenticated device channel, never an OS password. */
 export interface SystemScreenSharingProbe {
   version: 1;
   id: string;
@@ -268,87 +240,41 @@ export interface RemoteDesktopCapabilities {
   canControl: boolean;
   platform: string;
   displays: RemoteDesktopDisplay[];
-  /** Optional so older desktops retain their original connection behavior. */
   permissions?: RemoteDesktopPermissions;
-  /** Supports resume and preserves explicit local disconnects during recovery. */
   automaticReconnect?: boolean;
-  /** Explicit same-account replacement of the active viewer. */
   connectionTakeover?: boolean;
-  /** Can lock the host on exit. New hosts also honor the lease's lockOnExit policy. */
   lockOnExit?: boolean;
-  /** Host enforces human inactivity and locks before ending the lease. */
   idleLock?: boolean;
-  /**
-   * The host applies its own away time to idle viewers and ignores `idleTimeoutMinutes`
-   * (docs/product-rules/privacy-screen.md). Viewers hide their idle setting; for hosts
-   * without it they keep sending the old default.
-   */
   hostIdle?: boolean;
-  /** How a protected end leaves the host: its privacy screen, or a real lock. Older hosts: lock. */
   exitProtection?: 'privacy-screen' | 'lock';
   videoSettings?: boolean;
   trickleIce?: boolean;
-  /** Accepts a locally selected TURN region on the existing media offer. */
   iceRegion?: boolean;
-  /** Accepts an explicit ICE route override (`all` / `direct` / `relay`) on the media offer. */
   iceTransportPolicy?: boolean;
   systemAudio?: boolean;
   displayModes?: boolean;
-  /** System mode changes can keep the lease and restore on disconnect. */
   resolutionRestore?: boolean;
-  /** Can temporarily lay out the desktop at the viewer's requested dimensions. */
   viewerDisplay?: boolean;
   viewerDisplayRestore?: boolean;
-  /**
-   * Small control requests may also arrive over the media peer's `input-v1`
-   * data channel (see {@link isRemoteDesktopChannelRequest}). Viewers must not
-   * send them otherwise: older hosts end the session on unknown channel data.
-   */
   channelRequests?: boolean;
-  /** Accepts heartbeats over input-v1 and retains live media through signaling loss. */
   signalingContinuity?: boolean;
-  /** Display changes requested with `keepVideo` may keep the live video stream. */
   liveDisplaySwitch?: boolean;
-  /**
-   * `start` and display changes accept `control: true`: the host takes control
-   * (starts input) within the same request and replies `controlling: true`, so
-   * the viewer needs no separate `control` request.
-   */
   autoControl?: boolean;
   backgroundViewing?: boolean;
   cursorOverlay?: boolean;
   clipboardText?: boolean;
   clipboardContent?: boolean;
-  /** Can identify the text field at a delivered click on the controlled display. */
   editableClick?: boolean;
   clipboardSync?: boolean;
-  /** Bounded single-message clipboard payloads, with legacy chunk fallback. */
   clipboardInline?: boolean;
   privacyScreen?: boolean;
   hostMute?: boolean;
-  /**
-   * Accepts `viewerHidden`: the host stops sending video while the viewer is
-   * hidden, keeping audio, input and the lease. Each new offer starts unpaused.
-   */
   viewerHidden?: boolean;
-  /** Explicit host actions, independent of user-configured keyboard bindings. */
   windowActions?: boolean;
   workspaceNavigation?: boolean;
   omarchyMenu?: boolean;
-  /**
-   * Accepts `start` with `handoff`: a live view of only the window a pending
-   * 代输入 step is about, with input confined to that window. The host picks the
-   * window; a viewer can never name one.
-   */
   handoffWindow?: boolean;
-  /**
-   * Accepts `screens` and `start` with `screen`: a live view of a device screen
-   * a plugin provides (for example a simulator), with `touch` / `press` input
-   * routed to that plugin. Older hosts drop `screen` and end sessions on the
-   * new input kinds, so viewers send neither without this flag.
-   */
   liveScreens?: boolean;
-  /** macOS hosts with remote desktop allowed; absent on older hosts. */
   systemScreenSharing?: RemoteDesktopSystemScreenSharing;
 }
 export type LiveScreenPlatform =
@@ -360,24 +286,16 @@ export const LIVE_SCREEN_PLATFORMS: readonly LiveScreenPlatform[] = [
   "visionos",
   "android",
 ];
-/** One screen offered by an enabled plugin, as listed by `screens`. */
 export interface RemoteLiveScreen {
-  /** Physical install key: routing only, never proof of source identity. */
   plugin: string;
-  /** Host-attested logical source/id, canonical pluginStoragePart; absent on older hosts. */
   pluginIdentity?: string;
   pluginName: string;
   id: string;
   name: string;
   platform: LiveScreenPlatform;
   state: "running" | "starting" | "off";
-  /** Tasks the plugin has bound this screen to. */
   taskIds: string[];
 }
-/**
- * The running screens in a host's `screens` reply. The reply is untrusted:
- * entries of any other shape are dropped.
- */
 export function runningLiveScreens(value: unknown): RemoteLiveScreen[] {
   const list = (value as { screens?: unknown } | null)?.screens;
   if (!Array.isArray(list)) return [];
@@ -400,7 +318,6 @@ export function runningLiveScreens(value: unknown): RemoteLiveScreen[] {
       item.taskIds.every((id: unknown) => typeof id === "string"),
   );
 }
-/** The running screens a host's `screens` reply binds to one task. */
 export function taskLiveScreens(
   value: unknown,
   taskId: string,
@@ -431,14 +348,12 @@ export interface LiveScreenButton {
   icon: LiveScreenButtonIcon;
   label: string;
 }
-/** Host-verified description of the plugin screen a live screen lease shows. */
 export interface RemoteDesktopLeaseScreen {
   plugin: string;
   pluginIdentity?: string;
   id: string;
   name: string;
   platform: LiveScreenPlatform;
-  /** Share of the shorter side, 0..0.5. */
   cornerRadius: number;
   maxTouches: number;
   keyboard: boolean;
@@ -467,16 +382,11 @@ export interface RemoteDesktopLease {
   lease: string;
   display: RemoteDesktopDisplay;
   controlling: boolean;
-  /** Acknowledges the requested virtual mode when OS logical geometry differs. */
   viewerDisplayRequest?: { width: number; height: number };
-  /** The display change kept the existing video stream; no new offer is needed. */
   videoKept?: boolean;
-  /** A 代输入 live view: the video is this one window, and input stays inside it. */
   window?: RemoteDesktopLeaseWindow;
-  /** A plugin live screen: the video is that screen, and input goes to the plugin. */
   screen?: RemoteDesktopLeaseScreen;
 }
-/** Host-verified description of the single window a 代输入 live view shows. */
 export interface RemoteDesktopLeaseWindow {
   app: string;
   title?: string;
@@ -503,11 +413,8 @@ export type RemoteDesktopRequest =
   | RemoteDesktopIceRequest
   | ClipboardContentRequest
   | { op: "capabilities" }
-  /** Only to hosts advertising systemScreenSharing.addressVerification = 1. */
   | { op: "systemSharingProbe"; action: "begin" | "end"; id: string }
-  /** Only to hosts advertising systemScreenSharing.networkProbe = 1. */
   | { op: "systemSharingNetworkProbe"; action: "begin" | "end"; id: string }
-  /** Only to hosts advertising `liveScreens`. */
   | { op: "screens" }
   | { op: "permissions"; action: "check" | "guide" }
   | {
@@ -518,11 +425,8 @@ export type RemoteDesktopRequest =
       control?: boolean;
       lockOnExit?: boolean;
       idleTimeoutMinutes?: number;
-      /** 代输入 request id; only to hosts advertising `handoffWindow`. */
       handoff?: string;
-      /** A listed plugin screen; only to hosts advertising `liveScreens`. */
       screen?: { plugin: string; id: string; pluginIdentity?: string };
-      /** See REMOTE_DESKTOP_VIEWED_BY_MAX. */
       viewedBy?: string[];
     }
   | {
@@ -530,14 +434,9 @@ export type RemoteDesktopRequest =
       lease: string;
       lockOnExit?: boolean;
       idleTimeoutMinutes?: number;
-      /** Refreshes the start's `viewedBy` as the chain above the viewer changes. */
       viewedBy?: string[];
     }
   | { op: "stop"; lease: string; lockScreen?: boolean }
-  /**
-   * A live screen's upright size, answered once it differs from `known` (or
-   * after a few seconds), so the viewer follows a turn as it happens.
-   */
   | {
       op: "screenShape";
       lease: string;
@@ -601,8 +500,6 @@ export function parseRemoteDesktopRequest(
       ? { lockOnExit: v.lockOnExit }
       : {};
   };
-  // Optional on start and display changes; older hosts drop it and the viewer
-  // asks for control separately.
   const control = () => {
     if (v.control !== undefined && typeof v.control !== "boolean")
       throw new Error("INVALID_REQUEST");
@@ -808,7 +705,6 @@ export function parseRemoteDesktopRequest(
     typeof v.enabled === "boolean"
   )
     return { op: v.op, lease, enabled: v.enabled };
-  // Optional on display changes only; older hosts drop it and tear down video.
   const keepVideo = () => {
     if (v.keepVideo !== undefined && typeof v.keepVideo !== "boolean")
       throw new Error("INVALID_REQUEST");
@@ -870,8 +766,6 @@ export function parseRemoteDesktopRequest(
     if (v.settings === undefined)
       return { op: v.op, lease, sdp: v.sdp, ...overlay };
     const settings = v.settings as Record<string, unknown> | null;
-    // Older viewers send only `bitrate`; newer ones send `quality` plus a
-    // legacy bitrate, which also covers tiers this host does not know yet.
     const quality = REMOTE_DESKTOP_VIDEO_QUALITIES.includes(
       settings?.quality as RemoteDesktopVideoQuality,
     )
@@ -913,12 +807,6 @@ export function parseRemoteDesktopRequest(
   throw new Error("INVALID_REQUEST");
 }
 
-/**
- * Control requests the viewer may send over the media data channel instead of
- * the device-link relay. They are small, lease-scoped and keep their ordering
- * with input. Lease setup, signalling, frames, credentials, display changes
- * (which restart the channel) and large listings stay on the relay.
- */
 export const REMOTE_DESKTOP_CHANNEL_OPS: ReadonlySet<string> = new Set([
   "control",
   "heartbeat",
@@ -933,7 +821,6 @@ export const REMOTE_DESKTOP_CHANNEL_OPS: ReadonlySet<string> = new Set([
   "screenShape",
 ]);
 export const REMOTE_DESKTOP_CHANNEL_MAX_ID_CHARS = 64;
-/** Fits one SCTP message on every shipped receiver. */
 export const REMOTE_DESKTOP_CHANNEL_MAX_BYTES = 32_768;
 export const REMOTE_DESKTOP_CHANNEL_TIMEOUT_MS = 8_000;
 
@@ -954,13 +841,11 @@ export function isRemoteDesktopChannelRequest(
   );
 }
 
-/** Viewer to host, over `input-v1`. */
 export interface RemoteDesktopChannelRequestMessage {
   type: "request";
   id: string;
   request: RemoteDesktopRequest;
 }
-/** Host to viewer, over `input-v1`. `error` is a stable code. */
 export type RemoteDesktopChannelReply =
   | { type: "reply"; id: string; ok: true; result: unknown }
   | { type: "reply"; id: string; ok: false; error: string };
@@ -974,7 +859,6 @@ export function isRemoteDesktopChannelId(value: unknown): value is string {
   );
 }
 
-/** Parses an incoming channel request; null when it is not one. */
 export function parseRemoteDesktopChannelRequest(
   value: unknown,
 ): RemoteDesktopChannelRequestMessage | null {
@@ -987,7 +871,6 @@ export function parseRemoteDesktopChannelRequest(
   return { type: "request", id: v.id, request };
 }
 
-/** Parses a channel reply; null when it is not one. */
 export function parseRemoteDesktopChannelReply(
   value: unknown,
 ): RemoteDesktopChannelReply | null {

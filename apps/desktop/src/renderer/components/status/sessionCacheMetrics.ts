@@ -10,7 +10,6 @@ export interface SessionCacheStats {
   sessionHitRate: number | null;
 }
 
-/** Computes latest-turn and cumulative session prompt cache hit rates from persisted turn usage details. */
 export function computeSessionCacheStats(messages: readonly ChatMessage[]): SessionCacheStats | null {
   let latestDetails = null as ReturnType<typeof aggregateAssistantTurnUsageDetails>;
   let totalInput = 0;
@@ -45,7 +44,6 @@ export function computeSessionCacheStats(messages: readonly ChatMessage[]): Sess
   };
 }
 
-/** Subscribes to latest-turn and cumulative prompt cache hit metrics for the active session. */
 export function useSessionCacheStats(sessionId: string | undefined): SessionCacheStats | null {
   const displaySnapshot = useChatDisplaySnapshot(sessionId);
   const snapshotStats = useMemo(

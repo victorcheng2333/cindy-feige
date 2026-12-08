@@ -9,7 +9,6 @@ import {
   claudeLongLivedTokenVersionFromStats,
 } from './cli-login-status.js';
 
-/** query.close() is void; abort/killed are requests, not proof of writer exit. */
 export class ClaudeProcessExitBarrier {
   private readonly pending = new Set<Promise<void>>();
 
@@ -25,7 +24,6 @@ export class ClaudeProcessExitBarrier {
       resolve();
     };
     const onError = (): void => {
-      // AbortError / kill failure on a live child must still wait for exit.
       if (child.pid === undefined) finish();
     };
     child.once('exit', finish);
@@ -58,12 +56,7 @@ export interface ObservedClaudeProcessExit {
 
 export interface ObservedClaudeProcessOptions {
   spawnOptions: SpawnOptions;
-  /**
-   * The account's long-lived token file. The CLI receives it as an open descriptor and reads it
-   * itself; this process never reads the token. A file that is gone leaves the CLI on its stored login.
-   */
   oauthTokenFile?: string;
-  /** Called once per spawn with the secret-free version of the handed token descriptor, or null when launched without one. */
   onOAuthTokenVersion?: (version: string | null) => void;
   registerProcess?: (pid: number) => void | (() => void);
   trackDebugFile?: () => () => void;
@@ -71,7 +64,6 @@ export interface ObservedClaudeProcessOptions {
   onExit?: (details: ObservedClaudeProcessExit) => void;
 }
 
-/** Mirror the SDK's local spawn while exposing one concrete process generation. */
 export function spawnObservedClaudeProcess(
   opts: ObservedClaudeProcessOptions,
 ): SpawnedProcess {
@@ -87,11 +79,10 @@ export function spawnObservedClaudeProcess(
       env = { ...env, [CLAUDE_OAUTH_TOKEN_DESCRIPTOR_ENV]: String(CLAUDE_OAUTH_TOKEN_DESCRIPTOR) };
     } catch {
       if (tokenDescriptor !== undefined) {
-        try { closeSync(tokenDescriptor); } catch { /* ignore */ }
+        try { closeSync(tokenDescriptor); } catch { }
         tokenDescriptor = undefined;
       }
       tokenVersion = null;
-      // Removed between selection and launch: the CLI falls back to its stored login.
     }
   }
   let child: ChildProcessWithoutNullStreams;
@@ -108,7 +99,6 @@ export function spawnObservedClaudeProcess(
       },
     ) as ChildProcessWithoutNullStreams;
   } finally {
-    // The child holds its own inherited copy.
     if (tokenDescriptor !== undefined) closeSync(tokenDescriptor);
   }
   opts.onOAuthTokenVersion?.(tokenVersion);
@@ -119,18 +109,16 @@ export function spawnObservedClaudeProcess(
       const dispose = opts.registerProcess?.(child.pid);
       if (typeof dispose === 'function') disposeRegistration = dispose;
     } catch {
-      // Observation failures must not block Claude startup. Missing registry state
-      // only makes this process fail closed for termination.
     }
-    try { disposeDebugFile = opts.trackDebugFile?.(); } catch { /* diagnostics are best effort */ }
+    try { disposeDebugFile = opts.trackDebugFile?.(); } catch { }
   }
 
   let registrationDisposed = false;
   const disposeOnce = (): void => {
     if (registrationDisposed) return;
     registrationDisposed = true;
-    try { disposeRegistration?.(); } catch { /* best-effort cleanup */ }
-    try { disposeDebugFile?.(); } catch { /* best-effort diagnostics */ }
+    try { disposeRegistration?.(); } catch { }
+    try { disposeDebugFile?.(); } catch { }
     disposeDebugFile = undefined;
     disposeRegistration = undefined;
   };
@@ -144,13 +132,10 @@ export function spawnObservedClaudeProcess(
         abortRequested: opts.spawnOptions.signal?.aborted ?? false,
       });
     } catch {
-      // Diagnostics must not turn a child exit into an SDK event-handler failure.
     }
   });
   child.once('error', disposeOnce);
   child.stderr.on('data', (chunk: Buffer) => {
-    // A custom SDK spawn owns stderr forwarding. Always drain the pipe so verbose
-    // Claude output cannot deadlock when no callback is installed.
     opts.onStderr?.(chunk.toString('utf8'));
   });
   return child;

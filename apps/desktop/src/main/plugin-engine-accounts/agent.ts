@@ -1,10 +1,3 @@
-/**
- * Puts plugin engine tasks on accounts (subscription-account-pools.md 插件引擎的账号), like
- * subscription-accounts/agent.ts does for Claude Code and Codex: the executing computer picks an
- * account from the task's provider when the runtime starts, keeps a task on its bound account, moves
- * a new task to the next account when one fails to start, and tells the pool about load and
- * failures. Engines whose plugin does not keep accounts apart run exactly as before.
- */
 import {
   AgentNotAuthenticatedError,
   AgentStartupCleanupPendingError,
@@ -30,7 +23,6 @@ import {
   type PluginEngineAccountLease,
 } from './runtime.js';
 
-/** The account directory travels to the ACP engine on the start options' account capability. */
 function accountCapability(lease: PluginEngineAccountLease): NativeSubscriptionAccount {
   return {
     id: `plugin-engine:${lease.accountId}`,
@@ -41,7 +33,6 @@ function accountCapability(lease: PluginEngineAccountLease): NativeSubscriptionA
   };
 }
 
-/** No positive usage leaves the last receipt alone. Positive but unassigned usage clears it. */
 function quotaReceiptModels(event: AgentEvent): string[] | undefined {
   if (event.runtimeRecovery) return;
   const data = event.data as { type?: string; usageModel?: unknown; usage?: unknown; usageParts?: unknown } | undefined;
@@ -72,8 +63,6 @@ function wrapHandle(
 ): AgentSessionHandle {
   let closing = false;
   let currentModel = model;
-  // ACP publishes capabilities for both selection responses and model updates from the engine,
-  // even when the update does not include a running-status event.
   const stopModelUpdates = handle.onCapabilitiesChange?.(() => {
     if (!closing) lease.updateRunningModel(handle.model ?? '');
   });
@@ -96,8 +85,6 @@ function wrapHandle(
       if (property === 'compactSession' && target.compactSession)
         return (instructions?: string, beforeDispatch?: () => Promise<void>) =>
           target.compactSession!(instructions, async () => {
-            // ACP calls this after its no-op/unsupported checks. Keep the host's admission first
-            // and let the compact status and receipt drive the existing lease lifecycle.
             await beforeDispatch?.();
             if (!closing) lease.prepareQuotaDispatch();
           });
@@ -142,14 +129,6 @@ function wrapHandle(
   });
 }
 
-/**
- * Wraps the ACP engine (or the built-in Agy); runs on the executing computer (also for tasks of
- * other computers).
- *
- * `historyFollowsTask`: the engine keeps a conversation in the task's own folder, not the account's
- * (the built-in Agy). A resumed conversation can then run on any account, so a resume is placed
- * like a new start and moves off an account that is paused or used up.
- */
 export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: { historyFollowsTask?: boolean } = {}): T {
   const historyFollowsTask = config.historyFollowsTask === true;
   return new Proxy(agent, {
@@ -157,9 +136,7 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
       if (property === 'startSession')
         return async (options: StartSessionOptions) => {
           const ref = parseAccountEngineProviderId(options.providerId);
-          // Host-routed harnesses borrow Cindy's own model provider / account pool, not plugin-owned accounts.
           if (!ref || ref.hostProviderId) return target.startSession(options);
-          // Each wrapper serves only its own kind of engine.
           if (!!ref.builtin !== historyFollowsTask) return target.startSession(options);
           const pooled = pluginEngineHasAccountPool(ref.engineKey);
           const owner = activeOwnerScopeKey();
@@ -172,7 +149,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
             options.sessionId ? `task:${options.sessionId}` : '',
             options.resumeSessionId && !historyFollowsTask ? `native:${options.resumeSessionId}` : '',
           ].filter(Boolean);
-          // A task of a source that stood for one account (an earlier release) keeps that account.
           const legacy = ref.suffix !== null && options.sessionId
             ? builtinAccountEngine(ref.engineKey)?.legacyAccount?.(ref.suffix) : undefined;
           if (!routedAccountId && legacy && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
@@ -182,7 +158,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               throw new AgentStartupStoppedError(error);
             }
           }
-          // A conversation from before the engine had accounts lives in the agent's original login.
           if (!historyFollowsTask && !routedAccountId && options.resumeSessionId
             && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
             try {
@@ -191,8 +166,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               throw new AgentStartupStoppedError(error);
             }
           }
-          // Provider group §6.1 for accounts: a new task that fails while starting moves to the next
-          // account without showing the error; each account at most once, then the last real failure.
           const tried = new Set<string>();
           let lastFailure: unknown;
           for (;;) {
@@ -206,7 +179,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               });
             } catch (error) {
               if (lastFailure !== undefined) throw lastFailure;
-              // Nothing started yet; Maker may release the task's worktree lease.
               throw new AgentStartupStoppedError(error);
             }
             if (!lease) {
@@ -234,8 +206,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               } else if (error instanceof AgentStartupCleanupPendingError) {
                 void error.whenStopped.then(() => current.release(), () => {});
               }
-              // A failure that may still own a process keeps its account until the process exits, and
-              // never gets a second runtime beside it. Resumes and bound tasks stay on their account.
               if (!stopped || !switchable || current.pinned || (options.resumeSessionId && !historyFollowsTask)) throw failure;
               tried.add(current.accountId);
               lastFailure = failure;

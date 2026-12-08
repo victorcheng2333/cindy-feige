@@ -23,7 +23,6 @@ import { radius, spacing } from "@/theme/tokens";
 import { usePaneEdgeInset } from './SessionPaneDivider';
 import { useWallpaper } from '@/theme/wallpaper';
 
-// Match the floating circular actions in SwipeableSessionRow on both platforms.
 const ACTION_SIZE = 56;
 const GAP = spacing.md;
 const LEADING_WIDTH = ACTION_SIZE * 2 + GAP * 3;
@@ -39,7 +38,6 @@ interface Props {
   children: ReactNode;
 }
 
-/** Only wraps the header, so expanded tasks never move with the project swipe. */
 export const SwipeableProjectHeader = memo(function SwipeableProjectHeader({
   projectKey,
   registry,
@@ -71,7 +69,6 @@ export const SwipeableProjectHeader = memo(function SwipeableProjectHeader({
     },
     [close, registry, rowKey],
   );
-  // Keep RNGH's worklet graph registered across list updates and rotation.
   const gestureInputs = useRef({ registry, rowKey });
   useLayoutEffect(() => {
     gestureInputs.current = { registry, rowKey };
@@ -93,7 +90,6 @@ export const SwipeableProjectHeader = memo(function SwipeableProjectHeader({
       testID={`home.projectSwipe.${projectKey}`}
       containerStyle={surface}
       childrenContainerStyle={surface}
-      // Leave the screen edge to native back and the pane edge to resizing.
       hitSlop={hitSlop}
       overshootLeft={false}
       onSwipeableOpenStartDrag={handleOpenStartDrag}

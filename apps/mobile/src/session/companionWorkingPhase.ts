@@ -3,7 +3,6 @@ import { parseMessageToolUse, messageContentToPreview } from '@cindy/maker-share
 import { isSubagentParentToolUseId } from '@cindy/maker-shared/message-render';
 import type { RemoteMessage } from './types';
 
-/** Ordinary tasks use live events, not completed reply text, for their caption. */
 export function taskWorkingPhase(status: string, messages: readonly RemoteMessage[], startedAt: number | null): PlainAgentPhase {
   const normalized = status.trim().replace(/(?:\.{3}|…)$/, '').trim().toLowerCase();
   if (normalized === 'waiting on approval') return 'waiting-approval';
@@ -39,7 +38,6 @@ export function taskWorkingPhase(status: string, messages: readonly RemoteMessag
   return thinking || normalized === 'thinking' ? 'thinking' : 'processing';
 }
 
-/** Only the current foreground turn can supply a caption. Never expose tool inputs. */
 export function companionWorkingPhase(messages: readonly RemoteMessage[]): { phase: WorkingPhase | null; turnId: string } {
   let phase: WorkingPhase | null = 'thinking';
   let turnId = '';

@@ -4,14 +4,15 @@ import path from 'node:path';
 import { createComputerIdleReader, isKdeWaylandSession } from '../host-platform/kdeWaylandIdle.js';
 import { outboundFetch } from '../maker-host/outbound-fetch.desktop.js';
 import { resolveDesktopOutboundProxy } from '../maker-host/outbound-proxy-resolver.js';
+import { createSharedPowerMonitorAdapter } from '../powerMonitorHub.js';
 import { createComputerRuntime } from './computer.js';
 
-/** Locked use (docs/product-rules/locked-use.md), registered by Main once it starts. */
 let lockedDesktop: { prepare(sessionId: string | null): Promise<boolean>; hint(): string | undefined } | null = null;
 export function setLockedDesktopPorts(ports: typeof lockedDesktop): void {
   lockedDesktop = ports;
 }
 export type { ComputerDriverInstallResult, ComputerDriverUpdateCheck, ComputerDriverAutoUpdateOutcome, ComputerDriverAutoUpdateRecord, ComputerDriverPermissionGrantResult, ComputerMcpDepsOptions, ActivityTimeoutOptions, CuaDriverReleaseAsset, ComputerDriverUpdateProgress } from './computer.js';
+const sharedPowerMonitor = createSharedPowerMonitorAdapter<'lock-screen' | 'unlock-screen'>();
 const idleReader = createComputerIdleReader(
   () => powerMonitor.getSystemIdleTime(),
   (): boolean => isDesktopScreenLocked(),
@@ -66,24 +67,16 @@ export const {
   getComputerMcpDeps
 } = createComputerRuntime({
   downloadEdition: CURRENT_CINDY_REGION,
-  // Preserve Desktop's lazy load of the native input handoff helpers.
   isSecureTarget: async target => (await import('../input-handoff/macDriver.js')).isSecureInputTarget(target),
   getPath: name => app.getPath(name),
-  // Read Electron's monitor at the original call sites, not during module
-  // assembly (it may not be available before app readiness).
   powerMonitor: {
-    on: (event, listener) => event === 'lock-screen'
-      ? powerMonitor.on('lock-screen', listener)
-      : powerMonitor.on('unlock-screen', listener),
-    removeListener: (event, listener) => event === 'lock-screen'
-      ? powerMonitor.removeListener('lock-screen', listener)
-      : powerMonitor.removeListener('unlock-screen', listener),
+    on: (event, listener) => sharedPowerMonitor.on(event, listener),
+    removeListener: (event, listener) => sharedPowerMonitor.removeListener(event, listener),
     getSystemIdleTime: idleReader.sample,
     getSystemIdleState: threshold => powerMonitor.getSystemIdleState(threshold),
   },
   outboundFetch,
   resolveOutboundProxy: resolveDesktopOutboundProxy,
-  // A no-op until Main registers Locked use.
   prepareLockedDesktop: async (sessionId) => (lockedDesktop ? lockedDesktop.prepare(sessionId) : true),
   lockedDesktopHint: () => lockedDesktop?.hint(),
 });

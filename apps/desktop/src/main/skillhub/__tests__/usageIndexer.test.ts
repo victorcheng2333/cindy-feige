@@ -160,8 +160,6 @@ function insertUsageExposure(
 }
 
 describe('discoverTranscriptSources', () => {
-  // Multi-account history copies must not double-count Skill exposure. Existing
-  // default-home fixtures never scanned a retained managed account. Tier: unit.
   it('includes explicit managed homes and counts a copied native history only once', async () => {
     const root = await makeTempRoot();
     const homes = [path.join(root, 'a'), path.join(root, 'b')];

@@ -2,8 +2,6 @@ import Intents
 import UIKit
 import UserNotifications
 
-/// Native communication notifications for teammate replies and group messages.
-/// No network or access to the app's account storage.
 final class NotificationService: UNNotificationServiceExtension {
   private let completionLock = NSLock()
   private var handler: ((UNNotificationContent) -> Void)?
@@ -31,7 +29,6 @@ final class NotificationService: UNNotificationServiceExtension {
       completionLock.lock(); original = next; completionLock.unlock()
     }
     if let alias = content.userInfo["cindyPushAlias"] as? String {
-      // The original APNs alert is generic. Never put sensitive detail in the timeout fallback.
       guard let gate = readPushGate(),
         gate["alias"] as? String == alias, gate["preview"] as? Bool == true,
         let detail = content.userInfo["cindyPreview"] as? [String: Any],
@@ -100,7 +97,6 @@ final class NotificationService: UNNotificationServiceExtension {
     if let fallback { finish(fallback) }
   }
 
-  /// Donation can finish concurrently with expiry. Deliver exactly once in either case.
   private func finish(_ content: UNNotificationContent) {
     completionLock.lock()
     let callback = handler

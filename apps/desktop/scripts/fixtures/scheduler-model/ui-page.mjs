@@ -83,9 +83,6 @@ export default {
       return;
     }
     if (ui.case.endsWith('speed')) {
-      // Regression #6559: the portaled speed control painted behind the editor.
-      // Existing speed tests lacked the modal; jsdom cannot check hit testing.
-      // Tier: Electron UI integration, with the actual form/picker and a fixture save boundary.
       const openConfiguration = async () => {
         await page.getByRole('button', { name: /Codex · GPT-6.1-Sol/ }).click();
         const row = page.getByRole('option', { name: /GPT-6.1-Sol/ }).first();

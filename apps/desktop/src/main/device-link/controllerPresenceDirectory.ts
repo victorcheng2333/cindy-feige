@@ -22,7 +22,6 @@ export interface ControllerPresenceDirectoryDevice {
   isSelf?: unknown;
 }
 
-/** Data-path projection only; neither a retained path nor presence grants control. */
 export interface ControllerDataPathProof {
   linkStatus: 'online' | 'connecting' | 'stopped';
   linkReady: boolean;
@@ -32,7 +31,6 @@ export interface ControllerDataPathProof {
   locallyDisabled: boolean;
 }
 
-/** A current, authenticated data path only; an old directory/presence flag is not evidence. */
 export function isVerifiedControllerDataPath(input: ControllerDataPathProof): boolean {
   return input.presenceAvailable === true
     && !input.revoked
@@ -41,7 +39,6 @@ export function isVerifiedControllerDataPath(input: ControllerDataPathProof): bo
     && (input.linkStatus === 'online' || input.offlineDirect);
 }
 
-/** Scope a readiness list to ordinary peers with a verified data-path proof. */
 export function projectDirectDataDeviceIds(
   deviceIds: readonly string[],
   available: (deviceId: string) => boolean,
@@ -56,10 +53,6 @@ export function resolveControllerPresence(
 ): { directOnline: boolean; online: boolean; available: boolean } {
   const directOnline = !snapshot.online && retainedDirectPath;
   const online = snapshot.online || directOnline;
-  // Offline presence/directory rows are masked to remoteControlEnabled=false by
-  // the relay. Only an online false bit is an explicit control-off; a retained
-  // path keeps its last verified availability until the bounded grace expires,
-  // and an accepted direct path is itself evidence that control was enabled.
   const explicitControlOff = snapshot.online && snapshot.remoteControlEnabled === false;
   const available = online && !explicitControlOff
     && (directOnline ? previousAvailable !== false : snapshot.remoteControlEnabled);
@@ -67,17 +60,10 @@ export function resolveControllerPresence(
 }
 
 export interface DirectoryRefreshRetry {
-  /** 本连接代的目录补齐失败:按退避排一次重读;已有计时器时不叠加。 */
   schedule(isCurrent: () => boolean): void;
-  /** 已装上新目录,或连接代结束:取消计时并从头计退避。 */
   reset(): void;
 }
 
-/**
- * 目录补齐失败后的退避重读。presence 是增量流,重连后一直在线的设备不会再发 presence,
- * 本连接代的 peer 视图只能由目录补齐；只失败一次就放弃,整个连接代都会缺这些设备
- * (2026-11-08:5 小时内远程任务一直连不上)。重读时连接代已失效或不在线则停止。
- */
 export function createDirectoryRefreshRetry(options: {
   baseMs: number;
   maxMs: number;
@@ -114,7 +100,6 @@ export function createControllerPresenceFreshnessTracker(): ControllerPresenceFr
   };
 }
 
-/** 任何实时 presence 都比它发起前的 REST 目录请求更新。 */
 export function markControllerPresenceFresh(
   tracker: ControllerPresenceFreshnessTracker,
   deviceId: string,
@@ -123,7 +108,6 @@ export function markControllerPresenceFresh(
   tracker.epochByDevice.set(deviceId, tracker.epoch);
 }
 
-/** relay 连接代切换后，旧连接上的 presence 不能压住新目录快照。 */
 export function resetControllerPresenceFreshness(
   tracker: ControllerPresenceFreshnessTracker,
 ): void {
@@ -155,16 +139,6 @@ function normalizeDirectoryName(device: ControllerPresenceDirectoryDevice): stri
   return null;
 }
 
-/**
- * presence 是增量流，新连接不会收到已经在线设备的历史状态。实时 presence 到达前，
- * 设备目录持续维护当前快照；一旦当前连接代见过该设备的实时 presence，目录无论返回
- * 在线还是离线都不再覆盖状态与平台，避免滞后的 REST 快照双向误翻转。设备名仍可由
- * 目录独立更新。
- *
- * 首次看到的在线设备若缺少客户端支持的平台值，保持为「在线状态未知」，让后续真实
- * presence 仍会形成上线边沿；后续不完整目录则保留已经建立的可信在线状态，直到目录
- * 明确报告离线，避免旧版目录记录中断词典同步。
- */
 export function applyControllerPresenceDirectorySnapshot(options: {
   devices: readonly ControllerPresenceDirectoryDevice[];
   requestEpoch: number;
@@ -182,13 +156,9 @@ export function applyControllerPresenceDirectorySnapshot(options: {
     app?: string;
   }) => boolean;
   onPeerBecameOnline: (deviceId: string, platform: string | null) => void;
-  /** A fresh current directory row confirmed the peer accepts outbound control. */
   onPeerControlEnabled?: (deviceId: string) => void;
-  /** A fresh current directory row confirmed the peer refuses outbound control. */
   onPeerControlDisabled?: (deviceId: string) => void;
-  /** Raw directory evidence, separate from any retained display projection. */
   onPeerControlEvidence?: (deviceId: string, evidence: ControllerPresenceEvidence) => void;
-  /** False while local signaling is unavailable: report control evidence, do not promote presence. */
   updatePresenceState?: boolean;
 }): void {
   for (const device of options.devices) {
@@ -242,12 +212,6 @@ export interface BackgroundDirectoryDevice extends ControllerPresenceDirectoryDe
   platform?: string | null;
 }
 
-/**
- * Single shared predicate (used by both IPC `handleListDevices` and background directory refresh)
- * deciding whether a directory row represents an authoritative, still-fresh explicit online
- * remote-control disable for WOL cache revocation. Newer real-time presence takes precedence over
- * stale directory rows, and transient control-path reachability (`controlAvailable`) is excluded.
- */
 export function resolveWolExplicitlyDisabledOnline(params: {
   authoritative: boolean;
   presenceFresh: boolean;
@@ -270,12 +234,6 @@ export function resolveWolExplicitlyDisabledOnline(params: {
   );
 }
 
-/**
- * Orchestrates Desktop's background directory refresh (reconnect / startup) so SSH, display names,
- * presence, and WOL all observe the exact same account, generation, sequence, liveness, and
- * completeness gates — including authoritative empty directories (`devices: []`), while refusing
- * to treat missing/invalid `devices` payloads (e.g. `{}`) as an authoritative empty list.
- */
 export async function runAuthoritativeBackgroundDirectoryRefresh<
   TDevice extends BackgroundDirectoryDevice = BackgroundDirectoryDevice,
   TResult extends { devices?: readonly TDevice[]; partial?: boolean } = { devices?: readonly TDevice[]; partial?: boolean },
@@ -304,7 +262,6 @@ export async function runAuthoritativeBackgroundDirectoryRefresh<
   ) {
     return false;
   }
-  // 只有一条腿读到时,这份目录证明不了缺席:展示名/presence/WOL 快照都不落盘,等下一次完整目录。
   if (!result || result.partial === true) return false;
   ports.onAuthoritativeResult(result, hasDeviceList);
   return true;

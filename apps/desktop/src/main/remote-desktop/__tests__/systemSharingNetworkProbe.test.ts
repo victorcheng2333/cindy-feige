@@ -4,9 +4,6 @@ import dgram from 'node:dgram';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SystemSharingNetworkProbeHost, measureSharingNetwork } from '../systemSharingNetworkProbe';
 
-// Unit: production host/client over in-memory transports, fake time. Existing address-proof
-// tests never send a bulk stream. Protect one-use tokens, byte/time budgets, revocation and
-// measurement cleanup; a wrong token / extra connection / stale authorization is the minimal input.
 vi.mock('node:net', async (original) => ({
   default: {
     ...(await original<typeof import('node:net')>()),

@@ -1,12 +1,3 @@
-/**
- * macOS controller: open another Mac in the system Screen Sharing app instead of
- * Cindy's viewer when the owner turned it on and the Mac is directly reachable.
- *
- * Cindy hands Screen Sharing an address and display options with the login name;
- * the password prompt and "remember in keychain" belong to
- * Screen Sharing, so no password passes through Cindy or a URL. Anything that
- * stops a direct connection falls back to Cindy's own viewer.
- */
 import type { RemoteDesktopCapabilities } from '@cindy/device-link';
 import { shell } from 'electron';
 import { randomBytes } from 'node:crypto';
@@ -89,10 +80,6 @@ export type SystemScreenSharingPlan =
     }
   | { ok: false; reason: 'not-mac' | 'not-reported' | 'not-listening' | 'no-address' };
 
-/**
- * Older peers use Bonjour only. New peers' reported private IPs require a fresh
- * proof from the selected Cindy peer before handing an address to Screen Sharing.
- */
 export function planSystemScreenSharing(
   caps: RemoteDesktopCapabilities | null | undefined,
   localHighPerformance: boolean,
@@ -126,12 +113,6 @@ export function planSystemScreenSharing(
   };
 }
 
-/**
- * Apple applies URL options after restoring saved connection state. `scaled=dynamic`
- * therefore survives that restore, unlike a .plist's initial dynamicResolution flag.
- * Verified with SSAddress.options + SSConnectionOptions.applyURLOptions on macOS 27.2:
- * scalingMode 1 -> 2 and screenQualityMode 5. Not a documented public URL contract.
- */
 export function systemScreenSharingUrl(
   host: string,
   user: string | null,
@@ -145,7 +126,6 @@ export function systemScreenSharingUrl(
   return `vnc://${login}${host}?${query}`;
 }
 
-/** First address in preference order that accepts a connection; probes run together. */
 async function reachableHost(hosts: string[]): Promise<string | null> {
   const probes = hosts.map((host) => probeTcp(host, SCREEN_SHARING_PORT, PROBE_MS));
   for (const [index, probe] of probes.entries()) if (await probe) return hosts[index];
@@ -187,19 +167,12 @@ async function verifiedReachableHost(
     return null;
   } finally {
     clearTimeout(timer);
-    // Best effort on the original authenticated channel. A dropped/cancelled end
-    // still expires on the host; never delay the viewer or reset the shared link.
     if (current()) void request({ op: 'systemSharingProbe', action: 'end', id }).catch(() => {});
   }
 }
 
 export type SystemScreenSharingOutcome = 'opened' | 'cancelled' | 'fallback';
 
-/**
- * Opens the target in Screen Sharing, or reports `fallback` so the caller shows
- * Cindy's viewer. `current` turns false when the account or link went away
- * while waiting, which ends the attempt without opening anything.
- */
 export async function openWithSystemScreenSharing(options: {
   deviceId?: string;
   caps: RemoteDesktopCapabilities | null;
@@ -229,8 +202,6 @@ export async function openWithSystemScreenSharing(options: {
     return 'fallback';
   }
   const settings = readSystemScreenSharingSettings();
-  // Default to High Performance without a prompt, while preserving an explicit
-  // Standard override. Capability fallback must not overwrite that preference.
   const preference =
     (options.deviceId ? readSystemSharingOverride(options.deviceId) : null) ?? settings.mode;
   let mode: SystemScreenSharingMode = preference === 'standard' ? 'standard' : 'high';
@@ -276,7 +247,6 @@ export async function openWithSystemScreenSharing(options: {
         } catch {
           reason = systemSharingNetworkCache.read(context) ?? 'unknown';
           if (reason !== 'unknown') mode = reason === 'good' ? 'high' : 'standard';
-          /* A failed sample never overwrites or renews valid evidence. */
         } finally {
           clearTimeout(timer);
           if (options.current())
@@ -292,7 +262,6 @@ export async function openWithSystemScreenSharing(options: {
   if (!latest.enabled) return 'fallback';
   const latestPreference =
     (options.deviceId ? readSystemSharingOverride(options.deviceId) : null) ?? latest.mode;
-  // A manual edit made during the bounded probe wins over its late automatic result.
   if (plan.highPerformance && latestPreference !== preference) {
     mode = latestPreference === 'standard' ? 'standard' : 'high';
     reason = latestPreference === 'auto' ? 'unknown' : 'manual';

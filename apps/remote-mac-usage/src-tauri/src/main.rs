@@ -195,7 +195,6 @@ fn publish_snapshot(app: &AppHandle, snapshot: Snapshot) {
     };
 
     if let Some(tray_icon) = tray {
-        // Update tooltip off any potential main-thread callback to avoid re-entrancy.
         std::thread::spawn(move || {
             let _ = tray_icon.set_tooltip(Some(tooltip));
         });
@@ -410,7 +409,6 @@ fn main() {
                 (Some(svc), true)
             };
 
-            // Build application menu (macOS standard shortcuts + Cmd+0 show)
             let about = AboutMetadataBuilder::new()
                 .name(Some("猫猫"))
                 .version(Some(APP_VERSION))
@@ -443,7 +441,6 @@ fn main() {
                 .build()?;
             app.set_menu(app_menu)?;
 
-            // Build right-click tray menu
             let tray_open = MenuItemBuilder::with_id("tray_open", "打开猫猫").build(app)?;
             let tray_refresh = MenuItemBuilder::with_id("tray_refresh", "刷新额度").build(app)?;
             let tray_quit = MenuItemBuilder::with_id("tray_quit", "退出猫猫").build(app)?;
@@ -548,7 +545,6 @@ fn main() {
                         let check_handle = win_handle.clone();
                         let ui_check = ui_for_win.clone();
                         tauri::async_runtime::spawn(async move {
-                            // Allow native minimize / tray MouseDown to settle before deciding to auto-hide.
                             tokio::time::sleep(Duration::from_millis(75)).await;
                             let recent_tray = {
                                 let ui = ui_check.lock().unwrap();
@@ -583,7 +579,6 @@ fn main() {
                 });
             }
 
-            // 30-second periodic refresh loop while window is visible (paused when hidden).
             if !demo {
                 if let Some(svc_loop) = service.clone() {
                     let vis_flag = window_visible.clone();
@@ -604,7 +599,6 @@ fn main() {
                 }
             }
 
-            // Watchdog for automated `--demo --smoke-exit-ms N`: fail with code 2 if WebView IPC never completes.
             if demo && exit_after_ready_ms.is_some() {
                 let ui_watchdog = ui_state.clone();
                 tauri::async_runtime::spawn(async move {

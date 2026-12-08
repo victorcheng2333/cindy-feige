@@ -1,16 +1,3 @@
-/**
- * Read-only Antigravity subagent progress and paginated transcript reader.
- *
- * Agy persists every detached subagent inside the parent task's `--gemini_dir`:
- *  - Registry:   `<subdir>/brain/<parentId>/.system_generated/subagents/<childId>.json`
- *  - Parent box: `<subdir>/brain/<parentId>/.system_generated/messages/*.json`
- *  - Transcript: `<subdir>/brain/<childId>/.system_generated/logs/transcript.jsonl`
- *
- * Every path lookup goes through `resolveAntigravityManagedPath` (no symlinks)
- * and opens files with `O_NOFOLLOW` under strict byte/count limits so a task
- * can only inspect its own runtime records.
- */
-
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -452,9 +439,6 @@ async function scanChildTranscriptStats(
         }
         carry = lineStart < combined.length ? Buffer.from(combined.subarray(lineStart)) : Buffer.alloc(0);
       }
-      // If a finished transcript has a valid JSON trailing line without a final newline,
-      // absorb it for stats, while only advancing the incremental cache up to the last `\n`
-      // so a live partial line is re-read cleanly on the next tick.
       const finalStats = { ...stats };
       if (carry.length > 0) {
         const trailing = parseTranscriptLineObject(carry.toString('utf8'));
@@ -542,8 +526,6 @@ function resolveSubagentStatus(input: {
   if (COMPLETED_SUBAGENT_STATES.has(rawState)) return 'completed';
 
   if (report) {
-    // If the parent revived the same child with a newer message after its earlier
-    // report, treat it as running again until a newer report lands.
     const revivedAfterReport =
       report.timestampMs !== undefined
       && latestInputAtMs !== undefined
@@ -551,9 +533,6 @@ function resolveSubagentStatus(input: {
     if (!revivedAfterReport) return 'completed';
   }
 
-  // Agy leaves `subagents/<childId>.json` in `SUBAGENT_STATE_ALIVE` after a user
-  // force-cancellation or server restart and posts a system notice to the parent
-  // inbox instead. Only mark stopped when the notice is newer than all child activity.
   if (systemStopAtMs !== undefined && lastActivityMs > 0 && lastActivityMs <= systemStopAtMs) {
     return 'stopped';
   }
@@ -562,7 +541,6 @@ function resolveSubagentStatus(input: {
 }
 
 export interface ReadAntigravitySubagentRunsOptions {
-  /** Additional child ids known from live `invoke_subagent` receipts before registry flush. */
   extraChildIds?: readonly string[];
 }
 
@@ -574,10 +552,6 @@ export interface AntigravitySubagentRunsReader {
   clearCache(): void;
 }
 
-/**
- * Stateful incremental reader for live Antigravity sessions so 2-second polling
- * only parses newly appended bytes of each child's `transcript.jsonl`.
- */
 export function createAntigravitySubagentRunsReader(stateDir: string): AntigravitySubagentRunsReader {
   const cache = new Map<string, CachedTranscriptScan>();
   return {
@@ -587,10 +561,6 @@ export function createAntigravitySubagentRunsReader(stateDir: string): Antigravi
   };
 }
 
-/**
- * Lists all Antigravity subagent snapshots for a parent native session, combining
- * registry metadata, parent inbox reports, and child transcript metrics.
- */
 export async function listAntigravitySubagentRuns(
   stateDir: string,
   parentSessionId: string,
@@ -919,11 +889,6 @@ function transcriptEntriesFromAgyRecord(
   return out;
 }
 
-/**
- * Reads a byte-offset paginated view of an Antigravity child's `transcript.jsonl`,
- * emitting harness-neutral `SubagentTranscriptEntry` items (parent assignment,
- * thinking blocks, paired tool start/end cards, and subagent replies).
- */
 export async function readAntigravitySubagentTranscriptPage(
   stateDir: string,
   childId: string,
@@ -998,7 +963,6 @@ export async function readAntigravitySubagentTranscriptPage(
       }
     }
 
-    // Handle a complete JSON trailing line at EOF that lacks a trailing `\n`.
     if (!hitLimit && carry.length > 0 && readPos >= stat.size) {
       const record = parseTranscriptLineObject(carry.toString('utf8'));
       if (record) {

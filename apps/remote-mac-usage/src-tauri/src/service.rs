@@ -16,7 +16,6 @@ use std::time::Duration;
 use tokio::sync::{watch, Mutex};
 
 const DEFAULT_ACCOUNT_USAGE_SCOPE: &str = "default-subscription-account";
-/// A provider's account pool, read-only; the same read Cindy's phone app uses for remote pools.
 const SUBSCRIPTION_ACCOUNTS_CHANNEL: &str = "maker:subscription-accounts";
 const TOKEN_FRESH_MS: f64 = 5.0 * 60.0 * 1000.0;
 
@@ -449,8 +448,6 @@ impl UsageService {
                 .map_err(|e| e.message)?;
             let providers = subscription_providers(&raw_providers)?;
 
-            // The built-in Agy keeps several Google accounts in one pool (Cindy 2026-12-06); an
-            // older Cindy or a single login falls back to the provider-level read.
             let agy = Map::from_iter([("id".to_string(), json!("antigravity"))]);
             let agy_pool = match invoke_read(
                 SUBSCRIPTION_ACCOUNTS_CHANNEL,
@@ -494,7 +491,6 @@ impl UsageService {
                 };
                 let fut = invoke_read(channel, args);
                 tasks.push(Box::pin(async move {
-                    // A pool of several accounts shows each account; otherwise the provider's own read.
                     if let Some(pool_read) = pool_read {
                         if let Some(members) = pool_read.await.ok()
                             .and_then(|pool| parse_pool_accounts(&p, &pool, now_ms())) {
@@ -558,7 +554,6 @@ impl UsageService {
                 match outcome {
                     Ok((mut accounts, agy_refresh_failed)) => {
                         if agy_refresh_failed {
-                            // Every Agy account read last time stays visible, marked stale.
                             let previous: Vec<Account> = dev.accounts.iter().filter(|a| {
                                 a.service == ServiceKind::Antigravity && !a.failed && !a.windows.is_empty()
                             }).cloned().collect();

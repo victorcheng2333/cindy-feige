@@ -11,8 +11,6 @@ function readPaint(el) {
     dark: document.documentElement.classList.contains('dark') };
 }
 
-// Real settings routes and controls. Host responses are deterministic fixtures;
-// no account, credentials, preference files or external services are accessed.
 export default {
   name: 'settings-search',
   entry: './fixture.tsx',
@@ -42,6 +40,9 @@ export default {
     'pi-return': { about: 'Returning from Pi extensions restores the location in General', data: { tab: 'general' } },
     'tab-switch': { about: 'Committed settings tabs paint at full opacity with normal motion enabled', data: { tab: 'personalization', tabSwitch: true } },
     'remote-signed-in': { about: 'Signed-in device controls and relay section with searchable targets', data: { tab: 'remote-control', cloud: true } },
+    'voice-input-narrow': { about: 'Speech model and refresh controls fit in a narrow settings window', viewport: { width: 800, height: 820 }, data: { tab: 'voice-input' } },
+    'voice-realtime-recommended': { about: 'Recommended realtime model and refresh controls fit in settings', data: { tab: 'voice-input', voiceMode: 'recommended' } },
+    'voice-realtime-custom': { about: 'Custom realtime model and refresh controls fit in settings', viewport: { width: 800, height: 820 }, data: { tab: 'voice-input', voiceMode: 'custom' } },
     ...Object.fromEntries([
     'general', 'appearance', 'personalization', 'voice-input', 'shortcuts',
     'remote-control', 'import', 'builtin-tools', 'storage', 'help', 'about', 'agent-island', 'usage', 'billing', 'shared-tasks', 'ghosts',
@@ -51,7 +52,6 @@ export default {
     const panel = page.getByRole('tabpanel');
     await panel.waitFor();
     assert.equal(await panel.getAttribute('id'), `settings-panel-${ui.data.tab}`);
-    // Real switch + response handling; the fixture never writes local preferences.
     if (ui.data.tab === 'remote-control' && ui.data.cloud && ui.platform === 'darwin') {
       const sharing = panel.getByRole('switch', { name: await ui.t('settings.remoteControl.systemSharing.toggleAria') });
       await sharing.click();
@@ -81,6 +81,23 @@ export default {
       await page.waitForFunction(label => document.querySelector('[data-setting-id="remoteControl.systemSharingDevice"]')?.textContent?.includes(label), await ui.t('remoteDesktop.systemSharing.inherit'));
       await ui.capture('system-screen-sharing-inherit-auto');
     }
+    if (ui.data.tab === 'voice-input') {
+      const row = panel.locator(ui.data.voiceMode ? '#settings-search-voice-conversation-realtime-model' : '#settings-search-voice-conversation-speech-model');
+      const select = row.getByRole('combobox');
+      const refresh = row.locator(ui.data.voiceMode ? '[data-settings-search-action="Refresh available voice models"]' : '[data-settings-search-action="Refresh available speech synthesis models"]');
+      await select.waitFor();
+      await page.waitForFunction((element) => !element.disabled, await select.elementHandle());
+      if (!ui.data.voiceMode) assert.match(await select.innerText(), /Example speech model/);
+      if (ui.data.voiceMode === 'custom') assert.match(await select.innerText(), /Example realtime model/);
+      if (ui.data.voiceMode === 'recommended') assert.ok((await select.innerText()).includes(await ui.t('settings.voiceInput.conversation.realtimeModel.tiers.standard')));
+      const rowBounds = await row.boundingBox();
+      const selectBounds = await select.boundingBox();
+      const refreshBounds = await refresh.boundingBox();
+      assert.ok(refreshBounds.width >= 35 && refreshBounds.x + refreshBounds.width <= rowBounds.x + rowBounds.width,
+        'Refresh button stays fully inside the settings row');
+      assert.ok(selectBounds.x + selectBounds.width <= refreshBounds.x, 'Model selector does not overlap refresh');
+      await ui.capture('speech-model');
+    }
     if (ui.data.chatLayout) {
       const row = panel.locator('#settings-chat-layout');
       const widthRow = panel.locator('#settings-chat-width');
@@ -94,7 +111,6 @@ export default {
       const restoreWidth = widthRow.getByRole('button', { name: restoreName, exact: true });
       const savedMode = () => page.evaluate(() => localStorage.getItem('chat.layoutMode'));
       const savedWidth = () => page.evaluate(() => localStorage.getItem('chat.layoutWidthPercent'));
-      // Feedback #12: place both compact controls with the layout settings below Wallpaper.
       assert.ok(await row.evaluate(el => {
         const wallpaper = document.getElementById('settings-search-target-appearance-wallpaper');
         return el.closest('#settings-search-target-appearance-sidebar') &&
@@ -144,8 +160,6 @@ export default {
       await slider.press('End');
       assert.equal(await slider.getAttribute('aria-valuetext'), '100%');
       assert.equal(await savedWidth(), '100');
-      // PR #11486: the shared restore controls remove each override independently.
-      // This UI scenario covers the reset action missing from the mode/width selection checks.
       await restoreLayout.click();
       assert.equal(await slider.count(), 0);
       assert.equal(await savedMode(), null);
@@ -196,8 +210,6 @@ export default {
         await back.waitFor();
         assert.equal(await viewport.evaluate(el => el.scrollTop), 0);
 
-        // Start sampling before the input. Waiting for the entry through Playwright
-        // first can miss a frame where General is visible in the wrong position.
         const recording = await page.evaluateHandle(selector => ({
           positions: new Promise(resolve => {
             const frames = [];
@@ -223,8 +235,6 @@ export default {
       }
       return;
     }
-    // Product regression: the opt-in must remain off until selected. Exercise the
-    // real setting, search and local override; existing cases only read controls.
     if (ui.data.modelTokens) {
       const toggle = panel.getByRole('switch', { name: await ui.t('settings.about.analyticsLabel'), exact: true });
       await toggle.scrollIntoViewIfNeeded();
@@ -255,9 +265,6 @@ export default {
       assert.equal(await page.evaluate(() => localStorage.getItem('worktree.modelNaming.enabled')), null);
       return;
     }
-    // 2026-11-14 recording: settled screenshots missed a blank frame caused by each tab's fade-in.
-    // Exercise real SettingsView navigation and Chromium paint, with normal motion, on the first
-    // committed frame. This browser scenario covers the animation gap beside the Suspense unit tests.
     if (ui.data.tabSwitch) {
       await panel.locator('textarea').first().waitFor();
       await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -273,9 +280,6 @@ export default {
       }
       return;
     }
-    // Browser regression: relocating auto archive must preserve discoverability.
-    // A search from General and the previous deep link must both reach the real
-    // Storage controls; a component-only fixture cannot catch a stale route.
     if (ui.case === 'archive-search') {
       const search = page.getByRole('combobox', { name: await ui.t('settings.search.ariaLabel') });
       await search.fill(await ui.t('taskManagement.enabled'));
@@ -334,8 +338,6 @@ export default {
       await ui.capture('visibility-committed');
       return;
     }
-    // Regression: desktop transparency previously left every raised control opaque.
-    // Real settings cards + Chromium CSS; cover both sources and the contrast floor.
     if (ui.data.glassBackground || ui.data.hiddenBackground === 'none') {
       const card = panel.locator('[class~="bg-[var(--settings-theme-card-bg)]"]').first();
       const paint = await card.evaluate(readPaint);
@@ -353,8 +355,6 @@ export default {
     if (ui.data.hiddenBackground) {
       const label = ui.data.hiddenBackground === 'none' ? 'desktopBlurLabel' : 'blurLabel';
       const name = await ui.t(`settings.appearance.wallpaper.${label}`);
-      // Windows desktop blur uses Acrylic's on/off switch; artwork and the
-      // other platforms retain the strength slider. Both suspend at visibility 0.
       if (ui.platform === 'win32' && ui.data.hiddenBackground === 'none') {
         const toggle = panel.getByRole('switch', { name });
         await toggle.scrollIntoViewIfNeeded();
@@ -370,8 +370,6 @@ export default {
       }
       await ui.capture('blur-suspended');
     }
-    // Caller annotations must survive custom components, including the two
-    // classical selectors sharing a definition distinct from display language.
     if (ui.data.tab === 'general') {
       assert.equal(await panel.locator('#settings-language [role="combobox"]').getAttribute('data-setting-id'), 'general.displayLanguage');
       if (ui.locale.includes('lzh')) {
@@ -387,13 +385,11 @@ export default {
         assert.equal(await trigger.getAttribute('aria-haspopup'), 'listbox');
       }
     }
-    // Expand actual disclosure buttons without opening selects or write actions.
     for (let i = 0; i < 20; i++) {
       const disclosure = panel.locator('button[aria-expanded="false"]:not([aria-haspopup]):not([role="combobox"]):not([data-state])').first();
       if (!await disclosure.count()) break;
       await disclosure.click();
     }
-    // Inspect each scroll position so the check covers long settings pages too.
     const scroller = panel.locator('xpath=../..');
     const height = await scroller.evaluate(el => el.scrollHeight);
     const viewport = await scroller.evaluate(el => el.clientHeight);
@@ -402,12 +398,9 @@ export default {
       await scroller.evaluate((el, value) => { el.scrollTop = value; }, top);
       await ui.capture(`rows-${top}`);
     }
-    // Search for a rendered setting through the real sidebar and verify the
-    // resulting highlight and scroll position, not just the URL or catalog data.
     const entry = await panel.evaluate((el, tab) => {
       const controls = [...el.querySelectorAll('[data-setting-id]')].reverse();
       const entries = window.settingsFixtureEntries;
-      // The per-device entry shares the devices section anchor and must reveal its controls.
       if (tab === 'remote-control' && el.querySelector('[data-setting-id="remoteControl.systemSharingDevice"]'))
         return entries.find(item => item.id === 'remoteControl.systemSharingDevice');
       return controls.map(control => entries.find(item => item.id === control.dataset.settingId && item.tab === tab))

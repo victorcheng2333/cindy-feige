@@ -51,7 +51,6 @@ it('preserves Gemini history through both default and selected Anthropic-compati
       expect(b.body.messages[3]).toEqual(next.messages[3]);
       expect(b.path).toBe('/v1/messages');
     }
-    // A request without a target counter must keep the raw byte-forwarding contract.
     const clean = JSON.stringify({ ...next, model: 'claude-opus-4-6' }, null, 2);
     const response = await fetch(`${proxy.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: clean });
     await response.text();

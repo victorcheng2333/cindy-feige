@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-/** Supported task handoffs; Agy remains on the controlled task computer. */
 const SESSION_SWITCH_AGENT_KINDS = ['claude-code', 'codex', 'pi', 'antigravity'] as const;
 
-/**
- * 已有任务里「切换引擎」可选的 Harness:被控电脑上开着的(maker:list-available-agents,
- * 已扣掉用户在那台电脑上关掉的),当前引擎始终保留;Agy 交接还须符合任务范围。
- * 未读到(null)时不过滤。
- */
 export function sessionSwitchAgentKinds<K extends string>(
   available: ReadonlySet<string> | null,
   current: K,
@@ -19,10 +13,6 @@ export function sessionSwitchAgentKinds<K extends string>(
   return kinds.includes(current) ? kinds : [current, ...kinds];
 }
 
-/**
- * 读取被控电脑当前可选的 Harness,并在它推送 maker:agents:changed 时重读。
- * 只在 active(任务支持切换引擎)时读取;失败保持 null(不过滤,真正的兜底在被控端)。
- */
 export function useSelectableAgentKinds(
   deviceId: string | undefined,
   active: boolean,
@@ -31,7 +21,6 @@ export function useSelectableAgentKinds(
 ): ReadonlySet<string> | null {
   const [available, setAvailable] = useState<ReadonlySet<string> | null>(null);
   const [nonce, setNonce] = useState(0);
-  // 读取函数可能每次渲染换身份;只在设备、开关或推送变化时重读,避免逐帧打隧道。
   const listRef = useRef(listAvailableAgents);
   listRef.current = listAvailableAgents;
 
@@ -54,7 +43,6 @@ export function useSelectableAgentKinds(
         setAvailable(new Set(agents.filter((agent): agent is string => typeof agent === 'string')));
       })
       .catch(() => {
-        /* fail-open:读取失败不隐藏引擎。 */
       });
     return () => {
       cancelled = true;

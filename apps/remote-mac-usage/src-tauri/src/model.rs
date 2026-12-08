@@ -197,8 +197,6 @@ pub fn subscription_providers(raw: &Value) -> Result<Vec<Map<String, Value>>, St
         let connected = p.get("connected").and_then(Value::as_bool) == Some(true);
         let removed = p.get("removed").and_then(Value::as_bool).unwrap_or(false);
         let suspended = p.get("suspended").and_then(Value::as_bool).unwrap_or(false);
-        // A source merged into an account pool lists its accounts under the pool; reading it too
-        // would show the same account twice.
         let alias = p.get("subscriptionPoolAlias").and_then(Value::as_bool).unwrap_or(false);
         let Some(id) = p.get("id").and_then(Value::as_str) else {
             continue;
@@ -279,7 +277,6 @@ pub fn is_codex_bucket_stale(bucket: &Map<String, Value>, current_ms: f64) -> bo
     let mut max_reset: Option<f64> = None;
     for w in &windows {
         let Some(r) = positive_timestamp(w.get("resetsAt")) else {
-            // Missing resetsAt on any window -> conservatively not stale.
             return false;
         };
         max_reset = Some(max_reset.map_or(r, |prev| prev.max(r)));
@@ -469,20 +466,14 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
     Ok(a)
 }
 
-/// Most accounts one pool card list shows; Cindy caps a pool well below this.
 const MAX_POOL_ACCOUNTS: usize = 64;
 
-/// The Claude / OpenAI pool kind a listed provider manages its accounts through, if any.
 pub fn subscription_pool_kind(p: &Map<String, Value>) -> Option<&str> {
     p.get("subscriptionAccountPool")
         .and_then(Value::as_str)
         .filter(|kind| matches!(*kind, "anthropic" | "openai"))
 }
 
-/// One card per account of a provider's account pool (`maker:subscription-accounts` `read`):
-/// Claude / OpenAI pools and the built-in Agy pool. None when this is not a pool of two or more
-/// accounts for exactly this provider (an older Cindy, a single login, a mismatched reply); the
-/// caller then keeps the provider-level read.
 pub fn parse_pool_accounts(p: &Map<String, Value>, pool: &Value, current_ms: f64) -> Option<Vec<Account>> {
     let base = empty_account(p);
     let pool = pool.as_object()?;
@@ -498,7 +489,6 @@ pub fn parse_pool_accounts(p: &Map<String, Value>, pool: &Value, current_ms: f64
         let Some(account_id) = member.get("id").and_then(Value::as_str)
             .filter(|id| !id.is_empty() && id.len() <= 200) else { continue };
         if !ids.insert(account_id) { continue; }
-        // Two logins of the same account share one quota: show it once.
         if let Some(key) = member.get("accountKey").and_then(Value::as_str).filter(|key| !key.is_empty()) {
             if !keys.insert(key) { continue; }
         }
@@ -554,8 +544,6 @@ fn pool_member_account(
     account
 }
 
-/// An engine pool account's usage (`GhostHarnessUsage`); the built-in Agy labels each window
-/// `<model group> · 5h|7d`.
 fn engine_usage_account(base: &Account, usage: &Map<String, Value>) -> Account {
     let mut account = base.clone();
     account.updated_at = positive_timestamp(usage.get("updatedAt"));

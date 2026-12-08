@@ -85,8 +85,6 @@ const OSCRYPT_SALT: &[u8] = b"saltysalt";
 const OSCRYPT_MACOS_ITERATIONS: u32 = 1003;
 const OSCRYPT_SPACE_IV: [u8; 16] = [b' '; 16];
 
-/// Chromium/Electron macOS `safeStorage` v10 payload compatibility:
-/// `PBKDF2-HMAC-SHA1(secret, "saltysalt", 1003, 16)` + `AES-128-CBC-PKCS7` with 16 `' '` IV, prefixed by `"v10"`.
 pub fn derive_macos_oscrypt_v10_key(keychain_secret: &[u8]) -> [u8; 16] {
     let mut derived = [0u8; 16];
     let _ = pbkdf2::<Hmac<Sha1>>(keychain_secret, OSCRYPT_SALT, OSCRYPT_MACOS_ITERATIONS, &mut derived);
@@ -147,7 +145,6 @@ impl KeychainCipher {
                 Ok(derived)
             }
             Err(err) => {
-                // errSecItemNotFound = -25300
                 if err.code() == -25300 && create_if_missing {
                     let mut raw_secret = [0u8; 16];
                     raw_secret.copy_from_slice(Uuid::new_v4().as_bytes());
@@ -191,13 +188,11 @@ impl Cipher for KeychainCipher {
         use security_framework::passwords::get_generic_password;
         match get_generic_password(&self.service, &self.account) {
             Ok(_) => true,
-            // Item not yet created is normal on first sign-in; locked/denied keychain returns other OSStatus codes.
             Err(err) => err.code() == -25300,
         }
     }
 
     fn encrypt_string(&self, text: &str) -> Result<Vec<u8>, String> {
-        // Write Electron-compatible OSCrypt v10 format so rollbacks to Electron `safeStorage` also work seamlessly.
         let key = self.load_or_create_oscrypt_v10_key(true)?;
         encrypt_oscrypt_v10(text, &key)
     }
@@ -303,7 +298,6 @@ impl SessionStore for EncryptedSessionStore {
         let Some(owner_id) = obj.get("ownerId").and_then(Value::as_str) else {
             return Ok(None);
         };
-        // Older versions stored a single `deviceId` (string or null); preserve on upgrade.
         let ids = if let Some(device_ids_val) = obj.get("deviceIds") {
             dedup_valid_ids(Some(device_ids_val))
         } else {

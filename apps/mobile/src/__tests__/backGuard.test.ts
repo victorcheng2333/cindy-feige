@@ -45,10 +45,6 @@ describe('goBackGuarded', () => {
   });
 });
 
-// Cold-start widget deep link: StackRouter must accept the reset state placing `index`
-// underneath `usage` while preserving `usage`'s route key/params so iOS interactive swipe-back
-// pops to `index` without remounting `usage`. Prior tests did not cover cold-start stack seeding.
-// Minimal input: single-route `usage` StackRouter state; tier: unit via real StackRouter.
 describe('coldStartWithHomeUnderneath', () => {
   it('inserts index underneath a sole cold-start route so native swipe-back pops to home', () => {
     const router = StackRouter({ initialRouteName: 'usage' });
@@ -62,9 +58,7 @@ describe('coldStartWithHomeUnderneath', () => {
     expect(seeded.routes[0]!.key).toBeTruthy();
     expect(seeded.routes[1]!.key).toBe(initial.routes[0]!.key);
     expect(seeded.routes[1]!.params).toEqual({ deviceId: 'mac-1' });
-    // Calling again once index is underneath is a no-op.
     expect(coldStartWithHomeUnderneath(seeded, 'usage')).toBeNull();
-    // Going back (interactive swipe-back or back button) pops cleanly to index.
     const afterBack = reduceStack(router, seeded, { type: 'GO_BACK' }, config);
     expect(afterBack.routes.map(route => route.name)).toEqual(['index']);
   });
@@ -72,7 +66,6 @@ describe('coldStartWithHomeUnderneath', () => {
 
 describe('back-navigation hygiene', () => {
   it('has no bare router.back() outside the guarded helper (screens and components alike)', () => {
-    // 扫 app/(Expo Router screens)+ src/(组件层),唯一豁免是 helper 自身。
     const roots = [resolve(process.cwd(), 'app'), resolve(process.cwd(), 'src')];
     const allowed = new Set([resolve(process.cwd(), 'src', 'utils', 'backGuard.ts')]);
     const offenders: string[] = [];

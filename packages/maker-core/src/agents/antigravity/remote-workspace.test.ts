@@ -1,12 +1,3 @@
-/**
- * Tier: unit.
- * Production entry: `AntigravityAgent.startSession` (`deviceHosted`) and `remote-workspace.ts`.
- * Verifies the default-agent launch held in by hooks (agy >= 1.5.19; recorded with the real agy
- * 1.5.20 on 2026-12-01), tunnel MCP routing through the warm-up relay, MCP tool unwrapping,
- * the fail-closed version gate, guest rejection, stopping the task when agy did not load the
- * hooks, and the last-line guard (a local tool that completed stops the task; a permission
- * request for one is refused).
- */
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -62,7 +53,6 @@ class FakeRemoteAgyProcess extends EventEmitter {
   readonly permissionResponses: RpcMsg[] = [];
   private readonly sessionId = 'remote-acp-1';
   private onPrompt?: (proc: FakeRemoteAgyProcess, id: number | string) => void;
-  /** Like agy with the launch's hooks loaded: the PreInvocation hook leaves its marker on each prompt. */
   private readonly hooksLoaded: boolean;
 
   constructor(
@@ -153,14 +143,12 @@ class FakeRemoteAgyProcess extends EventEmitter {
   }
 }
 
-/** agy's matcher is RE2 with a leading `(?s)`; JavaScript reads the rest the same with the `s` flag. */
 function hookDenies(matcher: string, tool: string): boolean {
   expect(matcher.startsWith('(?s)')).toBe(true);
   return new RegExp(matcher.slice(4), 's').test(tool);
 }
 
 describe('antigravity remote-workspace helpers', () => {
-  // Hooks under the default agent were checked against agy 1.5.19/1.5.20; older agy is refused.
   it.each([
     ['1.5.18', false], ['1.4.99', false], ['', false], [null, false],
     ['1.5.19', true], ['agy 1.6.0-beta.2', true], ['2.0.0', true],
@@ -185,15 +173,6 @@ describe('antigravity remote-workspace helpers', () => {
     expect(buildAntigravityRemoteInstructions(hosted, serverNames, '/shadow')).toContain('`cindy_exec`');
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：`buildAntigravityRemoteHooks()` 写进启动目录 `.agents/hooks.json` 的
-  //   PreToolUse matcher；被 matcher 命中的工具由 agy 在执行前拒绝（agy 1.5.20 实测）。
-  // - Bug／规则依据：远程任务不得在 Agy 所在电脑上执行任何操作（agent-placement.md）。默认 agent 带全部
-  //   自带工具，只有 matcher 之外的工具能运行；放过一个本地工具就是越界，误拦 MCP 工具则远程任务无工具可用。
-  // - 现有覆盖缺口：新的拦截方式。
-  // - 最小失败输入：`mcp_cindy_exec_Bash` 被拦（任务不可用）；`run_command`、`mcp_rogue_Bash`、
-  //   `search_webx` 未被拦（越界）；带连字符的服务名 agy 1.5.20 保留连字符。
-  // - tier：unit（纯函数）。
   it.each([
     ['run_command', true], ['view_file', true], ['write_to_file', true], ['invoke_subagent', true],
     ['run_workflow', true], ['browser', true], ['some_new_tool', true], ['mcp_rogue_Bash', true],
@@ -212,7 +191,6 @@ describe('antigravity remote-workspace helpers', () => {
   it('rewrites known MCP calls in both Agy formats', () => {
     const guard = createAntigravityRemoteWorkspaceGuard(['cindy_exec', 'cindy_memory']);
 
-    // Nested format + follow-up update without arguments
     const first = guard.inspect({
       toolCallId: 'c1',
       name: 'call_mcp_tool',
@@ -238,7 +216,6 @@ describe('antigravity remote-workspace helpers', () => {
       toolCall: expect.objectContaining({ toolCallId: 'c1', name: 'Bash', title: 'Bash', kind: 'execute' }),
     });
 
-    // Direct format (`mcp_<server>_<tool>`, the default agent's form) strips toolSummary
     const direct = guard.inspect({
       toolCallId: 'c2',
       name: 'mcp_cindy_exec_Edit',
@@ -255,7 +232,6 @@ describe('antigravity remote-workspace helpers', () => {
       }),
     });
 
-    // Other tunnel MCP servers map to mcp__<server>__<tool>
     const memoryCall = guard.inspect({
       toolCallId: 'c3',
       name: 'call_mcp_tool',
@@ -272,16 +248,6 @@ describe('antigravity remote-workspace helpers', () => {
     });
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：createAntigravityRemoteWorkspaceGuard().inspect；`block` 让会话停下并提示
-  //   「尝试使用本机工具」，`reject` 拒绝这次审批，`pass`／`rewrite` 让远程任务照常运行。
-  // - Bug／规则依据：agent-placement.md「只能在任务所在电脑运行的引擎」。默认 agent 下模型能看到自带工具，
-  //   钩子在执行前拒绝：agy 1.5.20 先报 `in_progress` 再报 `failed`（2026-12-01 实测），若见到本地工具就停任务，
-  //   每次尝试都会终止远程任务；真正越界的是报告 `completed` 的本地工具。
-  // - 现有覆盖缺口：钩子拦截下的状态分支是新的。
-  // - 最小失败输入：`{ name: 'run_command', kind: 'execute', status: 'in_progress' }` 不应停任务；同一调用
-  //   后续只带 `{ status: 'completed' }` 的更新必须停任务。
-  // - tier：unit（纯函数，无 I/O）。
   it.each([
     ['a refused shell command', 'update', { name: 'run_command', kind: 'execute', status: 'in_progress' }, 'pass'],
     ['its refusal', 'update', { name: 'run_command', kind: 'execute', status: 'failed' }, 'pass'],
@@ -339,7 +305,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     return { dir, stateDir, agent, prepareAcp, cleanup: () => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }) };
   }
 
-  /** A stateless task tunnel like `cindy_exec`'s; `log` lists what reached it. */
   async function tunnel() {
     const log: Array<{ path?: string; rpc?: unknown }> = [];
     const server = http.createServer((req, res) => {
@@ -439,12 +404,10 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
 
       const sessionNew = proc.incoming.find(m => m.method === 'session/new');
       expect(sessionNew?.params).not.toHaveProperty('additionalDirectories');
-      // The remote instructions replace the local sandbox notes, which describe tools that are off here.
       const appended = JSON.stringify(sessionNew?.params?._meta);
       expect(appended).toContain('Cindy instructions');
       expect(appended).toContain('Your own file and shell tools are turned off');
       expect(appended).not.toContain('Local shell notes');
-      // Every tunnel server was warmed ahead and agy gets the relay, with the same names and headers.
       const sentServers = (sessionNew?.params?.mcpServers as Array<{ name: string; url: string; headers: unknown }>) ?? [];
       expect(sentServers.map(s => s.name)).toEqual(['cindy_exec', 'cindy_memory', 'cindy']);
       for (const server of sentServers) {
@@ -462,7 +425,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
         if (ev.type === 'done' || ev.type === 'error') break;
       }
 
-      // Tunnel MCP permission was auto-approved once locally so the controller's MCP gate owns approval
       expect(proc.permissionResponses).toContainEqual({
         jsonrpc: '2.0',
         id: 'perm-1',
@@ -488,8 +450,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     }
   });
 
-  // Regression guard for the hooks: a permission request for a local tool is refused without
-  // ending the task, and a local tool reported completed (it ran) stops it.
   it('refuses a local tool, and stops the task when one completes anyway', async () => {
     const h = await createHarness();
     let handle: AgentSessionHandle | undefined;
@@ -539,9 +499,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
     }
   });
 
-  // agy loads the launch directory's hooks for new and resumed sessions, and its PreInvocation hook
-  // runs before every model call (agy 1.5.20, 2026-12-01). Model output without the hook's marker
-  // means the hooks that keep agy off this computer are not in force.
   it('stops the task at the first model output when agy did not load the hooks', async () => {
     const h = await createHarness();
     let handle: AgentSessionHandle | undefined;
@@ -563,7 +520,6 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
         type: 'error',
         data: { isTerminal: true, reason: 'acp-remote-tool-blocked', message: expect.stringContaining('did not load the tool restrictions') },
       });
-      // The model's text never reaches the task.
       expect(events.some(ev => ev.type === 'text')).toBe(false);
       expect(proc.stdin.writableEnded).toBe(true);
     } finally {

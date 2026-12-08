@@ -37,7 +37,6 @@ export function formatTokenRate(rate: number | null): string {
       : rate.toFixed(1).replace(/\.0$/, "");
 }
 
-/** Key this component by account/device/session so gestures and counters never cross tasks. */
 export function RunningTokenRatePopover({
   sessionKey,
   startedAt,
@@ -63,7 +62,6 @@ export function RunningTokenRatePopover({
   label: string;
   availableRegion?: LayoutRect;
   enabled?: boolean;
-  /** When the status row already sampled, reuse that history instead of recording twice. */
   history?: RateHistory;
 }) {
   const styles = useThemedStyles(makeStyles);
@@ -74,7 +72,6 @@ export function RunningTokenRatePopover({
   const insets = useSafeAreaInsets();
   const anchorRef = useRef<ViewInstance>(null);
   const triggerRef = useRef<ViewInstance>(null);
-  // Plain Views are not accessibility elements; focus the card's first label.
   const cardFocusTarget = useRef<TextInstance>(null);
   const [anchor, setAnchor] = useState({ x: 0, y: 0, width: 0, height: 0 });
   const [cardHeight, setCardHeight] = useState(0);
@@ -82,7 +79,6 @@ export function RunningTokenRatePopover({
     anchorRef.current?.measureInWindow((x, y, width, height) => {
       setAnchor({ x, y, width, height });
     });
-  // The composer owns region selection, including folds, occlusions and keyboard.
   const region = availableRegion ?? {
     x: insets.left,
     y: insets.top,
@@ -116,7 +112,6 @@ export function RunningTokenRatePopover({
   useEffect(() => {
     if (!enabled) setMode("closed");
   }, [enabled]);
-  // A pane can move or resize without changing the native window dimensions.
   useEffect(
     () => setMode("closed"),
     [
@@ -132,8 +127,6 @@ export function RunningTokenRatePopover({
       region.height,
     ],
   );
-  // Pinned cards float without a backdrop: the conversation keeps scrolling
-  // underneath, and only a tap outside the card and its trigger closes it.
   const within = (
     x: number,
     y: number,
@@ -158,9 +151,6 @@ export function RunningTokenRatePopover({
       setMode("closed");
     },
   );
-  // The card is not an accessibility modal, so the chat stays usable. Screen
-  // reader focus moves into it on open and, however it closes, back to the
-  // trigger; only an outside tap keeps focus wherever that tap went.
   const cardFocused = useRef(false);
   const closedByOutsideTap = useRef(false);
   useEffect(() => {
@@ -215,11 +205,7 @@ export function RunningTokenRatePopover({
     if (managedHistory) return;
     saveCachedRateHistory(sessionKey, internalHistory);
   }, [managedHistory, sessionKey, internalHistory]);
-  // Keep observing counters before the first rate is available. Only the
-  // interaction surface is conditional; it must not own sampling lifetime.
   if (!enabled) return <View pointerEvents="none">{children}</View>;
-  // The turn's last measured reading, at any age: the card describes the turn, not this
-  // instant. An unreliable or withdrawn measurement has already cleared it in the history.
   const recent =
     startedAt === null || startedAt === history.startedAt
       ? history.latestRate
@@ -229,7 +215,6 @@ export function RunningTokenRatePopover({
       ? (outputTokens * 1000) / generationDurationMs
       : null;
   const samples = history.samples;
-  // Waits for the first token belong to the turn shown; a new turn starts without them.
   const ttft = startedAt === null || history.startedAt === startedAt ? history.ttft : undefined;
   const firstTime = samples[0]?.durationMs ?? 0;
   const span = (samples.at(-1)?.durationMs ?? 0) - firstTime;
@@ -358,7 +343,6 @@ export function RunningTokenRatePopover({
                 <Text style={styles.detail}>{value}</Text>
               </View>
             ))}
-            {/* Keeps both rows on the same three columns. */}
             <View style={styles.metric} />
           </View>
         )}
@@ -421,8 +405,6 @@ export function RunningTokenRatePopover({
       >
         {children}
       </Pressable>
-      {/* A window-sized host keeps the card hit-testable on Android, where
-          touches outside a parent's bounds never reach its children. */}
       {mode !== "closed" && <RootOverlay>{card}</RootOverlay>}
     </View>
   );

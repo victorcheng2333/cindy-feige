@@ -75,8 +75,6 @@ function endpointResolutionContext(
 
 afterEach(() => vi.unstubAllEnvs());
 
-// Unit regression: opening the current iOS app failed on plugin-protocol's
-// ./manifest.js export. Exercise Metro's real resolver against that TS source.
 it.each(['ios', 'android'])('resolves shared plugin protocol TS exports on %s', (platform) => {
   const originModulePath = resolve(process.cwd(), '../../packages/plugin-protocol/src/index.ts');
   const context = {
@@ -149,10 +147,6 @@ describe('mobile endpoint overrides after Expo bundle transform', () => {
     },
   );
 
-  // Regression: clean worktrees have no private endpoint.dev.json. Runtime-only
-  // env tests miss Metro collecting every static require, even in inactive branches.
-  // Unit: use the real Expo transform, Metro collector and app resolver with an
-  // in-memory filesystem; no Metro server, private configuration or device required.
   it.each([
     ['global', false],
     ['cn', false],
@@ -162,8 +156,6 @@ describe('mobile endpoint overrides after Expo bundle transform', () => {
     'bundles %s without requiring or embedding private dev endpoints (production=%s)',
     (region, isProd) => {
       vi.stubEnv('EXPO_PUBLIC_CINDY_AUTH_REGION', region);
-      // Babel and Metro resolve different patch versions of the AST declarations;
-      // the real collector still consumes the actual transformed File unchanged.
       const { dependencies } = collectDependencies(transformEnv(isProd).ast! as Parameters<typeof collectDependencies>[0], {
         asyncRequireModulePath: 'metro-runtime/src/modules/asyncRequire',
         dependencyMapName: null,

@@ -3,7 +3,6 @@ import type { Effort } from '../../types/common.js';
 
 export const AGY_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const satisfies readonly Effort[];
 
-/** Returns true when an Antigravity model ID or display name represents an Orchestrator planner. */
 export function isAntigravityOrchestratorModel(modelId: string, displayName?: string): boolean {
   return /\borchestrator\b/i.test(modelId) || /\borchestrator\b/i.test(displayName ?? '');
 }
@@ -20,7 +19,6 @@ function antigravityModelSortTier(model: Pick<ModelDescriptor, 'id' | 'displayNa
   return 6;
 }
 
-/** Places primary flagship models and Orchestrator planners at the top while keeping native tie order. */
 export function sortAntigravityCatalogModels(models: readonly ModelDescriptor[]): ModelDescriptor[] {
   return models
     .map((model, index) => ({ model, index, tier: antigravityModelSortTier(model) }))
@@ -28,7 +26,6 @@ export function sortAntigravityCatalogModels(models: readonly ModelDescriptor[])
     .map(entry => entry.model);
 }
 
-/** Prefer exact native IDs, including fixed models whose name ends with an effort. */
 export function resolveAntigravityModel(
   model: string,
   offered: readonly ModelDescriptor[],
@@ -63,8 +60,6 @@ export function describeAntigravityCatalog(
     return {
       ...model,
       efforts: variants ? AGY_EFFORTS.filter(level => variants.includes(level)) : [],
-      // Variant order is presentation order. The selected model still uses the
-      // active ACP value above; other models use Cindy's balanced default if offered.
       defaultEffort: variants?.includes('medium') ? 'medium' : variants?.[0] ?? null,
     };
   });

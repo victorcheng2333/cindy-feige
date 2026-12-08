@@ -5,6 +5,7 @@ import {
   createdPathsFromDescriptor,
   describeToolUse,
   formatCollabToolResultText,
+  formatWaitDuration,
   humanizeToolToken,
   parseToolName,
   sourcePathCandidatesFromDescriptor,
@@ -148,7 +149,6 @@ describe('describeToolUse — command tools', () => {
         commandActions: [{ type: 'search', command: 'grep -n foo src/', query: 'foo', path: 'src/' }],
       }),
     ).toMatchObject({ intent: { action: 'search', target: 'foo', path: 'src/' } });
-    // commandActions 全是 unknown → 回退本地规则解析。
     expect(
       describeToolUse('exec', {
         command: 'pnpm test',
@@ -254,7 +254,6 @@ describe('describeToolUse — pi builtin tools (lowercase, path field)', () => {
   });
 
   it('maps pi read/edit/write/ls to file actions regardless of edit input shape', () => {
-    // legacy 顶层形态也必须仍然是 file/edit 描述符(路径来自 path)。
     expect(describeToolUse('edit', {
       path: '/repo/a.ts',
       oldText: 'x',
@@ -396,6 +395,27 @@ describe('describeToolUse — search / web / todo / task tools', () => {
     expect(describeToolUse('update_plan', null)).toEqual({ kind: 'todo', toolName: 'update_plan' });
   });
 
+  it('maps sleep to wait descriptors and formats wait durations', () => {
+    expect(describeToolUse('sleep', { durationMs: 45_000 })).toEqual({
+      kind: 'wait',
+      toolName: 'sleep',
+      durationMs: 45_000,
+    });
+    expect(describeToolUse('sleep', { duration_ms: 90_000 })).toEqual({
+      kind: 'wait',
+      toolName: 'sleep',
+      durationMs: 90_000,
+    });
+    expect(describeToolUse('sleep', {})).toEqual({
+      kind: 'wait',
+      toolName: 'sleep',
+    });
+    expect(formatWaitDuration(500)).toBe('500ms');
+    expect(formatWaitDuration(45_000)).toBe('45s');
+    expect(formatWaitDuration(90_000)).toBe('1m 30s');
+    expect(formatWaitDuration(3_600_000)).toBe('1h');
+  });
+
   it('extracts Task description and subagent type', () => {
     expect(
       describeToolUse('Task', { description: '搜索代码', subagent_type: 'Explore', prompt: '...' }),
@@ -466,7 +486,6 @@ describe('describeToolUse — mcp / dynamic / collab', () => {
       targetCount: 2,
     });
 
-    // Legacy persisted payload without targets only has receiverThreadIds: expose count, never UUIDs.
     const legacy = describeToolUse('collab:wait', {
       senderThreadId: '019d8f44-1111-7222-8333-444444444444',
       receiverThreadIds: [
@@ -597,17 +616,11 @@ describe('piEditReplacements', () => {
     expect(piEditReplacements({ path: '/repo/a.ts' })).toEqual([]);
     expect(piEditReplacements({ edits: 'nope' })).toEqual([]);
     expect(piEditReplacements({ edits: [null, 42, {}] })).toEqual([]);
-    // 顶层只给一半不成段(pi 自己也要求两侧都是字符串才归一化)。
     expect(piEditReplacements({ oldText: 'x' })).toEqual([]);
     expect(piEditReplacements({ newText: 'y' })).toEqual([]);
   });
 });
 
-/**
- * 这组断言的由来是一次真机事故:伙伴用 cindy_docs 做出了一份 8 页 PPT、文件确实
- * 落盘了,但对话里只有模型自己写的一行路径 —— 没有卡,作品集里也没有。原因是
- * 产物判定只认 Write / file_change,MCP 工具做出来的文件在结构上根本不算产物。
- */
 describe('MCP 工具的产出文件(outPath 约定)', () => {
   it('带 outPath 的 MCP 调用被算作新建了那个文件', () => {
     const d = describeToolUse('mcp__cindy_docs__make_pptx', {
@@ -647,7 +660,6 @@ describe('中间件不算成品(素材候选)', () => {
       outPath: 'documents/report.pdf',
     });
     expect(sourcePathCandidatesFromDescriptor(d)).toContain('tmp/design.html');
-    // 产物本身不会把自己列成素材。
     expect(sourcePathCandidatesFromDescriptor(d)).not.toContain('documents/report.pdf');
   });
 
@@ -665,13 +677,7 @@ describe('中间件不算成品(素材候选)', () => {
   });
 });
 
-// Tier: unit. Production entry: `describeToolUse` + `acpKindToToolVerb`.
-// Gap: ACP/Antigravity tools carry dynamic human titles rather than fixed built-in tool names;
-// without `acpKind` fallback every call collapses into generic "used".
-// Minimal failing input: dynamic title + `{ acpKind: 'execute' | 'read' | 'edit' | 'search' | 'fetch', ... }`.
 describe('describeToolUse — ACP acpKind mapping', () => {
-  // Agy edit rows: the translator attaches the completed whole-file diff as Codex-shaped `changes`
-  // so the existing diff view renders it; without `changes` the row stays a plain file row.
   it('describes an ACP edit that carries changes as a file change', () => {
     const change = { path: '/work/notes.txt', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-epsilon\n+EPSILON\n' };
     expect(describeToolUse('File notes.txt', { acpKind: 'edit', Path: '/work/notes.txt', changes: [change] })).toEqual({
@@ -789,9 +795,6 @@ describe('describeToolUse — ACP acpKind mapping', () => {
     expect(acpKindToToolVerb(null)).toBeUndefined();
   });
 
-  // Tier: unit. Production entry: `describeToolUse`.
-  // Gap: Agy emits write_file, delete/move, single-underscore MCP tools, invoke_subagent, and locations-only acpPath.
-  // Minimal failing input: each ACP payload variant without standard Claude/Codex tool names.
   it('describes Agy create, acpPath location fallback, single-underscore MCP, and invoke_subagent', () => {
     expect(
       describeToolUse('write_file', { acpKind: 'edit', Path: '/repo/new.ts', Content: 'hello' }),
@@ -844,13 +847,6 @@ describe('describeToolUse — ACP acpKind mapping', () => {
     expect(acpKindToToolVerb({ acpKind: 'search', query: 'GTA 6' }, '"GTA 6" on Web')).toBe('fetched');
   });
 
-  // 测试价值
-  // - 生产入口与可观察结果：describeToolUse；
-  //   验证 Agy Orchestrator 带 `"Run "` 前缀的 `Run exit_plan_mode` 与 `Run update_steps` 能去除重复动词前缀并归类正确。
-  // - Bug／规则依据：Agy ACP 会把工具 title 格式化为 `"Run <tool>"`，导致未识别工具名显示冗余 `"Run "` 或退化为普通名称。
-  // - 现有覆盖缺口：此前无 `Run exit_plan_mode` / `Run update_steps` 的 descriptor 回归断言。
-  // - 最小失败输入：`describeToolUse('Run exit_plan_mode', { acpKind: 'other', plan: '...' })`。
-  // - tier：unit（纯函数断言）。
   it('strips the Agy "Run " prefix for exit_plan_mode and update_steps', () => {
     expect(
       describeToolUse('Run exit_plan_mode', { acpKind: 'other', plan: '1. Inspect code' }),
@@ -868,10 +864,6 @@ describe('describeToolUse — ACP acpKind mapping', () => {
   });
 });
 
-// Value: includeCommandIntent: false lets outline and projection callers read structural
-// tool metadata (command text, MCP createdPath, file edits) without running shell intent lexing.
-// Gap: new describeToolUse option; verifies command intent is omitted while all other fields stay intact.
-// Minimal input: Bash, exec, and MCP delivery tool_use rows; tier: unit.
 describe('describeToolUse includeCommandIntent option', () => {
   it('omits command intent for shell tools while preserving command text and non-command descriptors', () => {
     const bash = describeToolUse('Bash', { command: 'git status && git diff --stat', cwd: '/repo' }, { includeCommandIntent: false });

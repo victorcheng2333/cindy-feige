@@ -11,7 +11,6 @@ import { toast } from '@/lib/toast';
 import { remoteControlSettings } from './RemoteControlSection.settings-search';
 import { useSettingDefinition } from './useSettingDefinition';
 
-/** macOS controller preference: open other Macs in system Screen Sharing when reachable. */
 export function SystemScreenSharingSetting() {
   const setting = useSettingDefinition(remoteControlSettings.systemScreenSharing);
   const modeSetting = useSettingDefinition(remoteControlSettings.systemScreenSharingMode);

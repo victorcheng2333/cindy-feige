@@ -7,8 +7,6 @@ const state = vi.hoisted(() => ({
 vi.mock('../../../device-link/invoke-context.js', () => ({ getDeviceLinkInvokeContext: () => state.context }));
 beforeEach(() => { state.context = null; });
 
-// Unit: a phone can create agy tasks on its verified Mac and same-account remote computers,
-// while guests, SSH, Orca and shared providers remain blocked.
 it('allows controlled agy on same-account computers while blocking guests and provider shares', () => {
   expect(isSameAccountTaskController()).toBe(false);
   expect(() => assertAntigravityTaskCreationAllowed({})).not.toThrow();

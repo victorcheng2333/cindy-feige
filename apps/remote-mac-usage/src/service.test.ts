@@ -7,12 +7,6 @@ import { CindyAuthClient, AuthApiError, type AuthTokenPair } from '../../../pack
 import { DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1 } from '../../../packages/device-link/src/index';
 import type { SavedView } from './storage';
 
-/* Test value: exercises the new production UsageService rather than Desktop adapters.
- * Protects credentials/storage + IPC + protocol rules: logout must beat late auth/usage,
- * one failed peer must not clear another, independent accounts must not borrow builtin quota.
- * No existing tests run this standalone app. Minimal failures: a deferred refresh resolved
- * after logout, a scoped response without providerId, or one rejected peer. Tier: unit, no I/O.
- */
 const tokens: AuthTokenPair = { accessToken: 'fake-access', refreshToken: 'fake-refresh', membership: {
   id: 'fake-member', kind: 'personal', role: 'owner', displayName: 'Test', email: null, orgId: null, orgName: null,
 } };
@@ -50,8 +44,6 @@ describe('standalone remote quota service', () => {
     expect(other.service.snapshot().selectedDeviceIds).toEqual([]);
     h.service.dispose(); next.service.dispose(); other.service.dispose();
   });
-  // Requested ordering: previous tests persisted selection only. The real service must
-  // merge rapid selection + ordering writes and restore both after restart. Tier: unit.
   it('persists drag order without losing a concurrent selection change', async () => {
     const h = harness(); await h.service.restore(); await h.service.refresh();
     await Promise.all([
@@ -65,8 +57,6 @@ describe('standalone remote quota service', () => {
     expect(await next.store.loadView()).toMatchObject({ deviceIds: [], deviceOrder: ['b', 'a'] });
     h.service.dispose(); next.service.dispose();
   });
-  // Review regression: a delayed reorder save must not resurrect a choice removed
-  // by the live directory refresh. Existing concurrent-write test has no refresh; tier: unit.
   it('does not restore removed selections when an earlier reorder save finishes', async () => {
     const h = harness(); await h.service.restore(); await h.service.refresh();
     await h.service.command({ kind: 'select-devices', deviceIds: ['a'] });
@@ -95,10 +85,6 @@ describe('standalone remote quota service', () => {
     expect(new Set(h.link.invoke.mock.calls.map(c => c[1].channel))).toEqual(new Set(['maker:provider:list', 'maker:usage:claude-subscription', 'maker:usage:antigravity-subscription']));
     expect(JSON.stringify(h.service.snapshot())).not.toContain('fake-access'); h.service.dispose();
   });
-  // Unit regression: a paused default OpenAI account returned null through
-  // the pool query despite having quota. Existing tests only returned quota for
-  // every argument list. Exercise refresh with a host that distinguishes the
-  // default-account scope, while preserving named-account calls and results.
   it.each([
     ['anthropic', 'claude', ['anthropic', false, 'default-subscription-account']],
     ['openai', 'codex', ['openai', 'default-subscription-account']],
@@ -180,7 +166,6 @@ describe('quota and local command boundaries', () => {
     expect(window.resetsAt).toBeNull();
     expect(missingResetText(window)).toBe(utilization === 0 ? '当前未使用 · 来源未返回重置时间' : '来源未返回重置时间');
   });
-  // User crash: odd tray/window width produced a fractional x rejected by native setPosition.
   it.each([17, 18])('positions a window under a %ipx tray using integer native coordinates', width => {
     const [x, y] = trayWindowPosition({ x: 1000, y: 0, width, height: 24 },
       { x: 0, y: 24, width: 1920, height: 1056 }, [468, 728]);
@@ -191,8 +176,6 @@ describe('quota and local command boundaries', () => {
     expect(trayWindowPosition({ x: -10, y: 0, width: 17, height: 24 },
       { x: -1280, y: 24, width: 1280, height: 696 }, [468, 728])).toEqual([-468, 24]);
   });
-  // User screenshot: the macOS viewer was listed as a remote quota computer on iOS.
-  // Both apps must exclude its ID namespace while preserving real offline computers.
   it('omits other Quota Cat viewers without hiding disabled hosts or hosts named 猫猫 Mac', () => {
     const list = parseDevices({ devices: [
       device('self'), { ...device('quota-cat-viewer'), name: '猫猫 Mac', remoteControlEnabled: false },
@@ -235,7 +218,6 @@ describe('quota and local command boundaries', () => {
   });
 });
 
-// Unit: discover agy via its dedicated quota read and preserve sub-percent formatting.
 it('discovers agy by quota read and keeps model groups and periods independent', async () => {
   const h = harness();
   h.link.invoke.mockImplementation(async (_id, request) => {
@@ -269,7 +251,6 @@ it('keeps sub-percent usage visible without claiming a full or empty window', ()
   expect(poolPercent(0)).toBe('0');
 });
 
-// 两台猫猫都上报「猫猫 Mac」，设备列表里分不清（用户反馈 2026-12-06）；与 Rust 版同规则。
 it('reports the viewer with its computer name within the device name cap', () => {
   expect(composeViewerName('M5-Mac (2313)')).toBe('猫猫 · M5-Mac (2313)');
   expect(composeViewerName('  M1Max\n')).toBe('猫猫 · M1Max');

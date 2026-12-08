@@ -1,11 +1,3 @@
-/**
- * 电脑端「我的消息气泡颜色」。
- *
- * 与手机共用 packages/maker-shared 的色相派生；本机 localStorage 只存 override，
- * 选回默认即删除 key。着色只写在自己的气泡上，不改全局 --msg-user-*，避免系统卡、
- * 工具行一起变色。
- */
-
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   parseUserBubblePreference,
@@ -19,12 +11,6 @@ import { themeService } from '@/themes/theme-service';
 
 export const USER_BUBBLE_STORAGE_KEY = 'cindy.desktop.user-bubble.v1';
 const DEFAULT_PREFERENCE: UserBubblePreference = 'default';
-/**
- * Text colors actually drawn inside the user bubble: body, the long-message toggle
- * (secondary-mid) and the quote chip label (tertiary; the algorithm ignores a role
- * that already misses the threshold on the untinted surface). The 56% secondary ink
- * is not used inside the bubble and must not thin out the tint.
- */
 const TEXT_ROLE_IDS = [
   'text-primary',
   'text-secondary-mid',
@@ -41,7 +27,6 @@ function clearDefaultOverride(): void {
   try {
     localStorage.removeItem(USER_BUBBLE_STORAGE_KEY);
   } catch {
-    // localStorage 不可用——保留内存中的默认值即可。
   }
 }
 
@@ -57,7 +42,6 @@ export function getUserBubblePreference(): UserBubblePreference {
     }
     if (parsed) return (memoryValue = parsed);
   } catch {
-    // localStorage 不可用——退回默认(不落定内存,留待后续写入)。
   }
   return DEFAULT_PREFERENCE;
 }
@@ -96,7 +80,6 @@ function toHexChannel(value: number): string {
   return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0');
 }
 
-/** Contrast checks need #rrggbb; theme ink is often translucent rgba. */
 export function cssColorToHex(value: string, backdrop: number): string | null {
   const raw = value.trim();
   if (/^#[\da-f]{6}$/i.test(raw)) return raw.toLowerCase();
@@ -132,12 +115,6 @@ export function resolveDesktopUserBubbleColors(
   );
 }
 
-/**
- * The bubble tint plus the colors of reference chips drawn inside it. Chips read
- * these variables first, so in a tinted bubble they become a slightly deeper step of
- * the same hue instead of an opaque neutral patch (Default theme's #e5e5e5 chip);
- * outside a tinted bubble they keep the theme chip colors.
- */
 export function userBubbleSurfaceStyle(
   colors: { background: string; border: string } | null,
 ): CSSProperties | undefined {
@@ -165,7 +142,6 @@ export function useUserBubbleAppearance() {
       if (parsed === DEFAULT_PREFERENCE) localStorage.removeItem(USER_BUBBLE_STORAGE_KEY);
       else localStorage.setItem(USER_BUBBLE_STORAGE_KEY, parsed);
     } catch {
-      // localStorage 不可用——内存 SoT 已生效;仅跨窗口同步缺失。
     }
     notifyListeners();
   }, []);
@@ -187,7 +163,6 @@ export function useUserBubbleAppearance() {
   };
 }
 
-/** 测试专用:清空内存 SoT,让下一次读回落 localStorage / 默认值。 */
 export function _resetUserBubblePreferenceForTests(): void {
   memoryValue = null;
   listeners.clear();

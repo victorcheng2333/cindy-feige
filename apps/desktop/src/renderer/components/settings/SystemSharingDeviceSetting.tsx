@@ -9,7 +9,6 @@ import {
 import { useSettingsSearchNavigation } from './SettingsSearchNavigation';
 import { remoteControlSettings } from './RemoteControlSection.settings-search';
 
-/** The initiating Mac owns this preference; editing never writes to the other Mac. */
 export function SystemSharingDeviceSetting({ deviceId }: { deviceId: string }) {
   const { t } = useTranslation();
   const [state, setState] = useState<SystemSharingDeviceSettings | null>(null);

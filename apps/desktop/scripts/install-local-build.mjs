@@ -1,34 +1,4 @@
 #!/usr/bin/env node
-/**
- * Replace the installed macOS Cindy with a locally packaged Developer ID build.
- *
- * Usage (from the repo root):
- *   pnpm package:install -- --region cn             # newest signed ZIP for this arch
- *   pnpm package:install -- --zip <path-to-zip>     # explicit ZIP
- *   pnpm package:install -- --region cn --dry-run   # only run the preflight checks
- *   pnpm package:install -- --region cn --ask-resume  # show the resume dialog after restart
- *
- * The script is designed to be run from inside a Cindy task on the same Mac,
- * so it must outlive the Cindy process it replaces:
- *
- * 1. Preflight (foreground, nothing changes on failure): extract the ZIP into a
- *    staging folder, check bundle ID, Developer ID signature, Team ID and CPU
- *    architecture, and refuse to replace an app with a different bundle ID.
- * 2. Hand-off: wrap the shell worker in a throwaway app bundle and open it via
- *    LaunchServices, so it is a child of launchd rather than of Cindy. The
- *    worker only uses system binaries, so it keeps working after Cindy and its
- *    bundled tools are gone.
- * 3. Worker: wait a short grace period (so the calling Agent can finish its
- *    reply), send SIGTERM to Cindy (its normal graceful quit path, no dialogs),
- *    move the old app to a backup, move the new app into place and open it.
- *    If the new app does not start and stay up, it restores the backup and
- *    reopens the old app. Cindy is reopened with --resume-interrupted-tasks so
- *    the tasks this quit interrupted (normally the one that ran this script)
- *    continue on their own instead of waiting at the startup resume dialog;
- *    --ask-resume keeps the dialog.
- *
- * Progress is written to ~/Library/Caches/cindy-local-install/{install.log,status.json}.
- */
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -76,11 +46,6 @@ function parseArgs(argv) {
 
 const GUI_LAUNCH_ENV_ALLOWLIST = /^(HOME|USER|LOGNAME|SHELL|TMPDIR|SSH_AUTH_SOCK|__CF_USER_TEXT_ENCODING|LANG|LC_\w+)$/;
 
-/**
- * Strip task-scoped variables (proxy overrides, agent tokens/metadata, npm/pnpm
- * lifecycle vars) before handing off via LaunchServices so the restarted Cindy
- * gets a clean desktop environment like a normal Dock/Finder launch.
- */
 export function buildCleanGuiLaunchEnv(sourceEnv = process.env) {
   const env = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
   for (const [key, value] of Object.entries(sourceEnv)) {
@@ -124,7 +89,6 @@ function verifyStagedApp(stagedApp, targetApp) {
   } catch (err) {
     fail(`新包签名校验未通过：${err.stderr?.trim() || err.message}`);
   }
-  // codesign -dv writes its report to stderr.
   const details = spawnSync('/usr/bin/codesign', ['-dvv', stagedApp], { encoding: 'utf8' }).stderr ?? '';
   if (!/^Authority=Developer ID Application:/m.test(details)) fail('新包不是 Developer ID 签名（可能是基础打包的 ad-hoc 包）');
   if (!new RegExp(`^TeamIdentifier=${EXPECTED_TEAM_ID}$`, 'm').test(details)) fail(`新包 Team ID 不是 ${EXPECTED_TEAM_ID}`);
@@ -148,20 +112,11 @@ function sleepMs(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/**
- * Start the worker through LaunchServices instead of spawning it. A process
- * spawned here stays a descendant of Cindy and was observed to die while
- * Cindy quit, even after setsid(); an app opened by LaunchServices is a child
- * of launchd and outlives Cindy. The bundle is throwaway and is deleted with
- * the staging folder; nothing is registered to run again.
- */
 function launchWorker(staging, workerArgs) {
   const bundle = path.join(staging, 'CindyLocalInstall.app');
   const macosDir = path.join(bundle, 'Contents', 'MacOS');
   fs.mkdirSync(macosDir, { recursive: true });
   fs.copyFileSync(WORKER_TEMPLATE, path.join(macosDir, 'worker.sh'));
-  // LaunchServices requires a native executable on newer macOS releases.
-  // Keep the existing worker and its backup/rollback protocol behind that entry.
   const launcherSource = path.join(staging, 'launcher.c');
   fs.writeFileSync(launcherSource, `#include <unistd.h>
 #include <stdlib.h>
@@ -227,7 +182,6 @@ function main() {
     fs.rmSync(LOCK_PATH, { force: true });
   }
 
-  // Remove staging folders left by earlier dry runs or failed hand-offs.
   for (const entry of fs.readdirSync(STATE_DIR)) {
     if (entry.startsWith('staging-')) fs.rmSync(path.join(STATE_DIR, entry), { recursive: true, force: true });
   }

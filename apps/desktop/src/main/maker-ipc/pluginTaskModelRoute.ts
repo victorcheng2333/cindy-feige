@@ -15,8 +15,6 @@ import { PluginTaskError } from './pluginTaskService.js';
 import type { PendingAgentSwitchIntent } from './sessionAgentSwitchHandler.js';
 import type { SessionRuntimeProfile } from './sessionRuntimeControl.js';
 
-/** The caller supplies the ordinary authenticated remote catalog reader, never picker caches.
- * Revalidate on create, setModel and send/accept; a revoked source cannot borrow local namesakes. */
 export async function resolveRemotePluginTaskRoute(route: PluginTaskRoute, deps: {
   readProviders(deviceId: string): Promise<ProviderView[]>;
   readPluginEngines?: (deviceId: string) => Promise<readonly PluginEngineView[]>;
@@ -55,11 +53,6 @@ export async function resolveRemotePluginTaskRoute(route: PluginTaskRoute, deps:
   return selection;
 }
 
-/**
- * The plugin's saved "Model & tasks" choice with a run location, as the same complete
- * route an explicit request carries. null = no saved location (the local resolver applies).
- * Empty effort leaves the remote catalog default, exactly like an explicit route with ''.
- */
 export function savedPluginTaskRemoteRoute(config: {
   agentKind?: PluginTaskRoute['agentKind'] | 'claude-code' | 'antigravity';
   providerId?: string | null;
@@ -71,8 +64,6 @@ export function savedPluginTaskRemoteRoute(config: {
   const { agentDeviceId, providerId, model } = config;
   const agentKind = config.agentKind === 'claude-code' ? 'cc' : config.agentKind;
   if (!agentDeviceId || !agentKind || !providerId || !model) return null;
-  // Agy is supported by ordinary tasks, but the plugin remote route contract
-  // currently lists only cc/codex/pi. Never drop its saved remote location and run locally.
   if (agentKind === 'antigravity') {
     throw new PluginTaskError('ROUTE_UNAVAILABLE', '所选来源的模型、引擎或配置已不可用，请重新选择');
   }
@@ -100,14 +91,6 @@ function toPluginTaskAgentKind(kind: SessionRuntimeProfile['agentKind'] | Pendin
   return kind === 'claude-code' ? 'cc' : kind;
 }
 
-/**
- * Projects a plugin task's effective next-send route for `readSession`.
- *
- * Built-in runtime projections intentionally omit plugin-engine (`acp`) sessions and
- * pending switches targeting `acp`. When a plugin task has an agent-staged switch
- * crossing an `acp` boundary, project that pending intent directly so `tasks.setModel`
- * and `tasks.send` agree on the route before and after the switch lands on send.
- */
 export function resolvePluginTaskReadRoute(input: {
   row: PluginTaskSessionRouteRow;
   runtime: PluginTaskRuntimeProfileSnapshot | null;
@@ -241,15 +224,6 @@ export interface PluginTaskModelRouteWriterDeps {
   applyPendingSwitchIfIdle(taskId: string): Promise<void>;
 }
 
-/**
- * Applies a plugin task `setModel` update across built-in and plugin-engine (`acp`) routes:
- * - Same `acp` engine on the same computer: clears any pending cross-engine switch, then
- *   applies the new model/effort directly through the `acp` SET_MODEL path.
- * - Cross-engine or cross-location transition involving `acp`: stages a deferred switch via
- *   `performSessionAgentSwitch`.
- * - Built-in to built-in: reuses `sessionControlService.setSessionRuntime`, forcing
- *   `harness` selection when superseding a staged `acp` switch.
- */
 export async function applyPluginTaskModelRoute(
   deps: PluginTaskModelRouteWriterDeps,
   taskId: string,
@@ -387,11 +361,6 @@ export async function applyPluginTaskModelRoute(
   return { status: result.status };
 }
 
-/**
- * Normalize a shared IM project permission mode into the plugin task permission set.
- * Built-in Claude Code and plugin engines (`acp`) persist "Default / Ask each time" as
- * `'default'`, which maps to canonical `'ask'` across engines.
- */
 export function normalizeImProjectPermissionMode(
   mode: string | null | undefined,
 ): GhostErrandPermissionMode {
@@ -425,11 +394,6 @@ export interface ResolveSharedImProjectPluginRouteDeps {
   isRemotePluginEngineDisabled?(deviceId: string, providerId: string): boolean;
 }
 
-/**
- * Admits a shared IM project configuration (`resolveSharedImProjectConfig`) for plugin tasks,
- * including local and remote/shared plugin engines (`acp`), so `tasks.create`, `tasks.followImProject`
- * and `tasks.imProjectConfig` accept the same engine routes as official/personal IM bots.
- */
 export async function resolveSharedImProjectPluginRoute(
   config: SharedImProjectConfigLike,
   deps: ResolveSharedImProjectPluginRouteDeps,

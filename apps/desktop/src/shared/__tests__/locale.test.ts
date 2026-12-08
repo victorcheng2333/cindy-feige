@@ -7,9 +7,6 @@ import { readStoredLocale, getEffectiveLocale } from '../../renderer/lib/localeP
 import { resolvePreferredSystemLocale, resolveSystemLocale } from '../locale';
 
 describe('desktop locale resolution', () => {
-  // Unit regression: removing the codeset before validation must not turn an
-  // invalid multiline tag into the selected locale. Existing suffix tests only
-  // covered valid input; the first invalid preference must fall through.
   it('keeps malformed multiline codesets invalid', () => {
     for (const separator of ['\n', '\r', '\u2028', '\u2029']) {
       expect(resolvePreferredSystemLocale([`ja_JP.UTF-8${separator}invalid`, 'de-DE'])).toBe('de');
@@ -45,7 +42,6 @@ describe('desktop locale resolution', () => {
     expect(resolveSystemLocale('.UTF-8')).toBe('en');
   });
 
-  // #8142: each catalog must be reachable from real OS regional language tags.
   it.each([
     ['es-MX', 'es'], ['es-419', 'es'], ['fr-CA', 'fr'], ['de-AT', 'de'],
     ['pt-PT', 'pt-PT'], ['pt-BR', 'pt-BR'], ['PT_br', 'pt-BR'],
@@ -55,7 +51,6 @@ describe('desktop locale resolution', () => {
   });
 });
 
-// Tier: unit. Test the production first-frame reader, including saved overrides and system language.
 it('starts CN in Chinese on an English OS and preserves an explicit user choice', () => {
   let saved: string | null = null;
   vi.stubGlobal('localStorage', { getItem: () => saved });

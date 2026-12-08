@@ -58,8 +58,6 @@ describe('resolveDisplayContextWindow', () => {
     })).toBe(1_000_000);
   });
 
-  // Tier: unit. Some models can omit context capacity; a fabricated 200K made
-  // a valid large conversation show 100% despite the SDK reporting no limit.
   it('keeps an unknown capacity unknown when default window is disallowed while accepting declared capacity', () => {
     expect(resolveDisplayContextWindow({ sdkContextWindow: 0, allowDefaultWindow: false })).toBe(0);
     expect(resolveDisplayContextWindow({ sdkContextWindow: 0, allowDefaultWindow: false,
@@ -109,8 +107,6 @@ describe('makerChatStore context window refresh', () => {
     makerChatStore.purgeSession(sessionId);
   });
 
-  // Tier: unit. Real crash: a context refresh frame without status text replaced the
-  // displayed status with undefined, and every render of the task view then threw.
   it('keeps the visible status when a running refresh frame omits its text', () => {
     const sessionId = 'status-text-missing';
     const base = { sessionId, tokenUsage: 0, contextTokens: 0, contextWindow: 0, isRunning: true };

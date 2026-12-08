@@ -1,12 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Agent 在另一台电脑运行(任务在本机)的标识:Agent 图标右上角加模型选择器同款的单波纹 + 点,
- * 替代标题后的芯片图标(2026-10-07 用户裁决)。
- *
- * 锁四件事:波纹不改 Agent 图标本身的大小;有 agentDeviceId 才画(本机任务,以及 2026-10-09 起
- * 远程控制的被控电脑上的任务;SSH 任务不画);右上角正显示状态点时由状态点占位;悬停说明在哪台
- * 电脑、是否离线。
- */
 import React from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +25,6 @@ vi.mock('@/hooks/useSessionPausedQueue', () => ({ useSessionPausedQueue: () => f
 vi.mock('@/features/device-link/useDeviceLinkDeviceList', () => ({
   useDeviceLinkDeviceList: () => devices.list,
 }));
-// 本机已收到的分享:`share:mine` 是别人分享给本机的供应商。
 vi.mock('@/features/provider-share/useProviderShareAgentDevices', () => ({
   useProviderShareAgentDevices: () => ({
     nameFor: (deviceId: string | null | undefined) =>
@@ -90,7 +81,6 @@ describe('VendorIcon remote signal', () => {
     expect(svgs).toHaveLength(2);
     expect(svgs[0].getAttribute('width')).toBe('13');
     expect(signal(container)).not.toBeNull();
-    // 波纹绝对定位、跟随图标取色(currentColor),不占布局。
     expect(svgs[1].getAttribute('class')).toContain('absolute');
     expect(svgs[1].getAttribute('stroke')).toBe('currentColor');
   });
@@ -105,8 +95,6 @@ describe('VendorIcon remote signal', () => {
 });
 
 describe('RemoteSourceMark', () => {
-  // 2026-10-08 用户裁决:远程供应商 Logo 与远程 Agent 图标同一种做法 —— 早先把品牌缩进方框
-  // 左下的做法让模型选择器里的 Logo 比文字低。
   it('keeps the provider logo at its own size and spot, with the signal outside its top-right', () => {
     const { container } = render(
       <RemoteSourceMark>
@@ -115,7 +103,6 @@ describe('RemoteSourceMark', () => {
     );
     const wrapper = container.firstElementChild as HTMLElement;
     const brand = container.querySelector('[data-brand]') as SVGElement;
-    // 品牌直接放在外层里:没有缩放 / 定位层，外层也不定宽高(大小跟着品牌走)。
     expect(brand.parentElement).toBe(wrapper);
     expect(wrapper.style.width).toBe('');
     expect(wrapper.style.height).toBe('');
@@ -123,7 +110,6 @@ describe('RemoteSourceMark', () => {
 
     const arc = signal(container)?.closest('svg') as SVGElement;
     expect(arc.getAttribute('class')).toContain('absolute');
-    // 波纹按 13px 品牌的比例画在右上角外侧(16 单位画布里品牌区外的 3.5 单位带)。
     expect(parseFloat(arc.style.right)).toBeCloseTo(-3.64, 2);
     expect(parseFloat(arc.style.top)).toBeCloseTo(-3.64, 2);
   });
@@ -142,11 +128,6 @@ describe('SessionStatusIcon for an Agent on another computer', () => {
     expect(getByTitle('ccAgent.sessionHeader.agentDeviceOffline:Studio Mac')).toBeTruthy();
   });
 
-  // 测试价值：
-  // - 生产入口与可观察结果：SessionStatusIcon 在远程设备分片已直连时即使目录行呈陈旧离线，也显示在线名称而非 offline。
-  // - Bug／规则依据：在线的机器不该因目录陈旧或离线投影误显离线。
-  // - 现有覆盖缺口：既有仅覆盖目录行 offline: false 且无分片的情况。
-  // - 最小失败输入：devices.list 中 online:false 同时 remoteProjectsStore 处于 connected；tier:unit。
   it('treats an agent device as online when a live synced shard is connected despite stale directory status', () => {
     devices.list = [{ deviceId: 'device-b', name: 'Studio Mac', online: false }];
     remoteProjectsStore.setDeviceSessions('device-b', 'Studio Mac', []);
@@ -157,7 +138,6 @@ describe('SessionStatusIcon for an Agent on another computer', () => {
   it('leaves tasks whose Agent runs where the task is, and SSH tasks, unmarked', () => {
     expect(signal(renderStatus({}).container)).toBeNull();
     cleanup();
-    // 被控电脑上的任务,Agent 就在被控电脑上(被控电脑投影 null)。
     expect(
       signal(renderStatus({ agentDeviceId: null, deviceLinkDeviceId: 'device-c' }).container),
     ).toBeNull();
@@ -184,7 +164,6 @@ describe('SessionStatusIcon for an Agent on another computer', () => {
     expect(signal(withDot.container)).toBeNull();
     cleanup();
 
-    // 侧栏行不在左侧画状态点(右侧状态槽承担),波纹照常显示。
     const row = renderStatus(
       { agentDeviceId: 'device-b' },
       { hasAttentionNotification: true, showAttentionDot: false },
@@ -195,7 +174,6 @@ describe('SessionStatusIcon for an Agent on another computer', () => {
 });
 
 describe('SessionStatusIcon for a task on a remotely controlled computer', () => {
-  // A 远控 B 的任务,Agent 在 C 上运行(B 投影 agentDeviceId = C)。
   it('marks the Agent icon the same way and names the computer it runs on', () => {
     const { container, getByTitle } = renderStatus({
       agentDeviceId: 'device-b',

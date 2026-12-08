@@ -50,8 +50,6 @@ export default {
     }
     await page.locator('main button[aria-haspopup]').click();
     if (ui.case.startsWith('speed')) {
-      // UI regression: the legacy composer picker exposed only a boolean Fast
-      // switch even when the Codex model advertised Ultrafast.
       await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))));
       const row = page.getByRole('option', { name: /GPT fixture/ });
       await row.hover({ position: { x: 12, y: 12 } });
@@ -78,8 +76,6 @@ export default {
       return;
     }
     if (ui.case.startsWith('compact-draft-height')) {
-      // Regression: Codex includes remote groups, Agy has one local model.
-      // Measure the real popup after animations, including the footer and tabs.
       const panel = page.locator('[data-morph-side][data-state="open"]');
       const heights = [];
       for (const engine of ['Codex', 'Agy', 'Codex']) {
@@ -97,8 +93,6 @@ export default {
       return;
     }
     if (ui.case.startsWith('compact-task-agy-height')) {
-      // UI regression: existing tasks use agentSwitch, which the draft height case does not cover.
-      // One long list and one empty tab reproduce the old height sticking on the return switch.
       const panel = page.locator('[data-morph-side][data-state="open"]');
       const list = panel.getByRole('listbox');
       const codex = panel.getByRole('tab', { name: 'Codex', exact: true });
@@ -260,7 +254,6 @@ export default {
     const tabs = page.getByRole('tablist', { name: 'Vendor switcher' });
     await tabs.waitFor();
     const panel = page.locator('[data-morph-side][data-state="open"], [data-radix-popper-content-wrapper] > [data-state="open"]');
-    // Wait for the real morph animation and its layout measurement to settle.
     await page.waitForFunction(() => {
       const tabs = document.querySelector('[role="tablist"]');
       const panel = document.querySelector('[data-morph-side][data-state="open"], [data-radix-popper-content-wrapper] > [data-state="open"]');

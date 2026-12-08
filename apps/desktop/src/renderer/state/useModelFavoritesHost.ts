@@ -20,11 +20,8 @@ export function useModelFavoritesHost(): void {
           ? accessHostRecentModels(request.ownerStamp.dataOwnerId)
             .filter(isRemoteModelFavorite).filter((item) => item.providerId.length <= MODEL_FAVORITE_TEXT_MAX_LENGTH)
           : undefined;
-        // Long local composite sources cannot be represented by the existing wire
-        // protocol. Keep them on disk without breaking older readers' entire list.
         api.reply({
           requestId: request.requestId,
-          // Agy favorites stay on this computer, like recents: older readers do not know the engine.
           items: items.filter((item) => isRemoteModelFavorite(item) && item.providerId.length <= MODEL_FAVORITE_TEXT_MAX_LENGTH),
           ...(recents ? { recents } : {}),
         });

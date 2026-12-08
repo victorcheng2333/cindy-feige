@@ -13,7 +13,6 @@ export interface JPushLifecycleDependencies {
   changed(): void;
 }
 
-/** Serialize SDK mutations; lifecycle changes invalidate work before/after every await. */
 export class JPushLifecycle {
   private owner: string | null = null;
   private generation = 0;
@@ -41,7 +40,7 @@ export class JPushLifecycle {
   disable(): Promise<void> {
     this.generation++;
     this.active = null;
-    this.deps.gate('', false); // Local redaction is synchronous, even without connectivity.
+    this.deps.gate('', false);
     this.deps.changed();
     return this.enqueue(async () => {
       const previous = await this.deps.read();
@@ -76,7 +75,6 @@ export class JPushLifecycle {
       const registration: JPushRegistration = previous?.registration ?? {
         ...this.deps.config, alias: this.deps.randomAlias(), preview,
       };
-      // Persist before SDK mutation: a lost callback must still be revocable after restart.
       await this.deps.write({ owner: owner!, registration });
       if (!current()) return false;
       await this.deps.bind(registration.alias);

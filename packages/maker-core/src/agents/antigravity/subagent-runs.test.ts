@@ -1,9 +1,3 @@
-// Tier: unit. Production entries: `createAntigravitySubagentRunsReader`, `listAntigravitySubagentRuns`,
-// `readAntigravitySubagentTranscriptPage`.
-// Gap: Agy persists detached subagents under `brain/<parent>/.system_generated/{subagents,messages}` and
-// `brain/<child>/.system_generated/logs/transcript.jsonl` without streaming child updates over ACP.
-// Minimal failing inputs: incremental transcript append, inbox completion report, system stop notice
-// leaving state ALIVE, multi-tool FIFO pairing across page/tail cursors, and symlinked transcript rejection.
 import { mkdir, mkdtemp, rm, symlink, writeFile, appendFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -94,7 +88,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         summary: 'Inspecting session.ts for race conditions.',
       });
 
-      // Append a second step and verify incremental byte-tailing adds without double-counting.
       await appendFile(
         fx.childTranscript,
         JSON.stringify({
@@ -117,7 +110,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         lastToolName: 'read_file',
       });
 
-      // System stop notice newer than last activity marks ALIVE child as stopped.
       await writeFile(
         path.join(fx.messagesDir, 'sys-stop.json'),
         JSON.stringify({
@@ -129,7 +121,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
       const stopped = await reader.readRuns(fx.parentId);
       expect(stopped[0]?.status).toBe('stopped');
 
-      // Completion message from the child resolves completed + returnedResult.
       await writeFile(
         path.join(fx.messagesDir, 'reply-1.json'),
         JSON.stringify({
@@ -145,7 +136,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         returnedResult: 'NO P0/P1 FINDINGS',
       });
 
-      // A newer parent follow-up inside the child transcript revives it to running.
       await appendFile(
         fx.childTranscript,
         JSON.stringify({
@@ -202,7 +192,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         ].join('\n') + '\n',
       );
 
-      // Page 1 stops right after PLANNER_RESPONSE (limit 2 -> parent + thinking + 2 tools = 4 entries).
       const page1 = await readAntigravitySubagentTranscriptPage(fx.stateDir, fx.childId, { limit: 2 });
       expect(page1.supported).toBe(true);
       expect(page1.nextCursor).toBeTruthy();
@@ -218,7 +207,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
       const readCallId = page1.entries[2]?.toolCallId;
       const cmdCallId = page1.entries[3]?.toolCallId;
 
-      // Page 2 pairs the two GENERIC results in FIFO order using cursor-carried pending queue.
       const page2 = await readAntigravitySubagentTranscriptPage(fx.stateDir, fx.childId, {
         cursor: page1.nextCursor,
         limit: 10,
@@ -230,7 +218,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         { role: 'tool', toolPhase: 'end', toolCallId: cmdCallId, toolName: 'run_command', isError: true, content: 'Command exited with code 1.\nTest failed' },
       ]);
 
-      // Appending a final reply and reading from tailCursor returns only the new entry.
       await appendFile(
         fx.childTranscript,
         JSON.stringify({
@@ -247,7 +234,6 @@ describe('Antigravity subagent progress and paginated transcript reader', () => 
         expect.objectContaining({ role: 'subagent', content: 'Found 1 failing auth test.' }),
       ]);
 
-      // Symlinked transcript outside stateDir must fail closed.
       const externalFile = path.join(fx.stateDir, 'outside.jsonl');
       await writeFile(externalFile, '{"type":"PLANNER_RESPONSE","content":"leaked"}\n');
       const symlinkChild = 'child-symlink';

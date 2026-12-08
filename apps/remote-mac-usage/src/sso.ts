@@ -15,7 +15,7 @@ export async function loginSso(client: CindyAuthClient, connectionId: string, si
   check();
   const url = client.buildAuthorizeUrl({ kind: 'sso', providerOrConnectionId: connectionId,
     redirectUri: endpoints.authDesktopCallbackUrl, codeChallenge: proof.challenge, state: proof.state });
-  await open(url); // macOS openExternal resolves when dispatched, not when the browser closes.
+  await open(url);
   let failures = 0;
   for (;;) {
     check();

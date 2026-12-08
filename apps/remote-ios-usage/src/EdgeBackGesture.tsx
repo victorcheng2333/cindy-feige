@@ -14,7 +14,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 
-/** Left-edge only: ordinary horizontal content and vertical scrolling keep ownership. */
 export function EdgeBackGesture({
   children,
   enabled,

@@ -17,7 +17,6 @@ export class EncryptedSessionStore implements SessionStore {
     try {
       const value = JSON.parse(await readFile(join(this.directory, 'view.json'), 'utf8'));
       if (!value || typeof value.ownerId !== 'string') return null;
-      // Older versions stored a single device; keep that explicit choice on upgrade.
       const ids = value.deviceIds ?? (typeof value.deviceId === 'string' ? [value.deviceId] : value.deviceId === null ? [] : null);
       const order = value.deviceOrder ?? [];
       const validIds = (list: unknown): list is string[] => Array.isArray(list) && list.every(id => typeof id === 'string' && id.trim() && id.length <= 254);

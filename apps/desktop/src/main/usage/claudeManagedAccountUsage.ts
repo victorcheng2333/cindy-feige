@@ -33,15 +33,13 @@ function createState(context: ClaudeRuntimeEventContext, home: string) {
           if (!loaded && current() && value.revision === context.runtime!.revision)
             snapshot = value.snapshot ?? null;
         }
-      } catch { /* Optional cached display. */ }
+      } catch { }
       loaded = true;
     }
     return current() ? snapshot : null;
   };
   const record = async (value: ClaudeSubscriptionUsageSnapshot | null) => {
     if (!current()) return;
-    // The first SDK event after restart may contain only status. Hydrate this
-    // login's saved windows before merging; missing event fields aren't clears.
     if (value) await readCachedSnapshot();
     if (!current()) return;
     loaded = true;
@@ -58,7 +56,7 @@ function createState(context: ClaudeRuntimeEventContext, home: string) {
       } finally { await fs.rm(temp, { force: true }); }
     });
     serial = next;
-    await next.catch(() => {}); // Presentation doesn't depend on a writable optional cache.
+    await next.catch(() => {});
   };
   const reader = createClaudeSubscriptionUsageReader({
     now: Date.now,
@@ -90,7 +88,6 @@ function state(providerId: string) {
   const key = `${scopeKey}:${providerId}:${account.revision}`;
   let value = states.get(key);
   if (!value) {
-    // An old reader keeps its own context and can no longer publish after replacement.
     for (const old of states.keys()) if (old.startsWith(`${scopeKey}:${providerId}:`)) states.delete(old);
     value = createState({ providerId, runtime: { scopeKey, revision: account.revision } }, claudeAccountHome(providerId, account));
     states.set(key, value);

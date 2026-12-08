@@ -1261,8 +1261,6 @@ describe('maker usage IPC handlers', () => {
     expect(readAgentTodayUsage).toHaveBeenCalledWith('codex');
   });
 
-  // Unit: the Agy task card's local read is only available to trusted renderers.
-  // Existing device-link coverage does not exercise the local IPC sender check.
   it('restricts Agy subscription quota to trusted calls with no arguments', async () => {
     const harness = new IpcHarness();
     const result = {
@@ -1281,7 +1279,6 @@ describe('maker usage IPC handlers', () => {
     expect(readAntigravitySubscriptionUsage).toHaveBeenCalledOnce();
   });
 
-  // Unit (2026-12-06): a task's quota card reads the Agy pool account the task runs on.
   it('reads the Agy pool account of a task only with an Agy source and a task id', async () => {
     const harness = new IpcHarness();
     const result = { providerId: 'antigravity', connected: false, status: 'unavailable', snapshot: null };
@@ -1294,7 +1291,6 @@ describe('maker usage IPC handlers', () => {
     await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'openai', 'task-1')).rejects.toThrow(/INVALID_PARAMS/);
     await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity', 42)).rejects.toThrow(/INVALID_PARAMS/);
     await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity', 'task-1', 'extra')).rejects.toThrow(/INVALID_PARAMS/);
-    // Without a task, `antigravity` itself is still not an account argument (older behavior).
     await expect(harness.invoke(MAKER_INVOKE.USAGE_ANTIGRAVITY_SUBSCRIPTION, 'antigravity')).rejects.toThrow(/INVALID_PARAMS/);
     expect(readAntigravitySubscriptionUsage).toHaveBeenCalledTimes(2);
   });

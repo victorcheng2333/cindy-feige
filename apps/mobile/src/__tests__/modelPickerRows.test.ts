@@ -1,8 +1,3 @@
-/**
- * modelPickerRows 单测:行展示派生口径对齐桌面 ModelSelector(formatContextWindow /
- * 元信息行拼接 / effort 标签三级优先 / rowEffortOf 选中 live vs 记忆 / rowFastOn 门控 /
- * budgetRowDisabled 三态)。纯逻辑,node env。
- */
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ProviderView } from '@cindy/model-providers/registry';
 
@@ -24,7 +19,6 @@ import {
   rowFastOn,
 } from '@/session/modelPickerRows';
 
-// 文案已 i18n 化;固定 zh-CN 让字面量断言与语言环境解耦(全局 mock 默认 en-US)。
 beforeAll(async () => {
   await i18n.changeLanguage('zh-CN');
 });
@@ -58,8 +52,6 @@ describe('formatContextWindow(移植桌面)', () => {
 });
 
 describe('providerDisplayTitle / formatPriceLine / buildRowMetaLine', () => {
-  // Unit regression: renamed builtins were replaced by brand names in model details.
-  // The old fixture asserted that override; exercise the user-visible metadata too.
   it('优先使用连接名称,仅 Cindy AI 保留产品名,缺名才回退', () => {
     expect(providerDisplayTitle({ id: 'anthropic', name: 'Work Claude' })).toBe('Work Claude');
     expect(providerDisplayTitle({ id: 'openai', name: 'Work Codex' })).toBe('Work Codex');
@@ -253,9 +245,6 @@ describe('effortLabelFor —— 五级优先(i18n → 模型覆盖 → capabilit
 
 
 describe('effortLabelFromRuntime —— 会话摘要按 app 语言覆盖 snapshot 标签', () => {
-  // Unit regression from iOS UAT: sessions retain the previous effort for DB
-  // compatibility when switching to a fixed-effort model. The summary must use
-  // the current model capability instead of displaying that historical value.
   it('hides historical effort values that the current model does not support', () => {
     const model = { id: 'fixed', label: 'Fixed', efforts: [], defaultEffort: null,
       effortDisplayNames: {}, supportsFastMode: false };
@@ -394,7 +383,7 @@ describe('rowFastEditable / rowFastOn(严格 per-(供应商, 模型))', () => {
 
   it('fastEditable = agent gate × 该来源条目的 supportsFastMode(同 id 跨来源可分叉)', () => {
     const openai = providerWith('openai', 'gpt-5.5', true);
-    const xd = providerWith('xd', 'gpt-5.5', false); // 网关剥 fast → false
+    const xd = providerWith('xd', 'gpt-5.5', false);
     expect(rowFastEditable({ provider: openai, modelId: 'gpt-5.5', agentKind: 'codex', hasFastModeCap: true })).toBe(true);
     expect(rowFastEditable({ provider: xd, modelId: 'gpt-5.5', agentKind: 'codex', hasFastModeCap: true })).toBe(false);
     expect(rowFastEditable({ provider: openai, modelId: 'gpt-5.5', agentKind: 'codex', hasFastModeCap: false })).toBe(false);

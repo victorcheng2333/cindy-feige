@@ -3,18 +3,6 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
-/**
- * Runtime behaviour of the `SESSION_DISCARD_PROVISIONAL` handler (not a source-text assertion).
- *
- * Basis (2026-12-01, this fork's Agy review): Agy drafts are prewarmed, so typing in a new task
- * already starts agy and creates its per-task state folder. Clearing the input discarded the row
- * but left the folder: on one Mac 18 such folders (68 MB) had no task row, and nothing could ever
- * open or remove them. The controller draft path already removed the folder; this one did not.
- * Coverage gap: no test ran this handler. Minimal failing input: discard of a prewarmed draft.
- * Tier: unit. The handler is closed over inside `registerMakerIpc`; like
- * `orcaWorkerResumeCleanup.test.ts`, this slices its real source and runs it with injected
- * dependencies.
- */
 describe('discarding an unsent draft', () => {
   const source = readFileSync(new URL('../register.ts', import.meta.url), 'utf8');
   const start = source.indexOf('    MAKER_INVOKE.SESSION_DISCARD_PROVISIONAL,');

@@ -24,7 +24,6 @@ function transcript(id: string, nonce: string, address: string): Buffer {
   return Buffer.from(JSON.stringify(['cindy-screen-sharing-address', 1, id, nonce, address]));
 }
 
-/** A bounded, single-line exchange; no arbitrary requests or user data. */
 function readFrame(socket: net.Socket, receive: (value: unknown) => void): void {
   let bytes = Buffer.alloc(0);
   socket.setTimeout(SOCKET_TIMEOUT_MS, () => socket.destroy());
@@ -44,7 +43,6 @@ function readFrame(socket: net.Socket, receive: (value: unknown) => void): void 
   socket.on('data', data);
 }
 
-/** No persistent listener/key: one short lease per authenticated controller. */
 export class SystemScreenSharingProbeHost {
   private entries = new Map<string, { id: string; stop: () => void }>();
 
@@ -63,7 +61,6 @@ export class SystemScreenSharingProbeHost {
   ): Promise<SystemScreenSharingProbe | null> {
     if (!ID.test(id) || !current()) return null;
     this.stop(peer);
-    // Socket/listener budget, not a limit on devices or ordinary remote control.
     if (this.entries.size >= MAX_PENDING_PROBES) return null;
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const sockets = new Set<net.Socket>();
@@ -145,7 +142,6 @@ export class SystemScreenSharingProbeHost {
   }
 }
 
-/** Verifies the Cindy endpoint at this exact IPv4, not Apple's VNC authentication. */
 export async function verifySystemScreenSharingHost(
   address: string,
   raw: unknown,
@@ -185,7 +181,6 @@ export async function verifySystemScreenSharingHost(
       socket.destroy();
       resolve(valid && current());
     };
-    // Absolute deadline as well as idle timeout: a trickling peer cannot keep it alive.
     const timer = setTimeout(() => done(false), SOCKET_TIMEOUT_MS);
     socket.once('close', () => {
       clearTimeout(timer);

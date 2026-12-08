@@ -21,10 +21,6 @@ export interface PendingIncomingRepliesBarProps {
   onRemove(clientId: string): void;
 }
 
-/**
- * Compact, collapsed-by-default tray docked above `<ChatInput />` for queued replies
- * coming from other tasks (`session` / `orca`), keeping the chat stream uncluttered.
- */
 export function PendingIncomingRepliesBar({
   entries,
   fullQueue,

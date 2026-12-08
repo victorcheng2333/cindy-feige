@@ -16,9 +16,6 @@ const tool = (toolName = 'Bash', input: unknown = { command: 'echo hello ' + 'x'
 });
 
 describe('mobile tool projection', () => {
-  // A completed Agy edit row carries a desktop-only whole-file diff (`changes`, up to 1 MB),
-  // which pushed it over the 4 KB budget: the phone got no input and showed no diff at all.
-  // Shape from real agy 1.5.20 rows: `{ Path, Target, Replacement }` titled "File <name>".
   it('sends Agy edits without the desktop-only diff, so the phone can still draw the edit', () => {
     const wholeFile = 'line\n'.repeat(20_000);
     const input = {
@@ -38,7 +35,6 @@ describe('mobile tool projection', () => {
       });
     }
     expect(bytes(history)).toBeLessThan(4 * 1024);
-    // The host row itself is untouched.
     expect(row.content.input).toHaveProperty('changes');
   });
   it('keeps URLs inside long source literals as text even when the closing quote is truncated', () => {

@@ -1,13 +1,4 @@
 // @vitest-environment jsdom
-/**
- * Tier: unit.
- * Production entries: `UserPromptSection`, `MemorySection`, `buildSettingsSearchDocuments`,
- * real locale resources (`i18n/locales/*\/common.json`), and `HELP_KNOWLEDGE`.
- *
- * Protects UI copy, settings search, and help docs from drifting away from
- * `HARNESS_PERSONALIZATION_SUPPORT` (regression: locales hardcoded "Claude / Codex"
- * while Pi and Agy also participated).
- */
 import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
@@ -117,7 +108,6 @@ describe('Personalization & Memory UI / locale / help KB consistency', () => {
       screen.getByText((text) => text.includes('已由上方 Cindy 共享记忆接管') && text.includes('Codex')),
     ).toBeTruthy();
 
-    // MemorySection queries only the per-agent rows declared in the SSOT table
     await waitFor(() => {
       expect(makerApi.memoryGet).toHaveBeenCalledTimes(getMemorySettingsRowHarnesses().length);
       expect(makerApi.memoryGetSettingsState).toHaveBeenCalledTimes(1);

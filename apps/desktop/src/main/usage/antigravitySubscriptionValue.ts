@@ -19,7 +19,6 @@ export function estimateAntigravitySubscriptionValue(
     mergeStoredModelPriceOverride({ providerId: 'antigravity', agent: 'antigravity', modelId }, reference, overrides));
 }
 
-/** Lazily capture one catalog and preference snapshot per history read. */
 export function createAntigravityValueEstimator(
   overrides?: ReturnType<typeof readModelPriceOverridesSnapshot>,
 ) {
@@ -36,7 +35,6 @@ export function createAntigravityValueEstimator(
   };
 }
 
-/** Older Agy replies recorded the subscription route and token buckets only. */
 export function estimateHistoricalAntigravityMessage(
   meta: { turnUsageDetails?: unknown; turnCost?: unknown; turnCostUsd?: unknown } | null,
   createdAt: number | undefined,
@@ -51,7 +49,6 @@ export function estimateHistoricalAntigravityMessage(
       normalizeRegionalMoney(meta?.turnCost)?.amount ||
       (typeof meta?.turnCostUsd === 'number' && meta.turnCostUsd > 0)) return undefined;
   if (!Number.isFinite(new Date(createdAt).getTime())) return undefined;
-  // Daily usage backfills the same legacy turn by its local day; both must pick one tariff.
   const money = estimate(usage.model, usage, localDayKey(createdAt));
   if (!money?.amount) return undefined;
   return { ...usage, perModelCost: [{ model: usage.model, money }] };

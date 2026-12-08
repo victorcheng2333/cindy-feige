@@ -1,6 +1,3 @@
-/** Main-created credential reference, encrypted in the existing per-connection key store.
- * Contains no private key; the user-selected file remains the source of truth.
- */
 export const VERTEX_SERVICE_ACCOUNT_PREFIX = 'cindy-vertex-service-account-v1:';
 export interface VertexServiceAccountReference {
   credentialsPath: string;

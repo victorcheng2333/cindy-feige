@@ -94,9 +94,6 @@ it('does not add a remote shortcut or probe to the local machine', async () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-// User-requested device-row creation: an offline row must not open creation.
-// Existing shortcut tests cover remote desktop only. Unit input: disabled add
-// action, then online rerender; the same accessible control becomes usable.
 it('keeps project creation unavailable until the device is online', () => {
   const create = vi.fn();
   const renderHeader = (offline: boolean) => (
@@ -106,7 +103,6 @@ it('keeps project creation unavailable until the device is online', () => {
   );
   const view = render(renderHeader(true));
   const action = screen.getByRole('button', { name: 'New project' });
-  // ProjectsSection's trailing status slot yields when a header action receives keyboard focus.
   expect(action.getAttribute('data-device-header-action')).toBe('true');
   fireEvent.click(action);
   expect(create).not.toHaveBeenCalled();
@@ -420,11 +416,6 @@ it('explains how to grant screen recording on the remote Mac when clicked', asyn
   expect(action.getAttribute('aria-label')).not.toContain('accessibility');
 });
 
-// 测试价值：
-// - 生产入口与可观察结果：DeviceSectionHeader 在设备已建立会话同步分片但目录缺失或呈陈旧离线投影时，仍主动探测 capabilities 并展示可点击的「打开远程桌面」。
-// - Bug／规则依据：本机实机现象（会话同步已直连，远程桌面按钮却落入 checkFailed 且无法打开）。
-// - 现有覆盖缺口：既有测试均假设 useDeviceLinkDeviceList 同步拥有在线目录项。
-// - 最小失败输入：remoteProjectsStore 已连接 + fixture.devices=[] 或 { online: false, remoteControlEnabled: false }；tier:unit。
 it('probes capabilities when a live synced shard exists despite a missing or stale-offline directory row', async () => {
   act(() => {
     remoteProjectsStore.setDeviceSessions('remote', 'M5-Mac (2313)', []);
@@ -452,11 +443,6 @@ it('probes capabilities when a live synced shard exists despite a missing or sta
   expect(unavailable().getAttribute('aria-label')).toContain(i18n.t('remoteDesktop.accessRevoked'));
 });
 
-// 测试价值：
-// - 生产入口与可观察结果：DeviceSectionHeader 探测返回临时 checkFailed（NETWORK_PROBE_FAILED / null）后按有界退避自动重试并在上限后停表，链路重连或悬停可立即重查恢复，且忽略其它对端的 dataPathChangedDeviceId。
-// - Bug／规则依据：本机实机现象与审阅要求（checkFailed 卡死不再重试，且避免无关 peer 状态震荡重置计数）。
-// - 现有覆盖缺口：既有仅测试 checkInterrupted / offline 在悬停时的手动重查，未测有界退避上限、dataPathChangedDeviceId 过滤与耗尽后重连恢复。
-// - 最小失败输入：invoke 连续拒绝 Error('NETWORK_PROBE_FAILED')，再变为 capabilities；tier:unit。
 it('automatically retries checkFailed with bounded backoff and resets on reconnect or hover', async () => {
   type StatusPayload = {
     status: 'stopped' | 'connecting' | 'online';
@@ -508,8 +494,6 @@ it('automatically retries checkFailed with bounded backoff and resets on reconne
   expect(invoke).toHaveBeenCalledTimes(8);
   expect(screen.getByRole('button', { name: 'Open remote desktop' })).toBeTruthy();
 
-  // Exhaust retries on remote-2, verify unrelated peer data-path changes are ignored,
-  // and verify global onStatusChanged('online') breaks the exhausted state.
   cleanup();
   invoke.mockReset().mockRejectedValue(new Error('NETWORK_PROBE_FAILED'));
   fixture.devices = [device(), { ...device(), deviceId: 'remote-2', name: 'M3-Air' }];
@@ -546,11 +530,6 @@ it('automatically retries checkFailed with bounded backoff and resets on reconne
   expect(screen.getByRole('button', { name: 'Open remote desktop' })).toBeTruthy();
 });
 
-// 测试价值：
-// - 生产入口与可观察结果：永久关闭/不支持/锁屏未认证的远端主机不会在后台按 2s..30s 连续发起 5 轮探测，其中 DESKTOP_UNAVAILABLE 直接归类为 remoteDesktop.disabled。
-// - Bug／规则依据：server-channel-review 禁止对默认关闭远程桌面的对端做后台重试放大。
-// - 现有覆盖缺口：既有测试未区分 DESKTOP_UNAVAILABLE / NOT_SUPPORTED / DESKTOP_AUTHENTICATION_REQUIRED 与瞬态失败。
-// - 最小失败输入：invoke 分别拒绝上述三类错误并推进 60s；tier:unit。
 it.each([
   ['DESKTOP_UNAVAILABLE', 'remoteDesktop.disabled'],
   ['[NOT_SUPPORTED] requestRemoteDesktop is not available on this Host', 'remoteDesktop.shortcut.unsupported'],
@@ -568,11 +547,6 @@ it.each([
   },
 );
 
-// 测试价值：
-// - 生产入口与可观察结果：窗口切到后台（onWindowHiddenChange / document.hidden）后撤除已挂自动重试计时器并暂缓重连探测，回到前台后再立即恢复探测。
-// - Bug／规则依据：engineering-conventions §8.3 要求同步监听主进程 onWindowHiddenChange 与 document.hidden。
-// - 现有覆盖缺口：既有测试均在可见窗口运行，未覆盖 visible->hidden->visible 生命周期。
-// - 最小失败输入：初始探测失败后广播 windowHidden=true 推进 60s，并触发 onPeerLinkReopened 后再恢复 visible；tier:unit。
 it('cancels retry timers while window is hidden and flushes pending reconnect when visible again', async () => {
   const hiddenListeners = new Set<(hidden: boolean) => void>();
   const reopenedListeners = new Set<(e: { deviceId: string }) => void>();
@@ -627,11 +601,6 @@ it('cancels retry timers while window is hidden and flushes pending reconnect wh
   }
 });
 
-// 测试价值：
-// - 生产入口与可观察结果：自动重试耗尽并经悬停恢复后，若打开远程桌面时再次遭遇瞬态掉线，自动重试预算会清零并在 2s 后自动恢复。
-// - Bug／规则依据：修复 autoRetryRef.current.count 在探测成功或 markUnavailable 后未清零导致后续无法自动重试的问题。
-// - 现有覆盖缺口：既有测试未覆盖「重试耗尽 → 恢复成功 → markUnavailable 再自动重试」路径。
-// - 最小失败输入：6 次失败后悬停成功，随后 openRemoteDesktop 拒绝 PEER_OFFLINE；tier:unit。
 it('resets auto-retry budget after recovery so subsequent markUnavailable auto-retries again', async () => {
   invoke.mockRejectedValue(new Error('NETWORK_PROBE_FAILED'));
   render(header());

@@ -1,28 +1,12 @@
-/**
- * Single source of truth for per-harness Personalization & Memory support.
- *
- * Consumed by:
- *  - `@cindy/maker-core` (`agents/personalization-support.ts` asserts compile-time
- *    exhaustiveness against `AgentKind` and binds each adapter via contract tests)
- *  - Desktop Settings UI (`UserPromptSection.tsx`, `MemorySection.tsx`,
- *    `PersonalizationDetails.settings-search.ts`)
- *  - Help KB and i18n copy guards
- */
-
 export type PersonalizationHarnessKind = 'claude-code' | 'codex' | 'pi' | 'antigravity';
 
 export type UserPromptDeliveryMode = 'system-prompt' | 'first-turn-context' | false;
 
 export interface HarnessPersonalizationSupport {
-  /** Brand display name (not translated across locales). */
   readonly displayName: string;
-  /** How Settings > Personalization custom instructions reach a new session. */
   readonly userPrompt: UserPromptDeliveryMode;
-  /** Whether the harness participates in Cindy shared memory (Maker Memory). */
   readonly makerMemory: boolean;
-  /** Whether the harness exposes its own toggleable native-memory row. */
   readonly nativeMemory: boolean;
-  /** Whether the harness exposes a Cindy-memory-dependent sub-row (e.g. Pi compaction digest). */
   readonly makerMemorySubSetting: boolean;
   readonly subagentModel: boolean;
   readonly serverCompaction: boolean;
@@ -94,7 +78,6 @@ export function getMakerMemoryUnsupportedHarnesses(): PersonalizationHarnessKind
   );
 }
 
-/** Harnesses that render an individual row in Settings > Personalization > Memory. */
 export function getMemorySettingsRowHarnesses(): PersonalizationHarnessKind[] {
   return HARNESS_PERSONALIZATION_ORDER.filter((kind) => {
     const support = HARNESS_PERSONALIZATION_SUPPORT[kind];
@@ -109,11 +92,6 @@ function formatCjkConjunctionList(names: readonly string[], conjunction: string)
   return `${names.slice(0, -1).join('、')} ${conjunction} ${names[names.length - 1]}`;
 }
 
-/**
- * Formats harness brand names into a locale-appropriate conjunction list for UI copy.
- * Classical Chinese variants use traditional/simplified conjunctions explicitly;
- * modern Chinese adds CJK/Latin spacing around `和`.
- */
 export function formatHarnessNameList(
   kinds: readonly PersonalizationHarnessKind[],
   locale?: string,
@@ -136,7 +114,6 @@ export function formatHarnessNameList(
       }).format(names);
     }
   } catch {
-    // Fall back below for unrecognized locale tags.
   }
 
   if (names.length === 2) return `${names[0]} and ${names[1]}`;

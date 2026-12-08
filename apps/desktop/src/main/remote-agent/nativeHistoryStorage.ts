@@ -12,7 +12,6 @@ import { migrationNativeContext } from '../session-share/migrationNativeContext'
 import { writeMigratedTranscript } from '../session-share/migrationTranscriptWriter';
 import type { NativeHistoryStorage } from './nativeHistoryTransfer';
 
-/** Reuses the task-copy native writers without importing a second Cindy task or any credentials. */
 export function nativeHistoryStorage(userDataDir: string, options?: { claudeHome?: string }): NativeHistoryStorage {
   return {
     async locate(kind, nativeId, checkpoint) {
@@ -33,7 +32,6 @@ export function nativeHistoryStorage(userDataDir: string, options?: { claudeHome
         if (!rolloutPath) throw new Error('NATIVE_HISTORY_MISSING');
         return { file: rolloutPath, state };
       }
-      // Pi resumes by absolute JSONL path. Only native history within Cindy's Pi home is transferable.
       const root = await fs.realpath(checkpoint
         ? path.join(userDataDir, 'pi-agent-home', 'sessions')
         : path.join(userDataDir, 'pi-agent-home'));
@@ -47,8 +45,6 @@ export function nativeHistoryStorage(userDataDir: string, options?: { claudeHome
       const nativeId = context.id(manifest.nativeId);
       assertCurrent();
       if (manifest.kind === 'codex') {
-        // Codex's paginated rollout reader requires rollout-<timestamp>-<uuid>.jsonl.
-        // A descriptive prefix such as rollout-relocated is not resumable.
         const updatedAt = Date.now();
         const timestamp = new Date(updatedAt).toISOString().slice(0, 19).replaceAll(':', '-');
         const written = await importSharedCodexThread({
@@ -74,8 +70,6 @@ export function nativeHistoryStorage(userDataDir: string, options?: { claudeHome
           : { agent: 'pi', sessionId: nativeId, cwd: workingDir }, assertCurrent);
       assertCurrent();
       if (manifest.kind === 'claude-code') {
-        // Import is staged in the default native home. The selected execution
-        // account copies and strictly resumes it later; no wire path selects auth.
         rememberClaudeHistoryHome(nativeId, { scopeKey: activeOwnerScopeKey(), revision: 'history-import' });
       }
       return manifest.kind === 'pi' ? target : nativeId;

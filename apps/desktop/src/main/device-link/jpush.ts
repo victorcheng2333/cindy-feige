@@ -13,8 +13,6 @@ let imported = false;
 
 function config(): JPushCredentials | null {
   if (isAppSessionBoundaryPending() || getActiveAppSession().mode !== 'cloud') return null;
-  // Explicit, local-only bootstrap. No credentials on argv or in build config.
-  // The explicit one-time import binds to the signed-in owner; later logins use their own vault.
   const file = process.env.CINDY_JPUSH_CONFIG_FILE
     ?? process.argv.find(arg => arg.startsWith('--jpush-config='))?.slice('--jpush-config='.length);
   if (!imported && file) {
@@ -45,7 +43,6 @@ function config(): JPushCredentials | null {
   return raw ? parseCredentials(JSON.parse(raw)) : null;
 }
 
-/** Called after cloud auth is ready, even before a phone connects. */
 export function initializePersonalPush(): void {
   try { config(); }
   catch { log.warn('mobile push configuration import failed'); }
@@ -72,7 +69,6 @@ function registrations(): Record<string, Registration> {
   return result;
 }
 
-/** src is supplied by authenticated host dispatch, never from invoke arguments. */
 export function registerJPushPeer(peer: string, value: unknown): { configured: boolean } {
   if (isAppSessionBoundaryPending() || !peer || peer === '__proto__') throw new Error('JPUSH_UNAVAILABLE');
   const credentials = config();
@@ -86,7 +82,6 @@ export function registerJPushPeer(peer: string, value: unknown): { configured: b
   return { configured: true };
 }
 
-/** Synchronously accepts work, then reports remote failure without exposing payloads. */
 export function enqueueJPush(payload: NotifyPayload, isLinkCurrent: () => boolean, isRevoked: (peer: string) => boolean, privateBody: string): boolean {
   try {
     const credentials = config();
@@ -99,8 +94,6 @@ export function enqueueJPush(payload: NotifyPayload, isLinkCurrent: () => boolea
       const current = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === owner
         && isLinkCurrent() && !isRevoked(peer);
       void sendJPush(credentials, registration, payload, { fetch, isCurrent: current, privateBody }).catch((error: unknown) => {
-        // Only fixed categories and numeric vendor codes may enter diagnostics.
-        // Never log the Error object, response text, payload or routing handles.
         const message = error instanceof Error ? error.message : '';
         const cause = error instanceof Error ? error.cause : undefined;
         const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;

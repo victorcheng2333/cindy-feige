@@ -2,8 +2,6 @@ import { disableShareAvailability } from './providerShareAvailabilityTransport.j
 import { createAvailabilityPolicy } from './providerShareAvailabilityPolicyCore.js';
 const policy = createAvailabilityPolicy(disableShareAvailability);
 
-// The transport imports stores that capture these callbacks during startup.
-// Hoisted entry points let that cycle finish before a policy operation runs.
 export function withAvailabilityPolicyLock<T>(work: () => Promise<T>): Promise<T> {
   return policy.withAvailabilityPolicyLock(work);
 }

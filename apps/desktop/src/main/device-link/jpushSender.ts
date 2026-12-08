@@ -2,14 +2,11 @@ import type { JPushRegistration, NotifyPayload } from '@cindy/device-link';
 
 export interface JPushCredentials { appKey: string; masterSecret: string }
 
-/** JPush custom extras are delivered at the top level of the APNs userInfo. */
 export function buildJPushRequest(registration: JPushRegistration, payload: NotifyPayload, privateBody = 'Cindy') {
   const request = {
     platform: ['ios'],
     audience: { alias: [registration.alias] },
     notification: { ios: {
-      // NSE opts into detail only when this phone still owns the current alias.
-      // On logout, offline revocation, extension failure or timeout, APNs stays generic.
       alert: { title: 'Cindy', body: privateBody },
       sound: 'default',
       category: payload.category,
@@ -30,7 +27,6 @@ export function buildJPushRequest(registration: JPushRegistration, payload: Noti
       time_to_live: 300,
     },
   };
-  // JPush's iOS notification object has a stricter byte budget than APNs itself.
   const ios = request.notification.ios;
   const detail = ios.extras.cindyPreview;
   const fits = () => Buffer.byteLength(JSON.stringify(ios), 'utf8') <= 2000;
@@ -66,7 +62,6 @@ export async function sendJPush(
   if (response.ok) return 'sent';
   const body = await response.json().catch(() => null) as { error?: { code?: number } } | null;
   if (body?.error?.code === 1011) return 'no-target';
-  // Never surface vendor response text: it can contain routing handles or request data.
   const code = body?.error?.code;
   const suffix = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 999999
     ? `_CODE_${code}` : '';

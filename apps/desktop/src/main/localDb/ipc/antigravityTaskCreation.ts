@@ -2,7 +2,6 @@ import { getDeviceLinkInvokeContext } from '../../device-link/invoke-context.js'
 import { isProviderShareAgentDeviceId } from '../../../shared/providerShare.js';
 import { throwIpcError } from '../../utils/ipcValidate.js';
 
-/** Identity is supplied by host dispatch, never by the create payload or platform. */
 export function isSameAccountTaskController(): boolean {
   const context = getDeviceLinkInvokeContext();
   return context?.sameAccountController === true && !context.sharedTask;

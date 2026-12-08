@@ -39,7 +39,6 @@ export function record(value: unknown): Record<string, unknown> {
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const text = (s: unknown, fallback = '') => typeof s === 'string' ? s.slice(0, 200) : fallback;
 const timestamp = (n: unknown) => finite(n) && n > 0 ? n : null;
-/** 上报给同账号电脑的名字带上本机电脑名，多台猫猫才分得清；与 Rust 版 compose_viewer_name 一致。 */
 export function composeViewerName(computer: string | null | undefined): string {
   const clean = (computer ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim();
   if (!clean) return '猫猫 Mac';
@@ -55,8 +54,6 @@ export function parseDevices(raw: unknown, selfId: string): Device[] {
   if (!Array.isArray(list)) throw Error('电脑列表格式不正确');
   return list.flatMap(value => {
     const d = record(value);
-    // Every Quota Cat installation is a viewer, never a quota-serving computer.
-    // Use its persistent ID namespace, not its user-visible/editable name.
     if (typeof d.deviceId !== 'string' || d.deviceId === selfId || d.deviceId.startsWith('quota-cat-') || ['ios', 'android'].includes(String(d.platform))) return [];
     return [{ deviceId: d.deviceId, name: text(d.name, '未命名电脑'), platform: text(d.platform),
       online: d.online === true, remoteControlEnabled: d.remoteControlEnabled === true && d.controlEnabled !== false,
@@ -155,7 +152,6 @@ export function validateCommand(value: unknown): Command {
   return c as unknown as Command;
 }
 
-/** Do not round a small real spend to zero, or a nearly full pool to 100%. */
 export function poolPercent(value: number): string {
   const bounded = Math.max(0, Math.min(100, value));
   if (bounded > 0 && bounded < 0.1) return '<0.1';

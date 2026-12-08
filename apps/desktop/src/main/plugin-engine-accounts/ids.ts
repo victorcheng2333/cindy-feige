@@ -1,9 +1,3 @@
-/**
- * Provider ids of plugin engines: `acp-plugin:<plugin instance>:<engine id>` is the engine's own
- * provider; `…~<8 lowercase letters or digits>` is a separate provider the user took one of its
- * accounts out into (subscription-account-pools.md 插件引擎的账号). Engine ids never contain `~`, so
- * an older Cindy reads a taken-out provider as an engine it does not know and refuses it.
- */
 import { randomBytes } from 'node:crypto';
 
 import { ACP_PLUGIN_PROVIDER_PREFIX } from '@cindy/maker-core';
@@ -14,23 +8,14 @@ import { ENGINE_KEY_RE, PROVIDER_SUFFIX_RE } from './store.js';
 
 export interface PluginEngineProviderRef {
   providerId: string;
-  /** `<plugin instance>:<engine id>`, the registry key. */
   engineKey: string;
   ghostId: string;
   harnessId: string;
-  /** Null for the engine's own provider. */
   suffix: string | null;
-  /** Non-null when this task pairs the harness with a Cindy host model provider (`…@<hostProviderId>`). */
   hostProviderId?: string;
-  /** A built-in engine (the built-in Agy), not a plugin's. */
   builtin?: true;
 }
 
-/**
- * The built-in Agy's account pool (2026-12-06). Its providers keep their own ids — `antigravity`
- * and, for an account taken out of the pool, `antigravity-<8 lowercase letters or digits>` — so
- * tasks, routes and older clients keep naming them as before. No plugin instance starts with `_`.
- */
 export { BUILTIN_AGY_ENGINE_KEY };
 const BUILTIN_AGY_PROVIDER_RE = /^antigravity(?:-([a-z0-9]{8}))?$/;
 
@@ -47,7 +32,6 @@ function parseBuiltinEngineProviderId(providerId: string): PluginEngineProviderR
   };
 }
 
-/** A provider whose accounts an engine account pool keeps: a plugin engine's or the built-in Agy's. */
 export function parseAccountEngineProviderId(providerId: unknown): PluginEngineProviderRef | null {
   if (typeof providerId !== 'string') return null;
   return parseBuiltinEngineProviderId(providerId) ?? parsePluginEngineProviderId(providerId);

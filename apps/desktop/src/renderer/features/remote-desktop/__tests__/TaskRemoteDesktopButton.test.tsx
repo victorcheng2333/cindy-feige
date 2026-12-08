@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// 测试价值：通过真实按钮入口保护远程任务的一键打开、不可用原因与失败恢复；
-// 原标题栏放错位置且不可用时隐藏导致用户找不到入口，相邻侧栏用例不覆盖此按钮。
-// 最小输入为一台在线且开放远控的电脑（及离线/拒绝/失败变体）；unit tier，单独约 4 秒。
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -238,11 +235,6 @@ it('keeps the remote desktop action clickable in the mac titlebar trailing slot'
   await act(async () => {});
 });
 
-// 测试价值：
-// - 生产入口与可观察结果：TaskRemoteDesktopButton 在目录暂缺但分片已连接时正常探测并以同步名打开，且 checkFailed 在 2s 退避后后台静默自动重试恢复，期间不闪烁转圈。
-// - Bug／规则依据：任务顶栏远程桌面按钮与侧栏共用 useRemoteDesktopAvailability，之前同样会误显 checkFailed 且不自动重试，自动重试期间还可能闪烁 spinner。
-// - 现有覆盖缺口：既有未覆盖 live shard 回退命名与 checkFailed 静默自动退避重试。
-// - 最小失败输入：fixture.devices=[] + live synced shard；以及 NETWORK_PROBE_FAILED 首次拒绝；tier:unit。
 it('falls back to live synced shard when directory omits the device and silently auto-retries checkFailed', async () => {
   fixture.devices = [];
   act(() => {
@@ -276,7 +268,6 @@ it('falls back to live synced shard when directory omits the device and silently
 
     await act(async () => vi.advanceTimersByTimeAsync(2_000));
     expect(invoke).toHaveBeenCalledTimes(2);
-    // Background auto-retry must not flicker the titlebar button into a loading spinner.
     expect(action.getAttribute('aria-busy')).toBeNull();
     expect(action.getAttribute('aria-label')).toContain(
       i18n.t('remoteDesktop.shortcut.checkFailed'),
@@ -289,10 +280,6 @@ it('falls back to live synced shard when directory omits the device and silently
   }
 });
 
-// 测试价值：经真实 TaskRemoteDesktopButton/useRemoteDesktopAvailability 入口保护
-// (1) 目录 30 分钟续期 (list -> null/loading -> same list) 不触发全员并发重探；
-// (2) remoteDesktopEnabled=false 直接短路为零 Wire RPC，翻为 true 或旧端 undefined 时按需探测；
-// (3) 真实离线/版本变更/断连/目录失效仍正确失效并重探。tier: unit (jsdom)。
 it('preserves confirmed availability across routine directory expiry renewals without re-probing', async () => {
   invoke.mockResolvedValue({ ...capabilities, enabled: false });
   const view = render(<TaskRemoteDesktopButton deviceId="remote" />);
@@ -300,7 +287,6 @@ it('preserves confirmed availability across routine directory expiry renewals wi
   expect(invoke).toHaveBeenCalledOnce();
   expect(unavailable().getAttribute('aria-label')).toContain(i18n.t('remoteDesktop.disabled'));
 
-  // Routine 30-minute display-budget renewal: directory briefly enters null/loading then restores the same peer.
   fixture.devices = null;
   fixture.requestState = { status: 'loading', error: null };
   view.rerender(<TaskRemoteDesktopButton deviceId="remote" />);
@@ -313,7 +299,6 @@ it('preserves confirmed availability across routine directory expiry renewals wi
   await act(async () => {});
   expect(invoke).toHaveBeenCalledOnce();
 
-  // Genuine version bump invalidates the cached probe and re-checks.
   invoke.mockResolvedValueOnce(capabilities);
   fixture.devices = [{ ...device(), appVersion: '2' }];
   view.rerender(<TaskRemoteDesktopButton deviceId="remote" />);
@@ -321,7 +306,6 @@ it('preserves confirmed availability across routine directory expiry renewals wi
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Open remote desktop' })).toBeTruthy();
 
-  // Genuine offline/online edge invalidates and re-checks.
   fixture.devices = [{ ...device(), appVersion: '2', online: false }];
   view.rerender(<TaskRemoteDesktopButton deviceId="remote" />);
   await act(async () => {});
@@ -367,23 +351,18 @@ it('short-circuits remoteDesktopEnabled=false with zero RPCs and re-probes when 
   expect(invoke).toHaveBeenCalledOnce();
   expect(screen.getByRole('button', { name: 'Open remote desktop' })).toBeTruthy();
 
-  // Real relay disconnect invalidates even if directory rows stay unchanged.
   await act(async () => {
     onStatusChanged({ status: 'connecting' });
   });
   await act(async () => {});
   expect(invoke).toHaveBeenCalledTimes(2);
 
-  // Authoritative directory invalidation also invalidates.
   await act(async () => {
     onDirectoryInvalidated();
   });
   await act(async () => {});
   expect(invoke).toHaveBeenCalledTimes(3);
 
-  // Legacy relay directory omits remoteDesktopEnabled while direct peer presence
-  // sends false then true: re-enabling must recover out of cached disabled state,
-  // and repeated true presence while already available must not re-probe.
   invoke.mockResolvedValueOnce({ ...capabilities, enabled: false });
   fixture.devices = [device()];
   view.rerender(<TaskRemoteDesktopButton deviceId="remote" />);

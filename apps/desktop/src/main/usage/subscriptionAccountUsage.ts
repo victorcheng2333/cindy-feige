@@ -31,8 +31,6 @@ export function setSubscriptionAccountUsageBroadcaster(
   clearInstantUsage = clear ?? (() => {});
 }
 
-// These are display caches. Credentials stay in the host credential store, and
-// existing reader factories retain their throttle, retry and stale-response rules.
 const readers = new Map<string, ReturnType<typeof createReader>>();
 addProviderSecretsClearedListener(() => readers.clear());
 function createReader(providerId: string) {
@@ -77,7 +75,6 @@ function createReader(providerId: string) {
   });
 }
 function reader(providerId: string) {
-  // Claude uses the separate CLI-backed reader; xAI retains its existing reader.
   if (subscriptionAccountKind(providerId) !== 'xai') return null;
   const key = `${activeOwnerScopeKey()}:${providerId}`;
   let value = readers.get(key);

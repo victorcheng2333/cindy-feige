@@ -50,7 +50,6 @@ describe("personal message bubble appearance", () => {
     }
   });
   it("keeps every text role drawn in the bubble readable, tinting only as far as needed", () => {
-    // Body, secondary and inline-code text of the mobile themes (light / dark).
     const roles = {
       light: ["#0F0F0F", "#4D4D4A", "#686864"],
       dark: ["#EDEDED", "#BDBDBD", "#999999"],
@@ -78,21 +77,17 @@ describe("personal message bubble appearance", () => {
         }
       }
     }
-    // A color that already reads well keeps its full tint.
     expect(resolveUserBubbleColors("sage", "light", roles.light)).toEqual(
       resolveUserBubbleColors("sage", "light"),
     );
   });
   it("still tints when a theme role is already below the threshold on the plain surface", () => {
-    // Desktop Cindy Light: 88% / 56% ink plus a 44% ink tertiary (#8f8f8f, 3.2:1 on
-    // white). Requiring that role used to bisect every preset down to plain white.
     const desktopLight = ["#1f1f1f", "#707070", "#8f8f8f"];
     const { background } = resolveUserBubbleColors("sage", "light", desktopLight)!;
     expect(background).not.toBe("#ffffff");
     expect(contrastRatio(background, "#707070")).toBeGreaterThanOrEqual(4.5);
   });
   it("derives reference chips as a deeper step of the bubble hue that keeps body text readable", () => {
-    // 2026-11-15: an opaque neutral theme chip (#e5e5e5) read as a grey patch on a tinted bubble.
     for (const mode of ["light", "dark"] as const) {
       for (const preference of [...USER_BUBBLE_PRESETS.slice(1), "#ff0000", "#0000ff"] as const) {
         const colors = resolveUserBubbleColors(preference, mode)!;

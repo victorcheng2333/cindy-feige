@@ -102,8 +102,6 @@ afterEach(async () => {
 });
 
 describe('ClaudeCodeAgent.forkSdkSession', () => {
-  // Unit: exercise the installed SDK's explicit store API with a bound account
-  // home. The previous mocks could not detect an incompatible SDK store contract.
   it('forks the bound home through the real SDK without changing global configuration', async () => {
     const root = await makeTempDir();
     const cwd = await fs.realpath(root);

@@ -142,8 +142,6 @@ describe('sent message atoms', () => {
   });
 });
 
-// 2026-11-15: a task reference in the user's own message rendered as underlined text on a
-// rectangular neutral highlight; it is now a chip like Desktop. Only display tokens split.
 describe('withSessionLinkTokens', () => {
   const link = `${BRAND_IDENTITY.primaryScheme}://session/s-1`;
   it('lifts labelled and bare task links out of text without touching other atoms', () => {

@@ -436,7 +436,6 @@ function UsageApp() {
                 if (busy || reading.current === epoch.current) return;
                 const generation = epoch.current;
                 setPulling(true);
-                // Feedback must never delay or interrupt the refresh request.
                 void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 void refresh().finally(() => {
                   if (generation === epoch.current) setPulling(false);

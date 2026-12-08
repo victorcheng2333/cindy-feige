@@ -77,10 +77,8 @@ export type SentInlineToken =
   | { kind: 'slash'; text: string }
   | { kind: 'pasted'; text: string; display: string }
   | { kind: 'quote'; quote: ChatQuote }
-  /** A task / message deep link in the user's own message, drawn as a reference chip. */
   | { kind: 'session'; url: string; label: string | null };
 
-/** Split exact persisted ranges without guessing from repeated text. */
 export function buildSentInlineTokens(
   content: string,
   pastedTextRanges: readonly SentPastedTextRange[] = [],
@@ -112,7 +110,6 @@ export function buildSentInlineTokens(
   return tokens;
 }
 
-/** Locate each parsed text island in the original quote wire text. */
 export function locateChatQuoteTextSegmentStarts(
   content: string,
   segments: readonly ChatQuoteSegment[],
@@ -148,11 +145,6 @@ export function projectSentRanges<T extends { start: number; end: number }>(
     }));
 }
 
-/**
- * Replace quote wire blocks with quote tokens while preserving atom ranges
- * inside every text island. Keeping every segment in one ordered stream is
- * what lets sent messages render `quote A -> reply A -> quote B -> reply B`.
- */
 export function buildVisibleSentInlineTokens(
   source: string,
   segments: readonly ChatQuoteSegment[],
@@ -198,11 +190,6 @@ export function sentInlineTokensDisplayText(tokens: readonly SentInlineToken[]):
   return display.trimEnd();
 }
 
-/**
- * Display-only: lift task / message deep links (`[label](cindy://session/...)` or a bare
- * link) out of text tokens so the sent bubble draws them as reference chips, like
- * Desktop. Draft restore and share projection keep using the unsplit tokens.
- */
 export function withSessionLinkTokens(tokens: readonly SentInlineToken[]): SentInlineToken[] {
   const result: SentInlineToken[] = [];
   for (const token of tokens) {

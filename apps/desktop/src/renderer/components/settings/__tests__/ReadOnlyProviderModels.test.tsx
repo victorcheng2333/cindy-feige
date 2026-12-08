@@ -43,8 +43,6 @@ describe('ReadOnlyProviderModelSection refresh', () => {
   });
 });
 
-// #6208 / unit: real catalog projection and rendered rows. Existing refresh
-// tests had no models; two route IDs with one display name were indistinguishable.
 it('keeps different route IDs visible while deduplicating the same ID across engines', () => {
   const model = (id: string) => ({ id, name: 'GPT-6.1-Sol', contextWindow: 32000, efforts: [], defaultEffort: null, defaultEnabled: true });
   const provider: ProviderView = {
@@ -61,9 +59,6 @@ it('keeps different route IDs visible while deduplicating the same ID across eng
   expect(screen.getByText('chatgpt/gpt-6.1-sol')).toBeTruthy();
 });
 
-// unit: an own computer's shared Agy provider listed "0 models" because only
-// Claude Code / Codex / Pi rows were counted. Minimal failing input: an
-// antigravity-only provider with one model enabled on that computer.
 it('counts the models an Agy provider opens on the other computer', () => {
   const model = (id: string, defaultEnabled: boolean) => ({ id, name: id, contextWindow: 1000000, efforts: [], defaultEffort: null, defaultEnabled });
   const provider: ProviderView = {

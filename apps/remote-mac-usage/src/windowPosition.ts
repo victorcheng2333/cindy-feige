@@ -1,6 +1,5 @@
 interface Rect { x: number; y: number; width: number; height: number }
 
-/** Electron's native setPosition accepts integer DIP coordinates, including on Retina. */
 export function trayWindowPosition(tray: Rect, workArea: Rect, size: [number, number]): [number, number] {
   const [width, height] = size;
   return [

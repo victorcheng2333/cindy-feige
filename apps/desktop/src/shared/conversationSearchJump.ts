@@ -1,15 +1,12 @@
-/** 会话搜索 / 消息深链共用的消息定位意图。 */
 export interface ConversationSearchJump {
   kind: 'conversation-search';
   sessionId: string;
   messageId: string;
   messageIdKind?: 'id' | 'clientId';
   messageClientId: string;
-  /** External message links locate the reply without the search-result emphasis. */
   highlight?: boolean;
 }
 
-/** 跨路由、tab 持久化和 RSB 子窗口 IPC 共用的运行时归一化。 */
 export function parseConversationSearchJump(raw: unknown): ConversationSearchJump | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as {

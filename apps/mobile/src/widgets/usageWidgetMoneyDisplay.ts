@@ -52,13 +52,6 @@ function convertSourceForMoneyDisplay(
   };
 }
 
-/**
- * Presentation-only projection of a raw desktop widget snapshot into the device's
- * selected display currency (original / USD / CNY). Mixed-currency desktop snapshots
- * arrive with an `≈ ¥` or `≈ $` symbol and are converted when their base currency differs
- * from the target preference; callers retain raw snapshots in `rawStates` so rate edits
- * re-project without double-converting.
- */
 export function projectUsageWidgetSnapshotForMoneyDisplay(
   snapshot: MobileUsageWidgetSnapshot,
   preferences: MoneyDisplayPreferences,

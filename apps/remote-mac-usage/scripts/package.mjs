@@ -36,8 +36,6 @@ await flipFuses(app, { version: FuseVersion.V1, [FuseV1Options.RunAsNode]: false
   [FuseV1Options.OnlyLoadAppFromAsar]: true });
 const entitlements = join(out, 'entitlements.plist');
 await writeFile(entitlements, '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>');
-// Sign executable code and nested bundles. Locale packs/images/ASAR are covered by
-// their containing bundle's resource seal; they are not individually executable code.
 const nonCodeResource = file => {
   if (statSync(file).isDirectory()) return !/\.(app|framework)$/.test(file);
   const fd = openSync(file, 'r'), header = Buffer.alloc(4);
@@ -45,7 +43,6 @@ const nonCodeResource = file => {
   finally { closeSync(fd); }
   return ![0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca, 0xcafebabf, 0xbfbafeca].includes(header.readUInt32BE());
 };
-// osx-sign 1.3.3 normalizes a single predicate; its array normalizer drops arrays.
 await signAsync({ app, identity, platform: 'darwin', type: 'distribution', ignore: nonCodeResource,
   optionsForFile: () => ({ hardenedRuntime: true, entitlements }), preAutoEntitlements: false });
 execFileSync('codesign', ['--verify', '--deep', '--strict', app], { stdio: 'inherit' });

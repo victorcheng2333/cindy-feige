@@ -1,17 +1,3 @@
-/**
- * 测试价值
- * - 生产入口与可观察结果：LockedUseController.prepare / tick / touched / unlocked；观察是否先盖
- *   隐私屏再解锁、何时重新锁屏、暂停与恢复、告诉 Agent 的拒绝原因。
- * - 规则依据：docs/product-rules/locked-use.md（2026-11-16 主人裁决）「流程」「谁能触发解锁」
- *   「保存密码」：遮罩没盖好不解锁；有人碰电脑就锁屏并暂停到主人手动解锁；密码失效不往锁屏填。
- * - 现有覆盖缺口：新模块；awayGuard.test.ts 只覆盖遮罩本身，不覆盖解锁与重新锁屏的时序。
- * - 最小失败输入：遮罩建立失败；盖遮罩时或解锁进行中有人碰电脑（不解锁 / 解锁完成后立刻再锁）；
- *   解锁后任务一直在用电脑（不能按 2 分钟空闲锁回）；撤遮罩时没真锁屏（2026-11-16 实测：任务结束后
- *   桌面被打开）；锁屏后使用期间别的任务、插件、远程桌面或系统屏幕共享、安全键盘输入
- *   （2026-11-16 安全审阅：都能不经密码使用已解锁的电脑）；本机解锁的
- *   系统事件晚到（不能当成主人手动解锁而解除暂停）；任务停止运行；保存的密码被系统拒绝。
- * - tier：unit，内存 fake，无 Electron / 原生进程。
- */
 import { describe, expect, it } from 'vitest';
 import { LOCKED_USE_IDLE_MS, LockedUseController, type LockedUseDeps } from '../lockedUse';
 
@@ -26,7 +12,6 @@ function setup(overrides: Partial<LockedUseDeps> = {}) {
     secure: false,
     coverFails: false,
     unlockError: null as string | null,
-    /** Runs inside the native unlock, before it returns. */
     duringUnlock: null as (() => void) | null,
     events: [] as string[],
   };
@@ -46,7 +31,7 @@ function setup(overrides: Partial<LockedUseDeps> = {}) {
     covered: () => state.covered,
     uncover: async (reason) => {
       state.events.push(`uncover:${reason}`);
-      if (state.covered && !state.locked) state.locked = true; // The cover ends in the real lock.
+      if (state.covered && !state.locked) state.locked = true;
       state.covered = false;
     },
     unlock: async () => {
@@ -72,7 +57,7 @@ describe('LockedUseController', () => {
     const { state, controller } = setup();
     await expect(controller.prepare('task-1')).resolves.toBe('unlocked');
     expect(state.events).toEqual(['cover', 'unlock']);
-    controller.unlocked(); // The system's event for Cindy's own unlock.
+    controller.unlocked();
     await controller.tick();
     expect(state.locked).toBe(false);
     state.running = false;
@@ -80,7 +65,6 @@ describe('LockedUseController', () => {
     expect(state.events.at(-1)).toBe('uncover:finished');
     expect(state.locked).toBe(true);
 
-    // A task that keeps using the computer keeps the Mac; once it goes quiet, the Mac is locked.
     state.running = true;
     state.now += 60_000;
     await expect(controller.prepare('task-1')).resolves.toBe('unlocked');
@@ -109,21 +93,20 @@ describe('LockedUseController', () => {
   it('locks again and pauses when someone touches the Mac during the unlock, until the owner unlocks', async () => {
     const { state, controller } = setup();
     state.duringUnlock = () => {
-      state.covered = false; // The helper locked on the touch and the cover ended.
+      state.covered = false;
       controller.touched();
     };
     await expect(controller.prepare('task-1')).resolves.toBe('paused');
     expect(state.events).toEqual(['cover', 'unlock', 'cancel', 'lock', 'uncover:unlock no longer wanted']);
     expect(state.locked).toBe(true);
 
-    // The late system event of that unlock is not the owner unlocking by hand.
     controller.unlocked();
     state.duringUnlock = null;
     await expect(controller.prepare('task-1')).resolves.toBe('paused');
 
     state.now += 10_000;
-    controller.unlocked(); // The owner unlocked.
-    state.locked = true; // ...and the Mac locked again later.
+    controller.unlocked();
+    state.locked = true;
     await expect(controller.prepare('task-1')).resolves.toBe('unlocked');
   });
 
@@ -131,7 +114,7 @@ describe('LockedUseController', () => {
     const { state, controller } = setup({
       cover: async () => {
         state.events.push('cover');
-        controller.touched(); // The helper locked (already locked) and the cover ended.
+        controller.touched();
       },
     });
     await expect(controller.prepare('task-1')).resolves.toBe('paused');
@@ -143,7 +126,7 @@ describe('LockedUseController', () => {
     const { state, controller } = setup({
       uncover: async (reason) => {
         state.events.push(`uncover:${reason}`);
-        state.covered = false; // Removed without locking, as the 2026-11-16 build did.
+        state.covered = false;
       },
     });
     await controller.prepare('task-1');
@@ -163,7 +146,6 @@ describe('LockedUseController', () => {
     state.running = false;
     await controller.tick();
     expect(state.locked).toBe(true);
-    // Once locked again, a plugin call is not refused; it simply meets the lock screen.
     await expect(controller.prepare(null)).resolves.toBe('not_locked');
   });
 

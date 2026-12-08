@@ -15,8 +15,6 @@ import { createRnWebSocket } from "./socket";
 import { selectCodexUsageForModel } from "../../../packages/maker-shared/src/codexUsageBuckets";
 const SESSION_KEY = "usage-cn-session";
 const LAST_DEVICE_KEY = "usage-cn-last-device-v1";
-// Existing optional scope: read the default account itself even when the host
-// pauses its pool scheduling. Older hosts ignore the appended argument.
 const DEFAULT_ACCOUNT_USAGE_SCOPE = "default-subscription-account";
 let storageQueue: Promise<unknown> = Promise.resolve();
 function store(action: () => Promise<void>) {
@@ -192,9 +190,6 @@ export class Remote {
         response.status === 401 ? "登录已过期，请重新登录" : "设备列表读取失败",
       );
     return (await response.json()).devices.filter(
-      // Quota Cat's persistent device-id namespace identifies viewer clients.
-      // Keep actual computers even when offline or remote control is disabled;
-      // display names are user-editable and must not decide device identity.
       (d: Device) =>
         !["ios", "android"].includes(d.platform) &&
         typeof d.deviceId === "string" &&
@@ -336,7 +331,6 @@ export class Remote {
       }
       accounts.push(account);
     }
-    // Antigravity quota has a dedicated discovery read.
     const agyResult = await read("maker:usage:antigravity-subscription").then(
       value => ({ value, failed: false }),
       error => ({ value: null, failed: error?.code !== "CHANNEL_NOT_ALLOWED" }),

@@ -1,15 +1,3 @@
-/**
- * patchMessageAgentMeta.test.ts
- * ---------------------------------------------------------------------------
- * agent_meta 的 read-merge-write 补丁(per-turn 费用挂载用)。命门是 merge 语义:
- * 整列覆盖会丢 uuid / model 等 rewind / fork 锚点字段,这里逐条覆盖:
- *   - 已有 meta 的字段在 patch 后保留,patch 字段合并进去;
- *   - agent_meta 为 null / 损坏 JSON → 以 {} 为底,patch 字段仍写入;
- *   - 行不存在 → 返回 false 且不发 UPDATE(调用方据此跳过广播)。
- *
- * drizzle 链 mock 方式对齐 fork.test.ts(thenable chain + selectQueue)。
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { mockSend } = vi.hoisted(() => ({ mockSend: vi.fn() }));
@@ -43,7 +31,6 @@ vi.mock('../usage/modelPriceOverrideStore.js', async (load) => ({
   readModelPriceOverridesSnapshot: () => ({}),
 }));
 
-// fake drizzle:select 链按 selectQueue 顺序吐行;update 链捕获 set 的 payload。
 type SelectChain = Record<string, unknown> & {
   then: (resolve: (v: unknown) => unknown) => Promise<unknown>;
 };
@@ -178,8 +165,6 @@ describe('patchMessageAgentMeta', () => {
 });
 
 describe('extractEstimatedSessionValueEntries', () => {
-  // Unit: older Agy messages have a subscription route and tokens but no price.
-  // A later Claude turn must not change the billing identity of those messages.
   it('reopens historical Agy estimates from the saved route and date', () => {
     const details = {
       providerId: 'antigravity', billingSource: 'subscription', model: 'claude-opus-5-5',
@@ -199,8 +184,6 @@ describe('extractEstimatedSessionValueEntries', () => {
     }]);
   });
 
-  // Unit: daily usage prices the same legacy turn by its local day. Minimal failing input:
-  // an Argon turn at 01:00 Shanghai on its 2026-12-01 price change, which is still 11-30 in UTC.
   it('prices historical Agy turns on the local day used by daily usage', async () => {
     const dailySpend = await import('../localDb/dailySpend.js');
     const createdAt = Date.parse('2026-11-30T17:00:00Z');

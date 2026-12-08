@@ -35,8 +35,6 @@ const cargoOutput = execFileSync(cargoBin, ['build', '--release', '--message-for
   encoding: 'utf8',
   env,
 });
-// Cargo may redirect output through CARGO_TARGET_DIR or a configured build target.
-// Package the executable reported by this build, never a stale default-path binary.
 const binarySrc = cargoOutput.trim().split('\n').map(line => JSON.parse(line))
   .findLast(event => event.reason === 'compiler-artifact'
     && event.target?.name === 'quota-cat-rust' && event.executable)?.executable;

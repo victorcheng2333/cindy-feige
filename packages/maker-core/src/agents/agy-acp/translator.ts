@@ -1,23 +1,3 @@
-/**
- * ACP `session/update` → Cindy `AgentEvent`, one instance per session.
- *
- * The instance outlives turns so a tool call that starts during autonomous
- * background work and finishes inside a later prompt keeps a single card.
- * `finish()` closes the current turn; whether events belong to a turn or to
- * background work is decided by the session when it emits them.
- *
- * Event payloads follow the shapes the other engines already emit (see
- * `agents/pi/translator.ts`), so the renderer, persistence and IM channels need
- * no ACP-specific branch:
- *  - text:      `{ text, isFinal: false }` deltas, then `{ text, isFinal: true, isFullText: true }` per segment
- *  - thinking:  `stage: 'start' | 'delta' | 'final'` with a stable `blockId`
- *  - tools:     `tool_use` (including input patches), then paired results when the call settles
- *  - turn end:  `done` with `result` = last non-empty assistant segment
- *
- * Usage, configuration and session-info updates are session state and are
- * handled by `AcpSession`, not here.
- */
-
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createTwoFilesPatch } from 'diff';
@@ -42,7 +22,6 @@ const OUTPUT_LIMIT_MESSAGE = 'The model reached its output limit. The response m
 interface ToolState extends AcpToolCallFields {
   settled: boolean;
   startedAt: number;
-  /** Codex-shaped `changes` from a completed edit's diff, so the row shows a diff and +N/-N. */
   fileChanges?: AcpFileChange[];
 }
 
@@ -52,14 +31,9 @@ interface AcpFileChange {
   diff: string;
 }
 
-/** agy's `generate_image` result text (agy 1.5.x: "Generated image is saved at %s."). */
 const GENERATED_IMAGE_PREFIX = 'Generated image is saved at ';
 const IMAGE_FILE = /\.(?:png|jpe?g|gif|webp)$/i;
 
-/**
- * The path in `generate_image`'s result: the line that starts with agy's sentence, found without
- * a regex (the text is model-controlled and may be large).
- */
 function generatedImagePath(text: string): string | undefined {
   let at = text.indexOf(GENERATED_IMAGE_PREFIX);
   while (at > 0 && text[at - 1] !== '\n') at = text.indexOf(GENERATED_IMAGE_PREFIX, at + 1);
@@ -70,13 +44,6 @@ function generatedImagePath(text: string): string | undefined {
   return isAbsolute(path) && IMAGE_FILE.test(path) ? path : undefined;
 }
 
-/**
- * Images a completed Agy tool produced, kept with its tool step like Codex `view_image`: ACP
- * image content blocks, and the file agy's own `generate_image` tool saved. Only that tool's
- * result names a file: text from pages, files, commands or MCP tools that happens to contain the
- * same sentence never pulls a local file into the task. The host keeps it only if the bytes are
- * an image.
- */
 function agyToolMedia(tool: ToolState, renderedText: string): NativeToolMedia[] {
   const blocks = (tool.content ?? []).map((entry) => {
     const item = entry !== null && typeof entry === 'object' ? entry as Record<string, unknown> : null;
@@ -89,34 +56,18 @@ function agyToolMedia(tool: ToolState, renderedText: string): NativeToolMedia[] 
   return media;
 }
 
-/**
- * Larger edits keep the plain row; the diff then stays in the tool result only. The first bound
- * keeps the synchronous diff in the event path cheap; the second bounds what the row stores
- * (a rewrite of most of a file makes a patch as large as the file).
- */
 const MAX_ROW_DIFF_SOURCE_CHARS = 256_000;
 const MAX_ROW_DIFF_CHARS = 128_000;
-/**
- * A diff of mostly different lines is slow (8,000 changed lines took 11.8 s, in the desktop main
- * process where Agy runs); every Agy diff gives up early instead.
- */
 const DIFF_LIMITS = { context: 3, maxEditLength: 4_000, timeout: 100 } as const;
 
-/** Above this the result text skips the diff without even splitting the files into lines. */
 const MAX_RESULT_DIFF_SOURCE_CHARS = 1_000_000;
 
-/** Unified diff of one file, or `undefined` when it is too large to compute quickly. */
 function boundedFilePatch(path: string, oldText: string, newText: string): string | undefined {
   if (oldText.length + newText.length > MAX_RESULT_DIFF_SOURCE_CHARS) return undefined;
-  // A new or emptied file is a linear diff, however many lines: no edit-length limit for it.
   const limits = oldText && newText ? DIFF_LIMITS : { context: DIFF_LIMITS.context, timeout: DIFF_LIMITS.timeout };
   return createTwoFilesPatch(path, path, oldText, newText, undefined, undefined, limits);
 }
 
-/**
- * Agy attaches the whole file before and after to a completed edit (`oldText` is `null` for a new
- * file). Shape it like Codex `file_change` so the existing diff view and stats render it.
- */
 function completedEditChanges(content: readonly unknown[] | undefined): AcpFileChange[] | undefined {
   const changes: AcpFileChange[] = [];
   let size = 0;
@@ -161,20 +112,15 @@ export interface AcpLaunchedSubagent {
 }
 
 export interface AcpUpdateTranslatorOptions {
-  /** Unique per session; keeps thinking block ids distinct. */
   blockIdPrefix: string;
   now?: () => number;
-  /** Enables Antigravity `invoke_subagent` → `agent_task_update` lifecycle events. */
   emitAgySubagentTasks?: boolean;
-  /** MCP servers handed to the session, to recognise `mcp_<server>_<tool>` calls. */
   mcpServerNames?: readonly string[];
   onSubagentLaunched?: (launch: AcpLaunchedSubagent) => void;
-  /** Fired whenever a subagent launcher (`invoke_subagent` / `swarm add`) completes, even without a childId in tool output. */
   onSubagentLauncherCompleted?: (startedAt: number) => void;
   onSubagentsKilled?: (childIds: readonly string[] | 'all') => void;
   onSubagentMessaged?: (childId: string) => void;
   classifyWarning?: (text: string) => AcpWarningClassification | undefined;
-  /** Optional classifier for a bare `refusal` stopReason (no assistant reply text). */
   classifyRefusal?: () => AcpWarningClassification | undefined;
 }
 
@@ -221,7 +167,6 @@ function contentBlockText(block: AcpRecord): string {
   }
 }
 
-/** Counted without splitting: the text may be many megabytes. */
 function lineCount(text: string): number {
   if (!text) return 0;
   let lines = 0;
@@ -229,7 +174,6 @@ function lineCount(text: string): number {
   return text.endsWith('\n') ? lines : lines + 1;
 }
 
-/** Renders ACP tool call content (text, diffs, terminal refs) as the detail-panel text. */
 export function renderAcpToolContent(content: readonly unknown[] | undefined, rawOutput: unknown): string {
   const parts: string[] = [];
   for (const entry of content ?? []) {
@@ -255,7 +199,6 @@ export function renderAcpToolContent(content: readonly unknown[] | undefined, ra
   return clip(parts.join('\n'));
 }
 
-/** Display name for a tool card / permission prompt: the agent's human title first. */
 export function acpToolDisplayName(fields: Pick<AcpToolCallFields, 'title' | 'name' | 'kind'>): string {
   return fields.title ?? fields.name ?? fields.kind ?? 'tool';
 }
@@ -398,8 +341,6 @@ export class AcpUpdateTranslator {
       }
       case 'tool_call':
       case 'tool_call_update': {
-        // Agents use the two interchangeably (ACP v2 RFD "tool-call-updates"):
-        // treat both as an upsert keyed by toolCallId.
         const fields = normalizeToolCallFields(update);
         if (fields) this.upsertTool(fields, events);
         return events;
@@ -420,17 +361,12 @@ export class AcpUpdateTranslator {
     }
   }
 
-  /**
-   * Registers a tool call seen outside `session/update` (the permission request
-   * carries one) so its card exists before the user is asked about it.
-   */
   noteToolCall(fields: AcpToolCallFields): AgentEvent[] {
     const events: AgentEvent[] = [];
     this.upsertTool(fields, events);
     return events;
   }
 
-  /** Closes open text / thinking segments without ending the turn (used before a new turn starts). */
   flushPending(): AgentEvent[] {
     const events: AgentEvent[] = [];
     this.flushText(events);
@@ -438,12 +374,10 @@ export class AcpUpdateTranslator {
     return events;
   }
 
-  /** The tool call merged across all its updates (later updates may omit `kind`, title, input). */
   getToolCall(toolCallId: string): AcpToolCallFields | undefined {
     return this.tools.get(toolCallId);
   }
 
-  /** True while at least one non-daemon tool call has not yet received a terminal status. */
   hasPendingNonDaemonTools(): boolean {
     for (const tool of this.tools.values()) {
       if (!tool.settled && !isDaemonToolInput(tool.rawInput)) return true;
@@ -451,17 +385,14 @@ export class AcpUpdateTranslator {
     return false;
   }
 
-  /** True when a fire-and-forget async launcher (e.g. `invoke_subagent`, `schedule`, `run_workflow`) succeeded since last cleared. */
   hasAwaitingAsyncLaunch(): boolean {
     return this.awaitingSubagentLaunch || this.awaitingOtherAsyncLaunch;
   }
 
-  /** True when the pending async launch(es) consist solely of subagents (no timers/workflows). */
   hasAwaitingSubagentOnlyLaunch(): boolean {
     return this.awaitingSubagentLaunch && !this.awaitingOtherAsyncLaunch;
   }
 
-  /** True when a non-subagent async launcher (e.g. `schedule`, `run_workflow`) succeeded since last cleared. */
   hasAwaitingOtherAsyncLaunch(): boolean {
     return this.awaitingOtherAsyncLaunch;
   }
@@ -483,15 +414,10 @@ export class AcpUpdateTranslator {
     return this.segmentText.length > 0;
   }
 
-  /** True when the current turn has produced non-warning assistant text. */
   hasResponseText(): boolean {
     return this.lastText.trim().length > 0 || (this.segmentText.trim().length > 0 && !this.holdingWarning);
   }
 
-  /**
-   * Evaluates and consumes a held `⚠` warning segment when a prompt settles with `end_turn`
-   * or `refusal`. Returns the classified failure if matched, leaving normal text intact otherwise.
-   */
   consumeHeldWarningFailure(stopReason: AcpStopReason): AcpWarningClassification | undefined {
     if (!this.holdingWarning || (stopReason !== 'end_turn' && stopReason !== 'refusal')) {
       return undefined;
@@ -504,7 +430,6 @@ export class AcpUpdateTranslator {
     return failure;
   }
 
-  /** Ends the current turn: closes segments, settles open tool calls, emits `done` or a terminal `error`. */
   finish(outcome: AcpTurnOutcome): AgentEvent[] {
     if ('stopReason' in outcome) {
       const failure = this.consumeHeldWarningFailure(outcome.stopReason);
@@ -514,8 +439,6 @@ export class AcpUpdateTranslator {
       const refusalFailure = this.options.classifyRefusal?.();
       if (refusalFailure) outcome = { ...refusalFailure, usage: outcome.usage };
     }
-    // ACP `max_tokens` means the reply was cut off. Report it as the shared `output-limit`
-    // stop (as Pi does) so the user is told the answer is incomplete; streamed text stays.
     if ('stopReason' in outcome && outcome.stopReason === 'max_tokens') {
       outcome = {
         error: OUTPUT_LIMIT_MESSAGE,
@@ -524,8 +447,6 @@ export class AcpUpdateTranslator {
         ...(outcome.usage ? { usage: outcome.usage } : {}),
       };
     }
-    // If an external outcome watcher promoted a warning-shaped message to a terminal error,
-    // drop the raw held warning banner instead of echoing it as a normal assistant reply.
     if (this.holdingWarning && 'error' in outcome) {
       this.segmentText = '';
       this.segmentMessageId = undefined;
@@ -535,8 +456,6 @@ export class AcpUpdateTranslator {
     const interrupted = 'error' in outcome || outcome.stopReason === 'cancelled';
     for (const tool of this.tools.values()) {
       if (tool.settled) continue;
-      // An agent that ends the turn without a final status still ran the tool;
-      // only a cancelled or failed turn marks unfinished calls as failed.
       this.settleTool(tool, events, interrupted ? 'interrupted' : 'done');
     }
     this.tools.clear();
@@ -559,7 +478,6 @@ export class AcpUpdateTranslator {
             ? { usageResetAt: outcome.usageResetAt }
             : {}),
           ...(outcome.usage ? { usage: outcome.usage } : {}),
-          // Consumers may settle on this error and ignore a paired done; keep the partial reply.
           ...(outcome.reason === 'output-limit' && result ? { result } : {}),
         },
       });
@@ -583,7 +501,6 @@ export class AcpUpdateTranslator {
     if (signature === this.lastPlanSignature) return;
     this.lastPlanSignature = signature;
     this.planId ??= `${this.options.blockIdPrefix}-plan-${++this.planSeq}`;
-    // The existing plan card consumes native checklist snapshots from every harness.
     events.push({ type: 'tool_use', data: {
       toolUseId: this.planId, toolName: 'update_plan', runtimeActivity: 'snapshot', input: { plan },
     } });
@@ -611,7 +528,6 @@ export class AcpUpdateTranslator {
       this.tools.set(fields.toolCallId, tool);
       this.emitToolUse(tool, events);
     } else {
-      // Later updates replace only the fields they carry.
       const prevTitle = tool.title;
       const prevKind = tool.kind;
       const prevLocation = tool.locations?.[0]?.path;
@@ -658,8 +574,6 @@ export class AcpUpdateTranslator {
       ? tool.rawInput
       : tool.rawInput === undefined ? {} : { value: tool.rawInput };
     const locationPath = tool.locations?.[0]?.path;
-    // Plugin result cards and MCP rows pair on `mcpToolName` and read the tool's own arguments
-    // (`ghost_id`, ...), which Agy nests in `call_mcp_tool { ServerName, ToolName, Arguments }`.
     const mcp = readAgyMcpCall(tool, this.options.mcpServerNames ?? []);
     let input: unknown = mcp
       ? { ...mcp.args, acpMcpServer: mcp.server, acpMcpTool: mcp.tool }

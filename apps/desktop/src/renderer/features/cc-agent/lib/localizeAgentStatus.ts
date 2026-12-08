@@ -40,7 +40,6 @@ function normalizeStaticStatus(status: string): string {
     .toLowerCase();
 }
 
-/** A queued location switch applies to preparation; a live turn keeps its current location. */
 export function statusAgentLocation(
   current: string | null | undefined,
   pending: string | null | undefined,
@@ -49,7 +48,6 @@ export function statusAgentLocation(
   return !isRunning && pending !== undefined ? pending : current ?? null;
 }
 
-/** Only replace the initial generic status; never hide real work or interaction states. */
 export function remoteResponsePendingStatus(
   status: string,
   agentDeviceId: string | null | undefined,
@@ -64,19 +62,14 @@ export function remoteResponsePendingStatus(
   return hasTurnResponse(messages) ? status : 'Waiting for remote response';
 }
 
-/** Transcript order also works when a fast response arrives before the view sees running. */
 export function hasTurnResponse(messages: readonly Message[], inputClientId?: string): boolean {
-  // A local send can precede its transcript echo. Until that input boundary is
-  // present, activity in the old transcript cannot settle the new preparation.
   let inputSeen = !inputClientId;
   let response = false;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (message.parentToolUseId && isSubagentParentToolUseId(message.parentToolUseId)) continue;
     if (message.role === 'user' && message.clientId === inputClientId) inputSeen = true;
-    // Steers belong to the existing turn, so they must not restart its preparation label.
     if (message.role === 'user' && message.delivery !== 'steer' && !message.isSyntheticTrigger) break;
-    // Use transcript boundaries rather than comparing clocks on two computers.
     if (message.systemCardType) continue;
     if (message.role === 'tool_use' || message.role === 'tool_result'
       || message.role === 'thinking'
@@ -88,10 +81,6 @@ export function hasTurnResponse(messages: readonly Message[], inputClientId?: st
   return inputSeen && response;
 }
 
-/** Plain composer copy uses the same runtime status as the task status bar.
- * Pi reports Working for both text and reasoning, so prefer its live blocks.
- * Completed text is never evidence that the product turn has finished.
- */
 export function resolvePlainAgentPhase(
   status: string,
   messages: readonly Message[],
@@ -101,7 +90,6 @@ export function resolvePlainAgentPhase(
   if (normalized === 'waiting on approval' || normalized === 'waiting on input') {
     return normalized === 'waiting on approval' ? 'waiting-approval' : 'waiting-input';
   }
-  // Runtime compaction takes priority over the preceding live text/tool block.
   if (isCompactingWorkingStatus(status)) return 'compacting';
   let thinking = false;
   let resultToolId: string | undefined;
@@ -120,7 +108,6 @@ export function resolvePlainAgentPhase(
     if (!thinking && message.role === 'assistant' && message.isStreaming && message.content.trim()) {
       return 'replying';
     }
-    // A tool boundary seals prior text; don't rediscover that text behind it.
     if (message.role === 'tool_result') {
       if (!sawResult) resultToolId = message.toolUseId;
       sawResult = true;
@@ -135,8 +122,6 @@ export function resolvePlainAgentPhase(
     if (message.role === 'assistant') break;
   }
   if (thinking || normalized === 'thinking') return 'thinking';
-  // Generating can also be a translator's between-items fallback. Only a live
-  // text block above justifies claiming a reply is currently being written.
   return 'processing';
 }
 
@@ -148,19 +133,12 @@ export function localizePlainAgentStatus(
   return t(WORKING_PHASE_KEYS[phase]);
 }
 
-/**
- * Localizes Cindy-owned Agent status chrome while preserving vendor/tool names
- * and arbitrary status text verbatim. Raw terminal stdout/stderr never passes
- * through this helper.
- */
 export function localizeAgentStatus(
   status: string,
   t: TFunction,
   activity?: { messages: readonly Message[]; startedAt: number | null },
 ): string {
   const normalized = normalizeStaticStatus(status);
-  // Generic harness statuses do not prove that text is being generated.
-  // Reuse the composer's event-based phases when live activity is available.
   if (normalized === 'generating' || normalized === 'working') {
     return activity
       ? localizePlainAgentStatus(status, activity.messages, activity.startedAt, t)

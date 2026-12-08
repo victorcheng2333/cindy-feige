@@ -1,5 +1,3 @@
-/** User-selected bubble appearance. Runtime color derivation; no platform/theme dependencies. */
-/** 按色相排列;id 是持久化值,只增不改,显示名走各端 i18n。 */
 export const USER_BUBBLE_PRESETS = [
   "default",
   "peach",
@@ -18,7 +16,6 @@ const presetHues = {
   sage: 135,
   blue: 210,
   lavender: 275,
-  // 品牌红 #DF0C27 的色相;气泡只取柔化后的浅红调,不直接使用品牌红本身。
   red: 352,
 };
 
@@ -33,7 +30,6 @@ export function parseUserBubblePreference(
     : "default";
 }
 
-/** Hues are color-picker input; output roles are generated for the current mode. */
 export function bubbleHueColor(hue: number): string {
   const h = (((hue % 360) + 360) % 360) / 60;
   const x = 1 - Math.abs((h % 2) - 1);
@@ -68,14 +64,6 @@ export function userBubbleSeed(
     : bubbleHueColor(presetHues[preference as keyof typeof presetHues]);
 }
 
-/**
- * Presets stay soft; custom colors are tinted more so the chosen hue reads clearly.
- * The light preset depth matches a familiar chat tint (owner, 2026-11-15: sage lands
- * on #e3f6e8 next to Codex's #e3f3e7). The derived foreground keeps >= 7:1. Callers
- * pass the theme text colors that are actually drawn inside the bubble (body,
- * secondary, inline code...); the tint is reduced until every one of them keeps
- * >= 4.5:1. Zero tint is the theme-neutral surface, which those roles already satisfy.
- */
 const tint = {
   preset: { light: 0.17, dark: 0.13 },
   custom: { light: 0.3, dark: 0.18 },
@@ -108,9 +96,6 @@ export function resolveUserBubbleColors(
         dark ? 27 + v * strength : 255 - (255 - v) * strength,
       ),
     );
-  // A role the theme already accepts below the threshold on the untinted surface
-  // (Desktop's 44% ink tertiary is 3.2:1 on white) cannot constrain the tint;
-  // keeping it would bisect every preset down to the plain surface.
   const constrainingRoles = textRoles.filter(
     (role) => contrastRatio(mix(0), role) >= TEXT_ROLE_MIN_CONTRAST,
   );
@@ -121,7 +106,6 @@ export function resolveUserBubbleColors(
     );
   let strength = tint[preference.startsWith("#") ? "custom" : "preset"][mode];
   if (!readable(mix(strength))) {
-    // Luminance moves monotonically with strength, so the largest readable tint is a bisection.
     let low = 0;
     let high = strength;
     for (let i = 0; i < 16; i += 1) {
@@ -136,12 +120,6 @@ export function resolveUserBubbleColors(
   return { background, foreground, border };
 }
 
-/**
- * Reference chips inside a tinted bubble: one deeper step of the same hue (40% and,
- * pressed/hovered, 70% from the bubble surface toward its border) with the bubble's
- * border, instead of the theme's opaque neutral chip. Chip text keeps >= 4.5:1 on both
- * (presets stay above 7:1; only extreme custom hues approach the floor).
- */
 export function userBubbleChipColors(colors: { background: string; border: string }) {
   const from = rgb(colors.background);
   const to = rgb(colors.border);

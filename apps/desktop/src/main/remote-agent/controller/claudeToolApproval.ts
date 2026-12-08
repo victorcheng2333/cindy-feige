@@ -1,4 +1,3 @@
-/** Approval for device-hosted Claude tools belongs to the computer that executes them. */
 import {
   annotatePermissionRequestForAutoReview, appendAutoReviewUserIntent,
   classifyShellCommand, composeAutoReviewIntentWithApprovedPlan, composeAutoReviewIntentWithClarification,
@@ -170,7 +169,6 @@ export class ClaudeToolApproval {
     const epoch = this.epoch;
     if (!this.current(epoch, signal)) throw new ToolPermissionDenied('Task authorization is not active.');
     signal = AbortSignal.any([this.cancellation.signal, ...(signal ? [signal] : [])]);
-    // Review exactly the local arguments the router/executor will use, never a supplier's verdict or scope.
     let input = mapRemoteMcpArguments(this.deps.workspace, JSON.parse(JSON.stringify(raw)), serverName) as Record<string, unknown>;
     const builtin = name.startsWith('mcp__cindy_exec__') ? name.slice('mcp__cindy_exec__'.length) : name;
     const action = name.startsWith('mcp__') && !name.startsWith('mcp__cindy_exec__')
@@ -196,8 +194,6 @@ export class ClaudeToolApproval {
       grant = { kind: 'exec', command: action.command, cwd };
     } else if (builtin === 'WebFetch' && action.kind === 'network' && action.target
       && reviewAction(action, this.deps.workspace.allRoots()) === 'prompt-each-time') {
-      // Ordinary public URLs keep the executor's DNS/private-address check.
-      // Only an explicitly reviewed private URL receives a network override.
       grant = { kind: 'fetch', url: action.target };
     }
     if (!this.current(epoch, signal)) throw new ToolPermissionDenied('Task authorization changed.');
@@ -211,8 +207,6 @@ export class ClaudeToolApproval {
     try {
       let decision = await Promise.race([pending, cancelled]);
       if (!this.current(epoch, signal) || this.deps.cwd() !== cwd) throw new ToolPermissionDenied('Task authorization or execution directory changed; retry the operation.');
-      // In ordinary modes the executor's private-network override belongs to
-      // the local user, not the Auto model. Preserve an explicit model denial.
       if (grant?.kind === 'fetch' && this.deps.scope().permissionMode !== 'bypassPermissions' && decision.verdict === 'allow') {
         decision = { verdict: 'ask' };
       }

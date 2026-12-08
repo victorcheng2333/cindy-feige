@@ -1,4 +1,3 @@
-/** Presentation-only currency conversion. Source amounts and billing retain their units. */
 export interface MoneyDisplayPreferences {
   currency: "original" | "USD" | "CNY";
   usdToCny: number;
@@ -47,7 +46,6 @@ export function convertDisplayMoney<
     target === "USD"
       ? money.amount / preferences.usdToCny
       : money.amount * preferences.usdToCny;
-  // Extreme user input must not render Infinity or silently turn a positive amount into zero.
   if (!Number.isFinite(amount) || (money.amount > 0 && amount === 0))
     return { ...money, converted: false };
   return { ...money, amount, currency: target, converted: true };

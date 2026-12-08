@@ -20,7 +20,6 @@ export async function commitContextRebuildWithPorts(
       | 'idle-gap';
     sourceUserClientId: string | null;
     handoffCoverage?: HandoffCoverage;
-    /** 'antigravity' | 'acp' = plugin engine task; readers that only know the built-in engines ignore it. */
     sourceAgentKind?: 'cc' | 'codex' | 'pi' | 'antigravity' | 'acp';
     sourceModel?: string | null;
     sourceProviderId?: string | null;

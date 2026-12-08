@@ -1,4 +1,3 @@
-/** Managed Claude homes contain CLI-owned credentials. This module only reads metadata. */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -72,7 +71,6 @@ function writeRecord(root: string, record: ClaudeAccountRecord): void {
   } finally { fs.rmSync(temp, { force: true }); }
 }
 
-/** Unknown organization must never be silently deduplicated by email or plan. */
 export function claudeAccountPrincipal(status: ClaudeCliLoginStatus): string | null {
   return status.loggedIn && status.email && status.orgId
     ? createHash('sha256').update(`claude\0${status.email.trim().toLowerCase()}\0${status.orgId}`).digest('hex')
@@ -100,7 +98,6 @@ export function claudeAccountState(providerId: string) {
   try { record = readClaudeAccountRecord(providerId); }
   catch { return { ...base, authenticated: false, errorReason: 'claude_account_retired' }; }
   if (!record) return { ...base, authenticated: false, errorReason: 'claude_account_retired' };
-  // Presentation uses email only; organization still participates in account validation and quota identity.
   const identity = record.identity.email;
   if (!record.connected) return { ...base, authenticated: false, identity };
   const home = claudeAccountHome(providerId, record);
@@ -112,7 +109,6 @@ export function claudeAccountState(providerId: string) {
   return { ...base, authenticated: true, identity };
 }
 
-/** Captured before await; no secret material, safe for the internal harness boundary. */
 export async function readClaudeAccountContext(providerId: string) {
   const owner = activeOwnerScopeKey();
   const record = readClaudeAccountRecord(providerId);
@@ -127,7 +123,6 @@ export async function readClaudeAccountContext(providerId: string) {
   return { configDir, scopeKey: owner, revision: record.revision };
 }
 
-/** CLI status is a read observation, not permission to replace a connection's account. */
 export async function observeManagedClaudeStatus(configDir: string, status: ClaudeCliLoginStatus): Promise<string | null> {
   if (!getActiveAppSession().dataOwnerId || isAppSessionBoundaryPending()) return null;
   const owner = activeOwnerScopeKey();
@@ -136,7 +131,6 @@ export async function observeManagedClaudeStatus(configDir: string, status: Clau
   const providerId = relative[0];
   const root = accountRoot(providerId);
   const before = readRecord(root);
-  // Pending login directories don't belong to a committed connection yet.
   if (!before?.connected || before.homeId !== relative[2]) return null;
   return mutateAccount(root, async () => {
     if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending()) return null;
@@ -179,13 +173,10 @@ async function mutateAccount<T>(root: string, task: () => Promise<T>): Promise<T
 
 function markCleanup(root: string, homeId: string): string {
   const marker = path.join(root, `cleanup-${homeId}.json`);
-  // The filename is the entire intent. Publish it before starting the CLI so a crash
-  // at any point in login can be recovered without discovering or reading credentials.
   fs.writeFileSync(marker, JSON.stringify({ homeId }), { mode: 0o600 });
   return marker;
 }
 
-/** Must run while holding the connection mutation lock. Never logs out its live home. */
 async function cleanupHomeLocked(root: string, homeId: string): Promise<boolean> {
   const current = readRecord(root);
   const marker = markCleanup(root, homeId);
@@ -197,14 +188,13 @@ async function cleanupHomeLocked(root: string, homeId: string): Promise<boolean>
     await logoutManagedClaudeCli(homePath(root, homeId));
     await fsp.rm(marker, { force: true });
     return true;
-  } catch { return false; } // Retain the exact intent for startup / explicit retry.
+  } catch { return false; }
 }
 
 async function cleanupHome(root: string, homeId: string): Promise<boolean> {
   return mutateAccount(root, () => cleanupHomeLocked(root, homeId));
 }
 
-/** Retry only recorded intents belonging to the active owner; never enumerate arbitrary homes. */
 export async function retryClaudeAccountCleanups(existingProviderIds?: ReadonlySet<string>): Promise<number> {
   const owner = activeOwnerScopeKey();
   if (!getActiveAppSession().dataOwnerId || isAppSessionBoundaryPending()) return 0;
@@ -216,9 +206,6 @@ export async function retryClaudeAccountCleanups(existingProviderIds?: ReadonlyS
     if (!entry.isDirectory() || !/^[a-z0-9_-]{1,80}$/.test(entry.name)) continue;
     const root = path.join(parent, entry.name);
     await mutateAccount(root, async () => {
-      // Deletion can commit before its finalizer runs. Only an authoritative DB
-      // inventory may classify a disconnected record as deleted; a missing model
-      // catalog entry (offline/error) is not sufficient authority to log it out.
       if (existingProviderIds && !existingProviderIds.has(entry.name) && readRecord(root)?.connected === false) {
         for (const home of await fsp.readdir(path.join(root, 'homes'), { withFileTypes: true }).catch(() => [])) {
           if (home.isDirectory() && /^[a-f0-9-]{36}$/.test(home.name)) markCleanup(root, home.name);
@@ -279,8 +266,6 @@ export async function loginClaudeAccount(providerId: string, isCurrent: () => bo
         ok: true, firstLogin: previous === null,
         afterCommit: async () => {
           await mutateAccount(root, async () => {
-            // Another process may already have replaced this connection. Only remove
-            // the intent for this accepted login, never operate on its successor.
             if (readRecord(root)?.revision === record.revision)
               await fsp.rm(path.join(root, `cleanup-${homeId}.json`), { force: true });
             if (previous) await cleanupHomeLocked(root, previous.homeId);
@@ -304,7 +289,6 @@ export async function loginClaudeAccount(providerId: string, isCurrent: () => bo
   }
 }
 
-/** Revoke the Cindy grant reversibly; CLI logout belongs after the caller's commit. */
 export async function disconnectClaudeAccountReversibly(providerId: string): Promise<() => Promise<boolean>> {
   const root = accountRoot(providerId);
   const owner = activeOwnerScopeKey();
@@ -331,7 +315,6 @@ export async function disconnectClaudeAccount(providerId: string): Promise<void>
   await disconnectClaudeAccountReversibly(providerId);
 }
 
-/** Run only after the provider deletion commits. Retain all native history directories. */
 export async function finalizeDeletedClaudeAccount(providerId: string): Promise<number> {
   const root = accountRoot(providerId);
   return mutateAccount(root, async () => {

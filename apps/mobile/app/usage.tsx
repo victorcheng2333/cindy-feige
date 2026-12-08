@@ -1,32 +1,203 @@
-import { useEffect, useState } from 'react';
-import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { Platform, ScrollView } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Stack, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { AppState, Platform, RefreshControl, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/auth/AuthContext';
-import { UsageDashboard, useUsageState } from '@/widgets/UsageDashboard';
-import { usageWidgetsSupported } from '@/widgets/usageWidgetSync';
+import { useDeviceLink } from '@/device-link/DeviceLinkContext';
+import {
+  AllComputersUsageDashboard,
+  UsageDashboard,
+  useUsageWidgetStore,
+} from '@/widgets/UsageDashboard';
+import { buildAllComputersUsageView } from '@/widgets/allComputersUsage';
+import {
+  automaticUsageState,
+  refreshAllUsageWidgetComputers,
+  usageStateForDevice,
+  usageWidgetsSupported,
+} from '@/widgets/usageWidgetSync';
 import { UsageWidgetGuide } from '@/widgets/UsageWidgetGuide';
-import { MainWindowEmptyState } from '@/components/MobilePrimitives';
+import { MainWindowEmptyState, MainWindowOptionButton } from '@/components/MobilePrimitives';
 import { SimpleStackHeader, simpleScrollInsetProps, simpleScrollScreenSafeAreaEdges } from '@/platform/chrome';
 import { useTheme } from '@/theme';
 import { spacing } from '@/theme/tokens';
 import { coldStartWithHomeUnderneath, goBackGuarded } from '@/utils/backGuard';
 
+const ALL_SCOPE = 'all';
+
 export default function UsageScreen() {
   const { t } = useTranslation();
   const { colors } = useTheme();
-  const { initialized, isAuthenticated } = useAuth();
+  const { initialized, isAuthenticated, accountGeneration, user } = useAuth();
   const router = useRouter();
   const navigation = useNavigation();
   const params = useLocalSearchParams<{ deviceId?: string | string[] }>();
   const requestedDeviceId = Array.isArray(params.deviceId) ? params.deviceId[0] : params.deviceId;
-  const state = useUsageState(requestedDeviceId);
+  const screenFocused = useIsFocused();
+  const { invoke, readDeviceList, status } = useDeviceLink();
+  const userId = user?.id ?? null;
+  const store = useUsageWidgetStore();
+  const [selectedScope, setSelectedScope] = useState<string>(() => requestedDeviceId || ALL_SCOPE);
+  const [refreshing, setRefreshing] = useState(false);
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
+
   useEffect(() => {
     if (!initialized || !isAuthenticated) return;
     const nextState = coldStartWithHomeUnderneath(navigation.getState?.(), 'usage');
     if (nextState) navigation.reset?.(nextState as never);
   }, [initialized, isAuthenticated, navigation]);
+
+  useEffect(() => {
+    if (requestedDeviceId) setSelectedScope(requestedDeviceId);
+  }, [requestedDeviceId]);
+
+  const mountedRef = useRef(true);
+  const refreshSeqRef = useRef(0);
+  const latestRef = useRef({
+    invoke,
+    readDeviceList,
+    accountGeneration,
+    userId,
+    isAuthenticated,
+    status,
+    screenFocused,
+    appActive,
+  });
+  latestRef.current = {
+    invoke,
+    readDeviceList,
+    accountGeneration,
+    userId,
+    isAuthenticated,
+    status,
+    screenFocused,
+    appActive,
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      refreshSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    setAppActive(AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      setAppActive(nextState === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    setSelectedScope(requestedDeviceId || ALL_SCOPE);
+  }, [accountGeneration, userId, requestedDeviceId]);
+
+  const runRefresh = useCallback(async (showSpinner: boolean) => {
+    const current = latestRef.current;
+    if (
+      Platform.OS === 'web'
+      || !current.isAuthenticated
+      || !current.userId
+      || current.status !== 'online'
+      || !current.screenFocused
+      || !current.appActive
+    ) {
+      return;
+    }
+    const generation = current.accountGeneration;
+    const seq = ++refreshSeqRef.current;
+    if (showSpinner) setRefreshing(true);
+    try {
+      await refreshAllUsageWidgetComputers(
+        latestRef,
+        generation,
+        () => mountedRef.current && seq === refreshSeqRef.current,
+      );
+    } catch {
+    } finally {
+      if (showSpinner && mountedRef.current && seq === refreshSeqRef.current) {
+        setRefreshing(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      Platform.OS === 'web'
+      || !isAuthenticated
+      || !userId
+      || status !== 'online'
+      || !screenFocused
+      || !appActive
+    ) {
+      return;
+    }
+    void runRefresh(false);
+    return () => {
+      refreshSeqRef.current += 1;
+      setRefreshing(false);
+    };
+  }, [isAuthenticated, accountGeneration, userId, status, screenFocused, appActive, runRefresh]);
+
+  const handlePullRefresh = useCallback(() => {
+    void runRefresh(true);
+  }, [runRefresh]);
+
+  const computers = store?.computers ?? [];
+  const showScopeSwitcher = computers.length >= 2;
+  const effectiveScope = showScopeSwitcher
+    && selectedScope !== ALL_SCOPE
+    && computers.some(computer => computer.id === selectedScope)
+    ? selectedScope
+    : ALL_SCOPE;
+
+  const allView = useMemo(() => buildAllComputersUsageView(store), [store]);
+
+  const rawStates = store?.rawStates ?? store?.states;
+  const autoState = automaticUsageState(store, isAuthenticated ? userId ?? undefined : undefined);
+  const singleEntry = (() => {
+    if (!showScopeSwitcher) {
+      if (requestedDeviceId) {
+        const requestedState = usageStateForDevice(store, isAuthenticated ? userId ?? undefined : undefined, requestedDeviceId);
+        if (requestedState) {
+          const requestedComputer = computers.find(computer => computer.id === requestedDeviceId);
+          return {
+            state: requestedState,
+            name: requestedComputer?.name ?? (requestedState.kind === 'snapshot' ? requestedState.deviceName : undefined),
+          };
+        }
+      }
+      const onlyComputer = computers[0];
+      const onlyState = onlyComputer ? (rawStates?.[onlyComputer.id] ?? null) : null;
+      if (onlyState) {
+        return {
+          state: onlyState,
+          name: onlyComputer?.name ?? (onlyState.kind === 'snapshot' ? onlyState.deviceName : undefined),
+        };
+      }
+      if (autoState) {
+        const autoComputer = store?.autoDeviceId
+          ? computers.find(computer => computer.id === store.autoDeviceId)
+          : undefined;
+        return {
+          state: autoState,
+          name: autoComputer?.name ?? (autoState.kind === 'snapshot' ? autoState.deviceName : undefined),
+        };
+      }
+      return { state: null, name: onlyComputer?.name };
+    }
+    const selectedComputer = computers.find(computer => computer.id === effectiveScope);
+    const selectedState = rawStates?.[effectiveScope] ?? null;
+    return {
+      state: selectedState,
+      name: selectedComputer?.name ?? (selectedState?.kind === 'snapshot' ? selectedState.deviceName : undefined),
+    };
+  })();
+  const singleState = singleEntry.state;
+  const singleName = singleEntry.name;
   const title = t('devices.usageTitle');
   const iosVersion = Platform.OS === 'ios' ? Number.parseInt(String(Platform.Version), 10) : 0;
   const canShowWidgetGuide = usageWidgetsSupported && (iosVersion >= 17 || Platform.OS === 'android');
@@ -37,6 +208,50 @@ export default function UsageScreen() {
   const widgetAction = canShowWidgetGuide ? {
     label: t('devices.widgetGuideAction'), onPress: () => setGuideVisible(true), testID: 'usage.widgetGuide',
   } : undefined;
+
+  const renderBody = () => {
+    if (showScopeSwitcher && effectiveScope === ALL_SCOPE) {
+      if (allView.snapshotCount > 0) {
+        return <AllComputersUsageDashboard view={allView} />;
+      }
+      if (allView.outdatedDevices.length > 0 && allView.waitingDevices.length === 0) {
+        return (
+          <MainWindowEmptyState
+            testID="usage.updateDesktop"
+            title={t('devices.usageUpdateDesktopTitle')}
+            copy={t('devices.usageUpdateDesktopCopy')}
+          />
+        );
+      }
+      return (
+        <MainWindowEmptyState
+          testID="usage.waiting"
+          title={t('devices.usageWaitingTitle')}
+          copy={t('devices.usageWaitingCopy')}
+        />
+      );
+    }
+    if (singleState?.kind === 'snapshot') {
+      return <UsageDashboard snapshot={singleState.snapshot} name={singleName} />;
+    }
+    if (singleState?.kind === 'update-desktop') {
+      return (
+        <MainWindowEmptyState
+          testID="usage.updateDesktop"
+          title={t('devices.usageUpdateDesktopTitle')}
+          copy={t('devices.usageUpdateDesktopCopy')}
+        />
+      );
+    }
+    return (
+      <MainWindowEmptyState
+        testID="usage.waiting"
+        title={t('devices.usageWaitingTitle')}
+        copy={t('devices.usageWaitingCopy')}
+      />
+    );
+  };
+
   return (
     <SafeAreaView edges={simpleScrollScreenSafeAreaEdges()} style={{ flex: 1, backgroundColor: colors.surface }}>
       <SimpleStackHeader scrollEdge title={title} onBack={() => goBackGuarded(router)}
@@ -48,17 +263,69 @@ export default function UsageScreen() {
             </Stack.Toolbar.Button>
           </Stack.Toolbar>
         ) : undefined} />
-      <ScrollView {...simpleScrollInsetProps} contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
-        {state?.kind === 'snapshot'
-          ? <UsageDashboard snapshot={state.snapshot} name={state.deviceName} />
-          : state?.kind === 'update-desktop'
-            ? <MainWindowEmptyState testID="usage.updateDesktop"
-                title={t('devices.usageUpdateDesktopTitle')} copy={t('devices.usageUpdateDesktopCopy')} />
-            : <MainWindowEmptyState testID="usage.waiting"
-                title={t('devices.usageWaitingTitle')} copy={t('devices.usageWaitingCopy')} />}
+      <ScrollView
+        {...simpleScrollInsetProps}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handlePullRefresh}
+            tintColor={colors.textSecondary}
+          />
+        }
+      >
+        {showScopeSwitcher && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            accessibilityRole="tablist"
+            style={styles.switcherScroll}
+            contentContainerStyle={styles.switcherRow}
+            testID="usage.scopeSwitcher"
+          >
+            <MainWindowOptionButton
+              accessibilityRole="tab"
+              density="compact"
+              label={t('devices.usageAllComputers')}
+              selected={effectiveScope === ALL_SCOPE}
+              onPress={() => setSelectedScope(ALL_SCOPE)}
+              testID="usage.scope.all"
+            />
+            {computers.map(computer => (
+              <MainWindowOptionButton
+                key={computer.id}
+                accessibilityRole="tab"
+                density="compact"
+                label={computer.name}
+                selected={effectiveScope === computer.id}
+                onPress={() => setSelectedScope(computer.id)}
+                testID={`usage.scope.${computer.id}`}
+              />
+            ))}
+          </ScrollView>
+        )}
+        {renderBody()}
       </ScrollView>
       {canShowWidgetGuide && <UsageWidgetGuide visible={guideVisible} instructions={instructions}
         lockScreenHint={Platform.OS === 'ios' ? t('devices.widgetGuideLockIOS') : undefined} onClose={() => setGuideVisible(false)} />}
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  content: {
+    padding: spacing.lg,
+    gap: spacing.lg,
+  },
+  switcherScroll: {
+    marginHorizontal: -spacing.lg,
+    marginVertical: -spacing.xs,
+  },
+  switcherRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xs,
+  },
+});

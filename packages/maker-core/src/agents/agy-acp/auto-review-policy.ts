@@ -1,12 +1,3 @@
-/**
- * ACP adapter for Cindy Auto-review: translate a `session/request_permission` tool call
- * into the harness-neutral `ReviewableAction` judged by `../shared/auto-review.ts`.
- *
- * ACP gives a coarse `kind` and an agent-specific `rawInput`. Agy (1.5.x) sends
- * `{ CommandLine }` for shell commands, `{ Path, StartLine?, EndLine? }` for reads,
- * `{ Path, Target, Replacement }` style bodies for edits and `{ query | url }` for web
- * access. Anything not recognised becomes `other`, which the core never auto-approves.
- */
 import { toolAutoReviewAction } from '../shared/auto-review-decision.js';
 import type { ReviewableAction } from '../shared/auto-review.js';
 import type { AcpToolCallFields } from './protocol.js';
@@ -41,7 +32,6 @@ export function normalizeAcpToolForAutoReview(toolCall: AcpToolCallFields): Revi
   }
   const isWrite = toolCall.kind === 'edit' || toolCall.kind === 'delete'
     || (!toolCall.kind && !!filePath && WRITE_BODY_KEYS.some(key => key in input));
-  // A write must name exactly one destination; a move or multi-file edit goes to review.
   if (isWrite) return locations.length > 1 ? other(toolCall) : { kind: 'file-write', path: filePath ?? (locations.length === 1 ? locations[0]!.path : undefined) };
   if (
     toolCall.kind === 'read'

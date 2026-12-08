@@ -30,32 +30,19 @@ interface VoiceHoldTextSource {
 }
 
 interface VoiceHoldOverlayProps {
-  /** 非 null 时显示按住态浮层。 */
   hold: VoiceHoldState | null;
-  /** 浮层把自己在窗口里的位置写到这里,宿主松手判定用同一份几何。 */
   frameRef: MutableRefObject<VoiceHoldFrame | null>;
-  /** 识别文字:直接给字符串,或给草稿源(会话页草稿走外部 store,避免整页逐字重渲)。 */
   text?: string;
   textSource?: VoiceHoldTextSource;
   testID?: string;
 }
 
-/** 左右两个圆形操作钮的直径。 */
 const ACTION_SIZE = 72;
-/** 手指移到操作钮所在一侧时的放大倍数。 */
 const ACTION_ACTIVE_SCALE = 1.18;
-/** 底部弧形托盘:取一个比屏幕宽得多的圆,只露出顶部一段弧。 */
 const BASE_ARC_WIDTH_RATIO = 2.4;
-/** 气泡与「取消 / 编辑」之间的留白。 */
 const BUBBLE_GAP = spacing.xl;
-/** 操作钮下方文字标签占的高度(间距 + 一行 caption + 上下内边距)。 */
 const ACTION_LABEL_SPACE = spacing.sm + lineHeight.caption + spacing.xs;
 
-/**
- * 按住说话浮层:铺满宿主根视图,不接收触摸(手势始终归输入框),只负责展示——
- * 上方气泡实时显示将要发送的文字,左右两个圆钮提示「取消 / 编辑」,底部托盘提示当前
- * 松手会发生什么。浮层常驻挂载以便提前量好窗口位置,按住时才渲染内容。
- */
 export function VoiceHoldOverlay({ hold, frameRef, text, textSource, testID }: VoiceHoldOverlayProps) {
   const viewRef = useRef<ViewInstance>(null);
   const measure = useCallback(() => {
@@ -65,7 +52,6 @@ export function VoiceHoldOverlay({ hold, frameRef, text, textSource, testID }: V
   }, [frameRef]);
   const holding = hold !== null;
   useEffect(() => {
-    // 键盘、分屏变化后根视图可能挪了位置:每次进入按住态重新量一次。
     if (holding) measure();
   }, [holding, measure]);
   return (
@@ -92,7 +78,6 @@ const overlayStyles = StyleSheet.create({
   },
 });
 
-/** 进入动画:遮罩淡入,内容从下方轻推上来。减弱动态效果时直接到位。 */
 function useEntrance(reduceMotion: boolean | null) {
   const progress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -112,7 +97,6 @@ function useEntrance(reduceMotion: boolean | null) {
   return progress;
 }
 
-/** 操作钮跟随手指放大:0 = 静止,1 = 手指在这一侧。 */
 function useActiveScale(active: boolean, reduceMotion: boolean | null) {
   const value = useRef(new Animated.Value(active ? 1 : 0)).current;
   useEffect(() => {
@@ -132,7 +116,6 @@ function useActiveScale(active: boolean, reduceMotion: boolean | null) {
   return value;
 }
 
-/** 本次按住的录音时长(从浮层出现起算),只做展示。 */
 function useHoldSeconds() {
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
@@ -156,7 +139,6 @@ function VoiceHoldContent({ hold, frame, text, textSource }: {
   const entrance = useEntrance(reduceMotion);
   const window = useWindowDimensions();
   const seconds = useHoldSeconds();
-  // 浮层挂载时即量位置,正常按下前早已量好;万一还没量到,按铺满窗口估算。
   const resolvedFrame = frame ?? resolveVoiceHoldFallbackFrame(window);
   const layout = computeVoiceHoldLayout({ frame: resolvedFrame, startPageY: hold.startPageY });
   const { zone } = hold;
@@ -164,7 +146,6 @@ function VoiceHoldContent({ hold, frame, text, textSource }: {
   const topInset = Math.max(0, insets.top - resolvedFrame.y) + spacing.lg;
   const actionTop = layout.zoneTop + (VOICE_HOLD_ZONE_HEIGHT - ACTION_SIZE) / 2;
   const arcWidth = width * BASE_ARC_WIDTH_RATIO;
-  // 托盘让到「取消 / 编辑」的文字标签下方,不压住标签。
   const arcTop = actionTop + ACTION_SIZE + ACTION_LABEL_SPACE + spacing.md;
   const hint = zone === 'cancel'
     ? t('session.common.voiceHoldReleaseToCancel')

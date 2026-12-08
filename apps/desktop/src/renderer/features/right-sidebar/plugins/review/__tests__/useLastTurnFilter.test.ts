@@ -105,8 +105,6 @@ describe('useLastTurnFilter path collection', () => {
     expect([...paths].sort()).toEqual(['docs/new.md', 'docs/old.md', 'src/new.ts', 'src/old.ts']);
   });
 
-  // Agy rows are titled by the file ("File app.ts"), so only their ACP kind marks them as
-  // edits: a running edit carries `Path`, a completed one Codex-shaped `changes`.
   it('collects Agy edit paths by ACP kind, and ignores Agy reads', () => {
     const paths = collectLastTurnPaths(
       [

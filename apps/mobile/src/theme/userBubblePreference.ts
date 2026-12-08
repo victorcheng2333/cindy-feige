@@ -11,11 +11,6 @@ import type { ThemeColors, ThemeMode } from "./tokens";
 
 export type UserBubbleChipColors = ReturnType<typeof userBubbleChipColors>;
 
-/**
- * Chip colors for the user's own tinted bubble. Reference chips inside it become a
- * deeper step of the bubble hue instead of the theme's opaque neutral chip; null
- * (default) everywhere else keeps the theme chip.
- */
 export const UserBubbleChipContext = createContext<UserBubbleChipColors | null>(null);
 
 export function useUserBubbleChipColors(): UserBubbleChipColors | null {
@@ -28,7 +23,6 @@ export function chipColorsForUserBubble(
   return colors ? userBubbleChipColors(colors) : null;
 }
 
-/** 气泡里实际会画出的文字色(正文、次要、弱提示、行内代码);底色按它们收敛到可读。 */
 export function resolveMobileUserBubbleColors(
   preference: UserBubblePreference,
   mode: ThemeMode,

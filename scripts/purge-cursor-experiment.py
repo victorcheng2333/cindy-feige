@@ -49,7 +49,6 @@ def purge(database, apply=False):
     owner_key = hashlib.sha256(owner.encode()).hexdigest()[:20]
     state = [profile / 'owners' / owner_key / 'cursor',
              profile / 'safe-storage' / ('owner_' + owner_key + '_provider_oauth_cursor.enc')]
-    # No symbolic-link traversal into another profile/project.
     for path in state:
         if path.exists() and (path.is_symlink() or not path.resolve().is_relative_to(profile)):
             raise ValueError('Refusing an SDK state path outside this profile')
@@ -105,8 +104,6 @@ def purge(database, apply=False):
             for table, column in USAGE_TABLES:
                 if table in tables and column in columns(db, table):
                     db.execute('DELETE FROM ' + quote(table) + ' WHERE ' + quote(column) + "='cursor'")
-            # Existing foreign keys remove messages, queues and child observations;
-            # references from surviving tasks use SET NULL, not recursive task deletion.
             db.execute("DELETE FROM sessions WHERE agent_kind='cursor' AND id IN (SELECT id FROM cleanup_cursor_ids)")
             if set(db.execute('PRAGMA foreign_key_check').fetchall()) - baseline_violations:
                 raise ValueError('Cleanup introduced a foreign-key violation')

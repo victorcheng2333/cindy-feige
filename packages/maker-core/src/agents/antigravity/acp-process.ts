@@ -6,9 +6,7 @@ import { AcpConnection, methodNotFound } from '../agy-acp/connection.js';
 import { ACP_PROTOCOL_VERSION, asRecord, normalizeInitializeResult } from '../agy-acp/protocol.js';
 import { AcpLineDecoder, type AcpLineTransport, type AcpTransportClosed } from '../agy-acp/line-transport.js';
 
-/** Each start adds an `acp.log.<pid>` worker log; keep the newest few so restarts do not pile up. */
 const KEPT_AGY_LOGS = 3;
-/** Print-mode runs (`agy models`, `agy --print /usage`) each add one `cli-*.log`. */
 const KEPT_AGY_CLI_LOGS = 5;
 
 async function pruneNewest(dir: string, pattern: RegExp, keep: number): Promise<void> {
@@ -24,11 +22,6 @@ async function pruneAgyLogs(stateDir: string): Promise<void> {
   await pruneNewest(stateDir, /^acp\.log\.\d+$/, KEPT_AGY_LOGS);
 }
 
-/**
- * Keeps the newest `keep` print-mode logs agy writes under `<stateDir>/antigravity-cli/log`.
- * Agy never deletes them; a quota reader that runs `agy --print /usage` adds one per read.
- * Call it only while no agy print run is writing into `stateDir`.
- */
 export async function pruneAgyCliLogs(stateDir: string, keep = KEPT_AGY_CLI_LOGS): Promise<void> {
   await pruneNewest(path.join(stateDir, 'antigravity-cli', 'log'), /^cli-[\w.-]*\.log$/, keep);
 }
@@ -84,12 +77,6 @@ export async function readNativeOrchestratorSettings(
   return result;
 }
 
-/**
- * Syncs `userSettings.orchestratorModel` and `userSettings.orchestratorExecutorModel`
- * from the user's native `~/.gemini/config/config.json` (plus any explicit Cindy
- * `orchestratorExecutorOverride`) into Cindy's isolated per-task `<stateDir>/config/config.json`.
- * Permissions, sandbox, plugins and sidecars stay isolated.
- */
 async function syncOrchestratorSettings(
   stateDir: string,
   sourceConfigPath?: string,
@@ -146,25 +133,12 @@ async function syncOrchestratorSettings(
 }
 
 export interface SeedAgyStateDirOptions {
-  /** User home directory used to locate native `~/.gemini/config/config.json`. */
   homeDir?: string;
-  /** Explicit override for the native Antigravity `config.json` path (primarily for tests). */
   userConfigPath?: string;
-  /** Explicit Cindy override for `userSettings.orchestratorExecutorModel`. */
   orchestratorExecutorOverride?: string;
 }
 
-/**
- * A fresh `--gemini_dir` lacks the default CLI project that agy reads on every tool
- * call (it otherwise logs `missing project file` each time). Seed the same record agy
- * writes in its own data directory; never overwrite one agy already keeps.
- *
- * When `homeDir` (or `userConfigPath`) or `orchestratorExecutorOverride` is provided,
- * also syncs `orchestratorModel` / `orchestratorExecutorModel` into `<stateDir>/config/config.json`
- * while keeping all other settings isolated.
- */
 export async function seedAgyStateDir(stateDir: string, options?: SeedAgyStateDirOptions): Promise<void> {
-  // Called before the task's agy starts, so no pruned log is still being written.
   await pruneAgyLogs(stateDir);
   await pruneAgyCliLogs(stateDir);
   const projects = path.join(stateDir, 'config', 'projects');
@@ -181,21 +155,14 @@ export async function seedAgyStateDir(stateDir: string, options?: SeedAgyStateDi
 }
 
 const MAX_STDERR_TAIL_CHARS = 4096;
-// Characters that could escape or widen Agy's `read_file(<path>)` permission matcher.
 // eslint-disable-next-line no-control-regex
 const UNSAFE_PERMISSION_PATH_CHARS = /[()*?[\]\r\n\u0000]/;
 
 export interface AgySettingsOptions {
   readOnlyDirs?: readonly string[];
-  /** Allow Agy to overflow onto Google AI Credits when subscription quota is exhausted (default false). */
   useG1Credits?: boolean;
 }
 
-/**
- * Builds the `--settings` JSON payload for `agy acp`.
- * Read-only reference folders are granted `read_file(<path>)` so Agy's Seatbelt
- * sandbox can read them without prompting while keeping writes strictly denied.
- */
 export function buildAgySettingsJson(options?: readonly string[] | AgySettingsOptions): string {
   const readOnlyDirs = Array.isArray(options) ? options : (options as AgySettingsOptions | undefined)?.readOnlyDirs;
   const useG1Credits = !Array.isArray(options) && (options as AgySettingsOptions | undefined)?.useG1Credits === true;
@@ -211,12 +178,6 @@ export function buildAgySettingsJson(options?: readonly string[] | AgySettingsOp
   return JSON.stringify(allow.length > 0 ? { useG1Credits, permissions: { allow } } : { useG1Credits });
 }
 
-/**
- * Classifies an unexpected `agy` exit from a bounded in-memory stderr tail into safe,
- * fixed diagnostics. Raw stderr is never logged or surfaced to avoid leaking account
- * or proxy details.
- */
-/** Where this launch's agy logs start: the append-only front log's size and the worker logs already present. */
 export interface AgyLogCursor {
   frontLogBytes: number;
   workerLogs: ReadonlySet<string>;
@@ -226,7 +187,6 @@ const FRONT_LOG = 'acp.log';
 const WORKER_LOG = /^acp\.log\.\d+$/;
 const MAX_DIAGNOSTIC_LOG_BYTES = 256 * 1024;
 
-/** Call right before starting agy so a later diagnosis reads only what this launch wrote. */
 export async function markAgyLogs(stateDir: string): Promise<AgyLogCursor> {
   const frontLogBytes = await stat(path.join(stateDir, FRONT_LOG)).then(info => info.size, () => 0);
   const names = await readdir(stateDir).catch(() => [] as string[]);
@@ -255,18 +215,12 @@ export interface AgyStartupDiagnosis {
   reason: string;
 }
 
-// agy logs "You are not logged into Antigravity" on every boot until the saved login loads, so a
-// sign-in diagnosis also needs the login to never have applied in this launch.
 const AGY_NOT_SIGNED_IN = /You are not logged into Antigravity/;
 const AGY_SIGNED_IN = /applyAuthResult:/;
 const AGY_REGION_BLOCKED = /User location is not supported/i;
 const AGY_GOOGLE_UNREACHABLE =
   /googleapis\.com\S*"?:? (?:unexpected EOF|EOF|dial tcp \S+: i\/o timeout|context deadline exceeded|proxyconnect|dial tcp \S+: connect: connection refused|tls: |x509: )|dial tcp: lookup \S*googleapis\.com/;
 
-/**
- * Explains a failed Agy start from what agy itself logged during this launch, as one of a few
- * fixed messages. Log text never reaches the user or Cindy's logs: it can hold account and proxy data.
- */
 export async function diagnoseAgyStartup(stateDir: string, cursor: AgyLogCursor): Promise<AgyStartupDiagnosis | undefined> {
   const names = await readdir(stateDir).catch(() => [] as string[]);
   const parts = await Promise.all([
@@ -286,10 +240,6 @@ export async function diagnoseAgyStartup(stateDir: string, cursor: AgyLogCursor)
     };
   }
   if (AGY_NOT_SIGNED_IN.test(text) && !AGY_SIGNED_IN.test(text)) {
-    // Cindy checks the Agy sign-in before starting agy, and agy logs this line on every boot until
-    // the saved login loads (2026-12-01, this Mac: 414 launches logged it, 46 then loaded the
-    // login). A start that failed before the login loaded is more often a stalled connection
-    // than a signed-out account, so the message names both instead of claiming either.
     return {
       message: "Agy could not load its sign-in. Check your network or the Agy proxy in Settings; if they're fine, sign in to Agy again.",
       reason: 'agy-sign-in-not-loaded',
@@ -346,7 +296,6 @@ export interface AgyProcessRow {
   command: string;
 }
 
-/** Parses `ps -axo pid=,ppid=,pgid=,command=`. */
 export function parseAgyPsRows(stdout: string): AgyProcessRow[] {
   return stdout.split('\n').flatMap(line => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
@@ -358,16 +307,10 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * agy processes Cindy started and then lost: reparented to launchd (ppid 1) after Cindy crashed
- * or was force-quit, running Cindy's own agy binary, with a `--gemini_dir` inside one of Cindy's
- * owner-scoped Agy folders (`<ownersRoot>/<owner>/antigravity/...`). Anything else is left alone.
- */
 export function findOrphanedAgyProcesses(
   rows: readonly AgyProcessRow[],
   options: { binary: string; ownersRoot: string },
 ): AgyProcessRow[] {
-  // Owner folders are storage keys (`[A-Za-z0-9_-]`); `..` or other segments never match.
   const stateDir = new RegExp(`--gemini_dir=${escapeRegExp(options.ownersRoot.replace(/[\\/]+$/, ''))}/[A-Za-z0-9_-]+/antigravity/`);
   return rows.filter(row => row.ppid === 1
     && row.pid > 1
@@ -375,10 +318,6 @@ export function findOrphanedAgyProcesses(
     && stateDir.test(row.command));
 }
 
-/**
- * Stops orphaned agy process groups (see `findOrphanedAgyProcesses`): SIGTERM, then SIGKILL after
- * 2 s for what is still alive. Returns how many were found. Best effort: failures are ignored.
- */
 export async function sweepOrphanedAgyProcesses(options: {
   binary: string;
   ownersRoot: string;
@@ -395,10 +334,9 @@ export async function sweepOrphanedAgyProcesses(options: {
   const wait = options.wait ?? ((ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref?.(); }));
   const orphans = findOrphanedAgyProcesses(parseAgyPsRows(await list()), options);
   if (orphans.length === 0) return 0;
-  // A detached agy front process leads its own group: stop the whole group (worker, task commands).
   const target = (row: AgyProcessRow) => (row.pgid === row.pid ? -row.pid : row.pid);
   const send = (row: AgyProcessRow, signal: NodeJS.Signals) => {
-    try { kill(target(row), signal); } catch { /* Already gone or not ours to signal. */ }
+    try { kill(target(row), signal); } catch { }
   };
   for (const row of orphans) send(row, 'SIGTERM');
   await wait(2_000);
@@ -423,8 +361,6 @@ export function startAgyAcpProcess(
     `--log-file=${path.join(stateDir, 'acp.log')}`,
     ...(options?.agent ? ['--agent', options.agent] : []),
   ], { cwd, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, detached: true });
-  // Drain stderr into a bounded in-memory tail for fixed-category crash classification only.
-  // Never log or surface raw stderr, as native diagnostics can contain account/proxy data.
   let stderrTail = '';
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk: string) => {
@@ -446,14 +382,13 @@ export function startAgyAcpProcess(
   };
   const signal = (name: NodeJS.Signals) => {
     if (!child.pid) return;
-    try { process.kill(-child.pid, name); } catch { /* Already gone or the OS denied the signal. */ }
+    try { process.kill(-child.pid, name); } catch { }
   };
   const whenStopped = new Promise<void>(resolve => {
     child.once('close', (code, exitSignal) => {
       stopped = true;
       const rawStderr = stderrTail;
       stderrTail = '';
-      // A task command may still be in the process group.
       signal('SIGKILL');
       if (closeRequested) {
         publishClose({ reason: 'closed-by-client' });
@@ -513,19 +448,11 @@ export function startAgyAcpProcess(
     },
     close,
   };
-  /**
-   * Whether the endpoint's process group still runs anything besides agy itself (front and
-   * worker share the binary). Commands Agy left running in the background live here, and a
-   * close would kill them with the group, so idle reclamation must treat them as busy.
-   * A failed listing counts as busy.
-   */
   const hasForeignProcesses = (): Promise<boolean> => new Promise(resolve => {
     const groupId = child.pid;
     if (!groupId || stopped) { resolve(false); return; }
     execFile('ps', ['-g', String(groupId), '-o', 'pgid=,comm='], { maxBuffer: 256 * 1024, timeout: 5_000 }, (error, stdout, stderr) => {
       if (error) {
-        // BSD/macOS `ps -g <pgid>` exits with status 1 and empty output when no
-        // processes remain in the group. Real errors (ENOENT/EPERM/timeout) stay fail-closed.
         const err = error as { code?: string | number; killed?: boolean };
         if (err.code === 1 && !err.killed && !stdout.trim() && !stderr.trim()) {
           resolve(false);
@@ -545,11 +472,6 @@ export function startAgyAcpProcess(
 }
 
 
-/**
- * ACP `clientInfo` for every Agy handshake. ACP asks clients to report their real
- * implementation version (it ends up in Agy's logs and diagnostics); hosts that do not
- * know it keep the previous placeholder.
- */
 export function agyClientInfo(version?: string): { name: string; title: string; version: string } {
   return { name: 'cindy', title: 'Cindy', version: version?.trim() || '1.0.0' };
 }
@@ -561,11 +483,9 @@ export async function runAntigravityAccountCommand(options: {
   action: 'authenticate' | 'logout';
   authMethod?: 'oauth-personal' | 'oauth-business';
   signal?: AbortSignal;
-  /** Cindy's own version, reported as ACP `clientInfo.version`. */
   clientVersion?: string;
 }): Promise<void> {
   options.signal?.throwIfAborted();
-  // Sign-in and sign-out reuse one directory; each run adds a worker log there.
   await pruneAgyLogs(options.directory);
   const endpoint = startAgyAcpProcess(options.binary, options.directory, options.directory, options.env);
   const connection = new AcpConnection(endpoint.transport, {

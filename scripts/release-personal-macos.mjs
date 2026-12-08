@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Personal fork distribution only: versionless CN ZIPs, no CDN/update manifest or notarization.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,14 +41,9 @@ function run(command, args, capture = false, env = process.env) {
   })?.trim();
 }
 
-/**
- * GitHub API calls run as the fork owner. `gh` may hold several accounts and always uses
- * the active one, while the tag push goes over SSH; with a company account active the tag
- * landed but the release failed (2026-11-08). The token applies only to this script.
- */
 export function githubEnv(readToken, env = process.env) {
   let token = '';
-  try { token = readToken(OWNER)?.trim() ?? ''; } catch { /* reported below */ }
+  try { token = readToken(OWNER)?.trim() ?? ''; } catch { }
   if (!token) {
     throw new Error(`gh has no ${OWNER} account; add it with \`gh auth login\` (it need not be active).`);
   }
@@ -87,7 +81,6 @@ export function validateOrigin(url) {
 
 function inspectApp(app, arch, source) {
   run('codesign', ['--verify', '--deep', '--strict', app]);
-  // Extract certificates instead of parsing localized diagnostic output.
   const certificateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-release-cert-'));
   try {
     const prefix = path.join(certificateDir, 'cert');
@@ -119,7 +112,6 @@ function verifyArchive(arch, scratch) {
 }
 
 async function buildSignedArchives() {
-  // Shared signing helper invokes shell commands; reject shell interpolation in its paths.
   if (/["`$\\\n\r]/.test(ROOT)) throw new Error('Checkout path is unsupported by the shared signing helper.');
   const { signMacAppWithIdentity } = await import('../apps/desktop/scripts/ci/lib.mjs');
   const source = run('git', ['rev-parse', 'HEAD'], true);
@@ -166,11 +158,9 @@ export async function main(argv = process.argv.slice(2)) {
     validateOrigin(run('git', ['remote', 'get-url', 'origin'], true));
     validateOrigin(run('git', ['remote', 'get-url', '--push', '--all', 'origin'], true));
     ghEnv = githubEnv((owner) => run('gh', ['auth', 'token', '-u', owner], true));
-    // Check write access before building or pushing the tag, not when creating the release.
     const repo = JSON.parse(run('gh', ['api', `repos/${REPOSITORY}`], true, ghEnv));
     if (repo.full_name !== REPOSITORY) throw new Error('Unexpected GitHub repository');
     if (repo.permissions?.push !== true) throw new Error(`${OWNER} cannot push to ${REPOSITORY}`);
-    // A new tag is required. Never overwrite a release, even after an interrupted upload.
     if (run('git', ['ls-remote', '--tags', 'origin', `refs/tags/${options.tag}`], true)) {
       throw new Error(`Tag already exists: ${options.tag}. Use a new tag or inspect the existing release.`);
     }
@@ -193,7 +183,6 @@ export async function main(argv = process.argv.slice(2)) {
       + '已校验两份 ZIP 完整性、SHA256、解压后严格深层签名、证书、架构、国内版 bundle ID 与源码标识。'
       + '不包含完整单元测试、类型检查或安装启动冒烟，不代表完整功能验收。\n');
     if (options.prepareOnly) { console.log(`Verified artifacts: ${ARTIFACTS}`); return; }
-    // Push only the source tag; do not advance main or upload binaries to Git history.
     run('git', ['cat-file', '-e', `${source}^{commit}`]);
     run('git', ['push', 'origin', `${source}:refs/tags/${options.tag}`]);
     const assets = ARCHS.flatMap((arch) => [path.join(artifactDir(arch), zipName(arch)), metadataPath(arch)]);

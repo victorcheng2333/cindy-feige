@@ -3,15 +3,10 @@ import { insertUnsentInputs } from '@cindy/maker-shared/agent-input-projection';
 import type { ChatMessage, QueuedMessage } from '@/lib/makerChatStore';
 import type { RenderItem } from './messageWorkGroups';
 
-/**
- * Other-task collaboration / session-to-session messages enqueued behind an active turn.
- * These are incoming replies rather than user-typed follow-up drafts.
- */
 export function isIncomingTaskQueueEntry(entry: Pick<QueuedMessage, 'origin'>): boolean {
   return entry.origin?.kind === 'session' || entry.origin?.kind === 'orca';
 }
 
-/** Append after grouping: queued input must never close the current assistant turn. */
 export function appendPendingQueueItems(
   rendered: RenderItem[],
   pending: readonly ChatMessage[],
@@ -22,8 +17,6 @@ export function appendPendingQueueItems(
   const extra: RenderItem[] = [];
   const unsent: RenderItem[] = [];
   for (const message of pending) {
-    // Skip hidden queue items (answered async question already on its card, or
-    // internal cindy_exec background-command wakeup).
     if (isHiddenPendingQueueClientId(message.clientId) || seen.has(message.clientId)) continue;
     seen.add(message.clientId);
     const rows = message.unsentInputReceivedAt === undefined ? extra : unsent;

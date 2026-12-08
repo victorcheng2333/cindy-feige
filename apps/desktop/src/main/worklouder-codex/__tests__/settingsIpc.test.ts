@@ -199,7 +199,6 @@ describe('Work Louder Codex settings IPC business body', () => {
       throw new Error('untrusted');
     });
     expect(() => ipc.probe(EVENT)).toThrow('untrusted');
-    // Rejected before reaching the device.
     expect(probeDevice).toHaveBeenCalledOnce();
   });
 
@@ -208,7 +207,6 @@ describe('Work Louder Codex settings IPC business body', () => {
 
     ipc.publishTasks(EVENT, [
       { id: 'local-1', title: 'Local task', pinnedAt: null, userSendAt: 1_700 },
-      // Main cannot see this one at all — it lives in the renderer's remote store.
       { id: 'remote-1', title: 'Remote task', pinnedAt: 1_700_000_000_000, userSendAt: null },
     ]);
 
@@ -218,9 +216,6 @@ describe('Work Louder Codex settings IPC business body', () => {
     ]);
   });
 
-  // Bug 2026-11-04: one imported task with a 4,052-character title made main reject the
-  // whole list; the renderer retried on every sidebar refresh (411 errors in a day).
-  // Contract: the renderer's bounded title is always accepted. Unit, real IPC validator.
   it('accepts sidebar titles bounded by the shared limit, including split emoji', () => {
     const { ipc, publishTasks } = makeIpc();
     const long = boundWorkLouderTaskTitle('x'.repeat(4_052));
@@ -278,9 +273,6 @@ describe('Work Louder Codex settings IPC business body', () => {
   it('still accepts a layout saved before voiceButtonMode was removed', () => {
     const { ipc } = makeIpc();
 
-    // Older builds stored a microphone mode. The key now follows Cindy's own
-    // microphone, but a settings object round-tripped from such a build must
-    // not be rejected outright.
     const state = ipc.set(EVENT, 'codex-micro', {
       layout: { ...DEFAULT_SETTINGS.layout, voiceButtonMode: 'push-to-talk' },
     });

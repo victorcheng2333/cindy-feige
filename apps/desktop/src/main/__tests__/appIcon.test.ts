@@ -13,9 +13,6 @@ vi.mock('../resolved-app-theme.js', () => ({ resolveAppThemeIsDark: () => h.dark
 import { applyDockIcon } from '../app-icon.js';
 import type { AppearanceSettings } from '../../shared/appearanceSettings.js';
 
-// Merge regression, unit: upstream replaced the plugin icon controller with a
-// Dock preference. Exercise the native effect: never replace a valid packaged
-// default with an OS placeholder, and restore bundled artwork after a choice.
 const settings = (appIcon: AppearanceSettings['appIcon']) => ({ appIcon }) as AppearanceSettings;
 beforeEach(() => { h.setIcon.mockReset(); h.dark = false; });
 describe('runtime Dock preference', () => {

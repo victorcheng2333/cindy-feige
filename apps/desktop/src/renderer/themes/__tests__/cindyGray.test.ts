@@ -8,10 +8,6 @@ import { cindyGrayDark, cindyGrayLight } from '../derived/cindy-gray';
 import { getThemeFamilies } from '../families';
 import { builtinThemes } from '../registry';
 
-/**
- * Cindy Gray = Cindy 皮肤 + 唯一差异「选中对话底色」取自 Classic 的中性灰（用户 2026-11-26 裁决）。
- * 守卫：差异不能悄悄扩大；选中底色上的文字与运行图标仍可读。
- */
 type Rgb = [number, number, number];
 
 function toRgb(value: string): Rgb {
@@ -80,9 +76,6 @@ describe('Cindy Gray', () => {
     const active = gray.colors['sidebar-item-active']!;
     const foreground = gray.colors['sidebar-item-active-foreground']!;
     expect(contrast(foreground, active), `${mode} 选中文字×选中底`).toBeGreaterThanOrEqual(4.5);
-    // Cindy 用近白选中底把运行橙图标保在 3:1 以上（#7838）。Cindy Gray 按用户裁决换成 Classic
-    // 灰后，浅色的运行橙×选中底约 2.25:1，是已知取舍：此处锁住下限，不得比现状更低；
-    // 深色仍 ≥3:1。
     const running = resolveDefault('status-bar-accent', mode);
     const floor = mode === 'light' ? 2.2 : 3;
     expect(contrast(running, active), `${mode} 运行图标×选中底`).toBeGreaterThanOrEqual(floor);

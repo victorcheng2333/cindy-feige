@@ -1,11 +1,3 @@
-/**
- * Tier: unit.
- * Production entries: `user-prompt-settings-store` (`readUserPrompt`, `writeUserPrompt`,
- * `migrateLegacyUserPrompt`) and `applyMainStartupPersonalizationDefaults`.
- *
- * Regression: scheduled tasks, IM, hooks, and other main-side session starts omitted
- * `userPrompt` (previously stored only in renderer localStorage) and `makerMemoryEnabled`.
- */
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -41,7 +33,6 @@ describe('user-prompt-settings-store & main startup defaults', () => {
     writeUserPrompt('Quit Cindy Chrome after browser use.', { rootPath: rootA });
     expect(readUserPrompt({ rootPath: rootA })).toBe('Quit Cindy Chrome after browser use.');
     expect(readUserPromptState({ rootPath: rootA }).isCustomized).toBe(true);
-    // Owner isolation: owner B stays empty
     expect(readUserPrompt({ rootPath: rootB })).toBe('');
 
     expect(() =>
@@ -54,11 +45,9 @@ describe('user-prompt-settings-store & main startup defaults', () => {
     expect(migrated.value.value).toBe('Legacy Chrome rule');
     expect(readUserPrompt({ rootPath: rootA })).toBe('Legacy Chrome rule');
 
-    // Explicit clear writes an authoritative empty string
     writeUserPrompt('', { rootPath: rootA });
     expect(readUserPrompt({ rootPath: rootA })).toBe('');
 
-    // Re-running legacy migration must NOT overwrite the explicit clear
     const afterClear = migrateLegacyUserPrompt('Legacy Chrome rule', { rootPath: rootA });
     expect(afterClear.value.value).toBe('');
     expect(readUserPrompt({ rootPath: rootA })).toBe('');
@@ -70,7 +59,6 @@ describe('user-prompt-settings-store & main startup defaults', () => {
       readMakerMemoryEnabled: () => true,
     };
 
-    // Scheduled / IM / hook start omits both fields -> both backfilled
     const scheduledOpts: {
       userPrompt?: string;
       makerMemoryEnabled?: boolean;
@@ -83,12 +71,10 @@ describe('user-prompt-settings-store & main startup defaults', () => {
       makerMemoryEnabled: true,
     });
 
-    // Explicit empty string and false override must be preserved
     const explicitOpts = { userPrompt: '', makerMemoryEnabled: false };
     applyMainStartupPersonalizationDefaults(explicitOpts, defaults);
     expect(explicitOpts).toEqual({ userPrompt: '', makerMemoryEnabled: false });
 
-    // reviewMode and deviceHosted must never inherit owner defaults
     const reviewOpts: { userPrompt?: string; makerMemoryEnabled?: boolean; reviewMode?: true } = {
       reviewMode: true,
     };

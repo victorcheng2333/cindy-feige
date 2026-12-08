@@ -2,12 +2,17 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HomeReadingRow } from '@/session/HomeReadingRow';
+import { WallpaperContext, useWallpaper } from '@/theme/wallpaper';
+import { palettes, type ThemeMode } from '@/theme/tokens';
+import { compositeFill, contrastRatio } from './wallpaperContrast';
 import { SwipeableProjectHeader } from "@/session/SwipeableProjectHeader";
 import { SwipeableSectionHeader } from "@/session/SwipeableSectionHeader";
 import { createSwipeRowRegistry } from "@/session/swipeRowRegistry";
 import { PaneEdgeInsetProvider } from "@/session/SessionPaneDivider";
 
 const native = vi.hoisted(() => ({
+  mode: "dark" as ThemeMode,
   width: 400,
   props: null as any,
   offset: { value: 0 },
@@ -18,10 +23,10 @@ vi.mock("react-native", async () => {
   const { createElement: el } = await import("react");
   return {
     View: ({ children }: { children?: ReactNode }) => el("div", null, children),
-    Pressable: ({ children, accessibilityLabel, onPress }: any) =>
+    Pressable: ({ children, accessibilityLabel, onPress, style }: any) =>
       el(
         "button",
-        { "aria-label": accessibilityLabel, onClick: onPress },
+        { "aria-label": accessibilityLabel, onClick: onPress, "data-fill": Object.assign({}, ...[typeof style === "function" ? style({ pressed: false }) : style].flat(Infinity)).backgroundColor },
         children,
       ),
     StyleSheet: { create: (value: unknown) => value },
@@ -87,8 +92,8 @@ vi.mock("react-i18next", async (importOriginal) => ({
 vi.mock("@/theme", () => ({
   iconSize: { swipeAction: 23 },
   iconStroke: { regular: 2 },
-  useTheme: () => ({ colors: {} }),
-  useThemedStyles: (make: (colors: object) => unknown) => make({}),
+  useTheme: () => ({ mode: native.mode, colors: palettes[native.mode] }),
+  useThemedStyles: (make: (colors: object) => unknown) => make(palettes[native.mode]),
 }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -125,12 +130,36 @@ beforeEach(() => {
 });
 afterEach(() => act(() => root.unmount()));
 
-// Unit: production swipe header at the native gesture boundary. User correction
-// 2026-11-17: the trailing action replaces new-task with settings; settings must
-// open only after tapping, never on full swipe. Existing tests opened new-task
-// on release and placed settings on the opposite side. Minimal input: release a
-// full left swipe, then tap the revealed settings action.
 describe("project header navigation and swipe lifecycle", () => {
+  it.each(['light', 'dark'] as const)('keeps the collapsed project readable and actionable in %s mode', mode => {
+    native.mode = mode;
+    const toggle = vi.fn();
+    function Header({ selected }: { selected: 'custom' | 'none' }) {
+      const defaults = useWallpaper();
+      return <WallpaperContext.Provider value={{ ...defaults, selected, appearance: { visibility: 100, blur: 0 } }}>
+        <SwipeableProjectHeader projectKey="project-a" registry={registry} onOpenTasks={vi.fn()} onSearch={vi.fn()}>
+          <HomeReadingRow accessibilityLabel="Project A" accessibilityState={{ expanded: false }} onPress={toggle}
+            rowStyle={{ backgroundColor: selected === 'none' ? palettes[mode].surface : 'transparent' }}>Project A</HomeReadingRow>
+        </SwipeableProjectHeader>
+      </WallpaperContext.Provider>;
+    }
+    act(() => root.render(<Header selected="custom" />));
+    const button = host.querySelector<HTMLButtonElement>('[aria-label="Project A"]')!;
+    const fill = button.dataset.fill;
+    const frame = mode === 'dark' ? '#ffffff' : '#000000';
+    const pixel = compositeFill(fill === 'transparent' ? undefined : fill, frame);
+    expect(contrastRatio(palettes[mode].textTertiary, pixel)).toBeGreaterThanOrEqual(4.5);
+    expect(native.props.childrenContainerStyle).toBeUndefined();
+    act(() => button.click());
+    expect(toggle).toHaveBeenCalledOnce();
+    act(() => native.props.onSwipeableOpenStartDrag());
+    expect(native.props.childrenContainerStyle.backgroundColor).toBe(palettes[mode].surface);
+    act(() => native.props.onSwipeableClose());
+    expect(native.props.childrenContainerStyle).toBeUndefined();
+    act(() => root.render(<Header selected="none" />));
+    expect(button.dataset.fill).toBe(palettes[mode].surface);
+  });
+
   it("does not re-register gestures when a project row refreshes", () => {
     render();
     const initial = native.props;
@@ -208,8 +237,6 @@ describe("project header navigation and swipe lifecycle", () => {
   });
 });
 
-// Unit: SwipeableSectionHeader reveals the options button on left swipe for
-// pinned, teammates, and device headers and shares the home swipe registry.
 describe("section header swipe lifecycle", () => {
   function renderSection(
     onOptions: () => void,

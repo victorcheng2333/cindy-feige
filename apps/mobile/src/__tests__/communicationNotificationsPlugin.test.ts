@@ -11,7 +11,6 @@ const plugin = require('../../plugins/with-communication-notifications');
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-// A minimal real node-xcode project, not mocks of the mutation API.
 function project() {
   const result = xcode.project('unused.pbxproj');
   result.hash = { project: { rootObject: 'ROOT', objects: {
@@ -26,8 +25,6 @@ function project() {
 }
 
 describe('communication notification extension', () => {
-  // Production plugin output: without this entitlement the NSE cannot redact stale-account
-  // previews. Existing cases only verify official builds without the optional transport.
   it('shares the display gate only for an explicitly configured personal push build', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'cindy-notification-plugin-'));
     roots.push(root);
@@ -61,16 +58,12 @@ describe('communication notification extension', () => {
       expect(settings.APPLICATION_EXTENSION_API_ONLY).toBe('YES');
     }
     const info = plist.parse(readFileSync(path.join(root, 'CindyNotificationService/Info.plist'), 'utf8'));
-    // Regression: a real device build rejected the communication entitlement on the NSE.
-    // Exercise generated signing inputs (unit); the existing case incorrectly required it.
     expect(plist.parse(readFileSync(path.join(root, 'CindyNotificationService/CindyNotificationService.entitlements'), 'utf8')))
       .not.toHaveProperty('com.apple.developer.usernotifications.communication');
     expect(info.NSExtension.NSExtensionPointIdentifier).toBe('com.apple.usernotifications.service');
     expect(pbx.hasFile('CindyNotificationService/NotificationRetirement.swift')).toBeTruthy();
     expect(readFileSync(path.join(root, 'CindyNotificationService/NotificationRetirement.swift'), 'utf8')).toContain('enum NotificationRetirement');
     expect(readFileSync(path.join(root, 'CindyNotificationService/teammate-cindy.png')).length).toBeGreaterThan(0);
-    // Regression: Xcode rejects Communication Notifications on the NSE target;
-    // the containing application must still request it (unit, actual plugin mods).
     const extensionEntitlements = plist.parse(readFileSync(path.join(root, 'CindyNotificationService/CindyNotificationService.entitlements'), 'utf8'));
     expect(extensionEntitlements).not.toHaveProperty('com.apple.developer.usernotifications.communication');
     const configured = plugin(config);
@@ -85,9 +78,6 @@ describe('communication notification extension', () => {
   });
 });
 
-// 提问卡片的通知内容扩展(docs/product-rules/notification-actions.md「提问」)。入口是真实的 configureProject。
-// 回归:扩展只采用协议、不引用框架符号,不显式链接 UserNotificationsUI 就会在启动时因找不到扩展上下文类而退出,
-// 展开的通知是一块空白(2026-11-12 模拟器实测)。类别名是与手机端登记、服务端下发的三方契约。
 describe('notification content extension', () => {
   it('embeds one extension bound to the question card category and links its UI framework', async () => {
     const content = require('../../plugins/with-notification-content');

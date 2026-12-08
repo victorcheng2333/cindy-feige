@@ -1,4 +1,3 @@
-/** Content snapshots, not writable links into another Claude account. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -10,7 +9,6 @@ const PROXY_KEYS = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'https
 const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const flights = new Map<string, Promise<void>>();
 
-/** Source injected only by tests; production reads the default CLI's noncredential assets. */
 export function prepareClaudeAccountAssets(home: string, source = path.join(os.homedir(), '.claude')): Promise<void> {
   const existing = flights.get(home);
   if (existing) return existing;
@@ -22,7 +20,7 @@ export function prepareClaudeAccountAssets(home: string, source = path.join(os.h
 async function project(home: string, source: string): Promise<void> {
   const manifestFile = path.join(home, '.cindy-assets.json');
   let previous: Record<string, string> = {};
-  try { previous = JSON.parse(await fs.readFile(manifestFile, 'utf8')); } catch { /* Initial projection. */ }
+  try { previous = JSON.parse(await fs.readFile(manifestFile, 'utf8')); } catch { }
   const next = { ...previous };
   let count = 0;
   let bytes = 0;
@@ -33,13 +31,13 @@ async function project(home: string, source: string): Promise<void> {
     const segments = relative.split(path.sep);
     for (let i = 1; i <= segments.length; i++) {
       const existing = await fs.lstat(path.join(home, ...segments.slice(0, i))).catch(() => null);
-      if (existing?.isSymbolicLink()) return; // Never write through a user's link.
+      if (existing?.isSymbolicLink()) return;
     }
     const old = await fs.readFile(target).catch(error => {
       if (error.code === 'ENOENT') return null;
       throw error;
     });
-    if (old && digest(old) !== previous[relative]) return; // User-owned override.
+    if (old && digest(old) !== previous[relative]) return;
     const hash = digest(data);
     if (!old || digest(old) !== hash) {
       await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
@@ -74,17 +72,15 @@ async function project(home: string, source: string): Promise<void> {
   }
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
   for (const asset of ASSETS) await copy(asset, 0);
-  // Only an explicit allowlist is inherited. No auth, endpoint, TLS or home selectors.
   let settings: Record<string, unknown> = {};
   try {
     if ((await fs.stat(path.join(source, 'settings.json'))).size <= 1_048_576)
       settings = JSON.parse(await fs.readFile(path.join(source, 'settings.json'), 'utf8'));
-  } catch { /* Missing or malformed personal config doesn't prevent independent login. */ }
+  } catch { }
   const env: Record<string, string> = {};
   const userEnv = settings?.env as Record<string, unknown> | undefined;
   for (const key of PROXY_KEYS) if (typeof userEnv?.[key] === 'string') env[key] = userEnv[key];
   await write('settings.json', Buffer.from(JSON.stringify({ env })));
-  // Do not delete vanished assets or overwrite local changes; history is CLI-owned.
   const temp = `${manifestFile}.${randomUUID()}.tmp`;
   try { await fs.writeFile(temp, JSON.stringify(next), { mode: 0o600, flag: 'wx' }); await fs.rename(temp, manifestFile); }
   finally { await fs.rm(temp, { force: true }); }

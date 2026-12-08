@@ -6,7 +6,6 @@ import { useDeviceLink } from '@/device-link/DeviceLinkContext';
 import { usageWidgetCandidates } from '@/widgets/usageWidgetSync';
 import { jpushLifecycle, subscribeJPush } from './jpush';
 
-/** Each online computer learns this installation's current random alias independently. */
 export function JPushDeviceBridge() {
   const { isAuthenticated, accountGeneration } = useAuth();
   const link = useDeviceLink();
@@ -33,7 +32,7 @@ export function JPushDeviceBridge() {
             },
           },
         )));
-      } catch { /* Offline/old desktops retry on foreground, presence changes and the timer. */ }
+      } catch { }
       finally { busy = false; if (rerun) { rerun = false; void sync(); } }
     };
     const unsubscribe = subscribeJPush(() => { void sync(); });

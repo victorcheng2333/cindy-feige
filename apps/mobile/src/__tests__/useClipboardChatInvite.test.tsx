@@ -37,9 +37,6 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); close(); });
 
-// Unit regression: a fresh process loses the clipboard change-count cache.
-// iOS must not read clipboard contents on launch, login readiness or foreground,
-// even for a valid invite; links and owner-initiated pasting remain explicit.
 it('never reads the iOS clipboard on launch, foreground or remount', async () => {
   h.os = 'ios';
   await render(false); await render();
@@ -67,8 +64,6 @@ it('does not reopen a cancelled Android clipboard invitation', async () => {
   await render(); close(); await state('background'); await state('active');
   expect(h.read).toHaveBeenCalledTimes(2); expect(getChatInviteIntent()).toBeNull();
 });
-// Unit regression from Dev UAT: another external invite overwrote the only
-// content-dedup key. The simple cancellation test never opens a second link.
 it('does not revive the previous Android clipboard after another invitation', async () => {
   await render(); expect(getChatInviteIntent()?.link).toBe(canonical); close();
   receiveChatInviteLink(other); close();
@@ -135,8 +130,6 @@ it('removes foreground listeners and ignores reads after unmounting', async () =
   expect(h.listeners.size).toBe(0); expect(getChatInviteIntent()).toBeNull();
 });
 
-// The real intent subscription must remember both the original share ID and the
-// resolved native target, without changing the existing clipboard hook.
 it('does not revive a manually resolved share after closing its preview', async () => {
   openManualChatInvite(); const id = getChatInviteIntent()!.id; await render();
   await act(async () => { setManualChatInviteLink(id, link); setManualChatInviteLink(id, `cindy://chat-invite/${'A'.repeat(43)}`); });

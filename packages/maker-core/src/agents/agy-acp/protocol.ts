@@ -1,24 +1,11 @@
-/**
- * Agent Client Protocol (ACP) v1 wire subset used by Cindy's generic ACP engine.
- *
- * Source of truth: https://agentclientprotocol.com (schema/v1/schema.json). Only
- * the fields Cindy reads or writes are typed here. Reads are tolerant in the same
- * way the schema is (`x-deserialize-default-on-error`): malformed optional fields
- * fall back to defaults instead of failing the whole message, because agents in
- * the wild send partial objects. Nothing in this file knows about a concrete
- * agent (DSH, Gemini, ...) or about plugins.
- */
-
 export const ACP_PROTOCOL_VERSION = 1;
 
-/** JSON-RPC error codes defined by ACP v1 on top of the JSON-RPC 2.0 reserved range. */
 export const ACP_ERROR_AUTH_REQUIRED = -32000;
 export const ACP_ERROR_RESOURCE_NOT_FOUND = -32002;
 export const JSONRPC_METHOD_NOT_FOUND = -32601;
 export const JSONRPC_INVALID_PARAMS = -32602;
 export const JSONRPC_INTERNAL_ERROR = -32603;
 
-/** ACP form elicitation: agy's `ask_question` tool arrives as this request. */
 export const ACP_ELICITATION_CREATE_METHOD = 'elicitation/create';
 
 export type AcpRecord = Record<string, unknown>;
@@ -58,14 +45,12 @@ export interface AcpConfigSelectOption {
   value: string;
   name: string;
   description?: string;
-  /** Display group name when the agent publishes grouped options. */
   group?: string;
 }
 
 export interface AcpConfigOption {
   id: string;
   name: string;
-  /** `mode` | `model` | `model_config` | `thought_level` | any agent-defined string. */
   category?: string;
   type: 'select' | 'boolean';
   currentValue: string | boolean;
@@ -76,7 +61,6 @@ export type AcpStopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'r
 
 export type AcpToolCallStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
 
-/** Union of `ToolCall` and `ToolCallUpdate`: every field but the id may be absent. */
 export interface AcpToolCallFields {
   toolCallId: string;
   title?: string;
@@ -95,7 +79,6 @@ export interface AcpPermissionOption {
   optionId: string;
   name: string;
   kind: AcpPermissionOptionKind | string;
-  /** Optional security warning carried in `_meta['agy.security.warning']` (e.g. shell/web allow_always). */
   securityWarning?: string;
 }
 
@@ -132,7 +115,6 @@ function asBoolean(value: unknown): boolean {
   return value === true;
 }
 
-/** `{}` (present) means supported; absent or `null` means unsupported. */
 function capabilityPresent(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -189,7 +171,6 @@ function normalizeSelectOption(raw: unknown, group?: string): AcpConfigSelectOpt
   return { value, name, ...(description ? { description } : {}), ...(group ? { group } : {}) };
 }
 
-/** Flattens grouped select options and drops invalid entries (schema: skip-invalid-items). */
 export function normalizeConfigOptions(raw: unknown): AcpConfigOption[] {
   if (!Array.isArray(raw)) return [];
   const out: AcpConfigOption[] = [];
@@ -287,7 +268,6 @@ export function normalizePermissionOptions(raw: unknown): AcpPermissionOption[] 
   });
 }
 
-/** Native fixed-choice questions share `session/request_permission` with `interaction_` ids. */
 export function isAcpUserInputInteraction(toolCall: Pick<AcpToolCallFields, 'toolCallId'>): boolean {
   return toolCall.toolCallId.startsWith('interaction_');
 }
@@ -299,7 +279,6 @@ export interface AcpUserInputQuestionSpec {
   options: Array<{ optionId: string; label: string }>;
 }
 
-/** Extracts a single fixed-choice question from an `interaction_` permission request. */
 export function extractAcpUserInputQuestion(
   toolCall: AcpToolCallFields,
   options: readonly AcpPermissionOption[],
@@ -335,7 +314,6 @@ export function extractAcpUserInputQuestion(
   };
 }
 
-/** Resolves a user answer back to the exact native ACP `optionId`, or undefined if unmatched. */
 export function resolveAcpUserInputOptionId(
   spec: AcpUserInputQuestionSpec,
   answers: Record<string, string>,
@@ -352,15 +330,12 @@ export function resolveAcpUserInputOptionId(
 
 const STOP_REASONS: ReadonlySet<string> = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled']);
 
-/** Unknown stop reasons are treated as a normal end of turn rather than an error. */
 export function normalizeStopReason(raw: unknown): AcpStopReason {
   const stopReason = asRecord(raw).stopReason;
   return typeof stopReason === 'string' && STOP_REASONS.has(stopReason) ? stopReason as AcpStopReason : 'end_turn';
 }
 
 
-// Agy 1.5.13 reports uncached input separately, and output already includes thoughts.
-// Pass the terminal receipt once through the native subscription ledger.
 export interface AcpPromptUsage {
   inputTokens: number;
   outputTokens: number;
@@ -380,7 +355,6 @@ export function readAcpPromptUsage(raw: unknown): AcpPromptUsage | undefined {
   return Object.values(result).some(Boolean) ? result : undefined;
 }
 
-/** Normalizes ACP `available_commands_update` entries into sanitized slash command descriptors. */
 export function normalizeAvailableCommands(raw: unknown): AcpAvailableCommand[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -401,7 +375,6 @@ export function normalizeAvailableCommands(raw: unknown): AcpAvailableCommand[] 
   return out;
 }
 
-/** Reads `_meta.antigravity.tier` from `session/new` / `session/resume`, dropping control chars and external URLs. */
 export function readAntigravityTier(rawMeta: unknown): AcpAntigravityTier | undefined {
   const tier = asRecord(asRecord(asRecord(rawMeta).antigravity).tier);
   const name = sanitizeShortText(tier.name, 80);

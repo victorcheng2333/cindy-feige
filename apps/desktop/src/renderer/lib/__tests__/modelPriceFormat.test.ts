@@ -105,7 +105,6 @@ describe('modelPriceFormat', () => {
       original: standard,
       discount: 0.5,
     });
-    // 缓存价也参与折算,所以明细四行都能给出划线原价。
     expect(
       presentation?.kind === 'priced'
         ? modelPriceDetailRows(presentation.current, presentation.original)
@@ -195,9 +194,6 @@ describe('modelPriceFormat', () => {
   });
 });
 
-// User-requested display conversion. Existing quote tests only cover original currency.
-// Unit regression: historical CNY 9.11 must display approximately USD 1.36,
-// without changing the recorded amount. Also exercises edited rates and reset.
 import { saveMoneyDisplayPreferences } from '../moneyDisplayPreferences';
 import { formatTurnCostMoney } from '../usageFormat';
 import { normalizeMoneyDisplay } from '@cindy/maker-shared/money-display';

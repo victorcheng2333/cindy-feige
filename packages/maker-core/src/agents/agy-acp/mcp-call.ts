@@ -1,11 +1,3 @@
-/**
- * Recognises an Agy MCP tool call. Agy 1.5.x sends two shapes:
- *  - `call_mcp_tool` with `rawInput: { ServerName, ToolName, Arguments }` (new sessions;
- *    `Arguments` may be a JSON string), and
- *  - a tool named `mcp_<server>_<tool>` with the arguments as `rawInput` (resumed sessions).
- * Server names come from the MCP servers Cindy handed to the session, so a server whose name
- * contains `_` still splits correctly.
- */
 import type { AcpToolCallFields } from './protocol.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -29,7 +21,6 @@ export function parseAgyMcpArguments(value: unknown): Record<string, unknown> {
   return {};
 }
 
-/** Agy's tool name without the `Run ` prefix it may add, or from a `Run <tool>` title. */
 export function agyNativeToolName(toolCall: Pick<AcpToolCallFields, 'name' | 'title'>): string | undefined {
   const name = toolCall.name?.trim().replace(/^Run\s+/i, '').trim();
   if (name) return name;
@@ -39,7 +30,6 @@ export function agyNativeToolName(toolCall: Pick<AcpToolCallFields, 'name' | 'ti
 export interface AgyMcpCall {
   server: string;
   tool: string;
-  /** The tool's own arguments (unwrapped from `Arguments` for the nested shape). */
   args: Record<string, unknown>;
 }
 
@@ -47,8 +37,6 @@ export function readAgyMcpCall(
   toolCall: Pick<AcpToolCallFields, 'name' | 'title' | 'rawInput' | 'kind'>,
   serverNames: readonly string[],
 ): AgyMcpCall | undefined {
-  // agy sends MCP calls without a kind (or `other`). A command, edit or read that merely carries
-  // `ServerName`/`ToolName` arguments must keep its real description on cards and in history.
   if (toolCall.kind && toolCall.kind !== 'other') return undefined;
   const raw = toolCall.rawInput;
   if (isRecord(raw)) {

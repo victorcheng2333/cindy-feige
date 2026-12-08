@@ -118,8 +118,6 @@ const mac = (systemScreenSharing: RemoteDesktopCapabilities['systemScreenSharing
     displays: [],
     systemScreenSharing,
   }) as RemoteDesktopCapabilities;
-// Unit regression: matching private subnets can belong to different networks.
-// Reported bare IPs must not redirect a saved login to an unrelated local Mac.
 it('tries only the reported Bonjour name, never bare IP addresses', () => {
   const plan = planSystemScreenSharing(
     mac({
@@ -138,12 +136,6 @@ it('tries only the reported Bonjour name, never bare IP addresses', () => {
   });
 });
 
-// Unit: the owner requested High Performance by default without a mode prompt.
-// Prior tests only covered planning/URL helpers, not the actual launch behavior.
-// Minimum input: two capable Macs, a reachable reported host and default settings.
-// Regression: .plist restorationAttributes only initialize scaling; Apple's later
-// saved-state restore can override them. URL options apply after that restore.
-// Lock the external launch contract here; the real Apple parser is checked separately.
 it('requests dynamic resolution in the High Performance URL without another prompt', async () => {
   const result = await openWithSystemScreenSharing({
     caps: mac({
@@ -160,7 +152,6 @@ it('requests dynamic resolution in the High Performance URL without another prom
   expect(settings.write).not.toHaveBeenCalled();
 });
 
-// Unit: an OS launch failure must retain the existing Cindy viewer fallback.
 it('falls back when Apple cannot be launched', async () => {
   vi.mocked(shell.openExternal).mockRejectedValueOnce(new Error('failed'));
   expect(
@@ -226,7 +217,6 @@ it.each([
   },
 );
 
-// Unit: every case that cannot connect directly falls back to Cindy's viewer.
 it('falls back for older hosts, non-Macs, sharing turned off and other networks', () => {
   const reachable = { listening: true, hosts: ['10.0.0.8'], user: 'v', highPerformance: true };
   expect(planSystemScreenSharing(mac(undefined), true)).toMatchObject({
@@ -243,7 +233,6 @@ it('falls back for older hosts, non-Macs, sharing turned off and other networks'
   });
 });
 
-// Unit: High Performance needs both Macs; the URL carries the login name, never a password.
 it('selects High Performance only when both ends support it and builds the Screen Sharing URL', () => {
   const info = { listening: true, hosts: ['M3-Air.local'], user: 'a b', highPerformance: true };
   expect(planSystemScreenSharing(mac(info), false)).toMatchObject({
@@ -258,9 +247,6 @@ it('selects High Performance only when both ends support it and builds the Scree
   );
 });
 
-// Unit: automatic routing must distinguish missing evidence from a measured slow path;
-// existing tests only covered global manual mode. Minimal inputs: two devices with different
-// overrides, or an advertised probe returning a poor sample / null / a late result.
 const networkMac = () => mac({ listening: true, hosts: ['Test-Mac.local'], user: 'victor',
   highPerformance: true, networkProbe: 1 });
 it('isolates device preferences and restoring default removes the override', async () => {
@@ -327,8 +313,6 @@ it.each(['standard', 'disabled'] as const)('honors a user change during the prob
   }
 });
 
-// Cache regression: an immediate reconnect during the host cooldown previously discarded a
-// measured Standard choice and reverted to High. Exercise the actual launch path (unit).
 it('reuses measured Standard on immediate reconnect without starting another probe', async () => {
   settings.value.mode = 'auto';
   vi.mocked(measureSharingNetwork).mockResolvedValue({ mbps: 20, rttMs: 8, variationMs: 2, loss: 0 });

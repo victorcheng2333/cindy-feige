@@ -49,8 +49,6 @@ describe('recordSessionNativeSubscriptionTurnUsage', () => {
     expect(h.recordModelTurnUsage).not.toHaveBeenCalled();
   });
 
-  // Unit: Agy recorded all three token buckets but skipped the manufacturer
-  // quote even when its exact model had a rate.
   it('records Agy API value from its separate uncached input and cache counts', async () => {
     vi.clearAllMocks();
     h.catalog = BUNDLED_CATALOG;

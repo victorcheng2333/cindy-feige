@@ -1,12 +1,4 @@
 import { formatToolRowText, isToolResultFailureLike, type ToolRowWording } from './messagePresentation';
-/**
- * Shared work activity projection for desktop and mobile.
- *
- * One Codex command execution may contain several safe structured actions.
- * This module expands those actions into readable rows, de-duplicates repeated
- * file reads in exploratory runs, and provides the same latest-N projection
- * for every client. It stays framework-agnostic and never executes commands.
- */
 
 import {
   commandIntentFromCommand,
@@ -35,7 +27,6 @@ export type ExplorationActivityKind = 'read' | 'search' | 'list';
 
 export interface ExplorationActivity {
   kind: ExplorationActivityKind;
-  /** Present only for reads that can be safely de-duplicated. */
   readKey?: string;
 }
 
@@ -47,19 +38,15 @@ export interface ProjectedToolActivity<
   message: TMessage;
   toolResult?: string;
   status: 'running' | 'done';
-  /** One structured sub-action from the parent Codex command execution. */
   intentOverride?: CommandIntent;
   exploration?: ExplorationActivity;
-  /** Explicit stage focus anchor from tools like `update_focus`; not rendered as a regular tool row. */
   focusAnchor?: string;
-  /** Number of contiguous non-error polling calls collapsed into this row (present only when > 1). */
   repeatCount?: number;
 }
 
 export interface ProjectedThinkingActivity {
   kind: 'thinking';
   key: string;
-  /** Original trimmed content, retained for an expanded live-preview row. */
   rawContent: string;
   content: string;
 }
@@ -72,7 +59,6 @@ export type WorkStepState = 'running' | 'completed' | 'empty' | 'error';
 
 export interface WorkTimelineNode {
   state: WorkStepState;
-  /** The current position is independent of the tool's own outcome. */
   live: boolean;
   last: boolean;
 }
@@ -93,8 +79,6 @@ export function resolveWorkStepState(step: WorkStep, descriptor?: ToolUseDescrip
   return step.emptyResult ? 'empty' : 'completed';
 }
 
-/** Resolve only the rows actually on screen (latest-N, Host lines, or expanded details).
- * A fast result stays live until the next step arrives, unless another visible call is in flight. */
 export function projectWorkTimeline(steps: readonly WorkStep[], running: boolean): Map<string, WorkTimelineNode> {
   const lastId = steps.at(-1)?.key;
   let currentId = lastId;
@@ -115,12 +99,9 @@ export function projectWorkTimeline(steps: readonly WorkStep[], running: boolean
 export interface WorkActivityProjection<
   TMessage extends WorkActivityMessageLike = WorkActivityMessageLike,
 > {
-  /** Full chronological activity list after repeated-read de-duplication. */
   activities: ProjectedWorkActivity<TMessage>[];
-  /** Expanded tool rows keyed by the source tool-segment child. */
   toolActivitiesByChildKey: Map<string, ProjectedToolActivity<TMessage>[]>;
   explorationCounts: Record<ExplorationActivityKind, number>;
-  /** True only when every tool row in this direct work group is exploration. */
   isPureExploration: boolean;
 }
 
@@ -318,11 +299,6 @@ function extractRawCollabWaitThreadIds(toolInput: unknown): string[] {
   return Array.from(ids).sort();
 }
 
-/**
- * Return a stable collapse key for non-error `collab:wait` polling calls so
- * contiguous polls waiting on the same target set collapse into one row (`×N`),
- * while waits targeting different subagents remain separate rows.
- */
 export function getCollapsibleCollabWaitKey(
   toolName: string,
   toolInput: unknown,
@@ -358,7 +334,6 @@ function getCollapsibleCollabWaitActivityKey<TMessage extends WorkActivityMessag
   );
 }
 
-/** Reverse hot path used by the running latest-N preview. */
 export function projectRecentWorkActivities<TMessage extends WorkActivityMessageLike>(
   childItems: readonly ProjectableWorkChild<TMessage>[],
   isStreaming: boolean,
@@ -410,7 +385,6 @@ export function projectRecentWorkActivities<TMessage extends WorkActivityMessage
   return reversed.reverse();
 }
 
-/** Rows a running work group shows while folded, on Desktop, Mobile and in Host-projected lines. */
 export const MAX_LIVE_WORK_ACTIVITIES = 3;
 
 type LivePreviewStep = { kind: string; key: string; status?: 'running' | 'done' };
@@ -419,12 +393,6 @@ function isRunningStep(step: LivePreviewStep): boolean {
   return step.kind === 'tool' && step.status === 'running';
 }
 
-/**
- * The latest `limit` steps. When none of them is executing but an older one still is (a slow
- * call among parallel ones), the most recent such step takes the oldest row, so the preview
- * never shows only finished work while something runs. Also applied by controllers to the
- * lines an older Host sends, which can hold more rows than this preview shows.
- */
 export function pickLiveWorkPreview<T extends LivePreviewStep>(
   steps: readonly T[],
   limit = MAX_LIVE_WORK_ACTIVITIES,
@@ -439,15 +407,9 @@ export function pickLiveWorkPreview<T extends LivePreviewStep>(
 
 export interface LiveWorkPreview<TMessage extends WorkActivityMessageLike = WorkActivityMessageLike> {
   activities: ProjectedWorkActivity<TMessage>[];
-  /** More activities exist than the preview shows, so expanding reveals something. */
   hasHidden: boolean;
 }
 
-/**
- * Folded running preview: the latest `limit` activities plus the slow-call rule of
- * `pickLiveWorkPreview`. The older running call is found by a status-only reverse scan,
- * so the hot path still projects just the rows on screen.
- */
 export function projectLiveWorkPreview<TMessage extends WorkActivityMessageLike>(
   childItems: readonly ProjectableWorkChild<TMessage>[],
   isStreaming: boolean,
@@ -466,7 +428,6 @@ export function projectLiveWorkPreview<TMessage extends WorkActivityMessageLike>
       const message = child.toolCalls[toolIndex];
       if (child.resultMap?.has(message.clientId) || child.settledIds?.has(message.clientId)) continue;
       if (shown.has(message.clientId)) continue;
-      // Split Codex actions share their command's status; the newest one stands for the call.
       const pinned = projectToolMessage(child, message, isStreaming).at(-1);
       return { activities: pinned ? [pinned, ...tail.slice(1)] : tail, hasHidden };
     }
@@ -474,7 +435,6 @@ export function projectLiveWorkPreview<TMessage extends WorkActivityMessageLike>
   return { activities: tail, hasHidden };
 }
 
-/** Build the shared presentation model used by expanded work-group views. */
 export function projectWorkActivities<TMessage extends WorkActivityMessageLike>(
   childItems: readonly ProjectableWorkChild<TMessage>[],
   isStreaming: boolean,
@@ -515,7 +475,6 @@ export function projectWorkActivities<TMessage extends WorkActivityMessageLike>(
   }
 
   const dedupedActivities = rawActivities.filter((activity) => keptKeys.has(activity.key));
-  // Collapse contiguous non-error `collab:wait` polls targeting the same subagents into the latest row.
   const droppedWaitKeys = new Set<string>();
   const waitRepeatCountByKey = new Map<string, number>();
   let index = 0;
@@ -578,8 +537,6 @@ export function projectWorkActivities<TMessage extends WorkActivityMessageLike>(
   };
 }
 
-/** Teammate-only summaries are deterministic projections of existing events.
- * No prompt, generated copy, model request, or hidden reasoning is needed. */
 export type TeammateWorkKind = 'read' | 'edit' | 'search' | 'web' | 'command' | 'tools' | 'delegate' | 'plan';
 export interface TeammateWorkSummary {
   kinds: TeammateWorkKind[];
@@ -610,8 +567,6 @@ export function summarizeTeammateWork<T extends WorkActivityMessageLike>(
     const descriptor = describeToolUse(message.toolName ?? '', message.toolInput, message);
     latestTool = descriptor.kind === 'command' && activity.intentOverride
       ? { ...descriptor, intent: activity.intentOverride } : descriptor;
-    // Dispatch wrappers should identify the requested operation, not just
-    // repeat "call tool". Do not project arbitrary arguments or result text.
     const input = message.toolInput;
     if ((latestTool.kind === 'mcp' || latestTool.kind === 'dynamic') && latestTool.tool === 'call_tool'
       && input && typeof input === 'object' && 'name' in input && typeof input.name === 'string' && input.name.trim()) {
@@ -634,8 +589,6 @@ export function summarizeTeammateWork<T extends WorkActivityMessageLike>(
   return { kinds: [...kinds], toolCount: calls.size, failedCount: failed.size, running, thinking, latestTool, runningTool };
 }
 
-/** Prose and recovery cards are boundaries, never extracted to a separate list.
- * Keys follow the preceding visible boundary, remaining stable across lazy hydration. */
 export function segmentTeammateWork<T extends { key: string }>(
   items: readonly T[], isActivity: (item: T) => boolean,
 ): Array<{ kind: 'work'; key: string; items: T[] } | { kind: 'content'; key: string; item: T }> {
@@ -654,12 +607,6 @@ export function segmentTeammateWork<T extends { key: string }>(
   return result;
 }
 
-/**
- * Rhythm bar of a work fold: one tick per step, its height saying how much the step changes —
- * thinking (1), looking (2: read, search, list, fetch), acting (3: commands and other tools) or
- * editing files (4). Failed steps are marked so the bar can draw them in the error color.
- * Clusters are the fold's phases: a phase is one activity group, introduced by its narration.
- */
 export type WorkBeatLevel = 1 | 2 | 3 | 4;
 
 export interface WorkBeat {
@@ -667,7 +614,6 @@ export interface WorkBeat {
   error: boolean;
 }
 
-/** The strip never draws more ticks than this; longer runs share ticks between neighbours. */
 export const WORK_RHYTHM_MAX_BEATS = 40;
 
 const LOOKING_COMMAND_ACTIONS: ReadonlySet<string> = new Set([
@@ -682,6 +628,7 @@ function beatLevelForDescriptor(descriptor: ToolUseDescriptor, intentOverride?: 
       return 4;
     case 'search':
     case 'web':
+    case 'wait':
       return 2;
     case 'command': {
       const action = (intentOverride ?? descriptor.intent)?.action;
@@ -694,9 +641,7 @@ function beatLevelForDescriptor(descriptor: ToolUseDescriptor, intentOverride?: 
 
 interface ClassifiedWorkStep {
   beat: WorkBeat;
-  /** The message a jump to this step lands on. */
   stepId: string;
-  /** Present for tool steps; a split Codex action carries its own intent. */
   descriptor?: ToolUseDescriptor;
   completed?: boolean;
   thought?: string;
@@ -735,29 +680,17 @@ function classifyWorkStep(step: WorkStep): ClassifiedWorkStep {
   };
 }
 
-/** Classifies one projected step (or a Host-projected running line) for the rhythm bar. */
 export function workBeatForStep(step: WorkStep): WorkBeat {
   return classifyWorkStep(step).beat;
 }
 
-/**
- * What one phase of a fold did: the facts behind a rhythm cluster's hover card and the fold's
- * overview line. Derived from the same steps and the same failure rule as the ticks, so the
- * numbers always match what the strip draws.
- */
 export interface WorkPhaseSummary {
-  /** One beat per step, in order. */
   beats: WorkBeat[];
-  /** Steps per tick level: thinking (1), looking (2), acting (3), editing (4). */
   counts: Record<WorkBeatLevel, number>;
   failedCount: number;
-  /** First failed step: the message to open and the tool to name. */
   firstFailure?: { stepId: string; descriptor: ToolUseDescriptor };
-  /** First step, where a jump to the phase lands. */
   firstStepId?: string;
-  /** Names of the files the phase edited, created or deleted, first touch first. */
   editedFiles: Array<{ path: string; fileName: string }>;
-  /** The phase's first visible thought, for a phase that has no narration. */
   firstThought?: string;
 }
 
@@ -802,7 +735,6 @@ export function summarizeWorkPhase(steps: readonly WorkStep[]): WorkPhaseSummary
   return summary;
 }
 
-/** The whole fold as one summary: what the overview line counts and what a merged strip shows. */
 export function mergeWorkPhaseSummaries(phases: readonly WorkPhaseSummary[]): WorkPhaseSummary {
   const total: WorkPhaseSummary = {
     beats: [],
@@ -828,7 +760,6 @@ export function mergeWorkPhaseSummaries(phases: readonly WorkPhaseSummary[]): Wo
   return total;
 }
 
-/** Cuts text to a display width, counting a CJK character as two columns, and marks the cut. */
 export function clipToColumns(text: string, maxColumns: number): string {
   let columns = 0;
   let kept = '';
@@ -840,7 +771,6 @@ export function clipToColumns(text: string, maxColumns: number): string {
   return text;
 }
 
-/** Merges neighbouring steps into `count` ticks: the strongest step sets the height, any failure marks it. */
 function sampleBeats(beats: readonly WorkBeat[], count: number): WorkBeat[] {
   const sampled: WorkBeat[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -857,12 +787,6 @@ function sampleBeats(beats: readonly WorkBeat[], count: number): WorkBeat[] {
   return sampled;
 }
 
-/**
- * Lays out a fold's rhythm: one cluster per group of steps, one tick per step. Past `maxBeats`
- * steps every group keeps at least one tick and the remaining budget goes by size (largest
- * remainder first), so the strip never exceeds `maxBeats` ticks; with more groups than ticks
- * all steps share one cluster.
- */
 export function buildWorkRhythm(
   groups: readonly (readonly WorkBeat[])[],
   maxBeats: number = WORK_RHYTHM_MAX_BEATS,
@@ -896,8 +820,6 @@ export function teammateWorkSummaryText(
   wording?: ToolRowWording,
 ): string {
   const prefix = 'chat.teammateProcess.';
-  // A failed attempt is not a failed turn. Keep errors in the original records;
-  // the summary describes the current action, not an accumulating error counter.
   const tool = active ? summary.runningTool ?? summary.latestTool : summary.latestTool;
   if (tool) return formatToolRowText(tool, wording).label;
   const state = active && summary.running ? 'running' : 'done';
@@ -912,7 +834,6 @@ const MARKDOWN_LINK_OR_URL_RE = /!?\[[^\]]+\]\([^)]+\)|https?:\/\/\S/i;
 
 const BOILERPLATE_THINKING_OPENING_RE = /^(?:i(?:'m| am)\s+thinking(?:\s+through)?(?:\s+how\s+to\s+approach\s+this|\s+about\s+this)?|let(?:'s|\s+me)\s+think(?:\s+through|\s+about)?(?:\s+this|\s+how\s+to\s+approach\s+this)?|thinking(?:\s+about\s+this)?)\s*[.。!！…]*$/i;
 
-/** Conversational chain-of-thought openers that read as noisy scratchpad rather than stage headings. */
 const CONVERSATIONAL_THINKING_OPENING_RE = /^(?:(?:wait|hmm+|um+|oh|ah|aha|okay|ok|alright|actually|well|so|great|good|nice|sure|interesting|whoa|oops|now\s+let(?:'s|\s+me)|let(?:'s|\s+me)|looks\s+like|i(?:'m| am|'ll| will|'ve| have| need| should| see| think| notice| found| can| want))\b|(?:嗯|哦|哎|啊|好[的吧]?[，,。！!]?|等等|先看看|再看看|让我|我来|我先|看来|似乎|好像|不错))/i;
 
 const EXPLORE_COMMAND_INTENTS: ReadonlySet<CommandIntentAction> = new Set([
@@ -994,11 +915,6 @@ function clampPhaseTitle(text: string): string {
   return `${cleaned.slice(0, PHASE_TITLE_MAX_CHARS - 1).trimEnd()}…`;
 }
 
-/**
- * Extract a concise single-line phase heading from a thinking block.
- * Strips common markdown prefixes, skips generic filler openings, and takes
- * the first meaningful sentence/line.
- */
 export function extractThinkingPhaseTitle(rawContent: string): string {
   const lines = rawContent
     .split(/\r?\n/)
@@ -1010,11 +926,6 @@ export function extractThinkingPhaseTitle(rawContent: string): string {
   return clampPhaseTitle(candidate);
 }
 
-/**
- * Extract a stage title from a thinking block only when it reads like an actual
- * heading or clean imperative action — conversational CoT scratchpad returns empty
- * so the renderer falls back to a crisp localized semantic stage label.
- */
 function extractStageThinkingTitle(rawContent: string): string {
   const rawLines = rawContent.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const firstRaw = rawLines[0] ?? '';
@@ -1042,22 +953,14 @@ export interface WorkActivityPhase<
   TMessage extends WorkActivityMessageLike = WorkActivityMessageLike,
 > {
   key: string;
-  /** Semantic stage category for localized fallback titles & grouping. */
   kind: WorkPhaseKind;
-  /** Single-line heading derived from explicit progress/focus or clean thinking heading. */
   title?: string;
-  /** True when the phase title came from an explicit focus or progress anchor. */
   explicitAnchor?: boolean;
-  /** First thinking block in the phase (kept for compatibility with single-thought rows). */
   thinking?: ProjectedThinkingActivity;
-  /** All thinking blocks belonging to this phase, in chronological order. */
   thinkings: ProjectedThinkingActivity[];
-  /** Latest thinking block that arrived after this phase's tools (for live preview). */
   trailingThinking?: ProjectedThinkingActivity;
   tools: ProjectedToolActivity<TMessage>[];
-  /** Chronological activities (thinking + tools) inside this phase for expanded detail rendering. */
   activities: ProjectedWorkActivity<TMessage>[];
-  /** Optional wall-clock duration when built from outer progress + inner work groups. */
   durationMs?: number;
   status: 'running' | 'done';
 }
@@ -1079,9 +982,6 @@ export function classifyWorkToolPhaseKind<TMessage extends WorkActivityMessageLi
     case 'collab':
       return 'delegate';
     case 'command': {
-      // Commands with a model description (e.g. Agy toolSummary or Claude Bash description)
-      // skip intent computation in describeToolUse; inspect the command text here so
-      // read-only inspection and test/build verification still cluster accurately.
       const intent = activity.intentOverride
         ?? descriptor.intent
         ?? (descriptor.command ? commandIntentFromCommand(descriptor.command) : undefined);
@@ -1161,15 +1061,6 @@ function mergePhases<TMessage extends WorkActivityMessageLike>(
   };
 }
 
-/**
- * Group chronological work activities into readable stages:
- * - Explicit `update_focus` anchors always start a titled stage.
- * - Otherwise consecutive activities with the same semantic intent (`explore`,
- *   `edit`, `verify`, `execute`, `delegate`, `tools`) are clustered together
- *   instead of splitting on every model thinking block.
- * - Tiny 1–2 tool read lookups sandwiched between two `edit` stages are folded
- *   into the surrounding edit stage to prevent noisy edit/read ping-pong.
- */
 export function groupWorkActivityPhases<TMessage extends WorkActivityMessageLike>(
   activities: readonly ProjectedWorkActivity<TMessage>[],
 ): WorkActivityPhase<TMessage>[] {
@@ -1227,7 +1118,6 @@ export function groupWorkActivityPhases<TMessage extends WorkActivityMessageLike
     if (activity.status === 'running') current.status = 'running';
   }
 
-  // Smooth tiny mid-edit exploration lookups (edit → 1–2 reads → edit → one edit phase).
   const phases: WorkActivityPhase<TMessage>[] = [];
   for (const phase of rawPhases) {
     const prev = phases[phases.length - 1];
@@ -1275,11 +1165,6 @@ export function groupWorkActivityPhases<TMessage extends WorkActivityMessageLike
   return phases;
 }
 
-/**
- * Only render phase groups when the activity stream has genuine multi-stage
- * structure (at least 2 distinct stages that each ran tools), so small or
- * single-stage turns stay flat without unnecessary nesting.
- */
 export function shouldGroupWorkActivityPhases<TMessage extends WorkActivityMessageLike>(
   phases: readonly WorkActivityPhase<TMessage>[],
 ): boolean {
@@ -1300,7 +1185,6 @@ export interface OuterWorkStageChild<
   key: string;
   progressText?: string;
   children?: readonly ProjectableWorkChild<TMessage>[];
-  /** True when the inner group has a deferred loader or non-activity children. */
   opaque?: boolean;
   durationMs?: number;
 }
@@ -1309,8 +1193,6 @@ function extractShortProgressTitle(rawText: string | undefined): string | null {
   if (!rawText) return null;
   const trimmed = rawText.trim();
   if (!trimmed) return null;
-  // Bail out for multi-line prose, code, tables, markdown links/images, or bare URLs
-  // so rich or clickable assistant messages are never silently stripped when flattening.
   if (
     /[\r\n]/.test(trimmed)
     || trimmed.includes('```')
@@ -1324,18 +1206,10 @@ function extractShortProgressTitle(rawText: string | undefined): string | null {
     .replace(/[*_`]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-  // Never silently truncate intermediate assistant text past the phase title cap.
   if (!singleLine || singleLine.length > PHASE_TITLE_MAX_CHARS) return null;
   return singleLine;
 }
 
-/**
- * Flatten a completed outer work group composed of short assistant progress
- * lines interleaved with inner activity groups into a single-level stage list,
- * eliminating the double-nested "Worked for Xm → text → Worked for Ys" shell.
- * Returns null if any child is opaque (deferred remote loader, rich prose, or
- * audit/failed-sampling cards) or if fewer than 2 tool stages exist.
- */
 export function groupOuterWorkStages<TMessage extends WorkActivityMessageLike>(
   outerChildren: readonly OuterWorkStageChild<TMessage>[],
   isStreaming: boolean,
@@ -1381,7 +1255,6 @@ export function groupOuterWorkStages<TMessage extends WorkActivityMessageLike>(
       continue;
     }
 
-    // Leading or standalone inner activity group without preceding progress text.
     if (!child.children) return null;
     const projection = projectWorkActivities(child.children, isStreaming);
     const innerPhases = groupWorkActivityPhases(projection.activities);

@@ -13,11 +13,6 @@ import {
 } from '@/lib/sessionTailReadStore';
 import { useAgentIslandActivity } from '@/state/agentIslandActivity';
 
-/**
- * Clears local completed ('done') attention (and unread automation runs) for the currently viewed
- * session while the window is focused and the reader is at the bottom of the stream, without
- * touching scrolled-up history sessions, remote sessions (receipt-gated), 'error', or 'awaiting'.
- */
 export function ActiveLocalCompletionAttentionSync({
   sessionId,
   hasUnreadScheduleRun = false,
