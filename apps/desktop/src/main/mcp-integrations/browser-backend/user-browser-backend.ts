@@ -8,14 +8,17 @@ import type {
   BrowserExtensionClientInfo,
   BrowserExtensionJobResult,
 } from '../../browser-extension/bridge.js';
-import {
-  BROWSER_EXTENSION_GUARDED_ACTIONS,
-  browserExtensionSite,
-  normalizeBrowserExtensionHost,
-} from '../../browser-extension/policy.js';
-import type { BrowserTabLease } from '../../browser-extension/tab-leases.js';
 import { openRecipeInputFileSync, readRecipeInputFileSync, resolveUploadBatchSync, UploadSizeError } from './rsb-webview-upload-policy.js';
 import type { BackendRequest, BackendResult, BrowserBackend } from './types.js';
+import {
+  confirmationRequired,
+  guardUnsupported,
+  leaseFailureMessage,
+  screenshotViewport,
+  UserBrowserLeases,
+  type LeaseScope,
+  type UserBrowserLeaseOptions,
+} from './user-browser-leases.js';
 
 export interface UserBrowserPageControl {
   bridge: BrowserExtensionBridge;
@@ -26,8 +29,8 @@ export interface UserBrowserPageControl {
 
 export interface UserBrowserBackendOptions {
   getPageControl(): UserBrowserPageControl | null;
-  getTabLease?(taskId: string): BrowserTabLease | undefined;
-  getTaskPermission?(taskId: string): string | undefined;
+  getTabLease?: UserBrowserLeaseOptions['getTabLease'];
+  getTaskPermission?: UserBrowserLeaseOptions['getTaskPermission'];
   getUnavailableReason?(): 'plugin-missing' | 'plugin-updating' | 'plugin-selection-required';
   resolveUploadRoots?(sessionId: string): Promise<string[]>;
   logger: {
@@ -52,39 +55,6 @@ interface TargetRecord {
   url: string;
   title?: string;
 }
-
-interface LeaseScope {
-  lease: BrowserTabLease;
-  ownTargets: Set<string>;
-  leasedTargetId?: string;
-  site?: string;
-  sites: ReadonlySet<string>;
-  clientId?: string;
-}
-
-function inScope(scope: LeaseScope, site: string | null | undefined): boolean {
-  return !!site && (site === scope.site || scope.sites.has(site));
-}
-
-function scopeSites(scope: LeaseScope): string[] {
-  return [...new Set([...(scope.site ? [scope.site] : []), ...scope.sites])];
-}
-
-function leasedTabsNote(scope: LeaseScope): string {
-  const extra = [...scope.sites].filter((s) => s !== scope.site);
-  return extra.length
-    ? `第一个是用户正在看的页面:可以在上面阅读、点击、输入、滚动和跳转,但它要留在 ${scope.site ?? '这个网站'} 上;其余是你在这次对话里自己 open 的页面。用户还允许这个对话在 ${extra.join('、')} 上操作:要去这些网站,用 open 在新标签页打开。不能操作用户的其他标签页;要去别的网站就把链接发给用户。提交、发送、购买、删除、修改设置这类有实际后果的操作会被拦下,需要用户自己完成。`
-    : LEASED_TABS_NOTE;
-}
-
-function leasedStatusNote(scope: LeaseScope | undefined): string {
-  const extra = scope ? [...scope.sites].filter((s) => s !== scope.site) : [];
-  return extra.length
-    ? `这个对话已绑定用户正在看的页面:用 tabs 查看(排在第一个),不传 targetId 时操作默认作用于它,它要留在 ${scope?.site ?? '这个网站'} 上;用户还允许在 ${extra.join('、')} 上操作,用 open 在新标签页打开。其他网站要把链接发给用户。有实际后果的操作会被拦下,需要用户自己完成。`
-    : LEASED_STATUS_NOTE;
-}
-
-type Located = { ok: true; record: TargetRecord } | { ok: false; result: BackendResult };
 
 export const USER_BROWSER_UNSUPPORTED_HINT =
   '用户浏览器执行端不支持此操作;需要时请明确告知用户并改用 Cindy 专用浏览器(external),不要自行切换。';
@@ -237,171 +207,6 @@ const LAUNCH_COOLDOWN_DISCONNECTED_MESSAGE =
 const UNPAIRED_MESSAGE =
   '浏览器扩展已连到 Cindy,但还没完成配对或授权:请让用户在 Cindy Chrome 插件页确认这个浏览器,或重新启用插件后再查询 status。';
 
-const PAGE_GUARD_UNSUPPORTED_MESSAGE =
-  'PAGE_GUARD_UNSUPPORTED:用户浏览器里的 Cindy Chrome 扩展版本太旧,不能先检查页面操作有没有实际后果,所以这一步没有执行。请告诉用户先更新 Cindy Chrome(在扩展管理页更新或重新加载扩展)再试;在此之前只能读取页面,不要换别的方式操作。';
-const LEASE_ENDED_MESSAGE =
-  'PAGE_LEASE_ENDED:这个对话和用户当前页面的绑定已经结束,这一步没有执行;不要再操作页面。';
-const LEASE_ELSEWHERE_MESSAGE =
-  'PAGE_LEASE_UNAVAILABLE:绑定这个页面的浏览器插件已不是 Cindy 当前使用的浏览器扩展,这一步没有执行;请告诉用户在插件详情里选择「使用此浏览器扩展」后再试。';
-const LEASED_TAB_GONE_MESSAGE =
-  'PAGE_LEASE_TAB_GONE:找不到用户正在看的页面(可能已关闭),这一步没有执行;请让用户回到要操作的页面后重新提问。';
-const LEASED_TAB_UNREADABLE_MESSAGE =
-  'PAGE_LEASE_TAB_UNREADABLE:用户正在看的页面不是普通网页或当前无法访问,不能在上面操作。';
-const LEASED_TAB_AMBIGUOUS_MESSAGE =
-  'PAGE_LEASE_AMBIGUOUS:多个浏览器连接里都有这个页面编号,无法确定用户正在看的是哪一个,这一步没有执行;请让用户只保留一个已连接的浏览器后再试。';
-const LEASED_TAB_NOTE = '用户正在看的页面(the page the user is looking at)';
-const LEASED_TABS_NOTE =
-  '第一个是用户正在看的页面:可以在上面阅读、点击、输入、滚动和跳转;其余是你在这次对话里自己 open 的页面。只能停留在这个网站上,不能操作用户的其他标签页;要去别的网站就把链接发给用户。提交、发送、购买、删除、修改设置这类有实际后果的操作会被拦下,需要用户自己完成。';
-const LEASED_STATUS_NOTE =
-  '这个对话已绑定用户正在看的页面:用 tabs 查看(排在第一个),不传 targetId 时操作默认作用于它;只能在这个网站上操作它和你自己 open 的页面,要去别的网站就把链接发给用户。有实际后果的操作会被拦下,需要用户自己完成。';
-
-const LEASE_FORBIDDEN_TAB_ACTIONS: readonly string[] = ['responseBody', 'requests', 'console', 'dialog'];
-const LEASE_SITE_ENDED_MESSAGE =
-  'PAGE_LEASE_ENDED:这个页面已经不在这个对话可以操作的网站上(用户可能换了页面),这一步没有执行。停止操作页面,告诉用户。';
-
-function leasedTabLeftSite(site: string): string {
-  return `PAGE_LEASE_ENDED:用户正在看的页面已关闭,或被用户换到了 ${site} 以外的网站,这一步没有执行。停止操作页面,告诉用户。`;
-}
-
-function probesValues(request: unknown): boolean {
-  return /\[\s*value/i.test(JSON.stringify(request ?? null));
-}
-
-function readsFieldValues(domRead: unknown): boolean {
-  if (probesValues(domRead)) return true;
-  const fields = (domRead as { extract?: { fields?: unknown } } | null | undefined)?.extract?.fields;
-  if (!fields || typeof fields !== 'object') return false;
-  return Object.values(fields as Record<string, unknown>).some((field) => {
-    if (typeof field !== 'object' || field === null) return false;
-    const { type, attr } = field as { type?: unknown; attr?: unknown };
-    return type === 'html' || (typeof attr === 'string' && /value/i.test(attr));
-  });
-}
-
-function carriesAddress(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return true;
-  }
-  const decoded = (raw: string): string | null => {
-    let value = raw;
-    for (let round = 0; round < 3; round++) {
-      let next: string;
-      try {
-        next = decodeURIComponent(value);
-      } catch {
-        return null;
-      }
-      if (next === value) break;
-      value = next;
-    }
-    return value.replace(/[\s\u0000-\u001f\u007f]/g, '');
-  };
-  const pointsElsewhere = (raw: string): boolean => {
-    const value = decoded(raw);
-    if (value === null) return true;
-    return (
-      /^[\\/]{2}/.test(value) ||
-      /^[a-z][a-z0-9+.-]*:[\\/]*[^\\/?#]*\.[a-z]/i.test(value) ||
-      /[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(value)
-    );
-  };
-  for (const value of parsed.searchParams.values()) if (pointsElsewhere(value)) return true;
-  const fragment = parsed.hash.slice(1);
-  if (fragment && (pointsElsewhere(fragment) || [...new URLSearchParams(fragment).values()].some(pointsElsewhere))) return true;
-  const path = decoded(parsed.pathname);
-  if (path === null) return true;
-  return /\\/.test(path) || /[a-z][a-z0-9+.-]*:[\\/]{2}/i.test(path) || /[\\/]{2,}[^\\/]*\./.test(path);
-}
-
-function offSite(action: BackendRequest['action'], scope: LeaseScope, url: string, landed = false): BackendResult {
-  let host: string;
-  try {
-    host = new URL(url).host;
-  } catch {
-    host = url.slice(0, 200);
-  }
-  const where = scopeSites(scope).join('、') || '用户正在看的网站';
-  const target = browserExtensionSite(url);
-  const failed = actionFailed(
-    action,
-    landed
-      ? `PAGE_OUT_OF_SCOPE:页面跳到了 ${host},已离开 ${where},不能再在上面操作。停止操作这个页面;需要时把链接发给用户,让用户自己打开。`
-      : `PAGE_OUT_OF_SCOPE:这个对话只能在 ${where} 上操作,${host} 不在范围内,这一步没有执行。不要换别的方式打开它;把链接发给用户,让用户自己打开。`,
-    'BROWSER_RUNTIME_INVALID_REQUEST',
-  );
-  return target ? { ...failed, data: { error: 'PAGE_OUT_OF_SCOPE', site: target } } : failed;
-}
-
-function userTabStays(action: BackendRequest['action'], scope: LeaseScope, url: string): BackendResult {
-  return actionFailed(
-    action,
-    `PAGE_OUT_OF_SCOPE:用户正在看的页面要留在 ${scope.site ?? '这个网站'} 上,这一步没有执行。${browserExtensionSite(url) ?? '这个网站'} 在用户允许的范围内:用 open 在新标签页打开它。`,
-    'BROWSER_RUNTIME_INVALID_REQUEST',
-  );
-}
-
-function leaseForbidden(action: BackendRequest['action'], what: string): BackendResult {
-  return actionFailed(
-    action,
-    `PAGE_LEASE_FORBIDDEN:${what}在这个对话里不允许,这一步没有执行。只用普通页面操作(点击、输入、按键、选择、滚动、跳转),读取页面用 snapshot 或 read;不要换别的方式绕过。`,
-    'BROWSER_RUNTIME_INVALID_REQUEST',
-  );
-}
-
-function pageViewport(value: unknown): { width: number; height: number } | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { width, height } = value as Record<string, unknown>;
-  const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0 && n <= 100_000;
-  return valid(width) && valid(height) ? { width: Math.round(width), height: Math.round(height) } : undefined;
-}
-
-function pageLabel(value: unknown, max: number): string {
-  if (typeof value !== 'string') return '';
-  const printable = Array.from(value, (ch) => {
-    const code = ch.charCodeAt(0);
-    return code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029 ? ' ' : ch;
-  }).join('');
-  return printable.replace(/\s+/g, ' ').trim().slice(0, max);
-}
-
-function confirmationRequired(
-  action: BackendRequest['action'],
-  job: BrowserExtensionJobResult,
-): BackendResult {
-  const kind = pageLabel(job.kind, 40);
-  const label = pageLabel(job.label, 80);
-  const site = pageLabel(job.site, 253);
-  const what = [kind, label && `「${label}」`, site && `网站 ${site}`].filter(Boolean).join(',');
-  const asked = (job as { askedUser?: unknown }).askedUser === true;
-  const confirm = (job as { review?: unknown }).review === true ? pageLabel((job as { confirm?: unknown }).confirm, 300) : '';
-  const halted = (job as { halted?: unknown }).halted === true;
-  return {
-    ok: false,
-    action,
-    errorCode: 'BROWSER_RUNTIME_ACTION_FAILED',
-    message: halted
-      ? `CONFIRMATION_REQUIRED:这一步开始了但没有完成${what ? `(${what})` : ''}:按下和松开已经发给页面,点击生效前元素变成了有实际后果的操作,所以没有发出点击。页面可能已经对按下做出反应,结果不确定:先重新读取页面核对,再告诉用户这一步需要用户自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`
-      : confirm
-      ? `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},要先经过审批,现在没有执行。如果它正是用户要求的,把同一步原样再做一次,并在 request 里加上 "confirm": ${JSON.stringify(confirm)};Cindy 会对照用户的要求审批,必要时问用户。如果不是用户要求的,就不要做,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`
-      : asked
-      ? `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。用户正在看的侧边栏已经弹出确认,问他是否允许这一步。现在不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过;用一句话告诉用户这一步会做什么,然后结束这次回答。用户允许后你会收到消息,届时只把这同一步原样执行一次。`
-      : `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。请告诉用户这一步需要他自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`,
-    data: {
-      error: 'CONFIRMATION_REQUIRED',
-      execution: halted ? 'unknown' : 'not_executed',
-      ...(halted ? { halted: true } : {}),
-      ...(asked ? { askedUser: true } : {}),
-      ...(confirm ? { review: true, confirm } : {}),
-      ...(kind ? { kind } : {}),
-      ...(label ? { label } : {}),
-      ...(site ? { site } : {}),
-    },
-  };
-}
-
 const DEFAULT_RECONNECT_WAIT_MS = 8_000;
 const DEFAULT_LAUNCH_COOLDOWN_MS = 60_000;
 
@@ -415,8 +220,18 @@ export class UserBrowserBackend implements BrowserBackend {
   private readonly clientBoots = new Map<string, string>();
   private readonly everReady = new Set<string>();
   private readonly recipePumps = new Map<string, () => Promise<void>>();
-  private readonly leaseScopes = new Map<string, LeaseScope>();
-  private readonly requestScopes = new WeakMap<BackendRequest, LeaseScope>();
+  private readonly leases = new UserBrowserLeases<TargetRecord>({
+    kind: this.kind,
+    disconnectedMessage: DISCONNECTED_MESSAGE,
+    options: () => this.opts,
+    taskId: (req) => this.requestTaskId(req),
+    connectedClients: (control) => this.connectedClients(control),
+    register: (clientId, tab) => this.register(clientId, tab),
+    resolveTarget: (id) => this.resolveTarget(id),
+    target: (targetId) => this.targets.get(targetId),
+    describe: (record) => this.describe(record),
+    failureResult: (action, job) => this.failureResult(action, job),
+  });
   private nextAlias = 1;
   private disposed = false;
   private lastFailedLaunchAt: number | null = null;
@@ -431,15 +246,9 @@ export class UserBrowserBackend implements BrowserBackend {
         'user browser backend disposed',
         'BROWSER_RUNTIME_UNAVAILABLE',
       );
-    if (this.opts.getTabLease) {
-      const scope = this.leaseScope(request);
-      if (!scope) return actionFailed(request.action, LEASE_ENDED_MESSAGE, 'BROWSER_RUNTIME_UNAVAILABLE');
-      const control = this.opts.getPageControl();
-      if (control && control.instanceId !== scope.lease.instanceId)
-        return actionFailed(request.action, LEASE_ELSEWHERE_MESSAGE, 'BROWSER_RUNTIME_UNAVAILABLE');
-      request = { ...request, profile: undefined };
-      this.requestScopes.set(request, scope);
-    }
+    const entered = this.leases.enter(request);
+    if (!entered.ok) return entered.result;
+    request = entered.request;
     try {
       let disconnectedMessage: string | undefined;
       if (!['status', 'doctor', 'profiles', 'stop'].includes(request.action) &&
@@ -602,7 +411,7 @@ export class UserBrowserBackend implements BrowserBackend {
     this.clientBoots.clear();
     this.everReady.clear();
     this.recipePumps.clear();
-    this.leaseScopes.clear();
+    this.leases.clear();
     this.lastFailedLaunchAt = null;
     this.preparing = null;
   }
@@ -612,206 +421,16 @@ export class UserBrowserBackend implements BrowserBackend {
     return typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined;
   }
 
-  private leaseScope(req: BackendRequest): LeaseScope | undefined {
-    const getLease = this.opts.getTabLease;
-    if (!getLease) return undefined;
-    for (const taskId of [...this.leaseScopes.keys()]) if (!getLease(taskId)) this.leaseScopes.delete(taskId);
-    const taskId = this.requestTaskId(req);
-    const lease = taskId ? getLease(taskId) : undefined;
-    if (!taskId || !lease) return undefined;
-    let scope = this.leaseScopes.get(taskId);
-    let before: LeaseScope | undefined;
-    if (scope && scope.lease !== lease) {
-      if (lease.continues && lease.tabId === scope.lease.tabId && lease.instanceId === scope.lease.instanceId) before = scope;
-      this.leaseScopes.delete(taskId);
-      scope = undefined;
-    }
-    if (!scope) {
-      const site = browserExtensionSite(lease.url) ?? before?.site;
-      scope = {
-        lease,
-        ownTargets: new Set(before?.ownTargets ?? []),
-        sites: new Set((lease.sites ?? []).filter((s) => s !== site)),
-        ...(before?.leasedTargetId ? { leasedTargetId: before.leasedTargetId } : {}),
-        ...(site ? { site } : {}),
-        ...(lease.browser ?? before?.clientId ? { clientId: lease.browser ?? before?.clientId } : {}),
-      };
-      this.leaseScopes.set(taskId, scope);
-    }
-    return scope;
-  }
-
   private actWithTask(
     control: UserBrowserPageControl,
     kind: string,
     payload: Record<string, unknown>,
     taskId?: string,
   ): Promise<BrowserExtensionJobResult> {
-    const body = this.opts.getTabLease && BROWSER_EXTENSION_GUARDED_ACTIONS.includes(kind)
-      ? {
-          ...payload,
-          guard: true,
-          access: taskId && this.opts.getTaskPermission?.(taskId) === 'bypassPermissions' ? 'full' : 'review',
-        }
-      : payload;
-    const getLease = this.opts.getTabLease;
-    const scope = taskId && getLease ? this.leaseScopes.get(taskId) : undefined;
-    const liveSites = (): string[] => {
-      const lease = taskId && getLease ? getLease(taskId) : undefined;
-      if (!scope || !lease || lease.tabId !== scope.lease.tabId || lease.instanceId !== scope.lease.instanceId) return [];
-      const site = browserExtensionSite(lease.url) ?? scope.site;
-      return [...new Set([...(site ? [site] : []), ...(lease.sites ?? [])])];
-    };
+    payload = this.leases.payload(kind, payload, taskId);
     return taskId
-      ? control.bridge.act(kind, body, { taskId, ...(scope ? { sites: liveSites } : {}) })
-      : control.bridge.act(kind, body);
-  }
-
-  private async siteTabs(
-    action: BackendRequest['action'],
-    control: UserBrowserPageControl,
-    clientId: string,
-    site: string | undefined,
-  ): Promise<{ ok: true; tabs: Array<Record<string, unknown>> } | { ok: false; result: BackendResult }> {
-    let host: string | undefined;
-    try {
-      host = site ? normalizeBrowserExtensionHost(site) : undefined;
-    } catch {
-      host = undefined;
-    }
-    const listed = await control.bridge.act('tabs', { browser: clientId, limit: 100, ...(host ? { host } : {}) });
-    if (!listed.ok) return { ok: false, result: this.failureResult(action, listed) };
-    return { ok: true, tabs: (Array.isArray(listed.tabs) ? listed.tabs : []) as Array<Record<string, unknown>> };
-  }
-
-  private async currentLeasedTab(
-    action: BackendRequest['action'],
-    control: UserBrowserPageControl,
-    scope: LeaseScope,
-  ): Promise<{ ok: true; record: TargetRecord; tabs: Array<Record<string, unknown>> } | { ok: false; result: BackendResult }> {
-    const clients = this.connectedClients(control).filter((c) => !scope.clientId || c.id === scope.clientId);
-    if (!clients.length)
-      return { ok: false, result: actionFailed(action, DISCONNECTED_MESSAGE, 'BROWSER_RUNTIME_UNAVAILABLE') };
-    const hits: Array<{ clientId: string; tab: Record<string, unknown>; tabs: Array<Record<string, unknown>> }> = [];
-    for (const client of clients) {
-      const listed = await this.siteTabs(action, control, client.id, scope.site);
-      if (!listed.ok) return listed;
-      const tab = listed.tabs.find((t) => t.id === scope.lease.tabId);
-      if (tab) hits.push({ clientId: client.id, tab, tabs: listed.tabs });
-    }
-    const onSite = hits.filter(({ tab }) => {
-      const site = browserExtensionSite(tab.url);
-      return site !== null && (!scope.site || site === scope.site);
-    });
-    if (onSite.length > 1)
-      return { ok: false, result: actionFailed(action, LEASED_TAB_AMBIGUOUS_MESSAGE, 'BROWSER_RUNTIME_UNAVAILABLE') };
-    const hit = onSite[0];
-    if (!hit) {
-      const message = hits.some(({ tab }) => tab.redacted || typeof tab.url !== 'string')
-        ? LEASED_TAB_UNREADABLE_MESSAGE
-        : scope.site ? leasedTabLeftSite(scope.site) : LEASED_TAB_GONE_MESSAGE;
-      return { ok: false, result: actionFailed(action, message, 'BROWSER_RUNTIME_UNAVAILABLE') };
-    }
-    const url = hit.tab.url as string;
-    scope.clientId = hit.clientId;
-    scope.site ??= browserExtensionSite(url) ?? undefined;
-    const record = this.register(hit.clientId, {
-      id: scope.lease.tabId,
-      url,
-      title: typeof hit.tab.title === 'string' ? hit.tab.title : undefined,
-    });
-    scope.leasedTargetId = record.targetId;
-    return { ok: true, record, tabs: hit.tabs };
-  }
-
-  private async currentOwnTab(
-    action: BackendRequest['action'],
-    control: UserBrowserPageControl,
-    scope: LeaseScope,
-    record: TargetRecord,
-  ): Promise<Located> {
-    const recorded = browserExtensionSite(record.url);
-    const listed = await this.siteTabs(action, control, record.clientId, inScope(scope, recorded) && recorded ? recorded : scope.site);
-    if (!listed.ok) return listed;
-    const tab = listed.tabs.find((t) => t.id === record.tabId);
-    if (!tab || !scope.site || !inScope(scope, browserExtensionSite(tab.url))) {
-      scope.ownTargets.delete(record.targetId);
-      return {
-        ok: false,
-        result: actionFailed(
-          action,
-          `PAGE_OUT_OF_SCOPE:标签页 ${record.targetId} 已关闭或已离开 ${scopeSites(scope).join('、') || '这个网站'},不能再在上面操作;用 tabs 查看可以操作的页面。`,
-          'BROWSER_RUNTIME_INVALID_REQUEST',
-        ),
-      };
-    }
-    record.url = tab.url as string;
-    if (typeof tab.title === 'string') record.title = tab.title;
-    return { ok: true, record };
-  }
-
-  private async scopedRecord(
-    action: BackendRequest['action'],
-    control: UserBrowserPageControl,
-    scope: LeaseScope,
-    id: string | undefined,
-  ): Promise<Located> {
-    const named = id ? this.resolveTarget(id) : null;
-    const outOfScope = (): Located => ({
-      ok: false,
-      result: actionFailed(
-        action,
-        named
-          ? `PAGE_OUT_OF_SCOPE:标签页 ${id} 不是用户正在看的页面,也不是你在这次对话里 open 的页面,不能在上面操作;用 tabs 查看可以操作的页面。`
-          : `未知 targetId ${id};先用 tabs 取得可以操作的页面`,
-        'BROWSER_RUNTIME_INVALID_REQUEST',
-      ),
-    });
-    const leasedTabId = !named && id !== undefined && /^\d{1,12}$/.test(id) && Number(id) === scope.lease.tabId;
-    if (id && !named && !leasedTabId) return outOfScope();
-    if (named && scope.ownTargets.has(named.targetId)) return this.currentOwnTab(action, control, scope, named);
-    if (named && named.tabId !== scope.lease.tabId) return outOfScope();
-    const leased = await this.currentLeasedTab(action, control, scope);
-    if (!leased.ok) return leased;
-    return named && named !== leased.record ? outOfScope() : { ok: true, record: leased.record };
-  }
-
-  private async handleLeasedTabs(
-    req: BackendRequest,
-    control: UserBrowserPageControl,
-    scope: LeaseScope,
-  ): Promise<BackendResult> {
-    const found = await this.currentLeasedTab(req.action, control, scope);
-    if (!found.ok) return found.result;
-    const own: Array<Record<string, unknown>> = [];
-    const tabs = [...found.tabs];
-    for (const site of scope.sites) {
-      if (site === scope.site || ![...scope.ownTargets].some((id) => this.targets.get(id)?.clientId === found.record.clientId)) continue;
-      const listed = await this.siteTabs(req.action, control, found.record.clientId, site);
-      if (!listed.ok) return listed.result;
-      tabs.push(...listed.tabs);
-    }
-    for (const targetId of [...scope.ownTargets]) {
-      const record = this.targets.get(targetId);
-      const tab = record?.clientId === found.record.clientId
-        ? tabs.find((t) => t.id === record.tabId)
-        : undefined;
-      if (!record || !tab || !inScope(scope, browserExtensionSite(tab.url))) {
-        scope.ownTargets.delete(targetId);
-        continue;
-      }
-      record.url = tab.url as string;
-      if (typeof tab.title === 'string') record.title = tab.title;
-      own.push({ ...this.describe(record), owner: 'cindy' });
-    }
-    return actionOk(req.action, {
-      backend: this.kind,
-      tabs: [
-        { ...this.describe(found.record), owner: 'user', current: true, note: LEASED_TAB_NOTE },
-        ...own,
-      ],
-      note: leasedTabsNote(scope),
-    });
+      ? control.bridge.act(kind, payload, { taskId, ...this.leases.actOptions(taskId) })
+      : control.bridge.act(kind, payload);
   }
 
   private noteSessionTab(request: BackendRequest, result: BackendResult): void {
@@ -1063,11 +682,7 @@ export class UserBrowserBackend implements BrowserBackend {
       message:
         error === 'DEBUGGER_NOT_ALLOWED' || error === 'DEBUGGER_UNAVAILABLE'
           ? `${error}:这一步需要 Chrome 的调试接口,Cindy 扩展没有这项能力(Chrome 不允许扩展按需申请)。不要重试,也不要让用户去找开启入口;请告知用户这一步可以改用 Cindy 专用浏览器(external),由用户决定,不要自行切换。`
-          : error === 'PAGE_GUARD_UNSUPPORTED'
-            ? PAGE_GUARD_UNSUPPORTED_MESSAGE
-            : error === 'PAGE_LEASE_ENDED'
-              ? LEASE_SITE_ENDED_MESSAGE
-              : `${error}:${message}`,
+          : leaseFailureMessage(error) ?? `${error}:${message}`,
       data: {
         error,
         ...(typeof execution === 'string' ? { execution } : {}),
@@ -1148,8 +763,8 @@ export class UserBrowserBackend implements BrowserBackend {
     id: string | undefined,
     profile?: string,
     scope?: LeaseScope,
-  ): Promise<Located> {
-    const scoped = scope ? await this.scopedRecord(action, control, scope, id) : null;
+  ): Promise<{ ok: true; record: TargetRecord } | { ok: false; result: BackendResult }> {
+    const scoped = scope ? await this.leases.locate(action, control, scope, id) : null;
     if (scoped && !scoped.ok) return scoped;
     const record = scoped ? scoped.record : this.resolveTarget(id);
     if (!record) {
@@ -1287,9 +902,8 @@ export class UserBrowserBackend implements BrowserBackend {
           }
         : {}),
       capabilities: userBrowserCapabilities(control),
-      note: this.requestScopes.has(req)
-        ? leasedStatusNote(this.requestScopes.get(req))
-        : '用户自己的浏览器:用 open 在 Cindy 的后台窗口里开自己的页面,和用户共用登录态,不抢焦点;不要在用户自己的标签页上操作,也不要关闭、重排或切换它们。',
+      note: this.leases.statusNote(req) ??
+        '用户自己的浏览器:用 open 在 Cindy 的后台窗口里开自己的页面,和用户共用登录态,不抢焦点;不要在用户自己的标签页上操作,也不要关闭、重排或切换它们。',
       ...(doctor
         ? {
             port: status.port,
@@ -1343,8 +957,8 @@ export class UserBrowserBackend implements BrowserBackend {
   ): Promise<BackendResult> {
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
-    const scope = this.requestScopes.get(req);
-    if (scope) return this.handleLeasedTabs(req, gate.control, scope);
+    const leasedTabs = this.leases.tabs(req, gate.control);
+    if (leasedTabs) return leasedTabs;
     const connected = this.connectedClients(gate.control);
     const clients = req.profile ? matchProfile(connected, req.profile) : connected;
     if (req.profile && clients.length > 1)
@@ -1431,27 +1045,9 @@ export class UserBrowserBackend implements BrowserBackend {
           ? req.targetUrl
           : undefined;
     if (!url) return actionFailed(req.action, 'url required', 'BROWSER_RUNTIME_INVALID_REQUEST');
-    const scope = this.requestScopes.get(req);
-    let existing = req.action === 'navigate' && !scope ? this.resolveTarget(req.targetId) : null;
-    let leasedClient: string | undefined;
-    if (scope) {
-      if (scope.site && !inScope(scope, browserExtensionSite(url))) return offSite(req.action, scope, url);
-      if (carriesAddress(url))
-        return actionFailed(
-          req.action,
-          'PAGE_OUT_OF_SCOPE:这个地址里还夹带着另一个网址(常见于跳转页),打开后可能去到别的网站,这一步没有执行。不要换别的方式打开它;把链接发给用户,让用户自己打开。',
-          'BROWSER_RUNTIME_INVALID_REQUEST',
-        );
-      const target = req.action === 'navigate'
-        ? await this.scopedRecord(req.action, gate.control, scope, req.targetId)
-        : await this.currentLeasedTab(req.action, gate.control, scope);
-      if (!target.ok) return target.result;
-      if (!inScope(scope, browserExtensionSite(url))) return offSite(req.action, scope, url);
-      if (req.action === 'navigate' && target.record.targetId === scope.leasedTargetId && browserExtensionSite(url) !== scope.site)
-        return userTabStays(req.action, scope, url);
-      if (req.action === 'navigate') existing = target.record;
-      leasedClient = target.record.clientId;
-    }
+    const leased = await this.leases.openTarget(req, gate.control, url);
+    if (leased && !leased.ok) return leased.result;
+    const existing = leased ? leased.existing : req.action === 'navigate' ? this.resolveTarget(req.targetId) : null;
     if (req.action === 'navigate' && req.targetId && !existing)
       return actionFailed(
         req.action,
@@ -1461,12 +1057,11 @@ export class UserBrowserBackend implements BrowserBackend {
     const picked = this.pickClient(
       req.action,
       gate.control,
-      req.profile ?? existing?.clientId ?? leasedClient,
+      req.profile ?? existing?.clientId ?? leased?.clientId,
       disconnectedMessage,
     );
     if (!picked.ok) return picked.result;
-    if (scope && !this.parity(gate.control, picked.clientId))
-      return actionFailed(req.action, PAGE_GUARD_UNSUPPORTED_MESSAGE, 'BROWSER_RUNTIME_INVALID_REQUEST');
+    if (leased && !this.parity(gate.control, picked.clientId)) return guardUnsupported(req.action);
     if (existing && existing.clientId !== picked.clientId)
       return actionFailed(
         req.action,
@@ -1492,11 +1087,8 @@ export class UserBrowserBackend implements BrowserBackend {
         },
         label,
       );
-      if (scope && (existing?.targetId === scope.leasedTargetId ? browserExtensionSite(record.url) !== scope.site : !inScope(scope, browserExtensionSite(record.url)))) {
-        scope.ownTargets.delete(record.targetId);
-        return offSite(req.action, scope, record.url, true);
-      }
-      if (scope && !existing) scope.ownTargets.add(record.targetId);
+      const landed = this.leases.opened(req, existing, record);
+      if (landed) return landed;
       return actionOk(req.action, { backend: this.kind, ...this.describe(record) });
     }
     const navigated = await this.actWithTask(
@@ -1551,7 +1143,7 @@ export class UserBrowserBackend implements BrowserBackend {
   private async handleSnapshot(req: BackendRequest): Promise<BackendResult> {
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
-    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, this.requestScopes.get(req));
+    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, this.leases.of(req));
     if (!located.ok) return located.result;
     const framesIncluded = extensionAtLeast(
       this.connectedClients(gate.control).find((c) => c.id === located.record.clientId)?.version,
@@ -1619,15 +1211,6 @@ export class UserBrowserBackend implements BrowserBackend {
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
     const targetId = request.targetId ?? req.targetId;
-    const scope = this.requestScopes.get(req);
-    if (scope && request.kind === 'evaluate' && !(request as { domRead?: unknown }).domRead)
-      return leaseForbidden(req.action, '运行页面脚本(evaluate)');
-    if (scope && request.kind === 'wait' && request.fn)
-      return leaseForbidden(req.action, '用页面脚本等待(wait.fn)');
-    if (scope && request.kind === 'evaluate' && readsFieldValues((request as { domRead?: unknown }).domRead))
-      return leaseForbidden(req.action, '读取网页的 HTML 源码或输入框里的值');
-    if (scope && request.kind === 'wait' && probesValues(request))
-      return leaseForbidden(req.action, '按输入框里的值等待');
     if (
       request.kind === 'wait' &&
       typeof request.timeMs === 'number' &&
@@ -1645,11 +1228,11 @@ export class UserBrowserBackend implements BrowserBackend {
         waitedMs: Math.min(30000, Math.max(0, request.timeMs)),
       });
     }
-    const located = await this.locate(req.action, gate.control, targetId, req.profile, scope);
+    const located = await this.locate(req.action, gate.control, targetId, req.profile, this.leases.of(req));
     if (!located.ok) return located.result;
     const record = located.record;
-    if (record.targetId === scope?.leasedTargetId && (request.kind === 'close' || request.kind === 'resize'))
-      return leaseForbidden(req.action, '关闭用户正在看的页面或改变它的窗口大小');
+    const keptUserTab = this.leases.userTabGuard(req, record, request.kind);
+    if (keptUserTab) return keptUserTab;
     const control = gate.control;
     const parity = this.parity(control, record.clientId);
     const taskId = this.requestTaskId(req);
@@ -1665,7 +1248,7 @@ export class UserBrowserBackend implements BrowserBackend {
             ...extra,
           })
         : this.failureResult(req.action, job);
-    const confirmExtra = scope && typeof request.confirm === 'string' ? { confirm: request.confirm.slice(0, 300) } : {};
+    const confirmExtra = this.leases.confirm(req, request);
     const pointerExtra = {
       ...confirmExtra,
       ...(request.button ? { button: request.button } : {}),
@@ -1874,14 +1457,11 @@ export class UserBrowserBackend implements BrowserBackend {
   private async handleTabAction(req: BackendRequest): Promise<BackendResult> {
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
-    const scope = this.requestScopes.get(req);
-    if (scope && LEASE_FORBIDDEN_TAB_ACTIONS.includes(req.action))
-      return leaseForbidden(req.action, `${TAB_ACTION_LABEL[req.action] ?? req.action}(${req.action})`);
-    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, scope);
+    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, this.leases.of(req));
     if (!located.ok) return located.result;
     const record = located.record;
-    if (record.targetId === scope?.leasedTargetId && req.action === 'close')
-      return leaseForbidden(req.action, '关闭用户正在看的页面');
+    const keptUserTab = this.leases.userTabGuard(req, record);
+    if (keptUserTab) return keptUserTab;
     if (!this.parity(gate.control, record.clientId))
       return outdated(req.action, TAB_ACTION_LABEL[req.action] ?? req.action);
     let extra: Record<string, unknown> = {};
@@ -1935,9 +1515,7 @@ export class UserBrowserBackend implements BrowserBackend {
           data: job.data,
           bytes: job.bytes,
           ...(job.note ? { note: job.note } : {}),
-          ...(req.action === 'screenshot' && pageViewport(job.viewport)
-            ? { viewport: pageViewport(job.viewport) }
-            : {}),
+          ...screenshotViewport(req.action, job.viewport),
         });
       case 'console':
         return actionOk(req.action, {
@@ -1974,7 +1552,6 @@ export class UserBrowserBackend implements BrowserBackend {
         'recipeCommand requires an explicit targetId and command',
         'BROWSER_RUNTIME_INVALID_REQUEST',
       );
-    if (this.requestScopes.has(req)) return leaseForbidden(req.action, '浏览器调试协议命令(cdp)');
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
     const located = await this.locate(req.action, gate.control, req.targetId, req.profile);
@@ -2051,7 +1628,7 @@ export class UserBrowserBackend implements BrowserBackend {
   private async handleUpload(req: BackendRequest): Promise<BackendResult> {
     const gate = this.control(req.action);
     if (!gate.ok) return gate.result;
-    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, this.requestScopes.get(req));
+    const located = await this.locate(req.action, gate.control, req.targetId, req.profile, this.leases.of(req));
     if (!located.ok) return located.result;
     const record = located.record;
     if (!this.parity(gate.control, record.clientId)) return outdated(req.action, '上传文件');

@@ -19,17 +19,20 @@ import {
 import {
   RELAY_PROGRESS_STAGES,
   RELAY_PROGRESS_TEXT_MAX_CHARS,
-  parseRelayProgressSteps,
-  parseRelayInteraction,
-  type RelayInteraction,
-  type RelayProgressStep,
-  type RelayTimelineItem,
-  parseRelayProgressTimeline,
   RELAY_TIMING,
   relayRequestTimeout,
   validateRelayRequest,
   type RelayRequest,
 } from './relay-protocol.js';
+import {
+  jobSites,
+  parseExtensionCapabilities,
+  relayExpiresAt,
+  relayProgressChanged,
+  sidePanelProgress,
+  trackRelayWaiting,
+  type SidePanelProgress,
+} from './side-panel-relay.js';
 
 export const BROWSER_EXTENSION_PROTOCOL_NUMBER = 3;
 export const BROWSER_EXTENSION_WIRE_VERSION = '0.4.13';
@@ -183,15 +186,11 @@ interface RelayItem {
   waitedMs?: number;
   result: unknown;
   retired?: boolean;
-  progress: {
+  progress: SidePanelProgress & {
     stage: string;
     attempt: number;
     receivedChars?: number;
     text?: string;
-    steps?: RelayProgressStep[];
-    timeline?: RelayTimelineItem[];
-    waiting?: true;
-    interaction?: RelayInteraction;
     startedAt: number;
     updatedAt: number;
   };
@@ -241,12 +240,6 @@ const WS_AUTH_TIMEOUT_DEFAULT_MS = 5_000;
 const TASK_ID_MAX = 256;
 const OPEN_TASK_TTL_MS = 10 * 60 * 1000;
 const CLIENT_TASK_ID_MAX = 64;
-
-function parseExtensionCapabilities(header: string | undefined): string[] {
-  if (!header || header.length > 2048) return [];
-  const names = header.split(',').map((name) => name.trim()).filter((name) => /^[a-z0-9][a-z0-9.-]{0,63}$/.test(name));
-  return [...new Set(names)].slice(0, 32);
-}
 
 function normalizeTaskId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -923,7 +916,7 @@ export class BrowserExtensionBridge {
       if (typeof b.id !== 'string' || !/^[a-f0-9-]{36}$/.test(b.id))
         return this.send(res, failure('INVALID_ID', 'Invalid request.'), 400);
       for (const [key, item] of this.relays)
-        if (this.now() > this.relayExpiresAt(item)) this.relays.delete(key);
+        if (this.now() > relayExpiresAt(item, this.now())) this.relays.delete(key);
       const previous = this.relays.get(b.id);
       if (previous?.clientId === clientId && previous.retired)
         return this.send(
@@ -1494,22 +1487,13 @@ export class BrowserExtensionBridge {
     return { ok: true };
   }
 
-  private relayWaitedMs(item: RelayItem): number {
-    const current = item.waitingSince === undefined ? 0 : Math.max(0, this.now() - item.waitingSince);
-    return Math.min(RELAY_TIMING.waitForUser, (item.waitedMs ?? 0) + current);
-  }
-
-  private relayExpiresAt(item: RelayItem): number {
-    return item.expiresAt + this.relayWaitedMs(item);
-  }
-
   private relayItem(id: string): { item: RelayItem; valid: boolean } | null {
     const item = this.relays.get(id);
     if (!item) return null;
     const client = this.clients.get(item.clientId);
     const valid =
       !!client?.trusted &&
-      this.now() <= this.relayExpiresAt(item) &&
+      this.now() <= relayExpiresAt(item, this.now()) &&
       (!item.payload.source.url ||
         this.gate('text', item.payload.source.url).ok);
     return { item, valid };
@@ -1540,20 +1524,8 @@ export class BrowserExtensionBridge {
         ? Math.min(3, Math.max(1, p.attempt as number))
         : previous.attempt || 1;
       const stage = p.stage as string;
-      const text = typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS ? p.text : undefined;
-      const steps = parseRelayProgressSteps(p.steps);
-      const timeline = parseRelayProgressTimeline(p.timeline);
-      const waiting = p.waiting === true;
-      if (waiting && item.waitingSince === undefined) item.waitingSince = this.now();
-      if (!waiting && item.waitingSince !== undefined) {
-        item.waitedMs = this.relayWaitedMs(item);
-        delete item.waitingSince;
-      }
-      const interaction = waiting ? parseRelayInteraction(p.interaction) : undefined;
-      const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text
-        || JSON.stringify(previous.steps ?? null) !== JSON.stringify(steps ?? null)
-        || JSON.stringify(previous.timeline ?? null) !== JSON.stringify(timeline ?? null) || !!previous.waiting !== waiting
-        || JSON.stringify(previous.interaction ?? null) !== JSON.stringify(interaction ?? null);
+      const sidePanel = sidePanelProgress(p);
+      trackRelayWaiting(item, sidePanel.waiting === true, this.now());
       item.progress = {
         stage,
         attempt,
@@ -1563,17 +1535,14 @@ export class BrowserExtensionBridge {
         ...(typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS
           ? { text: p.text }
           : {}),
-        ...(steps ? { steps } : {}),
-        ...(timeline ? { timeline } : {}),
-        ...(waiting ? { waiting: true as const } : {}),
-        ...(interaction ? { interaction } : {}),
+        ...sidePanel,
         startedAt: previous.startedAt || item.created,
         updatedAt:
           previous.stage === stage && previous.attempt === attempt
             ? previous.updatedAt
             : this.now(),
       };
-      if (changed) this.notifyLearningUpdate(item.clientId, id);
+      if (relayProgressChanged(previous, item.progress)) this.notifyLearningUpdate(item.clientId, id);
     }
     return { ok: true };
   }
@@ -1696,12 +1665,7 @@ export class BrowserExtensionBridge {
       return failure('PAGE_GUARD_UNSUPPORTED', 'This Cindy Chrome extension cannot check page actions for consequences. Update it first.');
     if (this.jobs.size >= 16) return failure('BRIDGE_BUSY', 'Wait for browser tasks to finish.');
     const taskId = normalizeTaskId(options?.taskId);
-    const siteName = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 253;
-    const given = options?.sites;
-    const fixed = [options?.site, ...(Array.isArray(given) ? given : [])].filter(siteName).slice(0, 16);
-    const sites = typeof given === 'function'
-      ? () => [...(siteName(options?.site) ? [options.site] : []), ...given().filter(siteName)].slice(0, 16)
-      : fixed.length ? () => fixed : undefined;
+    const sites = jobSites(options);
     return new Promise((resolve) => {
       const job: Job = {
         id: crypto.randomUUID(),

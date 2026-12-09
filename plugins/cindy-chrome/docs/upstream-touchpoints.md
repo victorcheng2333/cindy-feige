@@ -1,0 +1,85 @@
+# Cindy Chrome 侧边栏：桌面端接入上游的位置
+
+这份清单只给 fork 同步上游时用。Cindy Chrome 侧边栏不会合回上游，所以这里的目标只有一个：从上游合并代码时，冲突要少，修起来也要快。
+
+## 规则
+
+- 侧边栏的逻辑都放在 fork 自己的文件里。上游文件只留接入调用，不在上游文件里写成段的新逻辑。
+- 合并上游起冲突时，先保留上游的写法，再按下表把接入调用补回去。不要把逻辑搬回上游文件。
+- 新增接入点时，先想能不能放进下面的 fork 自有文件；放不进去，就把它补进本清单。
+
+## fork 自有文件（上游没有，不会冲突）
+
+| 文件 | 内容 |
+| --- | --- |
+| `plugins/cindy-chrome/**` | 插件、扩展、侧边栏，以及它们的测试 |
+| `apps/desktop/src/main/mcp-integrations/browser-backend/user-browser-leases.ts` | 侧边栏对话借用用户当前标签页之后的规则：网站范围、越站拦截、禁用的读取方式、有实际后果的步骤怎么提示 |
+| `apps/desktop/src/main/browser-extension/side-panel-relay.ts` | 侧边栏进度（步骤、时间线、等用户回答）、扩展能力声明、等用户的时间不计入超时 |
+| `apps/desktop/src/main/browser-extension/tab-leases.ts` | 标签页借用记录，以及当前任务的权限模式 |
+| `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
+| 上面这些文件对应的 `__tests__` | 租约规则在 `user-browser-backend.test.ts` 里通过后端的公开接口来测，所以合并时接入点被冲掉，这些测试会直接失败；`pluginTaskWaitingWiring.guard.test.ts` 检查 `register.ts` 里的等待判断接线 |
+
+## 上游文件里的接入点
+
+### 浏览器后端 `mcp-integrations/browser-backend/user-browser-backend.ts`
+
+| 位置 | 接入调用 |
+| --- | --- |
+| 导入 | 从 `./user-browser-leases.js` 导入 |
+| `UserBrowserBackendOptions` | `extends UserBrowserLeaseOptions` |
+| 类字段 | `leases = new UserBrowserLeases({...})`，用闭包把后端内部方法交给租约层 |
+| `call()` | 开头调用 `this.leases.enter(request)`：判断租约，拒绝禁用的读取方式 |
+| `dispose()` | `this.leases.clear()` |
+| `actWithTask()` | `this.leases.payload(...)`，以及调用 `bridge.act` 时展开 `this.leases.actOptions(taskId)` |
+| `failureResult()` | `CONFIRMATION_REQUIRED` 交给 `confirmationRequired`；提示文案改用 `leaseFailureMessage(error) ??` |
+| `locate()` | 多一个参数 `scope?: LeaseScope`，函数开头先走 `this.leases.locate` |
+| snapshot / act / tab 操作 / upload 调用 `locate` 的地方 | 第 5 个参数传 `this.leases.of(req)` |
+| status 的 `note` | `this.leases.statusNote(req) ??` 加原文案 |
+| `handleTabs()` | 开头调用 `this.leases.tabs(req, gate.control)` |
+| `handleOpen()` | `this.leases.openTarget`；`pickClient` 参数里加 `?? leased?.clientId`；`guardUnsupported`；登记新页面后调用 `this.leases.opened` |
+| `handleAct()` | 定位到页面后调用 `this.leases.userTabGuard`；`confirmExtra = this.leases.confirm(...)`，并在两处展开 |
+| `handleTabAction()` | 调用 `this.leases.userTabGuard`；截图结果里展开 `screenshotViewport(...)` |
+
+### 扩展通道 `browser-extension/bridge.ts`
+
+| 位置 | 接入内容 |
+| --- | --- |
+| 导入 | 从 `./side-panel-relay.js` 导入；从 `./policy.js` 导入 `BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY` 和 `browserExtensionSite` |
+| 类型字段 | `BrowserExtensionActOptions.site/sites`、`BrowserExtensionClientInfo.capabilities`、`Client.capabilities`、`Job.sites`、`RelayItem.waitingSince/waitedMs`；`progress` 写成 `SidePanelProgress & {...}` |
+| 扩展握手 | 用 `parseExtensionCapabilities` 读取 `x-my-browser-capabilities`；能力列表里加 `learning-push-v1`、`learning-image-v1`、`learning-images-v1`、`learning-answer-v1` |
+| `/authorize` | `job.sites` 不包含当前网站时，返回 `PAGE_LEASE_ENDED` |
+| relay 过期判断（两处） | `relayExpiresAt(item, this.now())` |
+| `relayProgress()` | `sidePanelProgress`、`trackRelayWaiting`，用 `relayProgressChanged` 判断后调用 `notifyLearningUpdate` |
+| `relayResult()` | 调用 `notifyLearningUpdate` |
+| `act()` | 发出 `guard` 时要求扩展具备 `page-guard-v1`；`sites = jobSites(options)` |
+
+### 其他上游文件
+
+| 文件 | 接入内容 |
+| --- | --- |
+| `browser-extension/relay-protocol.ts` | 等用户的时长 `waitForUser`、`answer` 操作、图片、步骤/时间线/等待项的解析，以及 `unknown` + `STEP_HALTED`（上游很少改这个文件） |
+| `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite` |
+| `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它 |
+| `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab` / `releaseTab`；插件停用时释放租约 |
+| `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线 |
+| `maker-ipc/pluginTaskService.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `setNotificationsMuted`、`interaction`、`answer` 三个任务操作的定义和校验 |
+| `maker-ipc/pluginWriteAccessGate.ts` | 拒绝时带上 `reason`（`declined` / `pending` / `failed`）和 `remembered` |
+| `maker-ipc/pluginCompanionHost.ts` | 会长期生效的允许，不放在侧边栏里直接确认 |
+| `renderer/i18n/locales/*/common.json` | `pluginCompanionAnswer.taskSource` 文案 |
+
+## 已知冲突（2026-12-09 试合并上游时发现）
+
+- `register.ts` 的插件写权限确认：上游把它从系统弹窗改成了 `confirmInWindow`。处理办法：保留上游的 `confirmInWindow`，用户取消时返回 `{ granted: false, reason: 'declined' }`。`__tests__/pluginWriteAccess.test.ts` 里的两处同类冲突按同样方式处理：期望值保留 `reason` 和 `remembered`。
+
+## 合并后要跑的检查
+
+```sh
+cd apps/desktop
+pnpm typecheck
+npx vitest run src/main/mcp-integrations src/main/browser-extension \
+  src/main/cindy-brain/__tests__/browserExtensionSlot.test.ts src/main/cindy-brain/__tests__/taskSlot.test.ts \
+  src/main/maker-ipc/__tests__/pluginTask src/main/maker-ipc/__tests__/pluginWriteAccess.test.ts
+cd ../../plugins/cindy-chrome
+node tests/engine.test.mjs
+node tests/sidepanel.test.mjs
+```
