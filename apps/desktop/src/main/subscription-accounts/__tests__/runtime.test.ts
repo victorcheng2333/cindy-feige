@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   SubscriptionAccountCommand,
@@ -456,6 +459,8 @@ import { createAccountCodexImageChannel, createCodexImageAuthAcquirer, setCodexI
 import { subscriptionPoolSources } from '../../menubar/collect.js';
 import { codexCapacityAccountKey, getSubscriptionCapacityStore } from '../../usage/subscriptionCapacityQuota.js';
 import { setAnthropicModelProbe, refreshAnthropicModelsFromProbe, syncAnthropicModelsWithClaudeLogin } from '../../maker-host/model-discovery/anthropic.js';
+import { createClaudeNativeCli } from '../../maker-host/claude-native-cli.js';
+import { CLAUDE_SETUP_TOKEN_337_SCREEN, CLAUDE_SETUP_TOKEN_FIXTURE_VALUE } from '../../maker-host/__tests__/claudeSetupToken337.fixture.js';
 const account = (id: string) => ({ id, paused: false, limit: 1, weight: 1 });
 let generation = 0;
 beforeEach(() => {
@@ -1015,6 +1020,37 @@ it('keeps a switched non-pool Pi provider on later same-provider calls', async (
   await handle.setModel!('kimi-k2', { providerId: 'ai-kimi' });
   expect(change).toHaveBeenLastCalledWith('kimi-k2', { providerId: 'ai-kimi' });
   await handle.close();
+});
+
+it('selects a subscription account when switching existing Pi history into the OpenAI pool', async () => {
+  h.pools.openai = { strategy: 'order', accounts: [account('default'), account('second')] };
+  h.rpc.mockImplementation(async (directory: string) => ({
+    data: [{ id: directory.endsWith('default') ? 'other-model' : 'gpt-6' }], nextCursor: null,
+  }));
+  const start = vi.fn<BaseAgent['startSession']>(async () => ({ id: 'pi-history', close: async () => {} } as unknown as AgentSessionHandle));
+  const agent = withSubscriptionAccounts({ kind: 'pi', startSession: start } as unknown as BaseAgent);
+  const previous = await agent.startSession({ providerId: 'ai-deepseek', model: 'deepseek-v4.1-flash', sessionId: 'old-pi' } as StartSessionOptions);
+  expect(await previous.requiresModelSwitchRebuild!('chatgpt/gpt-6', { providerId: 'openai' })).toBe(true);
+  await previous.close();
+  expect(h.bindings.size).toBe(0);
+  const handle = await agent.startSession({ providerId: 'openai', model: 'chatgpt/gpt-6', sessionId: 'old-pi', resumeSessionId: previous.id } as StartSessionOptions);
+  expect(start.mock.lastCall?.[0].resumeSessionId).toBe(previous.id);
+  expect(start.mock.lastCall?.[0][NATIVE_SUBSCRIPTION_ACCOUNT]?.configDir).toBe('openai/second');
+  expect(h.bindings.get('task:old-pi')?.accountId).toBe('second');
+  expect(h.bindings.get('native:pi-history')?.accountId).toBe('second');
+  await handle.close();
+  h.pools.openai.accounts[1].paused = true;
+  await expect(agent.startSession({ providerId: 'openai', model: 'chatgpt/gpt-6', sessionId: 'old-pi', resumeSessionId: previous.id } as StartSessionOptions)).rejects.toThrow();
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+it('does not fall back to legacy authentication for an unbound Pi resume with a disconnected pool', async () => {
+  h.pools.openai = { strategy: 'order', disconnected: true, accounts: [account('default')] };
+  const start = vi.fn<BaseAgent['startSession']>();
+  const agent = withSubscriptionAccounts({ kind: 'pi', startSession: start } as unknown as BaseAgent);
+  await expect(agent.startSession({ providerId: 'openai', model: 'chatgpt/gpt-6', sessionId: 'old-pi', resumeSessionId: 'pi-history' } as StartSessionOptions)).rejects.toThrow('disconnected');
+  expect(start).not.toHaveBeenCalled();
+  expect(h.bindings.size).toBe(0);
 });
 
 it('admits a remote Key with the source Pi model and blocks an ungranted alias or member', async () => {
@@ -10155,6 +10191,60 @@ describe('Claude long-lived token', () => {
     second = stored;
     h.read.mockImplementation(async (_provider, directory) => directory === 'anthropic/default'
       ? { authenticated: true, identity: 'first@example.test' } : second);
+  });
+
+  it('saves and verifies a long-lived token after replaying the Claude 2.1.337 success frame', async () => {
+    const profile = mkdtempSync(path.join(tmpdir(), 'cindy-setup-token-337-'));
+    try {
+      const windows = process.platform === 'win32';
+      const source = windows ? 'settings' : 'descriptor';
+      const file = path.join(profile, windows ? 'settings.json' : 'cindy-long-lived-token');
+      const cliSteps: string[] = [];
+      const cli = createClaudeNativeCli({
+        binaryPath: () => '/test/claude',
+        resolveOutboundProxy: () => null,
+        spawnTerminal: (_binary, args) => {
+          cliSteps.push(args.join(' '));
+          let emit!: (chunk: string) => void;
+          return {
+            onData: (listener) => { emit = listener; },
+            onExit: (listener) => { queueMicrotask(() => {
+              emit(CLAUDE_SETUP_TOKEN_337_SCREEN);
+              listener({ exitCode: 0 });
+            }); },
+            kill: () => {},
+          };
+        },
+        readStatus: async ({ oauthTokenFile }) => {
+          const saved = existsSync(file);
+          cliSteps.push(saved ? 'auth status (after save)' : 'auth status (before save)');
+          if (saved) {
+            const contents = readFileSync(file, 'utf8');
+            expect(windows ? JSON.parse(contents).env.CLAUDE_CODE_OAUTH_TOKEN : contents.trim())
+              .toBe(CLAUDE_SETUP_TOKEN_FIXTURE_VALUE);
+            expect(oauthTokenFile).toBe(windows ? undefined : file);
+          }
+          return {
+            loggedIn: true, email: stored.identity, subscriptionType: stored.plan,
+            ...(saved ? { longLivedToken: source, storedLogin: true } : {}),
+          };
+        },
+      });
+      h.tokenCreate.mockImplementationOnce(async (_directory, signal) => {
+        const result = await cli.runClaudeCliLongLivedToken(signal, profile);
+        if (!result.ok) throw new Error(result.reason);
+        second = onToken(result.status.storedLogin === true, result.status.longLivedToken);
+      });
+      const view = await runSubscriptionAccountCommand({
+        action: 'token-login', providerId: 'anthropic', accountId: 'second', loginKey: 'mint-337',
+      });
+      expect(cliSteps).toEqual(['auth status (before save)', 'setup-token', 'auth status (after save)']);
+      expect(view.accounts[1]).toMatchObject({
+        identity: stored.identity, status: 'ready', longLivedToken: { storedLogin: true },
+      });
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
   });
 
   it('moves a signed-in account onto a token and keeps who it is after the ordinary sign-in ends', async () => {

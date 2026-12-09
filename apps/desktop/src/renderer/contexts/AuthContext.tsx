@@ -111,6 +111,7 @@ export interface AuthContextValue {
   hasAccountDeletionReceipt: boolean;
   accountDeletionRestored: boolean;
   credentialStoreUnavailable: boolean;
+  recoveringSession: boolean;
   hostUnavailableReason: HostStartFailureReason | null;
   getAccountDeletionAvailability: ReturnType<
     typeof createAuthService
@@ -176,6 +177,7 @@ export function AuthProvider({
   const [hasAccountDeletionReceipt, setHasAccountDeletionReceipt] = useState(false);
   const [accountDeletionRestored, setAccountDeletionRestored] = useState(false);
   const [credentialStoreUnavailable, setCredentialStoreUnavailable] = useState(false);
+  const [recoveringSession, setRecoveringSession] = useState(false);
   const [hostUnavailableReason, setHostUnavailableReason] = useState<HostStartFailureReason | null>(null);
   const [loginState, setLoginState] = useState<DesktopLoginState | null>(null);
   const loginOperationRef = useRef(0);
@@ -343,6 +345,7 @@ export function AuthProvider({
       setHasAccountDeletionReceipt(state.hasAccountDeletionReceipt);
       setAccountDeletionRestored(state.accountDeletionRestored);
       setCredentialStoreUnavailable(state.credentialStoreUnavailable);
+      setRecoveringSession(state.recoveringSession === true);
       setHostUnavailableReason(state.hostUnavailable?.reason ?? null);
       setOwnerBoundaryPending(state.ownerBoundaryPending === true);
       if (!state.ownerBoundaryPending) setIsInitializing(false);
@@ -397,6 +400,7 @@ export function AuthProvider({
         clearWorkersCache();
         setUser(null);
         setCredentialStoreUnavailable(false);
+        setRecoveringSession(false);
         setOwnerBoundaryPending(false);
         setIsInitializing(false);
       });
@@ -645,6 +649,7 @@ export function AuthProvider({
       hasAccountDeletionReceipt,
       accountDeletionRestored,
       credentialStoreUnavailable,
+      recoveringSession,
       hostUnavailableReason,
       getAccountDeletionAvailability,
       requestAccountDeletionChallenge,
@@ -679,6 +684,7 @@ export function AuthProvider({
       hasAccountDeletionReceipt,
       accountDeletionRestored,
       credentialStoreUnavailable,
+      recoveringSession,
       hostUnavailableReason,
       getAccountDeletionAvailability,
       requestAccountDeletionChallenge,

@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import {
-  isSharedTaskPeer,
-  REMOTE_DESKTOP_CHANNEL,
-  type RemoteDesktopCapabilities,
-} from '@cindy/device-link';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { isSharedTaskPeer } from '@cindy/device-link';
 import { isMobilePlatform } from '@cindy/maker-shared/device-list';
-import { extractIpcError } from '@/utils/ipcError';
 import { isWindowHidden } from '@/lib/hiddenAnimationGate';
+import {
+  getDataOwnerGeneration,
+  subscribeDataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { useRemoteDevices } from '@/features/device-link/remoteProjectsStore';
 import {
   useDeviceLinkDeviceList,
@@ -14,71 +13,31 @@ import {
 } from '@/features/device-link/useDeviceLinkDeviceList';
 import { revokedDevicesStore } from '@/features/device-link/revokedDevicesStore';
 import { unresponsiveDevicesStore } from '@/features/device-link/unresponsiveDevicesStore';
-import { isTransientRemoteError } from '@/features/device-link/refreshRemoteSessions';
+import {
+  CHECK_FAILED,
+  getRemoteDesktopProbeHub,
+  OFFLINE,
+  remoteDesktopAvailabilityError,
+  remoteDesktopProbeFingerprint,
+  remoteDesktopUnavailableReason,
+  RETRYABLE_PROBE_REASONS,
+  type CachedRemoteDesktopCapabilities,
+} from './remoteDesktopProbeCache';
 
-const CHECK_FAILED = 'remoteDesktop.shortcut.checkFailed';
-const CHECK_INTERRUPTED = 'remoteDesktop.shortcut.checkInterrupted';
-const OFFLINE = 'remoteDesktop.shortcut.offline';
-const RETRYABLE_PROBE_REASONS = new Set([CHECK_FAILED, CHECK_INTERRUPTED, OFFLINE]);
+export { remoteDesktopAvailabilityError, remoteDesktopUnavailableReason };
+
 const AUTO_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000] as const;
 
-function extractErrorCode(error: unknown): string {
-  const parsed = extractIpcError(error);
-  return parsed
-    ? parsed.code + ' ' + parsed.message
-    : error instanceof Error
-      ? error.message
-      : '';
+function subscribeInert(): () => void {
+  return () => {};
 }
 
-function isNonAutoRetryableError(error: unknown): boolean {
-  return extractErrorCode(error).includes('DESKTOP_AUTHENTICATION_REQUIRED');
-}
-
-export function remoteDesktopUnavailableReason(value: unknown): string | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return CHECK_FAILED;
-  const caps = value as Partial<RemoteDesktopCapabilities>;
-  if (caps.version !== 1) return 'remoteDesktop.upgrade';
-  if (typeof caps.enabled !== 'boolean') return CHECK_FAILED;
-  if (!caps.enabled) return 'remoteDesktop.disabled';
-  if (caps.permissions?.screenRecording === 'missing')
-    return 'remoteDesktop.shortcut.screenRecordingRequired';
-  if (
-    !Array.isArray(caps.displays) ||
-    !caps.displays.some(
-      (display) =>
-        display &&
-        typeof display.id === 'string' &&
-        display.id.length > 0 &&
-        Number.isFinite(display.width) &&
-        display.width > 0 &&
-        Number.isFinite(display.height) &&
-        display.height > 0,
-    )
-  )
-    return 'remoteDesktop.shortcut.noDisplay';
+function getNullCapabilities(): CachedRemoteDesktopCapabilities | null {
   return null;
 }
 
-export function remoteDesktopAvailabilityError(error: unknown): string {
-  const code = extractErrorCode(error);
-  if (code.includes('ACCESS_REVOKED')) return 'remoteDesktop.accessRevoked';
-  if (code.includes('CONTROL_DISABLED')) return 'remoteDesktop.shortcut.controlDisabled';
-  if (code.includes('REMOTE_DISABLED')) return 'remoteDesktop.remoteDisabled';
-  if (code.includes('CHANNEL_NOT_ALLOWED')) return 'remoteDesktop.upgrade';
-  if (code.includes('NOT_SUPPORTED')) return 'remoteDesktop.shortcut.unsupported';
-  if (code.includes('DESKTOP_DISABLED') || code.includes('DESKTOP_UNAVAILABLE'))
-    return 'remoteDesktop.disabled';
-  if (code.includes('PEER_OFFLINE') || code.includes('DEVICE_OFFLINE')) return OFFLINE;
-  if (
-    isTransientRemoteError(code) ||
-    code.includes('INVOKE_TIMEOUT') ||
-    code.includes('DEVICE_UNRESPONSIVE') ||
-    code.includes('DEVICE_LINK_BUSY')
-  )
-    return CHECK_INTERRUPTED;
-  return CHECK_FAILED;
+function getZeroEpoch(): number {
+  return 0;
 }
 
 export function useRemoteDesktopAvailability(deviceId: string) {
@@ -120,146 +79,107 @@ export function useRemoteDesktopAvailability(deviceId: string) {
                   ? 'remoteDesktop.shortcut.unresponsive'
                   : null;
   const present = !!device || liveConnected;
-  const version = device?.appVersion ?? '';
-  const platform = device?.platform ?? '';
-  const remoteDesktopFlag =
-    device?.remoteDesktopEnabled === undefined ? '' : String(device.remoteDesktopEnabled);
-  const [attemptState, setAttemptState] = useState({ count: 0, background: false });
-  const [resetEpoch, setResetEpoch] = useState(0);
+  const owner = useSyncExternalStore(
+    subscribeDataOwnerGeneration,
+    getDataOwnerGeneration,
+    getDataOwnerGeneration,
+  );
+  const fingerprint =
+    present && !blockedReason ? remoteDesktopProbeFingerprint(device ?? {}) : null;
+  const api = typeof window !== 'undefined' ? window.electronAPI?.deviceLink : undefined;
+  const hub = useMemo(() => getRemoteDesktopProbeHub(api), [api, owner]);
+  const cached = useSyncExternalStore(
+    hub?.subscribe ?? subscribeInert,
+    () => hub?.getCachedCapabilities(deviceId) ?? getNullCapabilities(),
+    getNullCapabilities,
+  );
+  const resetEpoch = useSyncExternalStore(
+    hub?.subscribe ?? subscribeInert,
+    () => hub?.getResetEpoch(deviceId) ?? getZeroEpoch(),
+    getZeroEpoch,
+  );
   const baseScopeKey =
-    present && !blockedReason
-      ? `${deviceId}\0${version}\0${platform}\0${remoteDesktopFlag}\0${resetEpoch}`
-      : null;
-  const probeKey = baseScopeKey ? `${baseScopeKey}\0${attemptState.count}` : null;
-  const [checked, setChecked] = useState<{
-    deviceId: string;
-    key: string;
-    baseScopeKey: string;
-    resetEpoch: number;
-    reason: string | null;
-    autoRetryable: boolean;
-  } | null>(null);
-  const checkedRef = useRef(checked);
+    fingerprint !== null ? `${deviceId}\0${fingerprint}\0${resetEpoch}` : null;
+  const [attemptState, setAttemptState] = useState({ count: 0, background: false });
   const autoRetryRef = useRef({ key: '', count: 0 });
   const pendingReconnectRef = useRef(false);
+  const retriedEntryRef = useRef<CachedRemoteDesktopCapabilities | null>(null);
+  const lastFailureRef = useRef<CachedRemoteDesktopCapabilities | null>(null);
   if (autoRetryRef.current.key !== (baseScopeKey ?? '')) {
     autoRetryRef.current = { key: baseScopeKey ?? '', count: 0 };
     pendingReconnectRef.current = false;
   }
   const retry = useCallback(() => {
     pendingReconnectRef.current = false;
+    if (hub) hub.invalidateDevice(deviceId);
     setAttemptState((value) => ({ count: value.count + 1, background: false }));
-  }, []);
+  }, [hub, deviceId]);
 
   useEffect(() => {
-    const api = typeof window !== 'undefined' ? window.electronAPI?.deviceLink : undefined;
-    const invalidate = () => {
-      if (checkedRef.current === null) return;
-      checkedRef.current = null;
-      setChecked(null);
-      setResetEpoch((value) => value + 1);
-    };
-    const offStatus = api?.onStatusChanged?.(({ status }) => {
-      if (status !== 'online') invalidate();
-    });
-    const offInvalidated = api?.onDeviceDirectoryInvalidated?.(() => {
-      invalidate();
-    });
-    const offPresence = api?.onPresenceChanged?.((snapshot) => {
-      if (snapshot.deviceId !== deviceId) return;
-      if (
-        !snapshot.online ||
-        !snapshot.remoteControlEnabled ||
-        snapshot.remoteDesktopEnabled === false ||
-        (snapshot.remoteDesktopEnabled === true &&
-          checkedRef.current !== null &&
-          checkedRef.current.reason !== null)
-      ) {
-        invalidate();
-      }
-    });
-    return () => {
-      offStatus?.();
-      offInvalidated?.();
-      offPresence?.();
-    };
-  }, [deviceId]);
-
-  useEffect(() => {
+    if (!hub) return;
     if (blockedReason) {
-      checkedRef.current = null;
-      setChecked((prev) => (prev === null ? prev : null));
+      hub.invalidateDevice(deviceId);
       return;
     }
-    if (!probeKey) return;
-    if (checkedRef.current?.key === probeKey) return;
+    if (!fingerprint) return;
+    const currentCached = hub.getCachedCapabilities(deviceId);
+    const fresh =
+      currentCached !== null &&
+      currentCached.fingerprint === fingerprint &&
+      currentCached.resetEpoch === hub.getResetEpoch(deviceId);
+    const backgroundRetry =
+      fresh &&
+      attemptState.background &&
+      currentCached.reason !== null &&
+      currentCached === retriedEntryRef.current;
+    if (fresh && !backgroundRetry) return;
     let current = true;
-    void Promise.resolve()
-      .then(() =>
-        current
-          ? window.electronAPI.deviceLink.invoke(deviceId, REMOTE_DESKTOP_CHANNEL, [
-              { op: 'capabilities' },
-            ])
-          : undefined,
-      )
-      .then((value) => {
-        if (!current) return;
-        const nextReason = remoteDesktopUnavailableReason(value);
-        if (nextReason === null) {
-          autoRetryRef.current = { key: baseScopeKey!, count: 0 };
-          pendingReconnectRef.current = false;
-        }
-        const next = {
-          deviceId,
-          key: probeKey,
-          baseScopeKey: baseScopeKey!,
-          resetEpoch,
-          reason: nextReason,
-          autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason ?? ''),
-        };
-        checkedRef.current = next;
-        setChecked(next);
-      })
-      .catch((error: unknown) => {
-        if (!current) return;
-        const nextReason = remoteDesktopAvailabilityError(error);
-        const next = {
-          deviceId,
-          key: probeKey,
-          baseScopeKey: baseScopeKey!,
-          resetEpoch,
-          reason: nextReason,
-          autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason) && !isNonAutoRetryableError(error),
-        };
-        checkedRef.current = next;
-        setChecked(next);
-      });
+    void Promise.resolve().then(() => {
+      if (!current) return;
+      void hub.probeCapabilities(deviceId, fingerprint, backgroundRetry ? { force: true } : undefined);
+    });
     return () => {
       current = false;
     };
-  }, [blockedReason, deviceId, probeKey, baseScopeKey, resetEpoch]);
+  }, [hub, blockedReason, deviceId, fingerprint, resetEpoch, attemptState]);
 
+  const freshChecked =
+    fingerprint !== null &&
+    cached !== null &&
+    cached.fingerprint === fingerprint &&
+    cached.resetEpoch === resetEpoch
+      ? cached
+      : null;
+  if (freshChecked) {
+    if (freshChecked.reason === null) {
+      lastFailureRef.current = null;
+      if (autoRetryRef.current.count !== 0 || pendingReconnectRef.current) {
+        autoRetryRef.current = { key: baseScopeKey ?? '', count: 0 };
+        pendingReconnectRef.current = false;
+      }
+    } else {
+      lastFailureRef.current = freshChecked;
+    }
+  }
   const retainedDuringRenewal =
     !device &&
     !liveConnected &&
     directoryStatus === 'loading' &&
     !blockedReason &&
-    checked !== null &&
-    checked.deviceId === deviceId &&
-    checked.resetEpoch === resetEpoch;
+    cached !== null &&
+    cached.deviceId === deviceId &&
+    cached.resetEpoch === resetEpoch;
+  const lastFailure = lastFailureRef.current;
   const keepingFailureDuringBgRetry =
     !blockedReason &&
     attemptState.background &&
-    baseScopeKey !== null &&
-    checked?.baseScopeKey === baseScopeKey &&
-    checked.key !== probeKey &&
-    checked.reason !== null;
-  const matchedChecked =
-    probeKey !== null && checked?.key === probeKey
-      ? checked
-      : retainedDuringRenewal || keepingFailureDuringBgRetry
-        ? checked
-        : null;
+    freshChecked === null &&
+    lastFailure !== null &&
+    lastFailure.deviceId === deviceId &&
+    lastFailure.fingerprint === fingerprint &&
+    lastFailure.resetEpoch === resetEpoch;
+  const matchedChecked = freshChecked
+    ?? (retainedDuringRenewal ? cached : keepingFailureDuringBgRetry ? lastFailure : null);
   const reason = blockedReason ?? matchedChecked?.reason ?? null;
   const retryable =
     !blockedReason &&
@@ -267,9 +187,9 @@ export function useRemoteDesktopAvailability(deviceId: string) {
     RETRYABLE_PROBE_REASONS.has(matchedChecked.reason ?? '');
   const autoRetryArmed =
     !blockedReason &&
-    probeKey !== null &&
-    checked?.key === probeKey &&
-    checked.autoRetryable;
+    freshChecked !== null &&
+    freshChecked !== retriedEntryRef.current &&
+    freshChecked.autoRetryable;
   const reconnectListenActive = retryable && baseScopeKey !== null;
 
   useEffect(() => {
@@ -289,6 +209,10 @@ export function useRemoteDesktopAvailability(deviceId: string) {
         timer = undefined;
       }
     };
+    const startBackgroundRetry = () => {
+      retriedEntryRef.current = hub?.getCachedCapabilities(deviceId) ?? null;
+      setAttemptState((value) => ({ count: value.count + 1, background: true }));
+    };
     const armTimer = () => {
       if (!autoRetryArmed || disposed || timer !== undefined) return;
       if (autoRetryRef.current.count >= AUTO_RETRY_DELAYS_MS.length) return;
@@ -298,7 +222,7 @@ export function useRemoteDesktopAvailability(deviceId: string) {
         timer = undefined;
         if (disposed || isHidden()) return;
         autoRetryRef.current.count += 1;
-        setAttemptState((value) => ({ count: value.count + 1, background: true }));
+        startBackgroundRetry();
       }, delay);
     };
     const triggerReconnectRetry = () => {
@@ -310,7 +234,7 @@ export function useRemoteDesktopAvailability(deviceId: string) {
         return;
       }
       pendingReconnectRef.current = false;
-      setAttemptState((value) => ({ count: value.count + 1, background: true }));
+      startBackgroundRetry();
     };
     const syncVisibility = () => {
       if (disposed) return;
@@ -360,7 +284,7 @@ export function useRemoteDesktopAvailability(deviceId: string) {
       offStatus?.();
       offReopened?.();
     };
-  }, [reconnectListenActive, autoRetryArmed, baseScopeKey, deviceId]);
+  }, [reconnectListenActive, autoRetryArmed, baseScopeKey, deviceId, hub]);
 
   return {
     checking: !reason && matchedChecked === null,
@@ -369,20 +293,10 @@ export function useRemoteDesktopAvailability(deviceId: string) {
     retryable,
     retry,
     markUnavailable: (error: unknown) => {
-      if (!probeKey || !baseScopeKey) return;
-      autoRetryRef.current = { key: baseScopeKey, count: 0 };
+      if (!hub || !matchedChecked) return;
+      if (baseScopeKey) autoRetryRef.current = { key: baseScopeKey, count: 0 };
       pendingReconnectRef.current = false;
-      const nextReason = remoteDesktopAvailabilityError(error);
-      const next = {
-        deviceId,
-        key: probeKey,
-        baseScopeKey,
-        resetEpoch,
-        reason: nextReason,
-        autoRetryable: RETRYABLE_PROBE_REASONS.has(nextReason) && !isNonAutoRetryableError(error),
-      };
-      checkedRef.current = next;
-      setChecked(next);
+      hub.markCapabilitiesUnavailable(matchedChecked, error);
     },
   };
 }

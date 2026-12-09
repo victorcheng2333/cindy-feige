@@ -64,7 +64,13 @@
       "bypass": "Tindakan rutin diizinkan langsung, termasuk berkas di luar ruang kerja dan perintah jaringan.",
       "plan": "Hanya menganalisis dan merencanakan, tanpa mengubah berkas."
     },
-    "rememberAcpApproval": "Ingat persetujuan"
+    "rememberAcpApproval": "Ingat persetujuan",
+    "trustShareTitle": "Percayai {{name}}",
+    "trustShareTitleWithProvider": "Percayai {{name}} ({{provider}})",
+    "trustShareScope": "Berlaku untuk berbagi ini di komputer tugas agar konfirmasi berikutnya dilewati.",
+    "trustShareAction": "Percayai & izinkan",
+    "trustShareConfirm": "Ketuk lagi untuk percaya & izinkan",
+    "trustShareAccessibility": "Percayai berbagi dari {{name}} ini dan izinkan"
   },
   "planMode": {
     "label": "Mode rencana",

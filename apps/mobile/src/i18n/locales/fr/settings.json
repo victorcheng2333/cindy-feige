@@ -243,7 +243,10 @@
     "liveActivityHint": "Affiche les tâches en cours sur l’écran verrouillé et dans la Dynamic Island. Ce réglage est distinct des notifications : désactiver l’un n’affecte pas l’autre.",
     "liveActivitySystemOff": "Les Activités en direct de {{appName}} sont désactivées dans les Réglages iOS. Activez-les pour voir les tâches.",
     "liveActivityOpenSystem": "Ouvrir les Réglages",
-    "liveActivitySaveFailed": "Le réglage s’applique pour l’instant, mais n’a pas pu être enregistré."
+    "liveActivitySaveFailed": "Le réglage s’applique pour l’instant, mais n’a pas pu être enregistré.",
+    "liveUpdates": "Mises à jour en direct",
+    "liveUpdatesHint": "Affiche les tâches en cours sur l’écran verrouillé et dans la barre d’état. Ce réglage est distinct des notifications : désactiver l’un n’affecte pas l’autre.",
+    "liveUpdatesSystemOff": "Les Mises à jour en direct de {{appName}} sont désactivées dans les Paramètres Android. Activez-les pour voir les tâches."
   },
   "about": {
     "sectionTitle": "À propos de ce téléphone",
@@ -572,7 +575,32 @@
     "keepEditing": "Continuer",
     "discard": "Abandonner",
     "colors": {
-      "default": "Par défaut (selon le thème)"
+      "default": "Par défaut (selon le thème)",
+      "soft": "Doux",
+      "vivid": "Vif",
+      "gradient": "Dégradé",
+      "peach": "Pêche",
+      "apricot": "Abricot",
+      "butter": "Beurre",
+      "lime": "Citron vert",
+      "mint": "Menthe",
+      "aqua": "Aqua",
+      "sky": "Ciel",
+      "periwinkle": "Pervenche",
+      "lilac": "Lilas",
+      "orchid": "Orchidée",
+      "sakura": "Sakura",
+      "rosy": "Rosé",
+      "gradient-sunset": "Coucher de soleil",
+      "gradient-glow": "Lueur du soir",
+      "gradient-grape": "Raisin",
+      "gradient-ocean": "Océan",
+      "gradient-forest": "Forêt",
+      "gradient-lime": "Citron vert",
+      "gradient-rainbow": "Arc-en-ciel",
+      "gradient-holo": "Holographique",
+      "gradient-polar": "Polaire",
+      "gradient-tropic": "Tropical"
     },
     "directories": "Dossiers du projet",
     "directoriesHint": "S’applique à toutes les tâches de ce projet dès le prochain tour. Les dossiers propres à chaque tâche sont conservés.",
@@ -689,5 +717,10 @@
   },
   "sharing": {
     "title": "Partage et cartes cadeaux"
+  },
+  "community": {
+    "sectionTitle": "Communauté",
+    "officialGroupLabel": "Communauté Cindy",
+    "officialGroupHint": "Rejoignez le groupe officiel dans Cindy pour partager vos retours et astuces avec l’équipe et d’autres utilisateurs."
   }
 }

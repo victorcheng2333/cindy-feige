@@ -79,6 +79,7 @@ export interface AgentCapabilities {
   supportsOrcaWorkerDialogue?: boolean;
   supportsOrcaAgentRelocation?: boolean;
   supportsOrcaRemoteWorkerAgentRelocation?: boolean;
+  supportsNewMakerAgentDevicePref?: boolean;
   manualCompact?: CapabilityStatus;
   turnPermissionPolicy?: {
     supported: CapabilityStatus;
@@ -227,6 +228,7 @@ function parseAgentCapabilities(value: unknown): AgentCapabilities {
     !isOptionalBoolean(value.supportsOrcaWorkerDialogue) ||
     !isOptionalBoolean(value.supportsOrcaAgentRelocation) ||
     !isOptionalBoolean(value.supportsOrcaRemoteWorkerAgentRelocation) ||
+    !isOptionalBoolean(value.supportsNewMakerAgentDevicePref) ||
     !isOptionalCapabilityStatus(value.sameTurnSteer) ||
     !isOptionalBoolean(value.sameTurnSteerTextOnly) ||
     !isOptionalCapabilityStatus(value.writableDirs) ||

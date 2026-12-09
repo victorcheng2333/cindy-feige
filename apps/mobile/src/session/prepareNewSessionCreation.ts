@@ -257,6 +257,7 @@ export async function reserveNewSessionCreation(
         pastedTextRanges: [],
         slashCommandRanges: [],
         permissionModeAtSend: effectiveDraft.permissionMode,
+        ...(effectiveDraft.voiceDictation === true ? { voiceDictation: true } : {}),
         readyAttachments: sendAttachments,
         readyPreviews: sendAttachments.map(
           (a) => attachmentPreviews[a.id] ?? null,

@@ -5,6 +5,7 @@ import { useAppSettingsRevision } from '@/hooks/useAppSettingsRevision';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eraser, RefreshCw, Sparkles } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 
 import { cn } from '@/lib/utils';
 import { toast } from '@/lib/toast';
@@ -17,11 +18,9 @@ import { SettingsCard, SettingsRow, SettingsSection } from '@/components/ui/sett
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { ClaudeMark } from '@/components/icons/ClaudeMark';
 import { CodexMark } from '@/components/icons/CodexMark';
-import { PiMark } from '@/components/icons/PiMark';
 import { createLogger } from '@/lib/logger';
 import { useMemorySettings } from '@/hooks/useMemorySettings';
 import {
-  HARNESS_PERSONALIZATION_ORDER,
   HARNESS_PERSONALIZATION_SUPPORT,
   formatHarnessNameList,
   getMakerMemorySupportedHarnesses,
@@ -30,28 +29,29 @@ import {
   type PersonalizationHarnessKind,
 } from '@cindy/maker-shared';
 import { DefaultOverrideControls } from './DefaultOverrideControls';
+import { MEMORY_ENTRIES_PANEL, MEMORY_ENTRIES_PARAMS } from './memoryEntriesRoute';
 
 const log = createLogger('MemorySection');
 
-type AgentKind = PersonalizationHarnessKind;
+type AgentKind = 'claude-code' | 'codex';
 
 interface AgentDescriptor {
   kind: AgentKind;
   Mark: () => ReactNode;
-  requiresMaker?: boolean;
 }
 
-const AGENT_MARKS: Partial<Record<AgentKind, () => ReactNode>> = {
+const AGENT_MARKS: Record<AgentKind, () => ReactNode> = {
   'claude-code': () => <ClaudeMark size={18} className="text-[var(--settings-section-title)]" />,
   codex: () => <CodexMark size={18} className="text-[var(--settings-section-title)]" />,
-  pi: () => <PiMark size={18} className="text-[var(--settings-section-title)]" />,
 };
 
-const AGENTS: readonly AgentDescriptor[] = getMemorySettingsRowHarnesses().map((kind) => ({
-  kind,
-  Mark: AGENT_MARKS[kind] ?? (() => <Sparkles size={18} className="text-[var(--settings-section-title)]" />),
-  requiresMaker: HARNESS_PERSONALIZATION_SUPPORT[kind].makerMemorySubSetting,
-}));
+function isNativeMemoryAgentKind(kind: PersonalizationHarnessKind): kind is AgentKind {
+  return (kind === 'claude-code' || kind === 'codex') && HARNESS_PERSONALIZATION_SUPPORT[kind].nativeMemory;
+}
+
+const AGENTS: readonly AgentDescriptor[] = getMemorySettingsRowHarnesses()
+  .filter(isNativeMemoryAgentKind)
+  .map((kind) => ({ kind, Mark: AGENT_MARKS[kind] }));
 
 interface MemorySlotState {
   enabled: boolean | null | undefined;
@@ -70,16 +70,6 @@ interface MemoryTidyControl {
   onRunNow: () => Promise<void>;
 }
 
-function createInitialSlots(): Record<AgentKind, MemorySlotState> {
-  const rowSet = new Set(AGENTS.map((a) => a.kind));
-  return Object.fromEntries(
-    HARNESS_PERSONALIZATION_ORDER.map((kind) => [
-      kind,
-      rowSet.has(kind) ? INITIAL : { enabled: null, pending: false },
-    ]),
-  ) as Record<AgentKind, MemorySlotState>;
-}
-
 export function MemorySection() {
   const ownerGeneration = useOptionalDataOwnerGeneration();
   return <MemorySectionForOwner key={ownerGeneration} />;
@@ -89,6 +79,20 @@ function MemorySectionForOwner() {
   const settingsRevision = useAppSettingsRevision('memory');
   const { confirm } = useConfirmDialog();
   const { t } = useTranslation();
+  const [, setSearchParams] = useSearchParams();
+  const openEntries = useCallback(() => {
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.set('tab', 'personalization');
+        next.set('openPanel', MEMORY_ENTRIES_PANEL);
+        next.delete('section');
+        for (const key of MEMORY_ENTRIES_PARAMS) next.delete(key);
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
   const { makerEnabled } = useMemorySettings();
   const [settingsCustomized, setSettingsCustomized] = useState(false);
   const [settingsRead, setSettingsRead] = useState<'loading' | 'ready' | 'pending' | 'failed'>('loading');
@@ -97,7 +101,10 @@ function MemorySectionForOwner() {
   const [tidyCustomized, setTidyCustomized] = useState(false);
   const [tidyCadencePending, setTidyCadencePending] = useState(false);
   const [tidyRunning, setTidyRunning] = useState(false);
-  const [slots, setSlots] = useState<Record<AgentKind, MemorySlotState>>(createInitialSlots);
+  const [slots, setSlots] = useState<Record<AgentKind, MemorySlotState>>({
+    'claude-code': INITIAL,
+    codex: INITIAL,
+  });
   const slotsRef = useRef(slots);
   slotsRef.current = slots;
 
@@ -359,6 +366,7 @@ function MemorySectionForOwner() {
   }
   return (
     <MemorySectionView
+      openEntries={openEntries}
       settingsCustomized={settingsCustomized || tidyCustomized}
       makerEnabled={makerEnabled}
       makerTogglePending={makerTogglePending}
@@ -391,6 +399,7 @@ export function MemorySectionView({
   handleMakerReset,
   handleToggle,
   handleReset,
+  openEntries,
   agentRows = true,
   headingStatus,
   tidyControl,
@@ -399,13 +408,14 @@ export function MemorySectionView({
   makerEnabled: boolean;
   makerTogglePending: boolean;
   makerResetPending: boolean;
-  slots: Partial<Record<AgentKind, MemorySlotState>>;
+  slots: Record<AgentKind, MemorySlotState>;
   handleResetSettings: () => Promise<void>;
   handleMakerToggle: (next: boolean) => Promise<void>;
   handleMakerReset: (() => Promise<void>) | undefined;
   handleToggle: (kind: AgentKind, next: boolean, label: string) => Promise<void>;
   handleReset: ((kind: AgentKind, label: string) => Promise<void>) | undefined;
   agentRows?: boolean;
+  openEntries?: () => void;
   headingStatus?: ReactNode;
   tidyControl?: MemoryTidyControl;
 }) {
@@ -457,6 +467,14 @@ export function MemorySectionView({
           hint={makerHint}
           trailing={
             <div className="flex items-center gap-2">
+              {openEntries && <Button data-setting-id={personalizationDetailsSettings.memoryEntriesTitle.id}
+                variant="secondary"
+                size="sm"
+                type="button"
+                onClick={openEntries}
+              >
+                {t('settings.memory.entries.open')}
+              </Button>}
               <Switch data-setting-id={personalizationDetailsSettings.memoryMakerLabel.id}
                 checked={makerEnabled}
                 disabled={makerResetPending || makerTogglePending}
@@ -483,23 +501,18 @@ export function MemorySectionView({
           }
         />
 
-        {(agentRows ? AGENTS : []).map((agent) => {
-          const slot = slots[agent.kind] ?? { enabled: null, pending: false };
+        {agentRows && !makerEnabled && AGENTS.map((agent) => {
+          const slot = slots[agent.kind];
           const supported = slot.enabled !== null;
           const loading = slot.enabled === undefined;
           const checked = slot.enabled === true;
-          const disabled = (agent.requiresMaker ? !makerEnabled : makerEnabled)
-            || !supported || slot.pending || loading;
-          const definition = agent.kind === 'claude-code' ? personalizationDetailsSettings.memoryAgentsClaudeCodeLabel : agent.kind === 'codex' ? personalizationDetailsSettings.memoryAgentsCodexLabel : personalizationDetailsSettings.memoryAgentsPiLabel;
+          const disabled = !supported || slot.pending || loading;
+          const definition = agent.kind === 'claude-code' ? personalizationDetailsSettings.memoryAgentsClaudeCodeLabel : personalizationDetailsSettings.memoryAgentsCodexLabel;
           const label = t(definition.titleKey);
-          const managedByMaker = !agent.requiresMaker && makerEnabled;
-          const description = managedByMaker
-            ? t('settings.memory.agent.managedByMakerHint', { label })
-            : t(definition.descriptionKey);
+          const description = t(definition.descriptionKey);
           return (
             <SettingsRow
               key={agent.kind}
-              className={cn((agent.requiresMaker ? !makerEnabled : makerEnabled) && 'opacity-50')}
               lead={
                 <span
                   className={cn(

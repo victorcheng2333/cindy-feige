@@ -9,6 +9,7 @@ import { flushLocalDeltaBroadcastForSession } from '../maker-ipc/localDeltaBroad
 import { createSharedPermission, guardSharedPermissionAnswer, type SharedPermission } from '../maker-ipc/sharedPermission';
 import { schedulePendingInteractionTimeout } from '../maker-ipc/interactionTimeout';
 import { beginInteractionRoute, installDesktopInteractionHandler, type InteractionHandler, type InteractionSession } from '../maker-ipc/interactionRouter';
+import { completeSharedProviderTrustDecision } from '../maker-ipc/interactionResolveOrigin';
 import { assertSharedTaskInteractionResolveCurrent, assertSharedTaskInvoke, setSharedTaskInteractionReader, type SharedTaskPeerCapture } from '../device-link/sharedTaskDispatch.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 
@@ -65,6 +66,7 @@ function harness() {
     setExecutionPaused: (id: string, value: boolean) => { if (value) held.add(id); else held.delete(id); },
     onInteractionResolved: vi.fn(),
     onBotCapabilityRefreshReady: vi.fn(),
+    refreshTailRecovery: vi.fn(),
   };
   const listeners = new Map<string, InteractionResolver>();
   const entries = new Map();
@@ -82,6 +84,7 @@ function harness() {
     isAcpPermissionDecisionAvailable: () => true,
     throwIpcError,
     assertResolveInteractionOrigin: vi.fn(), isPendingDesktopOnlyConfirmation: () => false,
+    completeSharedProviderTrustDecision,
     issueConfirmBridge: emptyBridge,
     mcpSetupBridge: emptyBridge, renameSessionsConfirmBridge: emptyBridge,
     orcaWorkerPermissionConfirmBridge: emptyBridge,

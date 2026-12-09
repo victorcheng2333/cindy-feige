@@ -1,5 +1,6 @@
 import { useMoneyDisplayPreferences } from '@/settings/moneyDisplayPreferences';
 import { Platform } from 'react-native';
+import { isAntigravityEngine } from '@cindy/maker-shared/branding';
 import { subscriptionQuotaOverview } from '@cindy/maker-shared/subscription-selection';
 import { knownMobileDeviceName } from "@/device-link/deviceName";
 import { EXPIRING_ROWS, sortExpiring } from '@cindy/maker-shared/mixed-balance';
@@ -312,6 +313,7 @@ export interface UnifiedMobileRow {
   disabled: boolean;
   subtitle: string;
   sourceUnavailableReason?: string;
+  windowNotice?: string;
   costMarks: string | null;
   effortLabel: string;
   quotaLabel: string | null;
@@ -1083,6 +1085,17 @@ function UnifiedModelPickerSheetBody(
     const identity = quota?.accountIdentity;
     return identity === null ? "" : identity;
   };
+  const windowNotice = (entry: UnifiedModelEntry, config: MobileModelConfiguration, provider?: ProviderView | null) => {
+    const capability = entry.capabilities.pi;
+    if (config.agent !== 'pi' || !capability || capability.contextWindowVerified) return undefined;
+    const source = isMobileSourceRouteProviderId(entry.providerId)
+      ? sourceRoutes.hit(entry.providerId, capability.wireModelId, 'pi')?.providerSource
+      : provider?.source;
+    if (source !== 'user') return undefined;
+    const limit = capability.contextWindowOverride;
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) return undefined;
+    return t("models.picker.windowUnverified");
+  };
   const describe = (
     entry: UnifiedModelEntry,
     config: MobileModelConfiguration,
@@ -1217,6 +1230,7 @@ function UnifiedModelPickerSheetBody(
           provider,
         ),
       subtitle: describe(entry, config),
+      windowNotice: windowNotice(entry, config, provider),
       sourceUnavailableReason: sourceUnavailableReason(provider, null),
       effortLabel: effortText(config),
       costMarks: mobileCostMarks(
@@ -1390,6 +1404,7 @@ function UnifiedModelPickerSheetBody(
         remoteDevice: { deviceId: catalog.deviceId, name: catalog.name },
         selected: selected && !otherChoiceActive,
         disabled: !entry.capabilities[config.agent],
+        windowNotice: windowNotice(entry, config, provider),
         subtitle: favorite
           ? [catalog.name, details].filter(Boolean).join(" · ")
           : details,
@@ -1438,6 +1453,7 @@ function UnifiedModelPickerSheetBody(
         pluginEngineCountdownLocal,
         modelName ?? engine.models.find((candidate) => candidate.id === modelId)?.displayName,
         t("providerShare.manage.computers.status.quotaExhausted"),
+        isAntigravityEngine(engine),
       );
     const pluginEngineLabelsLocal = {
       defaultModel: t("models.pluginEngines.defaultModel"),
@@ -1617,6 +1633,7 @@ function UnifiedModelPickerSheetBody(
       pluginEngineCountdown,
       modelName ?? engine.models.find((candidate) => candidate.id === modelId)?.displayName,
       t("providerShare.manage.computers.status.quotaExhausted"),
+      isAntigravityEngine(engine),
     );
   const pluginEngineLabels = {
     defaultModel: t("models.pluginEngines.defaultModel"),
@@ -3664,11 +3681,11 @@ function UnifiedModelPickerSheetBody(
               context: [
                 rowProviderName(row),
                 mobileAgentLabel(row.config.agent),
-                cap?.contextWindow
+                windowNotice(row.entry, row.config, provider) ?? (cap?.contextWindow
                   ? t("models.picker.contextSuffix", {
                       size: `${Math.round(cap.contextWindow / 1000)}K`,
                     })
-                  : null,
+                  : null),
               ]
                 .filter(Boolean)
                 .join(" · "),

@@ -1,3 +1,4 @@
+import { commonObservedThinking } from '@cindy/maker-shared/agent-task';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -496,6 +497,7 @@ export function createSubagentReadService(ports: SubagentReadServicePorts) {
         }
         projectedRun = {
           ...run,
+          observedThinking: commonObservedThinking(status.tasks),
           children: status.tasks.map((task) => ({
             id: task.childId,
             ...(() => {
@@ -510,6 +512,7 @@ export function createSubagentReadService(ports: SubagentReadServicePorts) {
             status: task.status,
             model: task.model,
             reasoningEffort: task.thinking,
+            observedThinking: task.observedThinking,
             usage: {
               ...(typeof task.toolUses === 'number' ? { toolUses: task.toolUses } : {}),
               ...(task.usage

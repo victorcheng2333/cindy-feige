@@ -127,6 +127,7 @@ export interface MobileComposerInputRowProps {
   inputFrameMinHeight?: number;
   inputElement?: ReactNode;
   inputOverlay?: ReactNode;
+  holdToTalk?: ReactNode;
   inputRef?: unknown;
   inputStyle?: StyleProp<TextStyle>;
   inputTestID: string;
@@ -191,6 +192,7 @@ export function MobileComposerInputRow({
   inputFrameMinHeight,
   inputElement,
   inputOverlay,
+  holdToTalk,
   inputRef,
   inputStyle,
   inputTestID,
@@ -431,6 +433,7 @@ export function MobileComposerInputRow({
               pressRetentionOffset={collapsedHold?.pressRetentionOffset}
               style={StyleSheet.absoluteFill} testID={testID ? `${testID}.collapsedOpen` : undefined} />
           ) : null}
+          {holdToTalk}
         </Reanimated.View>
         {cardLayout ? null : trailing}
       </View>

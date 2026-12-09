@@ -39,11 +39,13 @@ export async function touchRecentWorkdir(raw: string | null | undefined, at = Da
   const dir = normalizeRecentWorkdirPath(raw, platform);
   if (!dir) return false;
   try {
-    const rows = await drizzleForWrite(client, preSend).update(recentWorkdirs)
+    const update = drizzleForWrite(client, preSend).update(recentWorkdirs)
       .set({ lastUsedAt: sql`MAX(${recentWorkdirs.lastUsedAt}, ${at})` })
       .where(isCaseInsensitiveWindowsPath(dir, platform)
         ? sql`lower(${recentWorkdirs.path}) = lower(${dir})` : eq(recentWorkdirs.path, dir))
       .returning({ path: recentWorkdirs.path });
+    preSend?.();
+    const rows = await update.all();
     if (rows.length) emitProjectCatalogChanged();
     return rows.length > 0;
   } catch (error) {
@@ -172,10 +174,11 @@ export async function removeRecentWorkdir(
   rawPath: string,
   localPlatform: NodeJS.Platform = process.platform,
   preSend?: () => void,
+  capturedClient?: DbClient,
 ): Promise<{ deleted: boolean; normalizedPath: string }> {
   const normalized = normalizeRecentWorkdirPath(rawPath, localPlatform);
   if (!normalized) return { deleted: false, normalizedPath: rawPath };
-  const client = getDbClient();
+  const client = capturedClient ?? getDbClient();
   if (isCaseInsensitiveWindowsPath(normalized, localPlatform)) {
     const input = { path: normalized };
     const result = preSend
@@ -184,10 +187,9 @@ export async function removeRecentWorkdir(
     return { deleted: result.changes > 0, normalizedPath: normalized };
   }
   const db = drizzleForWrite(client, preSend);
-  const result = (await db
-    .delete(recentWorkdirs)
-    .where(eq(recentWorkdirs.path, normalized))
-    .run()) as { changes?: number } | undefined;
+  const remove = db.delete(recentWorkdirs).where(eq(recentWorkdirs.path, normalized));
+  if (!client.drizzleWithPreSend) preSend?.();
+  const result = (await remove.run()) as { changes?: number } | undefined;
   return { deleted: (result?.changes ?? 0) > 0, normalizedPath: normalized };
 }
 

@@ -42,6 +42,7 @@ interface MorphPopoverProps {
   panelWidth?: number;
   maxContentHeight?: number;
   panelWidthMode?: 'content' | 'trigger';
+  motion?: 'morph' | 'fade';
   stickyWidth?: boolean;
   stickyWidthKey?: unknown;
   startBg?: string;
@@ -130,6 +131,7 @@ export function MorphPopover({
   panelWidth,
   maxContentHeight,
   panelWidthMode = 'content',
+  motion = 'morph',
   stickyWidth = false,
   stickyWidthKey,
   startBg = 'var(--composer-pill-bg)',
@@ -312,7 +314,8 @@ export function MorphPopover({
       panel.style.width = `${rect.width}px`;
       panel.style.height = `${rect.height}px`;
       if (!reduced) void panel.offsetHeight;
-      panel.style.transition = reduced ? 'none' : MORPH_TRANSITION;
+      const transition = motion === 'fade' ? `opacity ${MORPH_MS}ms ease` : MORPH_TRANSITION;
+      panel.style.transition = reduced ? 'none' : transition;
       const reveal = () => {
         openRafRef.current = null;
         if (!panelRef.current) return;
@@ -356,7 +359,7 @@ export function MorphPopover({
       const reducedClose = reduced || !rect;
       panel.dataset.state = 'closed';
       setContentOverflowY(contentRef.current, 'hidden');
-      if (rect) applyChipGeometry(panel, rect);
+      if (rect && motion === 'morph') applyChipGeometry(panel, rect);
       panel.style.opacity = '0';
       let ownedFocusAtClose = false;
       focusSnapTimerRef.current = setTimeout(() => {
@@ -394,6 +397,7 @@ export function MorphPopover({
     mounted,
     open,
     scrollContent,
+    motion,
     measure,
     applyChipGeometry,
     dockedAnchor,
@@ -508,10 +512,12 @@ export function MorphPopover({
               ref={bindContent}
               className={cn(
                 'flex h-auto min-h-0 max-h-full flex-col overflow-x-hidden overflow-y-hidden',
-                side === 'top' ? 'translate-y-[5px]' : 'translate-y-[-5px]',
-                'opacity-0 transition-[opacity,transform] delay-[50ms] duration-[140ms] ease-out',
-                'group-data-[state=open]:translate-y-0 group-data-[state=open]:opacity-100',
-                'motion-reduce:transition-none',
+                motion === 'morph' && [
+                  side === 'top' ? 'translate-y-[5px]' : 'translate-y-[-5px]',
+                  'opacity-0 transition-[opacity,transform] delay-[50ms] duration-[140ms] ease-out',
+                  'group-data-[state=open]:translate-y-0 group-data-[state=open]:opacity-100',
+                  'motion-reduce:transition-none',
+                ],
                 panelClassName,
               )}
             >

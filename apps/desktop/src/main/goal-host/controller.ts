@@ -378,6 +378,9 @@ export class GoalController {
   private readonly pendingImportWrites = new Set<Promise<void>>();
   private readonly unsubscribeIntervention: (() => void) | undefined;
   private readonly acceptingGoals = new Map<string, { terminal?: () => void }>();
+  private startupResumePromise: Promise<void> | null = null;
+  private readonly startupResumedSessionIds = new Set<string>();
+  private readonly startupCoveredSessionIds = new Set<string>();
 
   private assertActive(): void {
     if (this.disposed || this.disposing) throw new GoalControllerDisposedError();
@@ -1377,7 +1380,34 @@ export class GoalController {
     }
   }
 
+  whenStartupResumeSettled(): Promise<void> {
+    return this.startupResumePromise ?? Promise.resolve();
+  }
+
+  isCoveringStartupResume(sessionId: string): boolean {
+    if (!this.startupCoveredSessionIds.has(sessionId)) return false;
+    return this.unsubscribers.has(sessionId)
+      || this.turns.has(sessionId)
+      || this.usageResumeTimers.has(sessionId);
+  }
+
+  countStartupResumed(): number {
+    let activeCount = 0;
+    for (const sessionId of this.startupResumedSessionIds) {
+      if (this.unsubscribers.has(sessionId) || this.turns.has(sessionId) || this.usageResumeTimers.has(sessionId)) {
+        activeCount += 1;
+      }
+    }
+    return activeCount;
+  }
+
   async resumeActiveGoals(): Promise<void> {
+    const run = this.runResumeActiveGoals();
+    this.startupResumePromise = run;
+    return run;
+  }
+
+  private async runResumeActiveGoals(): Promise<void> {
     if (this.disposed || this.disposing) return;
     const active = await this.deps.storage.listActive();
     if (this.disposed || this.disposing) return;
@@ -1395,10 +1425,41 @@ export class GoalController {
           cutOffByQuit.push(state.sessionId);
           continue;
         }
-        this.deps.logger.info('[goal] active goal session not live; dormant until next /goal', {
-          sessionId: state.sessionId,
-        });
-        this.dormantGoals.add(state.sessionId);
+        let shouldAutoResume = false;
+        if (this.deps.shouldAutoResumeDormantGoal) {
+          try {
+            shouldAutoResume = await this.deps.shouldAutoResumeDormantGoal(state.sessionId);
+          } catch {
+            shouldAutoResume = false;
+          }
+        }
+        if (this.disposed || this.disposing) return;
+        if (this.turns.has(state.sessionId)) continue;
+        if (!shouldAutoResume) {
+          this.deps.logger.info('[goal] active goal session not live; dormant until next /goal', {
+            sessionId: state.sessionId,
+          });
+          this.dormantGoals.add(state.sessionId);
+          continue;
+        }
+        try {
+          await this.resumeOnOpen(state.sessionId, { waitForDispatch: false });
+          if (this.disposed || this.disposing) return;
+          if (
+            this.unsubscribers.has(state.sessionId)
+            || this.turns.has(state.sessionId)
+            || this.usageResumeTimers.has(state.sessionId)
+          ) {
+            this.startupResumedSessionIds.add(state.sessionId);
+            this.startupCoveredSessionIds.add(state.sessionId);
+            resumed += 1;
+          }
+        } catch (error) {
+          this.deps.logger.warn('[goal] startup dormant goal auto-resume failed', {
+            sessionId: state.sessionId,
+            error: String(error),
+          });
+        }
         continue;
       }
       const unmarked = isQuitMarked(state.lastReason) ? await this.clearQuitMark(state) : state;
@@ -1406,6 +1467,8 @@ export class GoalController {
       this.turns.set(state.sessionId, freshTurn());
       this.attachListener(state.sessionId);
       this.emit(unmarked);
+      this.startupResumedSessionIds.add(state.sessionId);
+      this.startupCoveredSessionIds.add(state.sessionId);
       resumed += 1;
       if (!this.isBusy(state.sessionId)) {
         void this.fireTurn(state.sessionId).catch((error) => {
@@ -1419,6 +1482,8 @@ export class GoalController {
     for (const sessionId of cutOffByQuit) {
       if (this.disposed || this.disposing) return;
       resumed += 1;
+      this.startupResumedSessionIds.add(sessionId);
+      this.startupCoveredSessionIds.add(sessionId);
       void this.resumeOnOpen(sessionId, { waitForDispatch: false }).catch((error) => {
         this.deps.logger.warn('[goal] resume after quit failed', { sessionId, error: String(error) });
       });
@@ -1444,6 +1509,7 @@ export class GoalController {
         });
       }
       this.scheduleUsageResume(g.sessionId, g.usageResetAt);
+      this.startupCoveredSessionIds.add(g.sessionId);
       rescheduled += 1;
     }
     if (limited.length > 0) {
@@ -1531,6 +1597,8 @@ export class GoalController {
     this.deferredManualResumes.clear();
     this.deferredManualResumeContexts.clear();
     this.unpersistedDispatchFailures.clear();
+    this.startupResumedSessionIds.clear();
+    this.startupCoveredSessionIds.clear();
     this.consecutiveOverloadTurns.clear();
     this.networkOutageState.clear();
     this.dispatchRejectionRetries.clear();

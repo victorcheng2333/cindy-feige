@@ -56,6 +56,7 @@ export interface SubagentChildRun {
   status: SubagentRunStatus | 'queued' | 'unknown';
   model?: string;
   reasoningEffort?: string;
+  observedThinking?: string | null;
   usage?: SubagentRunUsage;
   awaitingApproval?: boolean;
   output?: string;
@@ -78,6 +79,7 @@ export interface SubagentRun {
   summary?: string;
   model?: string;
   reasoningEffort?: string;
+  observedThinking?: string | null;
   usage?: SubagentRunUsage;
   capabilities: SubagentCapabilities;
   startedAt: number;

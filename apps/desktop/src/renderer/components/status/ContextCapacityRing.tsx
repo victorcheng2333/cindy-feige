@@ -6,6 +6,7 @@ import { getModelsForVendor } from '@/lib/modelDefinitions';
 import { antigravityAutoCompactTokens, resolveDisplayContextWindow } from '@/lib/contextWindow';
 import { ContextWindowBudgetChip } from './ContextWindowBudgetChip';
 import type { SessionCacheStats } from './sessionCacheMetrics';
+import { ContextBreakdownSection } from './ContextBreakdownSection';
 import appI18n from 'i18next';
 
 function formatCachePercent(rate: number): string {
@@ -47,6 +48,7 @@ export function ContextCapacityRing({
   verifiedContextWindow,
   deviceId,
   hideLocalPricing,
+  remoteHostId,
   onCompact,
   providers,
   disabled,
@@ -64,6 +66,7 @@ export function ContextCapacityRing({
   verifiedContextWindow?: number | null;
   deviceId?: string;
   hideLocalPricing?: boolean;
+  remoteHostId?: string | null;
   onCompact?: () => void;
   providers?: ComponentProps<typeof ContextWindowBudgetChip>['providers'];
   disabled?: boolean;
@@ -298,6 +301,16 @@ export function ContextCapacityRing({
           </details>
         </div>
       )}
+      {sessionId && !reportedOnly && !deviceId && !remoteHostId && (
+        <ContextBreakdownSection
+          sessionId={sessionId}
+          deviceId={deviceId}
+          remoteHostId={remoteHostId}
+          contextTokens={usedTokens}
+          contextWindow={contextWindow}
+          inspectTrigger={contextInspection}
+        />
+      )}
     </div>
   );
 
@@ -315,7 +328,7 @@ export function ContextCapacityRing({
         hideLocalPricing={hideLocalPricing}
         disabled={disabled}
         details={details}
-        onInspect={vendorKey === 'codex' ? () => setContextInspection((n) => n + 1) : undefined}
+        onInspect={() => setContextInspection((n) => n + 1)}
         onCompact={onCompact}
       >
         {ringContent}

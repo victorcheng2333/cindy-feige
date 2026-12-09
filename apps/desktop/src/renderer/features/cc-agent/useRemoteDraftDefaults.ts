@@ -188,6 +188,7 @@ export function useRemoteDraftSelection({
   deviceDraftDefaults,
   isAgentDeviceDraft,
   deviceProvidersError,
+  controlledLeadAgentPending,
 }: {
   remoteDefaults: ReturnType<typeof useRemoteDraftDefaults>;
   usesDeviceCatalog: boolean;
@@ -202,6 +203,7 @@ export function useRemoteDraftSelection({
   deviceDraftDefaults: RemoteDraftDefaults | null;
   isAgentDeviceDraft: boolean;
   deviceProvidersError: string | null;
+  controlledLeadAgentPending: boolean;
 }) {
   const {
     dlSeedKeyRef, dlSeedCapabilitiesRef, dlSeedDefaultsRef, dlRuntimeTouchedRef, dlExplicitChoiceRef, setDlSel,
@@ -223,6 +225,7 @@ export function useRemoteDraftSelection({
       setDlSel(null);
       return;
     }
+    if (controlledLeadAgentPending) return;
     const deviceProviderCatalogReady = deviceProvidersUnsupported || !deviceProvidersLoading;
     const cloudCatalog = isCloudDeviceId(catalogDeviceId);
     if (
@@ -307,6 +310,7 @@ export function useRemoteDraftSelection({
     deviceDraftDefaults,
     isAgentDeviceDraft,
     deviceProvidersError,
+    controlledLeadAgentPending,
   ]);
 }
 

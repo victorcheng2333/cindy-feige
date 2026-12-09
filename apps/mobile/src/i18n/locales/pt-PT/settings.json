@@ -243,7 +243,10 @@
     "liveActivityHint": "Mostra as tarefas em curso no ecrã bloqueado e na Dynamic Island. É independente das notificações; desativar um não afeta o outro.",
     "liveActivitySystemOff": "As Atividades em direto do {{appName}} estão desativadas nas Definições do iOS. Ative-as lá para ver as tarefas.",
     "liveActivityOpenSystem": "Abrir Definições",
-    "liveActivitySaveFailed": "A definição aplica-se por agora, mas não foi possível guardá-la."
+    "liveActivitySaveFailed": "A definição aplica-se por agora, mas não foi possível guardá-la.",
+    "liveUpdates": "Atualizações em direto",
+    "liveUpdatesHint": "Mostra as tarefas em curso no ecrã bloqueado e na barra de estado. É independente das notificações; desativar um não afeta o outro.",
+    "liveUpdatesSystemOff": "As Atualizações em direto do {{appName}} estão desativadas nas Definições do Android. Ative-as lá para ver as tarefas."
   },
   "about": {
     "sectionTitle": "Acerca deste telemóvel",
@@ -572,7 +575,32 @@
     "keepEditing": "Continuar a editar",
     "discard": "Descartar",
     "colors": {
-      "default": "Predefinida (seguir tema)"
+      "default": "Predefinida (seguir tema)",
+      "soft": "Suaves",
+      "vivid": "Vivas",
+      "gradient": "Gradiente",
+      "peach": "Pêssego",
+      "apricot": "Alperce",
+      "butter": "Manteiga",
+      "lime": "Lima",
+      "mint": "Menta",
+      "aqua": "Água",
+      "sky": "Céu",
+      "periwinkle": "Pervinca",
+      "lilac": "Lilás",
+      "orchid": "Orquídea",
+      "sakura": "Sakura",
+      "rosy": "Rosado",
+      "gradient-sunset": "Pôr do sol",
+      "gradient-glow": "Crepúsculo",
+      "gradient-grape": "Uva",
+      "gradient-ocean": "Oceano",
+      "gradient-forest": "Floresta",
+      "gradient-lime": "Lima",
+      "gradient-rainbow": "Arco-íris",
+      "gradient-holo": "Holográfico",
+      "gradient-polar": "Polar",
+      "gradient-tropic": "Tropical"
     },
     "directories": "Diretórios do projeto",
     "directoriesHint": "Aplica-se a todas as tarefas deste projeto a partir do próximo turno. Os diretórios específicos de cada tarefa são mantidos.",
@@ -689,5 +717,10 @@
   },
   "sharing": {
     "title": "Partilha e cartões-oferta"
+  },
+  "community": {
+    "sectionTitle": "Comunidade",
+    "officialGroupLabel": "Comunidade Cindy",
+    "officialGroupHint": "Adira ao grupo oficial no Cindy para partilhar feedback e dicas com a equipa e outros utilizadores."
   }
 }
