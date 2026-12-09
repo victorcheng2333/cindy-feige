@@ -965,3 +965,83 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(step?.error,'STEP_HALTED');
   console.log('36 ok a click held back mid-press is unknown');
 }
+
+// 37. side panel chats go to Cindy's task list quietly: shown there, muted before the first question; an
+// older chat that was a background task is shown and muted once; a Cindy that cannot mute keeps them hidden
+{
+  const h=fakeHost({runMs:20}),st=mkStore(),calls=[];const muted=new Set(),hidden=new Set();
+  const quiet={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'setNotificationsMuted']}),
+    create:async a=>{calls.push(['create',a.hidden===true]);const t=await h.tasks.create(a);if(a.hidden)hidden.add(t.taskId);return t;},
+    get:async a=>({...await h.tasks.get(a),hidden:hidden.has(a.taskId),notificationsMuted:muted.has(a.taskId)}),
+    setNotificationsMuted:async a=>{calls.push(['mute',a.taskId,a.muted]);if(a.muted)muted.add(a.taskId);},
+    setHidden:async a=>{calls.push(['hide',a.taskId,a.hidden]);if(a.hidden)hidden.add(a.taskId);else hidden.delete(a.taskId);},
+    send:async a=>{calls.push(['send',a.taskId,muted.has(a.taskId)]);return h.tasks.send(a);}};
+  const chat=createTranslationTask({tasks:quiet,load:st.load,save:st.save,kind:'chat',...opts});
+  await chat({scope:'quiet',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  const made=calls.find(c=>c[0]==='create'),firstSend=calls.find(c=>c[0]==='send');
+  assert.equal(made[1],false,'a chat is created in Cindy\'s task list, not as a background task');
+  assert.equal(firstSend[2],true,'it is muted before its first question is sent');
+  assert.ok(calls.findIndex(c=>c[0]==='mute')<calls.findIndex(c=>c[0]==='send'));
+  const old=st.s.value.entries['webpage-chat:quiet'];hidden.add(old.taskId);muted.delete(old.taskId);delete old.quiet;
+  const before=mkStore(JSON.parse(JSON.stringify(st.s.value)));
+  const again=createTranslationTask({tasks:quiet,load:before.load,save:before.save,kind:'chat',...opts});
+  await again({scope:'quiet',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.ok(muted.has(old.taskId)&&!hidden.has(old.taskId),'an older background chat is shown in Cindy and muted');
+  assert.equal(before.s.value.entries['webpage-chat:quiet'].quiet,true);
+  const n=calls.filter(c=>c[0]==='mute').length;
+  await again({scope:'quiet',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q3',prompt:'q3'});
+  assert.equal(calls.filter(c=>c[0]==='mute').length,n,'and only once: a chat the user unmutes in Cindy stays unmuted');
+  const plainHost=fakeHost({runMs:20}),plainSt=mkStore();
+  const plain=createTranslationTask({tasks:plainHost.tasks,load:plainSt.load,save:plainSt.save,kind:'chat',...opts});
+  await plain({scope:'loud',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.equal(plainHost.log.find(x=>x[0]==='create')[3],true,'a Cindy that cannot mute keeps chats in the background');
+  const answered=await chat({scope:'quiet',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q4',prompt:'q4'});
+  assert.equal(answered.inCindy,true,'an answer says the chat is in Cindy\'s task list, so the side panel reads back what is asked there');
+  const synced=await chat.sync({scope:'quiet',purpose:'webpage-chat'});
+  assert.ok(Array.isArray(synced.turns),'a quietly delivered chat is read back without being opened from the side panel first');
+  const failSt=mkStore(),failCalls=[];let muteWorks=false;
+  const failing={...quiet,
+    setNotificationsMuted:async a=>{failCalls.push('mute');if(!muteWorks)throw Error('mute unavailable');muted.add(a.taskId);},
+    setHidden:async()=>{failCalls.push('hide');throw Error('hide unavailable');},
+    send:async a=>{failCalls.push('send');return h.tasks.send(a);}};
+  const strict=createTranslationTask({tasks:failing,load:failSt.load,save:failSt.save,kind:'chat',...opts});
+  await assert.rejects(strict({scope:'nope',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'}),/TASK_NOT_QUIET/,'neither muted nor hidden: nothing is sent');
+  assert.ok(!failCalls.includes('send'));
+  assert.equal(failSt.s.value.entries?.['webpage-chat:nope'],undefined,'the task is not bound to the chat yet');
+  muteWorks=true;
+  const retried=await strict({scope:'nope',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.ok(retried.ok&&failCalls.at(-1)==='send','asking again mutes the same task and sends');
+  const migrate=async({hiddenTask,shownEntry,muteWorks})=>{
+    const mh=fakeHost({runMs:20}),ms=mkStore(),log=[];const state={hidden:hiddenTask,muted:false};
+    const old=createTranslationTask({tasks:mh.tasks,load:ms.load,save:ms.save,kind:'chat',...opts});
+    await old({scope:'old',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+    const e=ms.s.value.entries['webpage-chat:old'];delete e.quiet;if(shownEntry)e.shown=true;
+    const t={...mh.tasks,
+      capabilities:async()=>({...(await mh.tasks.capabilities()),operations:[...(await mh.tasks.capabilities()).operations,'setNotificationsMuted']}),
+      get:async a=>({...await mh.tasks.get(a),hidden:state.hidden,notificationsMuted:state.muted}),
+      setNotificationsMuted:async()=>{log.push('mute');if(!muteWorks())throw Error('mute unavailable');state.muted=true;},
+      setHidden:async a=>{log.push(a.hidden?'hide':'show');state.hidden=a.hidden;},
+      send:async a=>{log.push('send');return mh.tasks.send(a);}};
+    const next=createTranslationTask({tasks:t,load:ms.load,save:ms.save,kind:'chat',...opts});
+    const ask=()=>next({scope:'old',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+    return {ask,log,state,entry:()=>ms.s.value.entries['webpage-chat:old']};
+  };
+  let works=false;
+  const oldHidden=await migrate({hiddenTask:true,shownEntry:false,muteWorks:()=>works});
+  await oldHidden.ask();
+  assert.ok(oldHidden.log.includes('send')&&oldHidden.state.hidden&&!oldHidden.state.muted&&!oldHidden.entry().quiet,'an older background chat that cannot be muted stays in the background and is asked as before');
+  works=true;await oldHidden.ask();
+  assert.ok(oldHidden.state.muted&&!oldHidden.state.hidden&&oldHidden.entry().quiet,'and moves over once muting works');
+  works=false;
+  const oldShown=await migrate({hiddenTask:false,shownEntry:true,muteWorks:()=>works});
+  await assert.rejects(oldShown.ask(),/TASK_NOT_QUIET/,'a chat the user opened in Cindy that cannot be muted waits instead of notifying');
+  assert.ok(!oldShown.log.includes('send')&&!oldShown.log.includes('hide')&&!oldShown.state.hidden,'and is not hidden from the user');
+  works=true;await oldShown.ask();
+  assert.ok(oldShown.log.at(-1)==='send'&&oldShown.state.muted&&oldShown.entry().quiet,'asking again once muting works sends it, muted');
+  works=false;
+  const oldVisible=await migrate({hiddenTask:false,shownEntry:false,muteWorks:()=>works});
+  await oldVisible.ask();
+  assert.ok(oldVisible.state.hidden&&oldVisible.log.includes('send')&&!oldVisible.entry().quiet,'an older visible chat the user never opened goes back to the background when it cannot be muted');
+  console.log('37 ok side panel chats go to Cindy quietly');
+}

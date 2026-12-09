@@ -17294,6 +17294,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       setHidden: async (taskId, hidden, assertAllowed) => {
         await setSessionHidden({ sessionId: taskId, hidden, db: snapshot.client, assertCurrent: assertAllowed });
       },
+      setNotificationsMuted: async (taskId, muted, assertAllowed) => {
+        assertAllowed();
+        await updateSessionInDb(taskId, { notificationsMuted: muted });
+      },
       archive: async (taskId, assertAllowed) => {
         await patchSessionMetaInDb(taskId, { status: 'archived' }, { beforeWrite: assertAllowed });
       },
@@ -17357,6 +17361,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return { taskId, title: row.title, status: row.status, revision, resolvedConfig, workingDir: row.workingDir ?? undefined,
           workspaceKind: row.workspaceKind === 'dialogue' ? 'dialogue' : 'project',
           permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null,
+          notificationsMuted: row.notificationsMuted === true,
           running: maker.getSession(taskId)?.isTurnRunning() === true };
       },
       scheduleAutoTitle: schedulePluginAutoTitle,
@@ -17828,6 +17833,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'create': return service.create(pluginId, request);
       case 'get': return service.get(pluginId, request.taskId);
       case 'setHidden': return service.setHidden(pluginId, request);
+      case 'setNotificationsMuted': return service.setNotificationsMuted(pluginId, request);
       case 'archive': return service.archive(pluginId, request);
       case 'list': return service.list(pluginId, request.after, request.limit);
       case 'send': return service.send(pluginId, request);

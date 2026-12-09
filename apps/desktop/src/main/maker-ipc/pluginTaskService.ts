@@ -178,6 +178,7 @@ export interface PluginTaskServiceDeps {
   ): Promise<void>;
   assertHiddenTasksAllowed?(pluginId: string): void;
   setHidden?(taskId: string, hidden: boolean, assertAllowed: () => void): Promise<void>;
+  setNotificationsMuted?(taskId: string, muted: boolean, assertAllowed: () => void): Promise<void>;
   revealPluginTasks?(pluginId: string): Promise<void>;
   archive?(taskId: string, assertAllowed: () => void): Promise<void>;
   restoreArchived?(taskId: string, assertAllowed: () => Promise<void>, beforeWrite: () => void): Promise<boolean>;
@@ -895,6 +896,17 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
           deps.assertCurrent();
           deps.assertAuthorized(pluginId);
           assertHiddenTasksAllowed(pluginId);
+        });
+      }
+      return ownTask(pluginId, request.taskId);
+    }),
+    setNotificationsMuted: (pluginId: string, request: { taskId: string; muted: boolean }) => exclusive(async () => {
+      const task = await ownTask(pluginId, request.taskId);
+      if (!deps.setNotificationsMuted) return fail('HOST_NOT_READY', 'Task notification service is not ready');
+      if (task.notificationsMuted !== request.muted) {
+        await deps.setNotificationsMuted(request.taskId, request.muted, () => {
+          deps.assertCurrent();
+          deps.assertAuthorized(pluginId);
         });
       }
       return ownTask(pluginId, request.taskId);

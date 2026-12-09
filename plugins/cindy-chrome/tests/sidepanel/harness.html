@@ -71,6 +71,10 @@ const service=CindyChatService.create({
         setTimeout(()=>resolve({ok:true,text:'Lost: '+r.instruction,model:'test-model'}),400);
         return;
       }
+      if(r.instruction?.includes('QUIETCHAT')){
+        setTimeout(()=>resolve({ok:true,text:'Quiet: '+r.instruction,model:'test-model',inCindy:true,task:'t-quiet',cursor:'c-quiet'}),300);
+        return;
+      }
       if(r.instruction?.includes('RETRYCINDY')){
         setTimeout(()=>resolve({ok:true,text:'Retry: '+r.instruction,model:'test-model',permission:'ask',unasked:'RETRY_IN_CINDY'}),300);
         return;
@@ -576,6 +580,14 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().getElementById('act').click();await wait(40);
     const actItems=[...d().querySelectorAll('#menu .menu-item')];
     check('the switch offers auto-review or full access, worded as in Cindy, with no site above them',actItems.length===2&&actItems[0].textContent.includes('自动审批')&&actItems[0].textContent.includes('操作由 AI 模型审批')&&actItems[1].textContent.includes('完全访问')&&!d().getElementById('menu').textContent.includes('a.example'),d().getElementById('menu').textContent);
+    const bar=d().querySelector('header.bar'),historyButton=d().getElementById('history');
+    check('the panel header has no translate button, and its buttons stay on the right',!d().getElementById('tools')&&!bar.textContent.includes('翻译')&&historyButton.getBoundingClientRect().left>bar.getBoundingClientRect().width/2,JSON.stringify({tools:!!d().getElementById('tools'),text:bar.textContent,left:historyButton.getBoundingClientRect().left,width:bar.getBoundingClientRect().width}));
+    const modeMenu=d().getElementById('menu'),press=node=>{node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true}));node.click();};
+    check('the mode list is as narrow as Cindy\'s own, its notes wrapping instead of cut off',modeMenu.classList.contains('compact')&&modeMenu.getBoundingClientRect().width<=300&&getComputedStyle(modeMenu.querySelector('.menu-hint')).whiteSpace==='normal',JSON.stringify({cls:modeMenu.className,w:modeMenu.getBoundingClientRect().width}));
+    press(d().getElementById('act'));await wait(40);
+    check('pressing the mode button again closes its list',modeMenu.hidden&&d().getElementById('act').getAttribute('aria-expanded')==='false',JSON.stringify({hidden:modeMenu.hidden,expanded:d().getElementById('act').getAttribute('aria-expanded')}));
+    press(d().getElementById('act'));await wait(40);
+    check('and once more opens it again',!modeMenu.hidden&&d().querySelectorAll('#menu .menu-item').length===2);
     actItems[1]?.click();await wait(60);
     check('full access is kept for every chat and shown',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().querySelector('#act .act-label')?.textContent==='完全访问'&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
     await submit(f,'Fill the form for me');
@@ -596,6 +608,15 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const retryAnswer=[...d().querySelectorAll('.message.assistant, .assistant')].filter(n=>n.textContent.includes('Retry: RETRYCINDY run')).at(-1);
     const retryTag=retryAnswer&&[...retryAnswer.querySelectorAll('.tag')].find(t=>t.textContent==='按逐项确认运行');
     check('an answer whose earlier request failed points to asking again in Cindy, not to the next question',!!retryTag&&retryTag.title.includes('在 Cindy 中打开这个对话')&&$('status').textContent.includes('可以在那里重新申请')&&!$('status').textContent.includes('下次提问'),JSON.stringify({tag:retryTag?.title,status:$('status').textContent}));
+    await wait(answerDelay+200);
+    const syncedBefore=syncs.length;
+    syncReply={ok:true,turns:[{id:'cindy-q1',question:'Asked in Cindy',answer:'Answered in Cindy',at:Date.now(),answeredAt:Date.now()}],cursor:'c-quiet-2'};
+    await submit(f,'QUIETCHAT run');await wait(700);
+    const quietChat=[...service._chats.values()].find(c=>c.messages.some(m=>m.text==='Quiet: QUIETCHAT run'));
+    check('a chat delivered to Cindy\'s task list is read back from there without being opened from the side panel',quietChat?.inCindy===true&&quietChat.syncTask==='t-quiet',JSON.stringify({inCindy:quietChat?.inCindy,task:quietChat?.syncTask,cursor:quietChat?.syncCursor}));
+    await until(()=>syncs.length>syncedBefore,800);
+    check('what is asked there joins the chat',syncs.length>syncedBefore&&JSON.parse(syncs.at(-1).request.context).cursor==='c-quiet'&&quietChat.messages.some(m=>m.text==='Asked in Cindy'&&m.inCindy),JSON.stringify({syncs:syncs.length-syncedBefore,ctx:syncs.at(-1)?.request.context,msgs:quietChat?.messages.slice(-3).map(m=>m.text)}));
+    syncReply={ok:true,turns:[],cursor:null};
     d().getElementById('act').click();await wait(40);[...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(60);
     check('auto-review can be chosen again',!fullOn()&&d().querySelector('#act .act-label')?.textContent==='自动审批');
     await wait(answerDelay+200);

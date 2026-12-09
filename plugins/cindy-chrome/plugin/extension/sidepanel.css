@@ -19,11 +19,7 @@ button:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--sp-
 svg{display:block;flex:none}
 [hidden]{display:none!important}
 
-.bar{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px 0 12px;flex:none}
-.tool-button{margin-right:auto;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px 0 10px;border:1px solid var(--sp-border);border-radius:999px;background:var(--sp-elevated);color:var(--sp-text);font-size:13px;line-height:18px;transition:background-color .15s}
-.tool-button:hover:not(:disabled){background:var(--sp-hover)}
-.tool-button:disabled{opacity:.5;cursor:default}
-.tool-button svg{color:var(--sp-secondary)}
+.bar{display:flex;align-items:center;justify-content:flex-end;gap:2px;height:44px;padding:0 10px 0 12px;flex:none}
 #settings[aria-pressed=true]{background:var(--sp-hover);color:var(--sp-text)}
 .icon-button{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;color:var(--sp-secondary);transition:background-color .15s,color .15s}
 .icon-button:hover:not(:disabled){background:var(--sp-hover);color:var(--sp-text)}
@@ -177,9 +173,6 @@ footer{flex:none;padding:0 12px 10px}
 .switch:checked{background:var(--sp-send)}
 .switch:checked::after{transform:translateX(16px);background:var(--sp-send-icon)}
 .switch:focus-visible{box-shadow:0 0 0 2px var(--sp-focus);outline:none}
-.tool-button.on{background:var(--sp-hover)}
-.tool-button.busy svg{animation:spin .9s linear infinite}
-@media(prefers-reduced-motion:reduce){.tool-button.busy svg{animation:none}}
 .segmented{display:flex;flex:none;gap:2px;padding:2px;border-radius:999px;background:var(--sp-chip)}
 .segmented button{height:26px;padding:0 12px;border-radius:999px;color:var(--sp-secondary);font-size:13px;line-height:18px;white-space:nowrap}
 .segmented button[aria-checked=true]{background:var(--sp-elevated);color:var(--sp-text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
@@ -292,6 +285,8 @@ footer{position:relative}
 .menu-text{display:flex;flex-direction:column;flex:1;min-width:0}
 .menu-label,.menu-hint{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .menu-hint{color:var(--sp-tertiary);font-size:12px;line-height:16px}
+.menu.compact{right:auto;width:300px;max-width:100%}
+.menu.compact .menu-hint{white-space:normal;overflow:visible;text-overflow:clip}
 .menu-item>svg{color:var(--sp-text)}
 .favicon{width:14px;height:14px;border-radius:3px}
 .chip.tab,.chip.site{max-width:min(100%,220px)}

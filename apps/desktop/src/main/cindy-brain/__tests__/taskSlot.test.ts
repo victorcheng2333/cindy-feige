@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isPluginTeamPlanWithinBudget, PLUGIN_TEAM_PLAN_MAX_JSON_CHARS } from '../../../shared/pluginTasks.js';
-import { handlePluginTaskRequest, validPluginTaskRequest } from '../taskSlot.js';
+import { PLUGIN_TASK_OPERATIONS, handlePluginTaskRequest, validPluginTaskRequest } from '../taskSlot.js';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import { buildPluginMessage } from '../../../shared/pluginMessage.js';
 import { parseUserContent } from '../../../renderer/lib/imageRef.js';
@@ -303,6 +303,15 @@ describe('background tasks (agent.hiddenTasks)', () => {
     expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setHidden', hidden: true })).toBe(false);
     expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setHidden', taskId: 'own', hidden: true, sessionId: 'other' })).toBe(false);
     expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'get', taskId: 'own', hidden: true })).toBe(false);
+  });
+
+  it('validates the setNotificationsMuted operation shape and advertises it', () => {
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setNotificationsMuted', taskId: 'own', muted: true })).toBe(true);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setNotificationsMuted', taskId: 'own' })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setNotificationsMuted', muted: true })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setNotificationsMuted', taskId: 'own', muted: 'yes' })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'setNotificationsMuted', taskId: 'own', muted: true, sessionId: 'other' })).toBe(false);
+    expect(PLUGIN_TASK_OPERATIONS).toContain('setNotificationsMuted');
   });
 
   it('validates the archive operation shape and advertises it to every tasks plugin', async () => {

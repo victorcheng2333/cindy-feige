@@ -454,6 +454,25 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     }
     return {task,unasked:'UNAVAILABLE'};
   }
+  // Side panel chats are delivered to Cindy's task list, quietly (2026-12-09, decision from the user): the
+  // task shows there, and Cindy's notifications for it are muted before its first question is sent. A Cindy
+  // that cannot mute a task keeps chats in the background, as before, rather than notifying for each answer.
+  const quietly=caps=>caps.operations?.includes('setNotificationsMuted')===true;
+  // An older chat is moved over once, under the same rule as a new one: shown in the task list only once its
+  // notifications are muted. One still in the background stays there until muting works. One that is
+  // visible goes back to the background, unless the user opened it in Cindy: that one is not hidden from
+  // them, and its question waits (TASK_NOT_QUIET) rather than go out with notifications. A chat moved over
+  // that the user later unmutes in Cindy stays as they set it.
+  async function deliverQuietly(entry,task,caps){
+    const muted=task.notificationsMuted===true||await tasks.setNotificationsMuted({taskId:task.taskId,muted:true}).then(()=>true,()=>false);
+    if(!muted){
+      if(task.hidden===true)return;
+      if(!entry.shown&&caps.operations.includes('setHidden')&&await tasks.setHidden({taskId:task.taskId,hidden:true}).then(()=>true,()=>false))return;
+      fail('TASK_NOT_QUIET');
+    }
+    if(task.hidden===true&&!await tasks.setHidden({taskId:task.taskId,hidden:false}).then(()=>true,()=>false))return;
+    entry.quiet=true;delete entry.visible;
+  }
   async function binding(args,caps,progress,active=async()=>{}){
     const s=await state(),key=keyFor(args,caps);if(!key)fail('INVALID_INPUT');
     let entry=s.entries[key],task;
@@ -465,9 +484,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       if(task&&(task.taskId!==entry.taskId||!Number.isSafeInteger(task.revision)))fail('TASK_BINDING_INVALID');
       if(!task||['archived','deleted'].includes(task.status)){if(entry.pending)pendingImages.delete(entry.pending.key);delete s.entries[key];entry=undefined;task=undefined;}
       else{
-        // Old builds made chat tasks visible; those go to the background. A task the user opened in Cindy
-        // (shown) stays in their task list.
-        if(pageChatKey(key)&&entry.visible&&!entry.shown&&caps.operations.includes('setHidden')){await tasks.setHidden({taskId:task.taskId,hidden:true}).catch(()=>{});delete entry.visible;}
+        // A chat from before quiet delivery (a background task, or a visible one from older builds) is muted
+        // and shown in Cindy's task list once; without quiet delivery, an old visible one goes to the background.
+        if(pageChatKey(key)&&!entry.quiet&&!entry.pending&&quietly(caps))await deliverQuietly(entry,task,caps);
+        else if(pageChatKey(key)&&entry.visible&&!entry.shown&&!quietly(caps)&&caps.operations.includes('setHidden')){await tasks.setHidden({taskId:task.taskId,hidden:true}).catch(()=>{});delete entry.visible;}
         // A chat runs with the permission chosen in the side panel. When the user switches it, the chat goes
         // on in a new task with that permission (an earlier task stays as it was), once no answer is running.
         if(pageChatKey(key)&&!entry.pending&&entry.requested!==chatPermission(args)){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);entry=undefined;task=undefined;}
@@ -479,8 +499,9 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         s.creating[key]=key==='legacy'?prefix+'-v1':prefix+'-v3:'+(await digestOf(key)).slice(0,24)+':'+s.serial;
         await persist();
       }
-      // Answers already show in the side panel, so chats stay background tasks: no task list entry or app notification.
-      const requestKey=s.creating[key],visible=key==='legacy'||shown;
+      // Translations stay background tasks: no task list entry or app notification. Chats go to the task list
+      // quietly, or stay in the background where Cindy cannot mute them.
+      const requestKey=s.creating[key],visible=key==='legacy'||shown||(pageChatKey(key)&&quietly(caps));
       const title=pageChatKey(key)?chatTitle(args?.source):key==='legacy'?(kind==='chat'?(zh()?'网页问答':'Webpage chat'):(zh()?'浏览器翻译':'Browser translation')):videoTitle(args?.source,args?.lane);
       const plain={requestKey,title,isolatedWorkspace:true,...(visible?{}:{hidden:true})};
       let asking=null;
@@ -492,7 +513,16 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         if(!task){task=await tasks.create(plain);asking=wanted;}
       }else task=await tasks.create(plain);
       if(!nonempty(task?.taskId)||!Number.isSafeInteger(task.revision))fail('TASK_BINDING_INVALID');
-      entry={taskId:task.taskId,requestKey,title,sends:0,base:key==='legacy'||pageChatKey(key)?key:key.replace(/#lane\d+$/,''),...(shown?{shown:true}:{}),...(pageChatKey(key)?{requested:chatPermission(args)}:{}),...(asking?{asking}:{})};
+      let quiet=false;
+      if(pageChatKey(key)&&quietly(caps)){
+        // A task Cindy could not mute goes to the background instead of notifying. When neither is confirmed,
+        // nothing is sent: the question stays with the chat, and asking again tries the same task again (its
+        // request key is kept until the task is bound).
+        quiet=await tasks.setNotificationsMuted({taskId:task.taskId,muted:true}).then(()=>true,()=>false);
+        const away=!quiet&&!shown&&caps.operations.includes('setHidden')&&await tasks.setHidden({taskId:task.taskId,hidden:true}).then(()=>true,()=>false);
+        if(!quiet&&!away)fail('TASK_NOT_QUIET');
+      }
+      entry={taskId:task.taskId,requestKey,title,sends:0,base:key==='legacy'||pageChatKey(key)?key:key.replace(/#lane\d+$/,''),...(shown?{shown:true}:{}),...(quiet?{quiet:true}:{}),...(pageChatKey(key)?{requested:chatPermission(args)}:{}),...(asking?{asking}:{})};
       s.entries[key]=entry;delete s.creating[key];
     }
     s.recent=[key,...s.recent.filter(k=>k!==key)];
@@ -732,7 +762,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       await clearPending(entry);
       release();
       const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items():[];
-      return {ok:true,text:result,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(freshTask?{freshTask:true}:{})};
+      return {ok:true,text:result,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(freshTask?{freshTask:true}:{})};
     }catch(e){
       release();
       const code=e.code||e.message;
@@ -821,7 +851,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     try{
       const caps=await capabilities(),key=keyFor(args,caps),s=await state(),entry=key&&s.entries[key];
       const given=typeof args?.cursor==='string'&&args.cursor.length<=200?args.cursor:null;
-      if(!entry?.shown)return {turns:[],cursor:given};
+      if(!entry?.shown&&!entry?.quiet)return {turns:[],cursor:given};
       // Whether the task is working right now, as Cindy reports it; an older Cindy does not say.
       const task=await tasks.get({taskId:entry.taskId}).catch(()=>null);
       const busy=typeof task?.running==='boolean'?task.running:null;

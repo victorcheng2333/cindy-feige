@@ -41,6 +41,7 @@ export const PLUGIN_TASK_OPERATIONS = [
   'cancel',
   'readMessages',
   'setHidden',
+  'setNotificationsMuted',
   'archive',
 ] as const;
 export type PluginTaskHandler = (pluginId: string, request: PluginTaskRequest) => Promise<unknown>;
@@ -93,6 +94,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     readMessages: ['taskId', 'after', 'limit', 'progressForRun'],
     cancel: ['runId', 'requestKey'],
     setHidden: ['taskId', 'hidden'],
+    setNotificationsMuted: ['taskId', 'muted'],
     archive: ['taskId'],
   };
   if (typeof value.kind !== 'string' || !Object.hasOwn(allowed, value.kind)) return false;
@@ -126,7 +128,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
       !text(c.label, PLUGIN_IM_CONVERSATION_LABEL_MAX_CHARS) || hasControlChar(c.label as string)) return false;
   }
   if (['create', 'send', 'cancel'].includes(value.kind) && !requires('requestKey')) return false;
-  if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden', 'archive'].includes(value.kind) && !requires('taskId'))
+  if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden', 'setNotificationsMuted', 'archive'].includes(value.kind) && !requires('taskId'))
     return false;
   if (kind === 'createPage' && (!requires('requestKey') || !text(value.title, 100) ||
       typeof value.viewId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.viewId))) return false;
@@ -137,6 +139,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
       (value.phase !== undefined && !(PLUGIN_PAGE_ACTIVITY_PHASES as readonly unknown[]).includes(value.phase)) ||
       (value.unread !== undefined && value.unread !== true))) return false;
   if (kind === 'setHidden' && typeof value.hidden !== 'boolean') return false;
+  if (kind === 'setNotificationsMuted' && typeof value.muted !== 'boolean') return false;
   if (value.hidden !== undefined && typeof value.hidden !== 'boolean') return false;
   if (value.permissionMode !== undefined && !isPluginTaskPermissionMode(value.permissionMode)) return false;
   if (['getRun', 'cancel'].includes(value.kind) && !requires('runId')) return false;

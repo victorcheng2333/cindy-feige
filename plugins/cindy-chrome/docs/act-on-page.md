@@ -54,6 +54,26 @@ permission. A chat task from before the two modes goes on with auto-review. A pl
 allow less gets its default permission; the agent is told the permission the task actually has, and
 the side panel says so when full access could not be used.
 
+## Delivery to Cindy (2026-12-09, decision from the user)
+
+A side panel chat's task shows in Cindy's task list by default, delivered quietly: right after the task is
+created, and before its first question is sent, the plugin mutes its notifications (`setNotificationsMuted`,
+the same switch as "Mute notifications" in a task's menu), so answers arrive without desktop notifications,
+attention marks or phone pushes. An older chat is moved over once under the same rule: one still in the
+background stays there until muting works; a visible one goes back to the background, unless the user
+opened it in Cindy, in which case its question waits (`TASK_NOT_QUIET`) rather than go out with
+notifications; a chat the user unmutes in Cindy after that stays unmuted. A Cindy without `setNotificationsMuted` keeps chats in the
+background, as before. Webpage translation and subtitle tasks stay background tasks.
+
+A quietly delivered chat goes on in Cindy too: each answer says the chat is in Cindy's task list (with its
+task and where its answer was), so the side panel reads back what is asked there from then on, without the
+chat being opened from the side panel first; a chat that moved to another task reads that one. When the
+plugin can confirm neither that a new chat's task is muted nor that it is hidden, the question is not sent
+(`TASK_NOT_QUIET`): it stays with the chat, and asking again tries the same task again.
+
+The side panel's mode menu is as wide as Cindy's own (300 px, notes wrapping), and pressing the mode button
+again closes it.
+
 ## Goal
 
 Like Claude for Chrome: the side panel's agent can click, type, scroll and navigate in the tab the

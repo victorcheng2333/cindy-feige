@@ -6,7 +6,9 @@
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   // The text box points screen readers at the highlighted row, so arrowing through the list is announced.
   function create({host,anchor,input,onClose=()=>{}}){
-    let items=[],active=-1,title='',open=false,emptyText='';
+    // The button that opened the list counts as part of it: pressing it again closes the list instead of
+    // the outside press closing it and the click opening it again.
+    let items=[],active=-1,title='',open=false,emptyText='',trigger=anchor;
     function paint(){
       host.replaceChildren();
       if(title){const t=el('div','menu-title',title);t.setAttribute('role','presentation');host.append(t);}
@@ -37,11 +39,13 @@
     }
     const selectable=()=>items.map((item,index)=>item.heading||item.disabled?-1:index).filter(i=>i>=0);
     function show(next){
-      items=next.items||[];title=next.title||'';emptyText=next.empty||'';open=true;
+      if(trigger!==(next.trigger||anchor))trigger?.setAttribute('aria-expanded','false');
+      items=next.items||[];title=next.title||'';emptyText=next.empty||'';open=true;trigger=next.trigger||anchor;
+      host.classList.toggle('compact',next.compact===true);
       const list=selectable();active=list.includes(next.active)?next.active:list[0]??-1;
-      anchor?.setAttribute('aria-expanded','true');paint();
+      trigger?.setAttribute('aria-expanded','true');paint();
     }
-    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();anchor?.setAttribute('aria-expanded','false');announce();onClose();}
+    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();trigger?.setAttribute('aria-expanded','false');announce();onClose();}
     function move(step){const list=selectable();if(!list.length)return;const at=list.indexOf(active);active=list[(at+step+list.length)%list.length];markActive();}
     function choose(index=active){const item=items[index];if(!item||item.heading||item.disabled)return false;item.run();return true;}
     // Keys from the text box while the list is open; true means the key was used.
@@ -53,7 +57,7 @@
       if((event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229)||event.key==='Tab')return choose();
       return false;
     }
-    document.addEventListener('pointerdown',e=>{if(open&&!host.contains(e.target)&&!anchor?.contains(e.target))close();},true);
+    document.addEventListener('pointerdown',e=>{if(open&&!host.contains(e.target)&&!trigger?.contains(e.target))close();},true);
     return {show,close,key,get isOpen(){return open;}};
   }
   globalThis.CindyComposerMenu={create};

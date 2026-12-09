@@ -2886,6 +2886,24 @@ describe('background tasks', () => {
     expect(f.deps.setHidden).toHaveBeenCalledTimes(2);
   });
 
+  it('mutes notifications for its own task only, and skips a write that changes nothing', async () => {
+    const f = declaredFixture();
+    f.deps.setNotificationsMuted = vi.fn(async (taskId: string, muted: boolean, assertAllowed: () => void) => {
+      assertAllowed();
+      f.tasks.set(taskId, { ...f.tasks.get(taskId)!, notificationsMuted: muted });
+    });
+    const task = await f.service.create('p', { requestKey: 'quiet', title: 'Quiet' });
+    expect((await f.service.setNotificationsMuted('p', { taskId: task.taskId, muted: true })).notificationsMuted).toBe(true);
+    expect((await f.service.setNotificationsMuted('p', { taskId: task.taskId, muted: true })).notificationsMuted).toBe(true);
+    expect(f.deps.setNotificationsMuted).toHaveBeenCalledTimes(1);
+    expect((await f.service.get('p', task.taskId)).hidden).toBe(false);
+    await expect(f.service.setNotificationsMuted('other', { taskId: task.taskId, muted: false })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+    await expect(f.service.setNotificationsMuted('p', { taskId: 'missing', muted: true })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+    expect(f.deps.setNotificationsMuted).toHaveBeenCalledTimes(1);
+    delete f.deps.setNotificationsMuted;
+    await expect(f.service.setNotificationsMuted('p', { taskId: task.taskId, muted: false })).rejects.toMatchObject({ code: 'HOST_NOT_READY' });
+  });
+
   it('denies background tasks when the host has no declaration check wired', async () => {
     const f = fixture();
     await expect(f.service.create('p', { requestKey: 'bg', title: 'Background', hidden: true })).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
