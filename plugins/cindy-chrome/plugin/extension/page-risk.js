@@ -70,6 +70,19 @@
     if(!href||href.startsWith('#')||/^javascript:/i.test(href)||has(node,'download')||has(node,'ping')||scripted(node))return false;
     try{return /^https?:$/.test(new URL(node.href).protocol);}catch{return false;}
   };
+  // A link to a section of this same page (#id, and that element is here) only scrolls, like a table
+  // of contents. A bare # or an app route after # is not one: pages hang actions on those.
+  // Framework click bindings stay in the markup (Angular, Alpine, Vue, Stimulus), so such a link is a
+  // script, whatever its href; so is one that shows only a number or a symbol (a like count, an ×).
+  const bound=node=>[...node.attributes].some(a=>/^(onclick|ng-click|data-ng-click|x-on:click|@click|v-on:click|data-action)$/i.test(a.name));
+  const inPageAnchor=node=>{
+    if(!(node instanceof HTMLAnchorElement)||scripted(node)||bound(node))return false;
+    if(!/\p{L}/u.test(visibleWords(node)))return false;
+    const href=(attr(node,'href')||'').trim();
+    if(!/^#[^\s#\/!]/.test(href))return false;
+    let id;try{id=decodeURIComponent(href.slice(1));}catch{return false;}
+    return !!(document.getElementById(id)||[...document.getElementsByName(id)].some(n=>n instanceof HTMLAnchorElement));
+  };
   const ordinaryField=node=>(node instanceof HTMLInputElement&&['text','search','email','url','number','tel'].includes(node.type))||node instanceof HTMLTextAreaElement;
   // A search here: a GET form that stays on this site and is marked as a search, or a search region
   // without a form (a script runs it). The field itself must be the search box, not any field in it.
@@ -129,6 +142,7 @@
     }
     if(kind==='select')return viewSelect(target)?null:risk('choose',named()||'a choice');
     if(kind==='click'||kind==='clickCoords'){
+      if(inPageAnchor(target))return consequential.test(label)||leading.test(shown||label)?risk('action',label):null;
       if(plainLink(target)){
         if(siteOf(target.href)!==here())return risk('leave','a link to another site');
         return linkVerbs.test(label)||actionAddress(target.href)?risk('action',label||'this link'):null;

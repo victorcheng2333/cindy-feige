@@ -14,7 +14,9 @@ the user's OK.
 ## Path
 
 Reuse Cindy's `cindy_browser` tool on the user-browser backend (the extension already runs page
-operations by tab id and glows the operated page per task), scoped by a per-task tab lease.
+operations by tab id and shows Cindy's pointer on the operated page per task), scoped by a per-task tab lease.
+The page gets no veil or glow: like ChatGPT's agent and Cindy's computer-use cursor, a "Cindy" pointer glides to
+each step before it happens and ripples where it clicks; a quiet dark label at the bottom carries Stop.
 
 - The plugin's own browser tools are not usable: once the plugin provides page control Cindy hides
   them, and a plugin tool call does not carry the calling task's id.
@@ -81,7 +83,7 @@ operations by tab id and glows the operated page per task), scoped by a per-task
 ## Work plan
 
 1. Extension: tab in `context`; relaxed page-changed check during agent navigation; `page-risk.js`;
-   validate new job fields in `policy.js`; Stop on the glow.
+   validate new job fields in `policy.js`; Stop on the page label.
 2. Plugin: prompt allows acting on the bound tab (it currently says not to act unless asked);
    `leaseTab` before send, `releaseTab` after; action labels in steps.
 3. Desktop: `leaseTab` in `browserExtensionSlot.ts`; lease, scope, guard and confirmation in

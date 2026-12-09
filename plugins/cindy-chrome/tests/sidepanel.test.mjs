@@ -42,7 +42,7 @@ const port = await new Promise(resolve => server.stdout.once('data', data => res
 const address = page => page.startsWith('http:')
   ? `http://127.0.0.1:${port}/tests/sidepanel/${page.slice(5)}`
   : pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : '');
-const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html']];
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html'], ['pdf text', 'http:pdf-text.html']];
 let n = 0, failed = false;
 for (const [name, page] of pages) {
   const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));

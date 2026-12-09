@@ -7,19 +7,23 @@
 'use strict';
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
-const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[];let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;
+const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[];let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[];
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
-let answerDelay=1500;
+let answerDelay=1500,oneImage=false;
 const live=new Map();
 // The background's chat service, with a fake Cindy behind it.
+const transcripts={},pdfTexts={},pdfBudgets=[];
 const service=CindyChatService.create({
   chrome:{
     storage:{local:storage(localStore),session:storage(sessionStore)},
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
-    scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false}}]},
+    scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1']}),
+  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1'])]}),
+  transcript:async tabId=>transcripts[tabId]||null,
+  pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
+  shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
   capture:async tabId=>{captures.push(tabId);if(captureDelay)await new Promise(r=>setTimeout(r,captureDelay));if(captureFails)throw Error('SCREENSHOT_UNAVAILABLE');return {base64:'/9j/'+'B'.repeat(200),thumb:'/9j/'+'C'.repeat(40),url:tabs[tabId].url};},
   cancel:id=>{log.push('cancel:'+id);live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});},
   openTask:async taskId=>{opened.push(taskId);},
@@ -311,6 +315,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
     check('editing a question brings its screenshot back',!!d().querySelector('.chip.shot')&&$('question').value==='Asked during the capture',$('context').innerHTML.slice(0,120));
     d().querySelector('.chip.shot .chip-close').click();await type(f,'');await wait(80);
+    // A code block names its language in its top bar, across from the copy button.
+    await submit(f,'Show code\n```css\na{color:red}\n```');await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: Show code'));
+    const codeBlock=[...d().querySelectorAll('#messages .message.assistant .md-code')].at(-1);
+    check('a code block shows its language and a copy button',codeBlock?.querySelector('.md-lang')?.textContent==='css'&&!!codeBlock.querySelector('.md-copy'),codeBlock?.outerHTML.slice(0,200));
     // Chinese bold that ends on punctuation still reads as bold, as in the app.
     await submit(f,'**注意：**这是重点，**“引用”**内容\n\nx**(n+1)**y\n\n**`**kwargs`**');await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: 注意'));
     const lastMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1);
@@ -329,6 +337,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('an unnamed failure shows its code',$('status').textContent.includes('（错误码：WEIRD_FAILURE）'),$('status').textContent);
     await type(f,'');
     // A picture pasted into the box goes with the next question as the user's own image.
+    const removeShots=async()=>{while(d().querySelector('.chip.shot .chip-close')){d().querySelector('.chip.shot .chip-close').click();await wait(60);}};
     const png=async(w,h,color)=>{const c=new OffscreenCanvas(w,h),g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,w,h);return new File([await c.convertToBlob({type:'image/png'})],'p.png',{type:'image/png'});};
     const both=new DataTransfer();both.items.add(await png(10,10,'#000'));both.setData('text/plain','copied words');
     const textPaste=new ClipboardEvent('paste',{clipboardData:both,bubbles:true,cancelable:true});$('question').dispatchEvent(textPaste);await wait(150);
@@ -345,8 +354,32 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().body.dispatchEvent(new DragEvent('dragenter',{dataTransfer:dropped,bubbles:true,cancelable:true}));
     check('dragging a file over the panel marks the box',d().body.classList.contains('dropping')&&$('composer').dataset.drop==='松开即可添加图片','');
     d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:dropped,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
-    check('a dropped picture is added, one per question',!d().body.classList.contains('dropping')&&d().querySelector('.chip.shot .chip-text')?.textContent==='图片'&&$('status').textContent.includes('只能带一张'),$('status').textContent);
-    d().querySelector('.chip.shot .chip-close').click();await wait(80);
+    await until(()=>d().querySelectorAll('.chip.shot').length===2);
+    check('dropped pictures are all added, numbered in order',!d().body.classList.contains('dropping')&&[...d().querySelectorAll('.chip.shot .chip-text')].map(n=>n.textContent).join('|')==='图片 1|图片 2'&&d().querySelectorAll('.chip.shot .chip-close')[1]?.getAttribute('aria-label')==='去掉图片 2'&&!$('status').textContent.includes('最多'),[...d().querySelectorAll('.chip.shot .chip-text')].map(n=>n.textContent).join('|')+' '+$('status').textContent);
+    // Several pictures and a screenshot go together, in the order they were added.
+    $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('截取当前页面'))?.click();await until(()=>d().querySelectorAll('.chip.shot').length===3);
+    $('attach').click();await wait(50);
+    const fullItems=[...d().querySelectorAll('.menu-item')].filter(n=>/截取当前页面|添加图片/.test(n.textContent));
+    check('with three pictures the + menu offers no more',fullItems.length===2&&fullItems.every(n=>n.disabled&&n.textContent.includes('最多带 3 张')),fullItems.map(n=>n.disabled+':'+n.textContent).join('|'));
+    $('attach').click();await wait(50);
+    await submit(f,'Compare these three');await until(()=>requests.at(-1)?.request.instruction==='Compare these three');last=requests.at(-1);
+    const several=JSON.parse(last.request.context||'{}');
+    check('three pictures go as one question, marked in order',last.request.image===undefined&&last.request.images?.length===3&&last.request.images[2]==='/9j/'+'B'.repeat(200)&&JSON.stringify(several.images)==='["upload","upload","shot"]'&&several.image===undefined,JSON.stringify({keys:Object.keys(last.request),ctx:several.images}));
+    check('the question shows its three pictures side by side',[...d().querySelectorAll('.turn.user')].at(-1)?.querySelectorAll('.user-shots.several .user-shot').length===3&&!d().querySelector('.chip.shot'),'');
+    await wait(answerDelay+200);
+    const keptShots=JSON.parse(JSON.stringify(localStore.cindyChats||[])).flatMap(c=>c.messages).find(m=>m.text==='Compare these three')?.shots;
+    check('the saved question keeps three previews only',keptShots?.length===3&&keptShots.every(x=>x.thumb&&!x.base64),JSON.stringify(keptShots?.map(x=>Object.keys(x))));
+    // A Cindy Chrome that takes one picture gets the first, and the user is told.
+    oneImage=true;
+    const pair=new DataTransfer();pair.items.add(await png(20,20,'#123'));pair.items.add(await png(20,20,'#456'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:pair,bubbles:true,cancelable:true}));await until(()=>d().querySelectorAll('.chip.shot').length===2);
+    await submit(f,'Older plugin');await until(()=>requests.at(-1)?.request.instruction==='Older plugin');last=requests.at(-1);
+    await wait(answerDelay+200);
+    check('an older Cindy gets the first picture and the user is told',/^\/9j\//.test(last.request.image||'')&&!last.request.images&&$('status').textContent.includes('只带上了第一张')&&$('status').textContent.includes('更新 Cindy'),$('status').textContent);
+    oneImage=false;
+    const savedChat=JSON.parse(JSON.stringify(localStore.cindyChats||[])).find(c=>c.messages.some(m=>m.text==='Older plugin'));
+    const savedThumbs=savedChat?.messages.reduce((n,m)=>n+(m.shots?.length||0),0);
+    check('saved history keeps at most four picture previews per chat, newest first',savedThumbs===4&&savedChat.messages.find(m=>m.text==='Older plugin')?.shots?.length===1&&savedChat.messages.find(m=>m.text==='Compare these three')?.shots?.length===3,JSON.stringify(savedChat?.messages.filter(m=>m.shots).map(m=>m.text+':'+m.shots.length)));
     const notPicture=new DataTransfer();notPicture.items.add(new File(['x'],'a.txt',{type:'text/plain'}));
     const fileDrop=new DragEvent('drop',{dataTransfer:notPicture,bubbles:true,cancelable:true});d().body.dispatchEvent(fileDrop);await wait(80);
     check('a dropped file that is not a picture is refused, not opened',fileDrop.defaultPrevented&&!d().querySelector('.chip.shot')&&$('status').textContent.includes('没能添加'),$('status').textContent);
@@ -367,26 +400,28 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // A note about an added picture stays while an answer runs, until its question is sent.
     const usualDelay=answerDelay;answerDelay=120000;await submit(f,'Long answer first');await wait(100);
     const two=new DataTransfer();two.items.add(await png(20,20,'#f0f'));two.items.add(await png(20,20,'#0ff'));
-    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:two,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
+    two.items.add(await png(20,20,'#abc'));two.items.add(await png(20,20,'#cba'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:two,bubbles:true,cancelable:true}));await until(()=>$('status').textContent.includes('最多带 3 张'));
     await service.selection(1,'picked while answering');await wait(80);
-    check('a note about the added picture survives updates while an answer runs',!!d().querySelector('.assistant-live')&&$('status').textContent.includes('只能带一张'),$('status').textContent+' live='+!!d().querySelector('.assistant-live')+' '+JSON.stringify(texts(f).slice(-2)));
+    check('a note about the added pictures survives updates while an answer runs',!!d().querySelector('.assistant-live')&&d().querySelectorAll('.chip.shot').length===3&&$('status').textContent.includes('最多带 3 张'),$('status').textContent+' live='+!!d().querySelector('.assistant-live')+' '+JSON.stringify(texts(f).slice(-2)));
     d().querySelector('.chip.shot .chip-close').click();await service.selection(1,'');await wait(80);
-    check('removing the picture takes its note away',!$('status').textContent.includes('只能带一张'),$('status').textContent);
+    check('removing a picture takes the note away',!$('status').textContent.includes('最多带 3 张')&&d().querySelectorAll('.chip.shot').length===2,$('status').textContent);
+    await removeShots();
     const notPic=new DataTransfer();notPic.items.add(new File(['x'],'a.txt',{type:'text/plain'}));
     d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:notPic,bubbles:true,cancelable:true}));await wait(60);
     const onePic=new DataTransfer();onePic.items.add(await png(20,20,'#ff0'));
     d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:onePic,bubbles:true,cancelable:true}));await until(()=>d().querySelector('.chip.shot'));
     await service.selection(1,'picked again');await wait(80);
     check('a picture that is added clears the earlier failure note',!$('status').textContent.includes('没能添加'),$('status').textContent);
-    const twoMore=new DataTransfer();twoMore.items.add(await png(20,20,'#f0f'));twoMore.items.add(await png(20,20,'#0ff'));
-    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:twoMore,bubbles:true,cancelable:true}));await until(()=>$('status').textContent.includes('只能带一张'));
+    const twoMore=new DataTransfer();twoMore.items.add(await png(20,20,'#f0f'));twoMore.items.add(await png(20,20,'#0ff'));twoMore.items.add(await png(20,20,'#00f'));
+    d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:twoMore,bubbles:true,cancelable:true}));await until(()=>$('status').textContent.includes('最多带 3 张'));
     $('new-chat').click();await wait(200);
-    check('another chat does not show the picture note',!!d().querySelector('.empty')&&!$('status').textContent.includes('只能带一张'),$('status').textContent);
+    check('another chat does not show the picture note',!!d().querySelector('.empty')&&!$('status').textContent.includes('最多带 3 张'),$('status').textContent);
     $('history').click();await wait(200);const hs=d().querySelector('.history-search');hs.value='Long answer first';hs.dispatchEvent(new Event('input'));await wait(40);
     d().querySelector('.history-row .history-open').click();await wait(200);
-    check('back in its chat, the picture note shows again',$('status').textContent.includes('只能带一张'),$('status').textContent);
+    check('back in its chat, the picture note shows again',$('status').textContent.includes('最多带 3 张'),$('status').textContent);
     answerDelay=usualDelay;
-    $('stop').click();await wait(200);d().querySelector('.chip.shot .chip-close')?.click();await service.selection(1,'');await wait(80);
+    $('stop').click();await wait(200);await removeShots();await service.selection(1,'');await wait(80);
     // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
     const savedDelay=answerDelay;answerDelay=3200;
     await submit(f,'Please WORK on this');await wait(400);
@@ -477,28 +512,47 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     tabs[2].url='https://b.example/page';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Page B'}});await wait(60);
     const bChat=seen.filter(m=>m.type==='chat').at(-1)?.chat?.id;
     portB[0].postMessage({type:'capture',chatId:bChat});await wait(80);
-    const hadShot=!!service._chats.get(bChat)?.shot;
+    const hadShot=service._chats.get(bChat)?.shots.length===1;
     tabs[2].url='https://b.example/next';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Next'}});await wait(80);
     const shown=seen.filter(m=>m.type==='chat').at(-1)?.chat;
-    check('moving to another page leaves the screenshot behind',hadShot&&shown?.url==='https://b.example/next'&&!shown?.shot&&!service._chats.get(shown?.id)?.shot,JSON.stringify({hadShot,url:shown?.url,shot:!!shown?.shot}));
+    check('moving to another page leaves the screenshot behind',hadShot&&shown?.url==='https://b.example/next'&&!shown?.shots.length&&!service._chats.get(shown?.id)?.shots.length,JSON.stringify({hadShot,url:shown?.url,shots:shown?.shots?.length}));
     portB[0].postMessage({type:'image',chatId:shown?.id,image:{base64:'iVBO'+'A'.repeat(400),thumb:'/9j/'+'E'.repeat(40)}});await wait(60);
-    check('only a JPEG the panel made is taken as a picture',!service._chats.get(shown?.id)?.shot,'');
+    check('only a JPEG the panel made is taken as a picture',!service._chats.get(shown?.id)?.shots.length,'');
     portB[0].postMessage({type:'image',chatId:shown?.id,image:{base64:'/9j/'+'D'.repeat(400),thumb:'/9j/'+'E'.repeat(40)}});await wait(60);
     tabs[2].url='https://b.example/third';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Third'}});await wait(80);
     const moved=seen.filter(m=>m.type==='chat').at(-1)?.chat;
-    check('a picture the user added stays when the page changes',moved?.url==='https://b.example/third'&&moved?.shot?.kind==='upload',JSON.stringify({url:moved?.url,shot:moved?.shot}));
+    check('a picture the user added stays when the page changes',moved?.url==='https://b.example/third'&&moved?.shots.length===1&&moved.shots[0].kind==='upload',JSON.stringify({url:moved?.url,shots:moved?.shots}));
+    // Big pictures are made smaller so all of them fit in one question beside the page text.
+    portB[0].postMessage({type:'image',chatId:moved?.id,image:{base64:'/9j/'+'D'.repeat(300000),thumb:'/9j/'+'E'.repeat(40)}});await wait(60);
+    portB[0].postMessage({type:'image',chatId:moved?.id,image:{base64:'/9j/'+'F'.repeat(300000),thumb:'/9j/'+'G'.repeat(40)}});await wait(60);
+    portB[0].postMessage({type:'ask',chatId:moved?.id,question:'Three big ones'});await until(()=>requests.at(-1)?.request.instruction==='Three big ones');
+    const big=requests.at(-1).request,bigSize=new TextEncoder().encode(JSON.stringify({id:requests.at(-1).id,request:big})).length;
+    check('big pictures shrink to fit one question',big.images?.length===3&&shrinks.length===2&&big.images[0]==='/9j/'+'D'.repeat(400)&&bigSize<=480000&&big.text.includes('Readable text'),JSON.stringify({n:big.images?.length,shrinks,bigSize}));
+    live.get(requests.at(-1).id)?.({ok:true,text:'ok'});await wait(60);
+    // Taking a question back to edit keeps pictures already in the box when its own cannot come back.
+    tabs[2].url='https://b.example/x';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'X'}});await wait(80);
+    const editChat=seen.filter(m=>m.type==='chat').at(-1)?.chat?.id;
+    portB[0].postMessage({type:'capture',chatId:editChat});await wait(80);
+    portB[0].postMessage({type:'ask',chatId:editChat,question:'Shot question'});await until(()=>requests.at(-1)?.request.instruction==='Shot question');
+    live.get(requests.at(-1).id)?.({ok:true,text:'ok'});await wait(60);
+    tabs[2].url='https://b.example/y';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Y'}});await wait(80);
+    portB[0].postMessage({type:'image',chatId:editChat,image:{base64:'/9j/'+'H'.repeat(400),thumb:'/9j/'+'I'.repeat(40)}});await wait(60);
+    portB[0].postMessage({type:'edit',chatId:editChat});await wait(80);
+    const edited=service._chats.get(editChat);
+    check('editing a question on another page keeps the picture just added',edited?.shots.length===1&&edited.shots[0].kind==='upload'&&edited.draft==='Shot question',JSON.stringify({shots:edited?.shots.map(s=>s.kind||'shot'),draft:edited?.draft,url:edited?.url}));
+    portB[0].postMessage({type:'unshot',chatId:editChat});await wait(40);
     // A link to a #section of the same page keeps the chat and its screenshot.
     tabs[2].url='https://b.example/hash';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Hash'}});await wait(80);
     const hashChat=seen.filter(m=>m.type==='chat').at(-1)?.chat?.id;
     portB[0].postMessage({type:'capture',chatId:hashChat});await wait(80);
     tabs[2].url='https://b.example/hash#part-2';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Hash'}});await wait(80);
     const afterHash=seen.filter(m=>m.type==='chat').at(-1)?.chat;
-    check('a #section link on the same page keeps the chat and its screenshot',afterHash?.id===hashChat&&!!service._chats.get(hashChat)?.shot,JSON.stringify({before:hashChat,after:afterHash?.id,shot:!!service._chats.get(hashChat)?.shot}));
+    check('a #section link on the same page keeps the chat and its screenshot',afterHash?.id===hashChat&&service._chats.get(hashChat)?.shots.length===1,JSON.stringify({before:hashChat,after:afterHash?.id,shots:service._chats.get(hashChat)?.shots.length}));
     tabs[2].url='https://b.example/hash#/inbox';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Inbox'}});await wait(80);
     const routeChat=seen.filter(m=>m.type==='chat').at(-1)?.chat;
     const sp=CindyChatService.samePage;
     check('only a plain #anchor counts as the same page',sp('https://w.org/x','https://w.org/x#History')&&sp('https://w.org/x#cite_note-1','https://w.org/x')&&!sp('https://mail.example/#inbox/A1','https://mail.example/#inbox/B2')&&!sp('https://t.example/#@a','https://t.example/#@b')&&!sp('https://k.example/#/a','https://k.example/#/b'),'');
-    check('an app route after # is a page of its own',routeChat?.url==='https://b.example/hash#/inbox'&&!service._chats.get(routeChat?.id)?.shot,JSON.stringify({url:routeChat?.url}));
+    check('an app route after # is a page of its own',routeChat?.url==='https://b.example/hash#/inbox'&&!service._chats.get(routeChat?.id)?.shots.length,JSON.stringify({url:routeChat?.url}));
     tabs[2].url='https://b.example/page';
     // While its answer is being written, a chat follows its tab to another page (its agent opened a link).
     const portC=portPair('cindy-chat');service.connect(portC[1]);const seenC=[];portC[0].onMessage.addListener(m=>seenC.push(m));
@@ -554,6 +608,45 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await wait(2800);answerDelay=slowAgain;
     portC[0].postMessage({type:'approval',chatId:runChat,id:during?.id,decision:'allow',question:'I allow this step.'});await wait(200);
     check('allowing once the answer ended lets the step pass',service.allowanceFor(2,'b.example')?.token==='t6');}
+    service.allowanceUsed(2);await until(()=>!service._chats.get(runChat)?.pending);
+    // The panel follows its tab as Chrome reports the move.
+    const go=async(url,title,extra={})=>{Object.assign(tabs[2],{url,title,pdf:false},extra);const before=seenC.length;portC[0].postMessage({type:'watch',tab:{id:2,url,title}});listeners.updated.forEach(f=>f(2,{url,status:'complete'},{...tabs[2]}));await wait(120);return seenC.slice(before).find(m=>m.type==='chat')?.chat;};
+    const askOn=async(chatId,question)=>{portC[0].postMessage({type:'ask',chatId,question});await wait(200);await until(()=>!service._chats.get(chatId)?.pending);await wait(100);return requests.findLast(r=>r.request.instruction===question);};
+    // On a video page the question carries the captions, ahead of the rest of the page.
+    transcripts[2]={text:'[0:01] Welcome to the talk\n[0:05] Today we cover captions\n',language:'en',truncated:false};
+    const videoChat=(await go('https://www.youtube.com/watch?v=abc123','A talk'))?.id;
+    const videoAsk=await askOn(videoChat,'Summarize the video');
+    check('a question on a video page carries its captions first',/^## Video transcript [0-9a-f]{8} \(en\)\n\[0:01\] Welcome/.test(videoAsk?.request.text||'')&&(videoAsk?.request.text||'').includes('Readable text of A talk'),(videoAsk?.request.text||'').slice(0,120));
+    check('an answer that read the captions says so',service._chats.get(videoChat)?.messages.at(-1)?.transcript===true,JSON.stringify(service._chats.get(videoChat)?.messages.at(-1)?.transcript));
+    delete transcripts[2];
+    // Another site starts a new chat: its page never shares an agent task with what was read before.
+    const pdfChat=(await go('https://e.example/paper.pdf','A paper',{pdf:true}))?.id;
+    check('moving to another site starts a new chat',!!pdfChat&&pdfChat!==videoChat&&!service._chats.get(pdfChat)?.messages.length,JSON.stringify({pdfChat,videoChat}));
+    // A PDF shows in Chrome's own viewer: without its text the agent gets its address to read it.
+    const pdfAsk=await askOn(pdfChat,'Summarize the paper');
+    check('a question on a PDF gives the agent its address to read',/^## PDF document [0-9a-f]{8}\nThis tab shows a PDF: https:\/\/e\.example\/paper\.pdf\nTitle: A paper\n/.test(pdfAsk?.request.text||''),(pdfAsk?.request.text||'').slice(0,140));
+    check('a PDF is not reported as a page without text',!/noText/.test(JSON.stringify(service._chats.get(pdfChat)?.notice||'')),JSON.stringify(service._chats.get(pdfChat)?.notice));
+    pdfTexts['https://e.example/paper.pdf']={text:'--- Page 1 ---\nReal words of the paper',pages:3,read:3,truncated:false};
+    const pdfRead=await askOn(pdfChat,'What does it say?');
+    check('a PDF the extension can read goes to the agent as its text',/^## PDF document [0-9a-f]{8}: A paper \(3 pages\)\n--- Page 1 ---\nReal words of the paper/.test(pdfRead?.request.text||'')&&pdfBudgets.at(-1)===18000,(pdfRead?.request.text||'').slice(0,120)+' '+pdfBudgets.at(-1));
+    delete pdfTexts['https://e.example/paper.pdf'];
+    // A conversation goes on when its tab moves to another page of the same site, if used in the last half hour.
+    const went=await go('https://e.example/other','Other page');
+    check('a recent conversation goes on when its tab moves to another page of the same site',went?.id===pdfChat&&went?.url==='https://e.example/other'&&went.messages.length>0,JSON.stringify({id:went?.id,pdfChat,url:went?.url}));
+    await askOn(pdfChat,'And on this page?');
+    const askedHere=service._chats.get(pdfChat)?.messages.findLast(m=>m.role==='user');
+    check('a question remembers the page it was asked on',askedHere?.page?.url==='https://e.example/other'&&askedHere.page.title==='Other page',JSON.stringify(askedHere?.page));
+    check('the panel marks where the conversation moved to another page',[...d().querySelectorAll('.page-switch')].some(n=>n.textContent.includes('Other page')),String(d().querySelectorAll('.page-switch').length));
+    // Regenerate stays with the page its question was asked on.
+    const lastQuestion=service._chats.get(pdfChat).messages.at(-2)?.text,beforeRegen=requests.length;
+    await go('https://e.example/third','Third page');
+    portC[0].postMessage({type:'ask',chatId:pdfChat,regenerate:true});await wait(200);
+    check('an answer is not regenerated against another page',requests.length===beforeRegen&&lastQuestion==='And on this page?',String(requests.length-beforeRegen));
+    check('the panel offers Regenerate only on the page the question was asked on',!d().querySelector('.message.assistant:last-of-type .meta [aria-label="重新生成"]'),'');
+    service._chats.get(pdfChat).updated=Date.now()-31*60*1000;
+    const later=await go('https://e.example/later','Later');
+    check('a conversation left for over half an hour stays with its old page',!!later&&later.id!==pdfChat&&!later.messages.length,JSON.stringify({id:later?.id,pdfChat}));
+    const runChatBack=runChat;
     service.allowanceUsed(2);await wait(answerDelay+300);
     tabs[2].url='https://b.example/page';
     // Picker: Pi is left out.

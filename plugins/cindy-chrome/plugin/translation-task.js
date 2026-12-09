@@ -83,6 +83,11 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   const tasks=withHostCodes(hostTasks);
   // A page screenshot rides with its question's send only; it is never written to the saved state.
   const pendingImages=new Map();
+  // The pictures of one side panel question, in the order they were added, each with the name the
+  // Host shows: a page screenshot or a picture the user added.
+  const PICTURE_NAME=/^(image|page-screenshot)(-[1-9])?\.jpg$/;
+  const picturesOf=(args,max)=>(Array.isArray(args.images)?args.images:typeof args.image==='string'?[{image:args.image,name:args.imageName}]:[])
+    .filter(p=>typeof p?.image==='string'&&p.image).slice(0,max).map(p=>({base64:p.image,name:PICTURE_NAME.test(p.name||'')?p.name:'page-screenshot.jpg'}));
   const terminal=new Set(['completed','failed','cancelled','interrupted']);
   const statuses=new Set([...terminal,'queued','running','stopping','reconciling']);
   const nonempty=value=>typeof value==='string'&&value.length>0;
@@ -259,13 +264,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     const pending=entry.pending;
     if(pending.runId)return ownedRun(entry,await tasks.getRun({runId:pending.runId}));
     let run;
-    const image=pendingImages.get(pending.key);
-    // The screenshot lived only in memory and is gone (the plugin restarted before Cindy took the
-    // question): resending without it would differ from what was sent, so the question is dropped.
-    if(pending.image&&!image){delete entry.pending;await persist();fail('SCREENSHOT_LOST');}
+    const pictures=pendingImages.get(pending.key);
+    // The pictures lived only in memory and are gone (the plugin restarted before Cindy took the
+    // question): resending without them would differ from what was sent, so the question is dropped.
+    if(pending.image&&!pictures){delete entry.pending;await persist();fail('SCREENSHOT_LOST');}
     // Its text was too big to save, and the plugin restarted before Cindy took it.
     if(!nonempty(pending.text)){delete entry.pending;await persist();fail('QUESTION_LOST');}
-    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(image?{attachments:[{base64:image,name:pending.imageName==='image.jpg'?'image.jpg':'page-screenshot.jpg'}]}:{})});}
+    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pictures?{attachments:pictures}:{})});}
     catch(e){if(['REVISION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(e.code)){pendingImages.delete(pending.key);delete entry.pending;await persist();}throw e;}
     pendingImages.delete(pending.key);
     ownedRun(entry,run);entry.pending={...pending,runId:run.runId};await persist();return run;
@@ -404,9 +409,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
           await active();
           const chosen=textFor(task.revision);
           const asContext=pageChat&&caps.messageContext===true&&typeof args.question==='string'&&args.question.trim();
-          const key=crypto.randomUUID(),withImage=pageChat&&typeof args.image==='string'&&!!caps.messageAttachments;
-          if(withImage)pendingImages.set(key,args.image);
-          entry.pending={key,...(withImage?{image:true,...(args.imageName==='image.jpg'?{imageName:'image.jpg'}:{})}:{}),text:asContext?args.question.trim():chosen.text,...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
+          const pictures=pageChat&&caps.messageAttachments?picturesOf(args,Number.isInteger(caps.messageAttachments.maxCount)&&caps.messageAttachments.maxCount>0?caps.messageAttachments.maxCount:4):[];
+          const key=crypto.randomUUID(),withImage=pictures.length>0;
+          if(withImage)pendingImages.set(key,pictures);
+          entry.pending={key,...(withImage?{image:true}:{}),text:asContext?args.question.trim():chosen.text,...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
           entry.sends=(entry.sends||0)+1;
           await persist();
         }

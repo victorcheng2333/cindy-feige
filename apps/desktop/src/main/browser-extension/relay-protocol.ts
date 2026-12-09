@@ -74,6 +74,7 @@ export interface RelaySource {
 }
 
 export const RELAY_IMAGE_MAX_BASE64_CHARS = 380_000;
+export const RELAY_IMAGES_MAX = 3;
 
 export function validRelayImage(value: unknown): value is string {
   if (typeof value !== 'string' || !value || value.length > RELAY_IMAGE_MAX_BASE64_CHARS || !isCanonicalBase64(value)) return false;
@@ -212,6 +213,15 @@ export function validateRelayRequest(input: unknown): RelayRequest {
     if (out.op !== 'conversation' || out.scenario !== 'webpage-chat' || !validRelayImage(raw.image))
       throw new Error('INVALID_INPUT');
     out.image = raw.image;
+  }
+  if (raw.images !== undefined) {
+    const images = raw.images;
+    if (
+      out.op !== 'conversation' || out.scenario !== 'webpage-chat' || out.image !== undefined || !Array.isArray(images) ||
+      images.length < 2 || images.length > RELAY_IMAGES_MAX || !images.every(validRelayImage)
+    )
+      throw new Error('INVALID_INPUT');
+    out.images = [...images];
   }
   if (out.op === 'subtitles') {
     out.editorial = editorial;

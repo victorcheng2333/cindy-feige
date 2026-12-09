@@ -7,7 +7,7 @@
   // Streamed answer text in progress updates: every hop (task → bridge → extension) keeps up to
   // this many characters, matching Cindy's relay limit; the task sends at most this much.
   const progressTextMax=32768;
-  const imageMaxChars=380000;
+  const imageMaxChars=380000,maxImages=3;
   function validAnswer(a){
     const text=(v,max)=>typeof v==='string'&&Array.from(v).length<=max;
     if(!a||typeof a!=='object'||Array.isArray(a))throw Error('INVALID_INPUT');
@@ -125,6 +125,11 @@
     if(input.image!==undefined){
       if(!(out.op==='conversation'&&out.scenario==='webpage-chat')||!validImage(input.image))throw Error('INVALID_INPUT');
       out.image=input.image;
+    }
+    // Several pictures with one side panel question, in the order the user added them.
+    if(input.images!==undefined){
+      if(!(out.op==='conversation'&&out.scenario==='webpage-chat')||out.image!==undefined||!Array.isArray(input.images)||input.images.length<2||input.images.length>maxImages||!input.images.every(validImage))throw Error('INVALID_INPUT');
+      out.images=[...input.images];
     }
     // An answer to what a side panel chat's run waits for: a confirmation or the answers to its questions.
     if(out.op==='answer'){
@@ -419,7 +424,7 @@
     return {...entry,interval:days,due:now+(days?days*86400000:600000),reviews:(entry.reviews||0)+1,updated:now};
   }
   function uuid(){if(globalThis.crypto.randomUUID)return globalThis.crypto.randomUUID();const bytes=globalThis.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;return Array.from(bytes,(v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
-  const api={imageMaxChars,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
+  const api={imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
   if(typeof module==='object'&&module.exports)module.exports=api;
   root.CindyLearning=api;
 })(globalThis);

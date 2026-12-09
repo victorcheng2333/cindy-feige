@@ -785,7 +785,7 @@ export class BrowserExtensionBridge {
         auth_required: authRequired,
         capabilities:
           sessionAllowed && authRequired
-            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', 'learning-push-v1', 'learning-image-v1', 'learning-answer-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
+            ? ['learning-v1', 'learning-auth-v2', 'ws-v1', 'learning-push-v1', 'learning-image-v1', 'learning-images-v1', 'learning-answer-v1', ...(this.options.onOpenTask ? ['open-task-v1'] : [])]
             : [],
         ...(client.challenge ? { challenge: client.challenge.value } : {}),
         ...(sessionAllowed ? { session: client.session } : {}),
@@ -1059,6 +1059,7 @@ export class BrowserExtensionBridge {
       }
       if (req.url === '/authorize' && job.site && browserExtensionSite(b.url) !== job.site) {
         const result = failure('PAGE_LEASE_ENDED', 'The tab is no longer on the site this task may act on.');
+        if (b.dispatch === true) return this.send(res, result, 403);
         this.finish(job, result);
         return this.send(res, result, 403);
       }

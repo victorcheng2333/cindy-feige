@@ -33,6 +33,9 @@
       const code=block.querySelector('code'),button=document.createElement('button');button.type='button';button.className='md-copy';button.title=copyLabel;button.setAttribute('aria-label',copyLabel);
       if(icon)button.append(icon('copy'));
       button.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent);button.replaceChildren(icon?icon('check'):'');button.title=copiedLabel;setTimeout(()=>{button.replaceChildren(icon?icon('copy'):'');button.title=copyLabel;},1500);}catch{}};
+      // The fence's language sits in the block's top bar, across from the copy button, as in the app.
+      const lang=code.dataset.lang;
+      if(lang&&!block.querySelector('.md-lang')){const label=document.createElement('span');label.className='md-lang';label.textContent=lang.slice(0,24);block.append(label);}
       block.append(button);
     }
     return box;

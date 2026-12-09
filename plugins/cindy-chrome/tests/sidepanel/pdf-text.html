@@ -1,0 +1,38 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>pdf text</title></head>
+<body>
+<pre id="result">RUNNING</pre>
+<script type="module">
+import {pdfText} from '../../plugin/extension/pdf-text.js';
+const out=[],check=(name,ok,detail='')=>out.push((ok?'ok ':'FAIL ')+name+(ok?'':' :: '+detail));
+const page=(text,y)=>'BT /F1 18 Tf 20 '+y+' Td ('+text+') Tj ET';
+function pdf(pages){
+  const objects=['<</Type/Catalog/Pages 2 0 R>>','<</Type/Pages/Kids['+pages.map((_,i)=>(3+i*2)+' 0 R').join(' ')+']/Count '+pages.length+'>>'];
+  pages.forEach((lines,i)=>{
+    const stream=lines.map((line,j)=>page(line,100-j*24)).join('\n');
+    objects.push('<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]/Contents '+(4+i*2)+' 0 R/Resources<</Font<</F1 '+(3+pages.length*2)+' 0 R>>>>>>');
+    objects.push('<</Length '+stream.length+'>>stream\n'+stream+'\nendstream');
+  });
+  objects.push('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>');
+  let body='%PDF-1.4\n';const offsets=[];
+  objects.forEach((o,i)=>{offsets.push(body.length);body+=(i+1)+' 0 obj\n'+o+'\nendobj\n';});
+  const xref=body.length;
+  body+='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n'+offsets.map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<</Size '+(objects.length+1)+'/Root 1 0 R>>\nstartxref\n'+xref+'\n%%EOF';
+  return new TextEncoder().encode(body);
+}
+// Headless Chrome's virtual time does not run workers, so pdf.js reads on this thread here; the extension uses its worker.
+const workerSrc=new URL('../../plugin/extension/vendor/pdfjs/pdf.worker.min.mjs',location.href).href;
+globalThis.Worker=undefined;
+try{
+  const two=await pdfText(pdf([['Hello PDF world','Second line'],['Page two text']]),{workerSrc});
+  check('a PDF is read page by page',two.pages===2&&/--- Page 1 ---\nHello PDF world\nSecond line/.test(two.text)&&/--- Page 2 ---\nPage two text/.test(two.text)&&two.truncated===false,JSON.stringify(two));
+  const cut=await pdfText(pdf([['A'.repeat(40)],['B'.repeat(40)],['C'.repeat(40)]]),{workerSrc,budget:80});
+  check('a long PDF is cut at the budget and says so',cut.text.length<=80&&cut.truncated===true&&cut.pages===3,JSON.stringify(cut));
+  const scanned=await pdfText(pdf([[]]),{workerSrc});
+  check('a PDF without a text layer reads as empty',scanned.text===''&&scanned.pages===1,JSON.stringify(scanned));
+  let failed=false;try{await pdfText(new TextEncoder().encode('not a pdf at all'),{workerSrc});}catch{failed=true;}
+  check('something that is not a PDF is refused',failed);
+}catch(e){check('pdf text',false,String(e?.stack||e));}
+document.getElementById('result').textContent='DONE\n'+out.join('\n');
+</script>
+</body></html>

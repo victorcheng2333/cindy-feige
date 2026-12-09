@@ -367,11 +367,27 @@ const FRAME_MAX = 15, SNAPSHOT_LIMIT_DEFAULT = 80;
 // already waited for it, and a frame that lacks the region must answer "not here" before the deadline, not
 // after it. Not constants only so the real-browser tests can shrink them to line up a late read.
 let FRAME_DEADLINE_MS = 5000, FRAME_WAIT_MS = 1500;
-async function runPageOperation(job,tabId,documentId,url,tabUrl,target) {
-  // The re-check on arrival compares this document's own address; an about: frame has no site of its own.
-  // One entry per document: frames of one snapshot are read side by side under the same job id.
+// An about:blank or about:srcdoc frame holds what its parent wrote, so it counts as the nearest ancestor
+// with an address of its own: a blank frame inside an ad from another site is on that site, not this page.
+async function frameAddresses(tabId,results) {
+  const parents = new Map(), urls = new Map(results.map(f => [f.frameId,f.result?.url]));
+  try { for (const f of await chrome.webNavigation.getAllFrames({tabId}) || []) { parents.set(f.frameId,f.parentFrameId); if (!urls.has(f.frameId)) urls.set(f.frameId,f.url); } } catch {}
+  return frameId => {
+    let id = frameId, url = urls.get(id);
+    for (let hops = 0; typeof url === 'string' && url.startsWith('about:') && hops < 32; hops++) {
+      id = parents.get(id);
+      if (id === undefined || id < 0) return null;
+      url = urls.get(id);
+    }
+    return typeof url === 'string' && !url.startsWith('about:') ? url : null;
+  };
+}
+async function runPageOperation(job,tabId,documentId,url,tabUrl,target,address) {
+  // The re-check on arrival compares this document's own address; an about: frame has the address of the
+  // frame that made it (see frameAddresses). One entry per document: frames of one snapshot are read side
+  // by side under the same job id.
   const key = job.id+'|'+documentId;
-  targets.set(key,{url,authorizeUrl:url.startsWith('about:') ? tabUrl : url,target,tabId,documentId});
+  targets.set(key,{url,authorizeUrl:url.startsWith('about:') ? address || tabUrl : url,target,tabId,documentId});
   try {
     if (job.payload?.guard === true) {
       await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},world:'ISOLATED',files:['page-risk.js']});
@@ -404,6 +420,7 @@ async function childFrames(tabId,documentId) {
     return {url:location.href,index,shown:innerWidth > 0 && innerHeight > 0,hidden};
   }}).catch(() => []);
   const byFrame = new Map(out.map(f => [f.frameId,f.result]));
+  const addressOf = await frameAddresses(tabId,out);
   const parents = new Map();
   try { for (const f of await chrome.webNavigation.getAllFrames({tabId}) || []) parents.set(f.frameId,f.parentFrameId); } catch {}
   const off = new Set(out.filter(f => f.documentId !== documentId && f.result?.index >= 0 && byFrame.get(parents.get(f.frameId))?.hidden?.includes(f.result.index)).map(f => f.frameId));
@@ -411,7 +428,7 @@ async function childFrames(tabId,documentId) {
     grew = false;
     for (const [frameId,parentId] of parents) if (!off.has(frameId) && off.has(parentId)) { off.add(frameId); grew = true; }
   }
-  return out.filter(f => f.documentId !== documentId && f.result?.shown && !off.has(f.frameId)).map(f => ({documentId:f.documentId,url:f.result.url}));
+  return out.filter(f => f.documentId !== documentId && f.result?.shown && !off.has(f.frameId)).map(f => ({documentId:f.documentId,url:f.result.url,address:addressOf(f.frameId)}));
 }
 // The document an action belongs to: the one whose ref table holds its ref(s), or whose upload transfer or
 // selector match it. A drag has two ends; both must live in the same document, because one synthetic gesture
@@ -445,7 +462,7 @@ async function frameForAction(job,tabId,documentId) {
   const [owner] = owners;
   if (!owner || owner === documentId) return null;
   const hit = out.find(f => f.documentId === owner);
-  return {documentId:hit.documentId,url:hit.result.url};
+  return {documentId:hit.documentId,url:hit.result.url,address:(await frameAddresses(tabId,out))(hit.frameId)};
 }
 // Snapshot generations: a page keeps one ref table per frame, and only the newest snapshot may write it. The
 // counter is the single judge: a snapshot that started earlier is refused when it reaches the page, however
@@ -465,10 +482,10 @@ async function snapshotWithFrames(job,tabId,documentId,tabUrl,policy,target) {
   let cut = frames.length > FRAME_MAX;
   // Frames are read side by side under one deadline: serial reads would add their waits up.
   const reads = await Promise.all(frames.slice(0,FRAME_MAX).map(async frame => {
-    if (!frame.url.startsWith('about:') && !P.check(policy,'snapshot',frame.url).ok) return null;
+    if (!P.check(policy,'snapshot',frame.address || tabUrl).ok) return null;
     try { if (!frame.url.startsWith('about:')) network.assertSupported?.(frame.url,PAGE_ACCESS); } catch { return null; }
     const frameJob = {...job,payload:{...job.payload,waitMs:Math.min(job.payload.waitMs ?? 10000,FRAME_WAIT_MS)}};
-    const done = await withDeadline(runPageOperation(frameJob,tabId,frame.documentId,frame.url,tabUrl,target),FRAME_DEADLINE_MS,Error('FRAME_DEADLINE')).catch(() => null);
+    const done = await withDeadline(runPageOperation(frameJob,tabId,frame.documentId,frame.url,tabUrl,target,frame.address),FRAME_DEADLINE_MS,Error('FRAME_DEADLINE')).catch(() => null);
     // A frame that does not hold the scoped region is no failure; one that could not be read is.
     if (!done?.ok && done?.error !== 'CONTENT_NOT_READY') cut = true;
     return done?.ok ? {frame,done} : null;
@@ -792,12 +809,13 @@ async function discoverBridge() {
         const openTask=r.capabilities?.includes('open-task-v1')===true;
         const learningPush=r.capabilities?.includes('learning-push-v1')===true;
         const learningImage=r.capabilities?.includes('learning-image-v1')===true;
+        const learningImages=r.capabilities?.includes('learning-images-v1')===true;
         const learningAnswer=r.capabilities?.includes('learning-answer-v1')===true;
-        return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningAnswer,auth};
+        return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningImages,learningAnswer,auth};
       }catch{return null;}
     }));
     const found=candidates.find(Boolean);
-    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});return bridge;}
+    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});return bridge;}
   }
   wsCapable.clear();
   await connection({connected:false,error:diagnostic||'CINDY_DISCONNECTED'});
@@ -920,6 +938,20 @@ async function pageOperation(job) {
   const a = job.payload;
   const action = job.action;
   const TITLE_MAX = 300, LINK_URL_HARD_MAX = 8192, PAGE_LINKS_BUDGET = 200000;
+  // Cindy's pointer (drawn by the page script in this extension world, never seen by the page) glides
+  // to where a step lands before the step happens, as a person's mouse would. A page nobody sees gets no
+  // glide. Resolves false when the user pressed Stop on the page meanwhile.
+  const glide = async (where,kind) => {
+    const cursor = globalThis.CindyAgentCursor;
+    if (!cursor || !where || document.hidden) return true;
+    let p = where;
+    if (where instanceof Element) {
+      let r = where.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) { where.scrollIntoView?.({block:'center',inline:'nearest',behavior:'instant'}); r = where.getBoundingClientRect(); }
+      p = {x:r.left+Math.min(r.width/2,Math.max(10,r.width*.2)),y:r.top+r.height/2};
+    }
+    try { return (await cursor.go(p.x,p.y,kind)) !== false; } catch { return true; }
+  };
   const visible = el => {
     const style = getComputedStyle(el); const r = el.getBoundingClientRect();
     return style.display !== 'none' && style.visibility !== 'hidden' && !!(r.width || r.height);
@@ -1030,6 +1062,19 @@ async function pageOperation(job) {
     return risk;
   };
   const refused = risk => ({ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind:risk.kind,label:risk.label,site:location.hostname,...(approval ? {approval} : {}),message:'This step has consequences ('+risk.kind+': '+risk.label+') and was not taken. '+(approval ? 'The side panel now asks the user whether to allow it. Do not retry it or work around it: say in one sentence what it would do. If the user allows it, you will get a message saying so, and may then take this same step once.' : 'Ask the user to do it themselves; do not retry it or work around it.')});
+  // The glide takes a moment, so everything checked before it is checked again after it: the user may
+  // have pressed Stop, the page may have moved on, or the element may have changed into something else.
+  // A step the user allowed keeps that allowance (it was spent on this very step).
+  const settle = async (where,kind,node,step) => {
+    if (!(await glide(where,kind))) return fail('STOPPED','The user stopped Cindy on this page. This step was not taken.');
+    if (location.href !== expectedUrl) return fail('PAGE_CHANGED','The page navigated. Read it again before acting.');
+    if (!node) return null;
+    if (!node.isConnected || !visible(node)) return fail('ELEMENT_NOT_FOUND','The element went away. Read the page again and choose a visible element.');
+    if (node.disabled) return fail('ELEMENT_DISABLED','This element is disabled.');
+    if (allowedByUser) return null;
+    const late = riskOf(node,step);
+    return late ? refused(late) : null;
+  };
   try {
     if (['snapshot','text','extract','content'].includes(action)) {
       const begin = performance.now();
@@ -1266,6 +1311,10 @@ async function pageOperation(job) {
         if (guarded && (a.doubleClick || button !== 0 || mods.size)) return refused({kind:'action',label:'a double, right, middle or modified click'});
         const risk = riskOf(target,'clickCoords');
         if (risk) return refused(risk);
+        const moved = await settle(p,'click',null,'clickCoords');
+        if (moved) return moved;
+        if (hit(p) !== target) return fail('ELEMENT_NOT_FOUND','The page changed under that point. Read it again before acting.');
+        if (!allowedByUser) { const late = riskOf(target,'clickCoords'); if (late) return refused(late); }
         started = true;
         for (const type of ['pointerdown','mousedown','pointerup','mouseup']) fire(type,p,target);
         if (button === 2) fire('contextmenu',p,target);
@@ -1277,6 +1326,8 @@ async function pageOperation(job) {
       if (!from || !to) return fail('STALE_REF','A drag endpoint is stale. Take a new snapshot.');
       const source = hit(from), dest = hit(to);
       if (!source || !dest) return fail('ELEMENT_NOT_FOUND','A drag endpoint is outside the visible viewport.');
+      const pressed = await settle(from,'press',null,'drag') || await settle(to,'drop',null,'drag');
+      if (pressed) return pressed;
       started = true;
       const data = new DataTransfer();
       fire('pointerdown',from,source); fire('mousedown',from,source); fire('dragstart',from,source,{dataTransfer:data});
@@ -1288,6 +1339,8 @@ async function pageOperation(job) {
       return {ok:true,execution:'executed',url:location.href,kind:'drag',note:'Synthetic pointer and drag events; sites that require trusted input may ignore them.'};
     }
     if (action === 'scroll') {
+      const moved = await settle(el || {x:innerWidth/2,y:innerHeight/2},'scroll',null,'scroll');
+      if (moved) return moved;
       started = true; (el || window).scrollBy(0,600);
     } else {
       if (action === 'press' && !el) el = document.activeElement;
@@ -1295,6 +1348,8 @@ async function pageOperation(job) {
       if (el.disabled) return fail('ELEMENT_DISABLED','This element is disabled.');
       const risk = riskOf(el,action);
       if (risk) return refused(risk);
+      const moved = await settle(el,action,el,action);
+      if (moved) return moved;
       // A user's click is a sequence, not one event: menus and other widgets often open on pointerdown or
       // mousedown and ignore a lone click() (2026-11-03: ChatGPT's profile menu stayed shut). The order
       // follows Chrome's, so widgets that handle both pointer and click events see what a user sends.
@@ -1728,14 +1783,15 @@ async function handle(job,policy,target) {
     if (job.action === 'snapshot') return await snapshotWithFrames(job,tab.id,documentId,actual.url,policy,target);
     // A ref or an upload may belong to an iframe: the action goes to that frame's document.
     const frame = await frameForAction(job,tab.id,documentId);
+    const frameAddress = frame && !frame.conflict ? (frame.url.startsWith('about:') ? frame.address || actual.url : frame.url) : null;
     if (frame?.conflict) return fail('CROSS_FRAME_DRAG','The two drag endpoints are in different frames. A drag has to start and end in one frame; use coordinates in that frame, or another way to do it.');
-    if (frame && !P.check(policy,job.action,frame.url.startsWith('about:') ? actual.url : frame.url).ok) return fail('REDIRECT_BLOCKED','This frame is on a blocked site. No action was taken.');
+    if (frame && !P.check(policy,job.action,frameAddress).ok) return fail('REDIRECT_BLOCKED','This frame is on a blocked site. No action was taken.');
     // The side panel's agent works on this site only, not inside a frame from elsewhere.
-    if (job.payload?.guard === true && frame && !frame.url.startsWith('about:') && siteOfUrl(frame.url) !== siteOfUrl(actual.url))
+    if (job.payload?.guard === true && frame && siteOfUrl(frameAddress) !== siteOfUrl(actual.url))
       return guardedRefusal(actual.url,'frame','a part of the page from another site');
     const inFrame = done => frame && done?.url ? {...done,url:actual.url,frameUrl:frame.url} : done;
-    if (job.action === 'upload' && job.payload.op) return inFrame(await chunkedUpload(tab.id,frame?.documentId || documentId,job.payload,() => fetchJSON(target.base,'/authorize',target.session,{id:job.id,url:(frame && !frame.url.startsWith('about:') ? frame.url : actual.url).slice(0,PAGE_URL_MAX),dispatch:true})));
-    const raw = inFrame(await runPageOperation(job,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target));
+    if (job.action === 'upload' && job.payload.op) return inFrame(await chunkedUpload(tab.id,frame?.documentId || documentId,job.payload,() => fetchJSON(target.base,'/authorize',target.session,{id:job.id,url:(frameAddress || actual.url).slice(0,PAGE_URL_MAX),dispatch:true})));
+    const raw = inFrame(await runPageOperation(job,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target,frameAddress));
     const result = sanitizeResult(raw);
     // A refused step goes to the side panel for the user's OK; an allowed one has been spent.
     if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED') {
@@ -2033,8 +2089,12 @@ function waitLearning(id,ms){
 // Only learning endpoints are retried, with the same id and authenticated session.
 // Never replay browser actions or move an uncertain request to a new session.
 async function learningFetch(target,path,body,active,deadline){
+  // A request that failed in transit may have reached Cindy: the error says so, and the caller must not
+  // send it again over another link.
+  let uncertain=false;
   for(let attempt=0;;attempt++){
     await active();if(Date.now()>=deadline)throw Error('TIMEOUT');
+    let sending=false;
     try {
       const challenge=await fetchJSON(target.base,'/learning/challenge',target.session);
       await active();if(Date.now()>=deadline)throw Error('TIMEOUT');
@@ -2044,10 +2104,12 @@ async function learningFetch(target,path,body,active,deadline){
       const digest=b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(serialized)));
       const proof=await auth.sign(challenge.challenge+'\\n'+method+'\\n'+path+'\\n'+digest);
       await active();if(Date.now()>=deadline)throw Error('TIMEOUT');
+      sending=true;
       return await fetchJSON(target.base,path,target.session,body,5000,wireVersion,{publicKey:auth.publicKey,learningChallenge:challenge.challenge,proof});
     }
     catch(error){
-      if(error.message!=='BRIDGE_REQUEST_FAILED'||attempt>=2)throw error;
+      if(sending&&error.message==='BRIDGE_REQUEST_FAILED')uncertain=true;
+      if(error.message!=='BRIDGE_REQUEST_FAILED'||attempt>=2){if(uncertain)error.uncertain=true;throw error;}
       await sleep(250*(attempt+1));
     }
   }
@@ -2122,12 +2184,24 @@ async function learningRequest(message,sender) {
     }
     await checkCurrent();
     const deadline=Date.now()+globalThis.CindyLearning.learningRequestTimeout(request);let lastProgress;
-    await learningFetch(target,'/learning/start',{id,request},()=>checkCurrent(),deadline);
+    // The browser's link to Cindy can be renewed under a request: the extension's worker restarted, or
+    // Cindy or the plugin did. Cindy then refuses the request before reading it, so it is reconnected
+    // and sent again; an answer already being written is read on over the new link.
+    let renewals=0;
+    const renew=async (error,starting)=>{
+      if(error?.message!=='SESSION_CHANGED'||(starting&&error.uncertain)||renewals>=2)throw error;
+      renewals++;
+      if(bridge===target){bridge=null;closeBridgeSocket();}
+      target=await discover();await checkCurrent();call.target=target;
+      if(!target?.learning)throw error;
+    };
+    for(;;){try{await learningFetch(target,'/learning/start',{id,request},()=>checkCurrent(),deadline);break;}catch(error){await renew(error,true);}}
     // A side panel answer is about the page as it was sent; the agent may then move the tab on.
     if(request.op==='conversation'&&request.scenario==='webpage-chat')page=null;
     while(Date.now()<deadline) {
       await checkCurrent();
-      const result=await learningFetch(target,'/learning/result',{id},()=>checkCurrent(),deadline);
+      let result;
+      try{result=await learningFetch(target,'/learning/result',{id},()=>checkCurrent(),deadline);}catch(error){await renew(error);continue;}
       if(result.done)return result.result;
       if(result.progress){const serialized=JSON.stringify(result.progress);if(serialized!==lastProgress){lastProgress=serialized;
         // The side panel follows its own requests (and streams the answer text); pages get theirs by document.
@@ -2175,12 +2249,30 @@ async function captureForChat(tabId){
   }finally{bitmap.close?.();}
   throw Error('SCREENSHOT_TOO_LARGE');
 }
+// A picture made smaller so several fit in one question: the same JPEG, narrower and lighter until
+// it takes at most max characters of base64.
+async function shrinkForChat(base64,max){
+  const raw=atob(base64),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+  try{
+    const longest=Math.max(bitmap.width,bitmap.height);
+    for(const [edge,quality] of [[1400,.7],[1200,.65],[1000,.6],[850,.55],[700,.5],[560,.45],[440,.4]]){
+      const scale=Math.min(1,edge/longest),w=Math.max(1,Math.round(bitmap.width*scale)),h=Math.max(1,Math.round(bitmap.height*scale));
+      const canvas=new OffscreenCanvas(w,h);canvas.getContext('2d').drawImage(bitmap,0,0,w,h);
+      const out=new Uint8Array(await (await canvas.convertToBlob({type:'image/jpeg',quality})).arrayBuffer());
+      let binary='';for(let i=0;i<out.length;i+=0x8000)binary+=String.fromCharCode(...out.subarray(i,i+0x8000));
+      const smaller=btoa(binary);
+      if(smaller.length<=max)return smaller;
+    }
+  }finally{bitmap.close?.();}
+  throw Error('IMAGE_TOO_LARGE');
+}
 let chatConfigCache=null;
 async function chatConfig(){
   if(chatConfigCache&&chatConfigCache.target===bridge&&bridge&&Date.now()-chatConfigCache.at<60000)return chatConfigCache.value;
   const answer=await learningRequest({id:crypto.randomUUID(),request:{op:'config'}},chatSender('config'));
   // A screenshot goes with a question only when this Cindy carries pictures to the plugin.
-  const extra=[...(bridge?.learningImage?['learning-image-v1']:[]),...(bridge?.learningAnswer?['learning-answer-v1']:[])];
+  const extra=[...(bridge?.learningImage?['learning-image-v1']:[]),...(bridge?.learningImages?['learning-images-v1']:[]),...(bridge?.learningAnswer?['learning-answer-v1']:[])];
   const value=answer&&typeof answer==='object'&&Array.isArray(answer.features)&&extra.length?{...answer,features:[...answer.features,...extra]}:answer;
   chatConfigCache={target:bridge,at:Date.now(),value};
   if(typeof value?.locale==='string')localizeMenus(value.locale);
@@ -2190,7 +2282,7 @@ function cancelLearning(id){
   const call=learningCalls.get(id);if(!call)return;
   call.cancelled=true;if(call.target)learningFetch(call.target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
 }
-const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,
+const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,transcript:videoTranscriptText,pdfText:pdfTabText,shrink:shrinkForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
   cancel:cancelLearning,config:chatConfig,
   openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
@@ -2384,6 +2476,101 @@ chrome.runtime.onMessage.addListener((m,sender)=>{
 
 // YouTube exposes timed caption metadata through its own player. Read only this
 // fixed field; no arbitrary page JavaScript and no cookies leave the browser.
+// The caption tracks of the YouTube video in this document, read from the player (no click, no request).
+function readYoutubeTracks() {
+  const p=document.querySelector('#movie_player');
+  const u=new URL(location.href);
+  const expectedId=u.searchParams.get('v')||u.pathname.match(/\/(?:embed|shorts)\/([\w-]{1,48})/)?.[1]||null;
+  const matchesVideo=res=>res&&(!expectedId||!res.videoDetails?.videoId||res.videoDetails.videoId===expectedId);
+  const playerRes=p?.getPlayerResponse?.();
+  const response=matchesVideo(playerRes)?playerRes:matchesVideo(globalThis.ytInitialPlayerResponse)?globalThis.ytInitialPlayerResponse:null;
+  if(!response)return {stale:!!(playerRes||globalThis.ytInitialPlayerResponse),tracks:[]};
+  const renderer=response?.captions?.playerCaptionsTracklistRenderer;
+  const audio=(renderer?.audioTracks||[])[renderer?.defaultAudioTrackIndex||0];
+  // The original audio is marked audioIsDefault in the streaming formats (e.g. "en-US.4").
+  const original=(response?.streamingData?.adaptiveFormats||[]).find(f=>f?.audioTrack?.audioIsDefault)?.audioTrack?.id;
+  let current=null;try{const c=p?.getOption?.('captions','track');if(c?.languageCode&&!c.translationLanguage)current={language:c.languageCode,kind:c.kind||null};}catch{}
+  return {tracks:(renderer?.captionTracks||[]).slice(0,60).map(t=>({url:new URL(t.baseUrl,location.href).href,language:t.languageCode,kind:t.kind})),defaultIndex:audio?.defaultCaptionTrackIndex,
+    audioLanguage:typeof original==='string'?original.split('.')[0]:null,current};
+}
+// A question about a YouTube video in the side panel reads its captions: the track YouTube would pick
+// for the spoken language, one timed line each. Nothing on the page is clicked or opened.
+async function youtubeTranscriptText(tabId) {
+  const tab=await chrome.tabs.get(tabId);let address;
+  try{address=new URL(tab.url);}catch{return null;}
+  if(!/(^|\.)youtube\.com$/.test(address.hostname)||!(address.pathname==='/watch'||address.pathname.startsWith('/shorts/')))return null;
+  const documentId=await network.document(tab.id);
+  const result=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:readYoutubeTracks});
+  const read=result?.[0]?.documentId===documentId?result[0].result:null;
+  if(!read||read.stale||!read.tracks?.length)return null;
+  const track=globalThis.CindyLearning.youtubeCaptionTrack(read.tracks,undefined,read.defaultIndex,{audioLanguage:read.audioLanguage,current:read.current});
+  if(!track)return null;
+  const url=new URL(track.url);
+  if(url.protocol!=='https:'||!/(^|\.)(youtube|youtube-nocookie)\.com$/.test(url.hostname)||url.pathname!=='/api/timedtext'||url.username||url.password)return null;
+  url.searchParams.set('fmt','json3');
+  let cues=[];
+  try{cues=await fetchYoutubeCaptions(url.href);}catch{}
+  if(!cues.length){
+    const viaPlayer=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:readPlayerTimedtext,args:[track.language,null,track.kind||null]}).catch(()=>null);
+    const text=viaPlayer?.[0]?.documentId===documentId&&viaPlayer[0].result?.ok===true?viaPlayer[0].result.text:null;
+    if(typeof text==='string'){try{cues=parseYoutubeCaptions(text);}catch{}}
+  }
+  if(!cues.length||(await chrome.tabs.get(tab.id)).url!==tab.url)return null;
+  return transcriptLines(cues,track.language);
+}
+// Timed caption lines for the side panel, up to 16,000 characters.
+function transcriptLines(cues,language){
+  const stamp=seconds=>{const s=Math.max(0,Math.floor(seconds)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=String(s%60).padStart(2,'0');return h?h+':'+String(m).padStart(2,'0')+':'+r:m+':'+r;};
+  let text='',truncated=false;
+  for(const cue of cues){const line='['+stamp(cue.start)+'] '+String(cue.text||'').replace(/\s+/g,' ').trim()+'\n';if(text.length+line.length>16000){truncated=true;break;}text+=line;}
+  return text?{text,language:language||null,truncated}:null;
+}
+// Bilibili, Dailymotion and TikTok captions for the side panel, read by the same page function the
+// subtitle feature uses (the page's own login and CORS; caption addresses checked against each site).
+async function siteTranscriptText(tabId){
+  const helper=globalThis.CindySiteCaptions,tab=await chrome.tabs.get(tabId),site=helper.site(tab.url);
+  if(!site)return null;
+  let address;try{address=new URL(tab.url);}catch{return null;}
+  const id=site==='dailymotion'?address.pathname.match(/\/video\/([a-z0-9]{1,24})/i)?.[1]:site==='tiktok'?address.pathname.match(/\/video\/(\d{1,24})/)?.[1]:undefined;
+  if(site!=='bilibili'&&!id)return null;
+  if(site==='bilibili'&&!/^\/(video|bangumi\/play)\//.test(address.pathname))return null;
+  const documentId=await network.document(tab.id);
+  const out=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:helper.read,args:[site,{id}]});
+  const result=out?.[0]?.documentId===documentId?out[0].result:null;
+  if(!result?.ok)return null;
+  let cues=[];try{cues=helper.cues(result,globalThis.CindyLearning.parseSubtitles);}catch{return null;}
+  if(!cues.length||(await chrome.tabs.get(tab.id)).url!==tab.url)return null;
+  // A site can hand back another video's captions (Bilibili does for some videos): captions that run
+  // well past the end of the video playing here are not its own.
+  const playing=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:()=>{const durations=[...document.querySelectorAll('video')].map(v=>v.duration).filter(d=>Number.isFinite(d)&&d>0);return durations.length?Math.max(...durations):null;}}).catch(()=>null);
+  const duration=playing?.[0]?.documentId===documentId?playing[0].result:null;
+  if(Number.isFinite(duration)&&Math.max(...cues.map(c=>c.end||c.start||0))>duration*1.1+10)return null;
+  return transcriptLines(cues,result.language);
+}
+// Captions go only with the video whose page was just read: autoplay may have moved the tab on.
+async function videoTranscriptText(tabId,expectedUrl){
+  if(expectedUrl&&(await chrome.tabs.get(tabId)).url!==expectedUrl)return null;
+  const captions=await youtubeTranscriptText(tabId)||await siteTranscriptText(tabId);
+  if(captions&&expectedUrl&&(await chrome.tabs.get(tabId)).url!==expectedUrl)return null;
+  return captions;
+}
+// A PDF tab's text for a side panel question, read in an offscreen document with the bundled pdf.js.
+// Two questions at once share one document: Chrome allows a single offscreen document, so a failed
+// create is fine when another call made it meanwhile.
+let pdfReaderReady=null;
+async function pdfReader(){
+  if(await chrome.offscreen.hasDocument?.())return;
+  pdfReaderReady??=chrome.offscreen.createDocument({url:'pdf-reader.html',reasons:['WORKERS'],justification:'Read the text of a PDF the user asks about in the side panel'})
+    .catch(async error=>{if(!(await chrome.offscreen.hasDocument?.()))throw error;})
+    .finally(()=>{pdfReaderReady=null;});
+  await pdfReaderReady;
+}
+async function pdfTabText(url,budget=18000){
+  if(!chrome.offscreen)return null;
+  await pdfReader();
+  const result=await withDeadline(chrome.runtime.sendMessage({target:'cindy-pdf-reader',url,budget}),45000,Error('PDF_TIMEOUT'));
+  return result?.ok&&result.text?result:null;
+}
 async function fetchYoutubeCaptions(url) {
   let response,data;
   try {
@@ -2472,22 +2659,7 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
     await learningRequest({id:crypto.randomUUID(),request:{op:'config'}},sender);
     const tab=await chrome.tabs.get(sender.tab.id),topDocument=await network.document(tab.id),embedded=sender.frameId>0&&globalThis.CindySiteCaptions.embedded(sender.url),documentId=embedded?sender.documentId:topDocument;
     if(!/(^|\.)(youtube|youtube-nocookie)\.com$/.test(new URL(embedded?sender.url:tab.url).hostname))return {ok:true,cues:[]};
-    const result=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:()=>{
-      const p=document.querySelector('#movie_player');
-      const u=new URL(location.href);
-      const expectedId=u.searchParams.get('v')||u.pathname.match(/\/(?:embed|shorts)\/([\w-]{1,48})/)?.[1]||null;
-      const matchesVideo=res=>res&&(!expectedId||!res.videoDetails?.videoId||res.videoDetails.videoId===expectedId);
-      const playerRes=p?.getPlayerResponse?.();
-      const response=matchesVideo(playerRes)?playerRes:matchesVideo(globalThis.ytInitialPlayerResponse)?globalThis.ytInitialPlayerResponse:null;
-      if(!response)return {stale:!!(playerRes||globalThis.ytInitialPlayerResponse),tracks:[]};
-      const renderer=response?.captions?.playerCaptionsTracklistRenderer;
-      const audio=(renderer?.audioTracks||[])[renderer?.defaultAudioTrackIndex||0];
-      // The original audio is marked audioIsDefault in the streaming formats (e.g. "en-US.4").
-      const original=(response?.streamingData?.adaptiveFormats||[]).find(f=>f?.audioTrack?.audioIsDefault)?.audioTrack?.id;
-      let current=null;try{const c=p?.getOption?.('captions','track');if(c?.languageCode&&!c.translationLanguage)current={language:c.languageCode,kind:c.kind||null};}catch{}
-      return {tracks:(renderer?.captionTracks||[]).slice(0,60).map(t=>({url:new URL(t.baseUrl,location.href).href,language:t.languageCode,kind:t.kind})),defaultIndex:audio?.defaultCaptionTrackIndex,
-        audioLanguage:typeof original==='string'?original.split('.')[0]:null,current};
-    }});
+    const result=await chrome.scripting.executeScript({target:{tabId:tab.id,documentIds:[documentId]},world:'MAIN',func:readYoutubeTracks});
     const read=result?.[0]?.documentId===documentId?result[0].result:null;
     // During YouTube SPA transitions, #movie_player can briefly return the previous video's
     // response. Report SUBTITLE_UNAVAILABLE so content.js retries instead of clicking DOM

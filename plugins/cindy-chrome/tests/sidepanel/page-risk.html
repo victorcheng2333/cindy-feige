@@ -8,6 +8,16 @@
 <a id="logout" href="/session">Log out</a>
 <a id="hash" href="#">Archive</a>
 <a id="hashmore" href="#">Show more</a>
+<a id="toc" href="#Syntax"><span>1</span> <span>Syntax</span></a><h2 id="Syntax">Syntax</h2>
+<a id="tocdel" href="#Syntax">Delete account</a>
+<a id="tocgone" href="#Nowhere">History</a>
+<a id="route" href="#/settings">Settings</a>
+<a id="tocinline" href="#Syntax" onclick="return false">Syntax again</a>
+<a id="tocng" href="#Syntax" ng-click="go()">Syntax</a>
+<a id="tocstim" href="#Syntax" data-action="click->post#like">Syntax</a>
+<a id="toccount" href="#Syntax">♥ 12</a>
+<input name="Billing"><a id="tocinput" href="#Billing">Billing</a>
+<a name="Notes"></a><a id="tocname" href="#Notes">Notes</a>
 <a id="railsdel" href="/posts/5" data-method="delete">x</a>
 <a id="turbo" href="/orders/9/submit" data-turbo-method="post">Place order</a>
 <a id="paylink" href="/orders/9/pay">Pay now</a>
@@ -79,6 +89,16 @@ refusedAs('a link that unsubscribes needs the user','unsub','click',{},'action')
 refusedAs('a log-out link needs the user','logout','click',{},'action');
 refusedAs('a script link with an action word needs the user','hash','click',{},'action');
 allowed('a script link that only reveals is low risk','hashmore','click');
+allowed('a table of contents link to a section of this page is low risk','toc','click');
+refusedAs('a section link worded as an action still needs the user','tocdel','click',{},'action');
+refusedAs('a # link to nothing on the page still needs the user','tocgone','click',{},'action');
+refusedAs('an app route after # still needs the user','route','click',{},'action');
+refusedAs('a section link with its own click handler still needs the user','tocinline','click',{},'action');
+refusedAs('a section link with a framework click binding still needs the user','tocng','click',{},'action');
+refusedAs('a section link with a Stimulus action still needs the user','tocstim','click',{},'action');
+refusedAs('a section link that shows only a count still needs the user','toccount','click',{},'action');
+refusedAs('a # link to a form field of that name is not a section link','tocinput','click',{},'action');
+allowed('a link to an old-style named anchor is low risk','tocname','click');
 refusedAs('a link that deletes through data-method needs the user','railsdel','click',{},'action');
 refusedAs('a link that posts through Turbo needs the user','turbo','click',{},'action');
 refusedAs('a plain link that pays needs the user','paylink','click',{},'action');

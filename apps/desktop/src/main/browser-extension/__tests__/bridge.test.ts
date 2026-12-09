@@ -524,6 +524,21 @@ describe('bridge · 作业生命周期', () => {
     expect(stayed.result).toMatchObject({ ok: true, execution: 'executed' });
   });
 
+  it('refuses only the embedded frame from another site when a leased read checks each document', async () => {
+    const { bridge, client } = await fixture();
+    const c = await client({ paired: true, capabilities: 'page-guard-v1' });
+    await c.health();
+    const pending = bridge.act('snapshot', { url: 'https://shop.test/cart', tabId: 7 }, { taskId: 'side-1', site: 'shop.test' });
+    const { job } = await c.request('/poll');
+    await c.request('/ack', { id: job.id });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://shop.test/cart' })).toMatchObject({ ok: true });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://shop.test/cart', dispatch: true })).toMatchObject({ ok: true });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://ads.example/frame', dispatch: true }))
+      .toMatchObject({ status: 403, error: 'PAGE_LEASE_ENDED' });
+    await c.request('/result', { id: job.id, result: { ok: true, execution: 'executed', text: 'cart page' } });
+    expect(await pending).toMatchObject({ ok: true, text: 'cart page' });
+  });
+
   it('drains an accepted action before update without replaying or accepting another click', async () => {
     const { bridge, ready } = await fixture();
     const c = await ready();
@@ -1222,6 +1237,20 @@ describe('relay protocol · page screenshot', () => {
     }
     expect(() => validateRelayRequest({ op: 'translate', text: 'hi', source: { url: 'https://example.test/' }, image: jpeg })).toThrow('INVALID_INPUT');
     expect(() => validateRelayRequest({ ...base, scenario: 'other', image: jpeg })).toThrow('INVALID_INPUT');
+  });
+
+  it('carries two or three pictures with a side panel question, in order', () => {
+    expect(validateRelayRequest({ ...base, images: [jpeg, png] }).images).toEqual([jpeg, png]);
+    expect(validateRelayRequest({ ...base, images: [png, jpeg, jpeg] }).images).toEqual([png, jpeg, jpeg]);
+  });
+
+  it('refuses a picture list that is too short, too long, mixed with image, malformed, or sent elsewhere', () => {
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64');
+    for (const images of [[jpeg], [jpeg, jpeg, jpeg, jpeg], [jpeg, svg], [jpeg, 'not base64!'], 'x', {}]) {
+      expect(() => validateRelayRequest({ ...base, images })).toThrow('INVALID_INPUT');
+    }
+    expect(() => validateRelayRequest({ ...base, image: jpeg, images: [jpeg, png] })).toThrow('INVALID_INPUT');
+    expect(() => validateRelayRequest({ op: 'translate', text: 'hi', source: { url: 'https://example.test/' }, images: [jpeg, png] })).toThrow('INVALID_INPUT');
   });
 });
 
