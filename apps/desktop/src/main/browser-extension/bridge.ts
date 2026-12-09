@@ -23,6 +23,8 @@ import {
   parseRelayInteraction,
   type RelayInteraction,
   type RelayProgressStep,
+  type RelayTimelineItem,
+  parseRelayProgressTimeline,
   RELAY_TIMING,
   relayRequestTimeout,
   validateRelayRequest,
@@ -184,6 +186,7 @@ interface RelayItem {
     receivedChars?: number;
     text?: string;
     steps?: RelayProgressStep[];
+    timeline?: RelayTimelineItem[];
     waiting?: true;
     interaction?: RelayInteraction;
     startedAt: number;
@@ -1515,6 +1518,7 @@ export class BrowserExtensionBridge {
       receivedChars?: unknown;
       text?: unknown;
       steps?: unknown;
+      timeline?: unknown;
       waiting?: unknown;
       interaction?: unknown;
     };
@@ -1526,10 +1530,12 @@ export class BrowserExtensionBridge {
       const stage = p.stage as string;
       const text = typeof p.text === 'string' && p.text.length <= RELAY_PROGRESS_TEXT_MAX_CHARS ? p.text : undefined;
       const steps = parseRelayProgressSteps(p.steps);
+      const timeline = parseRelayProgressTimeline(p.timeline);
       const waiting = p.waiting === true;
       const interaction = waiting ? parseRelayInteraction(p.interaction) : undefined;
       const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text
-        || JSON.stringify(previous.steps ?? null) !== JSON.stringify(steps ?? null) || !!previous.waiting !== waiting
+        || JSON.stringify(previous.steps ?? null) !== JSON.stringify(steps ?? null)
+        || JSON.stringify(previous.timeline ?? null) !== JSON.stringify(timeline ?? null) || !!previous.waiting !== waiting
         || JSON.stringify(previous.interaction ?? null) !== JSON.stringify(interaction ?? null);
       item.progress = {
         stage,
@@ -1541,6 +1547,7 @@ export class BrowserExtensionBridge {
           ? { text: p.text }
           : {}),
         ...(steps ? { steps } : {}),
+        ...(timeline ? { timeline } : {}),
         ...(waiting ? { waiting: true as const } : {}),
         ...(interaction ? { interaction } : {}),
         startedAt: previous.startedAt || item.created,

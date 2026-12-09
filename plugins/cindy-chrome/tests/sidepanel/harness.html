@@ -50,11 +50,19 @@ const service=CindyChatService.create({
         setTimeout(tick,60);
         return;
       }
+      if(r.instruction?.includes('HELD')){
+        const read={type:'step',kind:'page',detail:'Pizza order',status:'done'},writing='正在写的**回答**';
+        setTimeout(()=>message.onProgress?.({stage:'generating',text:writing,timeline:[read,{type:'text',text:writing}]}),100);
+        setTimeout(()=>resolve({ok:true,text:'Held: '+r.instruction,model:'test-model',timeline:[read,{type:'step',kind:'click',detail:'Submit order',status:'waiting'},{type:'step',kind:'type',detail:'Password',status:'failed',error:'CONFIRMATION_REQUIRED'}]}),answerDelay);
+        return;
+      }
       if(r.instruction?.includes('WORK')){
         const steps=[{kind:'search',detail:'IANA operator'},{kind:'edit',detail:'note.txt'}];
-        setTimeout(()=>message.onProgress?.({stage:'model',steps:steps.slice(0,1)}),100);
-        setTimeout(()=>message.onProgress?.({stage:'model',steps,waiting:true}),250);
-        setTimeout(()=>resolve({ok:true,text:'Done: '+r.instruction,model:'test-model',steps}),answerDelay);
+        const said={type:'text',text:'先查一下**运营方**。'},search={type:'step',kind:'search',detail:'IANA operator'};
+        setTimeout(()=>message.onProgress?.({stage:'model',steps:steps.slice(0,1),timeline:[said,{...search,status:'running'}]}),100);
+        setTimeout(()=>message.onProgress?.({stage:'model',steps,waiting:true,timeline:[said,{...search,status:'done'},{type:'step',kind:'edit',detail:'note.txt',status:'running'}]}),250);
+        setTimeout(()=>resolve({ok:true,text:'Done: '+r.instruction,model:'test-model',steps,timeline:[said,{...search,status:'done'},{type:'think',ms:2000},
+          {type:'step',kind:'page',detail:'Example page',status:'failed',error:'PAGE_LEASE_ENDED'},{type:'step',kind:'edit',detail:'note.txt',status:'done'},{type:'step',kind:'type',detail:'note',status:'skipped'}]}),answerDelay);
       }else{
         setTimeout(()=>message.onProgress?.({stage:'generating',text:'**Partial** first paragraph.\n\nSecond'}),200);
         setTimeout(()=>resolve({ok:true,text:'Answer to: '+r.instruction,model:'test-model'}),answerDelay);
@@ -99,7 +107,9 @@ function activate(id){for(const t of Object.values(tabs))t.active=t.id===id;list
 function mount(){
   listeners.activated.length=0;listeners.updated.length=0;listeners.message.length=0;panelPorts=[];
   const f=document.createElement('iframe');f.src='frame.html';f.style.cssText='width:400px;height:600px';document.body.append(f);
-  return new Promise(r=>f.onload=()=>r(f));
+  // Endless CSS animations (the live ring) keep a virtual-time page from ever going idle; nothing checked
+  // here depends on them.
+  return new Promise(r=>f.onload=()=>{const still=f.contentDocument.createElement('style');still.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';f.contentDocument.head.append(still);r(f);});
 }
 function unmount(f){const ports=panelPorts;f.remove();for(const p of ports)p.disconnect();}
 const texts=f=>[...f.contentDocument.querySelectorAll('#messages .message')].map(n=>n.className.replace('message ','')+'='+(n.querySelector('.user-text,.md')||n).textContent.trim().slice(0,60));
@@ -426,7 +436,12 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const savedDelay=answerDelay;answerDelay=3200;
     await submit(f,'Please WORK on this');await wait(400);
     const work=d().querySelector('.assistant-live .work.live');
-    check('steps show while the agent works',!!work&&work.open&&[...work.querySelectorAll('.work-step')].map(x=>x.textContent).join('|')==='搜索IANA operator|编辑note.txt'&&work.querySelector('.work-count')?.textContent==='2 步',work?.outerHTML?.slice(0,300));
+    const tail=d().querySelector('.assistant-live .work-tail');
+    check('a live run folds its work and keeps the latest narration and steps in view',!!work&&!work.open&&work.querySelector('.work-label')?.textContent==='正在工作…'&&!!work.querySelector('.elapsed')&&!work.querySelector('.work-count')
+      &&tail?.querySelector('.work-note strong')?.textContent==='运营方'&&[...tail.querySelectorAll('.work-step')].map(x=>x.dataset.status+':'+x.textContent).join('|')==='done:搜索IANA operator|running:编辑note.txt',(tail||work)?.outerHTML?.slice(0,400));
+    work.querySelector('summary').click();await wait(40);
+    check('opening the live run shows every step in place of the tail',work.open&&!d().querySelector('.assistant-live .work-tail')&&work.querySelectorAll('.work-step').length===2&&work.querySelector('.work-overview')?.textContent==='共 2 步 · 查看 1 · 操作 1',work.innerHTML.slice(0,300));
+    work.querySelector('summary').click();await wait(40);
     const note=d().querySelector('.assistant-live .waiting');
     check('the waiting note names the step',note?.querySelector('.waiting-text')?.textContent==='Cindy 需要你确认这一步：编辑 note.txt',note?.textContent);
     check('waiting for the user points to Cindy',!!note&&note.textContent.includes('确认'),d().querySelector('.assistant-live')?.innerHTML?.slice(0,300));
@@ -438,10 +453,29 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().querySelector('.queued .chip-close')?.click();await wait(80);
     answerDelay=savedDelay;await wait(2400);
     const done=[...d().querySelectorAll('.message.assistant')].at(-1),group=done?.querySelector('.work');
-    check('a finished answer keeps its steps folded',!!group&&!group.open&&group.querySelector('.work-label')?.textContent.startsWith('已工作')&&group.querySelectorAll('.work-step').length===2&&!d().querySelector('.waiting'),done?.innerHTML?.slice(0,300));
+    check('a finished answer keeps its steps folded',!!group&&!group.open&&group.querySelector('.work-label')?.textContent.startsWith('已工作')&&group.querySelectorAll('.work-step').length===5&&!d().querySelector('.waiting'),done?.innerHTML?.slice(0,300));
+    const runRows=[...(group?.querySelectorAll('.work-steps>li')||[])];
+    check('the finished run keeps what was said, each outcome and the reason a step failed',runRows.map(x=>x.className.replace('work-','')+(x.dataset.status?'/'+x.dataset.status:'')).join('|')==='note|step/done|step work-think/done|step/failed|step/done|step/skipped'
+      &&group.querySelector('.work-step[data-status=failed] .work-error')?.textContent==='这个页面已不再交给 Cindy 操作'&&group.querySelector('.work-think')?.textContent==='思考 2 秒'
+      &&group.querySelector('.work-overview')?.textContent==='共 4 步 · 查看 2 · 操作 2 · 出错 1'&&group.querySelector('.work-step[data-status=failed]')?.getAttribute('aria-label')==='读取页面 · Example page · 失败',runRows.map(x=>x.outerHTML.slice(0,80)).join('\n'));
+    const keptRun=JSON.parse(JSON.stringify(localStore.cindyChats||[])).flatMap(c=>c.messages).find(m=>m.role==='assistant'&&m.text==='Done: Please WORK on this');
+    check('the run is saved with its timeline and nothing still running',keptRun?.timeline?.length===6&&!keptRun.timeline.some(i=>i.status==='running'),JSON.stringify(keptRun?.timeline));
     group?.querySelector('summary')?.click();await wait(40);await service.selection(1,'repaint');await wait(80);
     check('opened steps stay open while the chat repaints',(()=>{const g=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');return !!g&&g.open;})());
     await service.selection(1,'');await wait(80);
+    // The words being written show once, as the answer; a step held for the user reads as such.
+    await submit(f,'Please HELD this');await wait(300);
+    const heldLive=d().querySelector('.assistant-live .work.live');heldLive?.querySelector('summary')?.click();await wait(40);
+    check('the answer being written is not repeated as narration',!!heldLive&&heldLive.open&&!heldLive.querySelector('.work-note')&&!d().querySelector('.assistant-live .work-tail .work-note')&&d().querySelector('.assistant-live .live-body strong')?.textContent==='回答',d().querySelector('.assistant-live')?.innerHTML?.slice(0,400));
+    heldLive?.querySelector('summary')?.click();await wait(1500);
+    const held=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');
+    check('a step held for the user reads as asked, one the user has to take says so',held?.querySelector('.work-step[data-status=waiting] .work-held')?.textContent==='已请你确认'&&!held.querySelector('.work-step[data-status=waiting] .work-error')
+      &&held.querySelector('.work-step[data-status=failed] .work-error')?.textContent==='这一步需要你在页面上自己完成'&&!held.querySelector('.work-step[data-status=failed] .work-error')?.title,held?.innerHTML?.slice(0,500));
+    // Stop leaves the step it cut off as not run, never as done.
+    await submit(f,'Please WORK then stop');await wait(400);$('stop').click();await wait(200);
+    const cutOff=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');
+    check('a step cut off by Stop reads as not run',[...(cutOff?.querySelectorAll('.work-step')||[])].map(x=>x.dataset.status).join(',')==='done,skipped',cutOff?.innerHTML?.slice(0,300));
+    await wait(3400);
     // What the run waits for shows as a card: deny or answer here, allow through Cindy.
     await submit(f,'This ASKS twice');await wait(300);
     let card=d().querySelector('.assistant-live .waiting.card');

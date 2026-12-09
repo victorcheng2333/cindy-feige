@@ -333,14 +333,18 @@ function confirmationRequired(
   const label = pageLabel(job.label, 80);
   const site = pageLabel(job.site, 253);
   const what = [kind, label && `「${label}」`, site && `网站 ${site}`].filter(Boolean).join(',');
+  const asked = (job as { askedUser?: unknown }).askedUser === true;
   return {
     ok: false,
     action,
     errorCode: 'BROWSER_RUNTIME_ACTION_FAILED',
-    message: `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。请告诉用户这一步需要他自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`,
+    message: asked
+      ? `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。用户正在看的侧边栏已经弹出确认,问他是否允许这一步。现在不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过;用一句话告诉用户这一步会做什么,然后结束这次回答。用户允许后你会收到消息,届时只把这同一步原样执行一次。`
+      : `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。请告诉用户这一步需要他自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`,
     data: {
       error: 'CONFIRMATION_REQUIRED',
       execution: 'not_executed',
+      ...(asked ? { askedUser: true } : {}),
       ...(kind ? { kind } : {}),
       ...(label ? { label } : {}),
       ...(site ? { site } : {}),
@@ -689,7 +693,8 @@ export class UserBrowserBackend implements BrowserBackend {
         'BROWSER_RUNTIME_INVALID_REQUEST',
       ),
     });
-    if (id && !named) return outOfScope();
+    const leasedTabId = !named && id !== undefined && /^\d{1,12}$/.test(id) && Number(id) === scope.lease.tabId;
+    if (id && !named && !leasedTabId) return outOfScope();
     if (named && scope.ownTargets.has(named.targetId)) return this.currentOwnTab(action, control, scope, named);
     if (named && named.tabId !== scope.lease.tabId) return outOfScope();
     const leased = await this.currentLeasedTab(action, control, scope);

@@ -178,12 +178,18 @@ it('reads remote output from its own task history and withholds it after plugin 
   });
   const read = vi.fn(async () => {
     if (revokeOnRead) authorized = false;
-    return { items: [{ id: 'db-id', clientId: 'remote-output', role: 'assistant', content: 'Remote answer', createdAt: 100 }], nextCursor: null };
+    return { items: [
+      { id: 'db-call', clientId: null, role: 'tool_use', content: { toolUseId: 'call-1' }, toolUseId: 'call-1', createdAt: 90 },
+      { id: 'db-id', clientId: 'remote-output', role: 'assistant', content: 'Remote answer', toolUseId: null, createdAt: 100 },
+    ], nextCursor: null };
   });
   const run = handler('readMessages', 'getRun', { service: { get }, getCurrentDbClientSnapshot: () => epoch,
     drainPersistQueue: async () => {}, getMessagesForHistory: read, PluginTaskError });
   expect(await run('p', { kind: 'readMessages', taskId: 'own-remote-task' })).toEqual({
-    items: [{ id: 'remote-output', role: 'assistant', content: 'Remote answer', createdAt: 100 }], nextCursor: null,
+    items: [
+      { id: 'db-call', role: 'tool_use', content: { toolUseId: 'call-1' }, toolUseId: 'call-1', createdAt: 90 },
+      { id: 'remote-output', role: 'assistant', content: 'Remote answer', createdAt: 100 },
+    ], nextCursor: null,
   });
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ sessionIds: ['own-remote-task'] }));
   revokeOnRead = true;

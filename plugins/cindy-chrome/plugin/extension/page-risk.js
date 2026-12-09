@@ -83,6 +83,49 @@
     let id;try{id=decodeURIComponent(href.slice(1));}catch{return false;}
     return !!(document.getElementById(id)||[...document.getElementsByName(id)].some(n=>n instanceof HTMLAnchorElement));
   };
+  // What a control is called on the page. Shown to the user: what they can see first (the text it is
+  // labelled by, its <label>), then its hidden name, title or value. Checked for risk: every one of them
+  // at once, so a harmless hidden name cannot cover a visible "I agree" or "Delete".
+  const clean=text=>String(text||'').replace(/\s+/g,' ').trim();
+  // A label's own words, without the options of a list or the text of a field inside it.
+  const ownText=root=>{
+    const parts=[],walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:t=>t.parentElement?.closest('select,textarea,option,script,style')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT});
+    for(let t=walker.nextNode();t;t=walker.nextNode())parts.push(t.nodeValue);
+    return parts.join(' ');
+  };
+  const nameSources=node=>{
+    const by=(attr(node,'aria-labelledby')||'').split(/\s+/).filter(Boolean).map(id=>{const n=document.getElementById(id);return n?ownText(n):'';}).join(' ');
+    const labels=node instanceof HTMLInputElement||node instanceof HTMLSelectElement||node instanceof HTMLTextAreaElement?[...(node.labels||[])].map(ownText).join(' '):'';
+    const legend=closest(node,'fieldset')?.querySelector(':scope > legend')?.textContent||'';
+    return {by,labels,legend,hidden:attr(node,'aria-label'),title:attr(node,'title'),value:node instanceof HTMLInputElement&&['radio','checkbox'].includes(node.type)?attr(node,'value'):'',field:attr(node,'name')};
+  };
+  const controlName=node=>{
+    const n=nameSources(node),name=[n.by,n.labels,n.hidden,n.title,n.value].map(clean).find(Boolean)||'';
+    // A choice in a group is named with the group's question ("Pizza Size · Medium").
+    const legend=node instanceof HTMLInputElement&&['radio','checkbox'].includes(node.type)?clean(n.legend).slice(0,60):'';
+    return legend&&name&&legend!==name?`${legend} · ${name}`:name;
+  };
+  // Machine words count as words: "delete_account" reads as "delete account".
+  const words=text=>clean(String(text||'').replace(/[_-]+/g,' '));
+  const allNames=node=>{const n=nameSources(node);return words([n.by,n.labels,n.legend,n.hidden,n.title,n.value,n.field].join(' '));};
+  // Choosing in an ordinary form (a radio button, a tick box, an option of a native list) changes nothing
+  // until the form is sent, and sending still asks. Toggles that act at once (a switch, a box outside a
+  // form, a control with its own change handler in the markup) still ask, and so does a choice worded as
+  // an action (a list's "Move to Trash"), since some pages act on it as soon as it is picked.
+  // Ticking these is a promise or makes something visible to others, whatever the form does next.
+  const commitment=/\b(consent|terms|polic(y|ies)|privacy|public|publicly|visible|everyone|anyone|newsletter|marketing|promotional|renew|recurring|opt[- ]?in|share|permanent(ly)?|irreversible|overwrite|billing|charge|agreement|waiver|liability)\b|公开|公開|条款|條款|协议|協議|免责|免責|隐私|隱私|续费|續費|自动扣款|扣费|扣費|开通|開通|永久|清空|覆盖|覆蓋|不可撤销|不可撤銷|营销|行銷|推广|对所有人|所有人可见/i;
+  // A form fills first and is sent with its own button; one that sends itself when a choice changes is
+  // not. Its send button must be one a person can see and press, worded as more than an icon or "×",
+  // and the form must send to this site.
+  const sendsItself=node=>[...node.attributes].some(a=>/^(on(change|input|click)|ng-change|data-ng-change|(x-on:|@|v-on:)(change|input|click)|data-action|data-remote|data-turbo(-.+)?|data-(auto)?submit|hx-.+)$/i.test(a.name));
+  const shown=node=>!node.disabled&&!node.hidden&&node.getClientRects().length>0&&getComputedStyle(node).visibility!=='hidden';
+  const sendButton=node=>shown(node)&&(node instanceof HTMLInputElement||(attr(node,'type')||'').toLowerCase()==='submit'||/\p{L}{2,}/u.test(visibleWords(node))&&!/^(×|x|\?|close|help|more|menu|toggle|expand|collapse|关闭|帮助|更多|展开|收起)$/i.test(visibleWords(node)));
+  const filledThenSent=form=>!sendsItself(form)&&!scripted(form)&&siteOf(attr(form,'action')||location.href)===here()
+    &&all(form,'button:not([type]),button[type=submit],input[type=submit],input[type=image]').some(sendButton);
+  const chosenWords=(node,values)=>node instanceof HTMLSelectElement?[...node.options].filter(o=>(values||[]).includes(o.value)).map(o=>`${o.textContent} ${o.value}`).join(' '):'';
+  const formChoice=(node,values)=>((node instanceof HTMLInputElement&&['radio','checkbox'].includes(node.type))||node instanceof HTMLSelectElement)
+    &&node.form instanceof HTMLFormElement&&filledThenSent(node.form)&&attr(node,'role')!=='switch'&&!bound(node)&&!sendsItself(node)&&!scripted(node)&&!node.disabled
+    &&!leading.test(words(chosenWords(node,values)))&&[words(chosenWords(node,values)),allNames(node)].every(said=>!consequential.test(said)&&!commitment.test(said));
   const ordinaryField=node=>(node instanceof HTMLInputElement&&['text','search','email','url','number','tel'].includes(node.type))||node instanceof HTMLTextAreaElement;
   // A search here: a GET form that stays on this site and is marked as a search, or a search region
   // without a form (a script runs it). The field itself must be the search box, not any field in it.
@@ -121,7 +164,9 @@
     if(kind==='drag')return risk('drag','drag and drop');
     if(kind==='hover'||kind==='scroll'||kind==='focus')return null;
     if(!node||node.nodeType!==1)return risk('unknown','an element it could not identify');
-    const target=activated(node),shown=visibleWords(target),label=(shown||iconWords(target)).slice(0,80);
+    // A form control is named the way the user reads it (its label), not by a hidden name.
+    const target=activated(node),field=target instanceof HTMLSelectElement||target instanceof HTMLTextAreaElement||(target instanceof HTMLInputElement&&!['button','submit','reset','image'].includes(target.type));
+    const fieldName=field?controlName(target):'',shown=visibleWords(target),label=(fieldName||shown||controlName(target)||iconWords(target)).slice(0,80);
     const named=()=>attr(target,'aria-label')||attr(target,'name')||'';
     if(kind==='type'){
       if(secretField(target))return risk('secret','a password or security code field');
@@ -140,7 +185,7 @@
       if((key.length===1||key==='Backspace'||key==='Delete')&&ordinaryField(target)&&!secretField(target))return searchBox(target)||!target.value?null:risk('edit',named()||'a field that already has text');
       return risk('action','the '+(key||'unknown')+' key');
     }
-    if(kind==='select')return viewSelect(target)?null:risk('choose',named()||'a choice');
+    if(kind==='select')return viewSelect(target)||formChoice(target,args.values)?null:risk('choose',controlName(target)||named()||'a choice');
     if(kind==='click'||kind==='clickCoords'){
       if(inPageAnchor(target))return consequential.test(label)||leading.test(shown||label)?risk('action',label):null;
       if(plainLink(target)){
@@ -153,6 +198,7 @@
         const searchLike=shown.length<=2||revealing.test(shown)||/\b(go|find)\b|查找|検索|검색/i.test(shown);
         return !overridden&&searchForm(target.form)&&untouched(target.form)&&!consequential.test(label)&&!leading.test(shown)&&searchLike?null:risk('submit',label||'a form');
       }
+      if(formChoice(target))return null;
       if(widget(target))return risk('action',label||'a control');
       if(target.tagName==='SUMMARY'||attr(target,'aria-expanded')!=null||attr(target,'role')==='tab')return consequential.test(shown)&&!revealing.test(shown)?risk('action',label):null;
       if(consequential.test(label)||leading.test(shown||label))return risk('action',label);

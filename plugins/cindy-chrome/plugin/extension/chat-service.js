@@ -8,7 +8,7 @@
   // Cindy accepts 20000 characters of page text per question: one page gets most of it, added tabs share it.
   const PAGE_BUDGET=18000,MAIN_WITH_TABS=10000,TABS_BUDGET=8400,MAX_TABS=3,MAX_QUEUE=5,REQUEST_MAX=480000,MAX_SHOTS=4,MAX_IMAGES=3;
   // The tool calls behind an answer, as Cindy reports them: a kind and what it was used on.
-  const STEP_KINDS=new Set(['search','fetch','run','read','find','edit','browse','agent','tool']),MAX_STEPS=40;
+  const STEP_KINDS=new Set(['search','fetch','run','read','find','edit','browse','agent','tool']),MAX_STEPS=40,MAX_TIMELINE=80,KEEP_TIMELINES=8;
 
   // Runs inside the page, only after Send. Keeps the page's structure as light Markdown: headings,
   // list items, code blocks, table rows and links, so the model reads more than a flat run of words.
@@ -83,6 +83,24 @@
   // What a run waits for, as Cindy summarised it; rendered as text only.
   const interactionOf=v=>v&&typeof v==='object'&&typeof v.ref==='string'&&/^[0-9a-f]{32}$/.test(v.ref)&&['permission','question','plan','other'].includes(v.kind)?v:null;
   const stepsOf=list=>Array.isArray(list)?list.filter(s=>s&&STEP_KINDS.has(s.kind)).slice(0,MAX_STEPS).map(s=>({kind:s.kind,detail:str(s.detail,240)})):[];
+  // The run as Cindy reports it, in order: what the agent said, each step with its outcome, thinking.
+  const TIMELINE_KINDS=new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS]),STEP_STATES=new Set(['running','done','failed','skipped','waiting']);
+  const timelineOf=list=>{
+    if(!Array.isArray(list))return [];
+    const out=[];
+    for(const item of list.slice(0,MAX_TIMELINE+1)){
+      if(item?.type==='text'&&typeof item.text==='string'&&item.text.trim())out.push({type:'text',text:str(item.text,600)});
+      else if(item?.type==='step'&&TIMELINE_KINDS.has(item.kind)&&STEP_STATES.has(item.status))out.push({type:'step',kind:item.kind,detail:str(item.detail,240),status:item.status,
+        ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...(item.status==='failed'&&typeof item.error==='string'&&item.error.trim()?{error:str(item.error,160)}:{})});
+      else if(item?.type==='think'&&Number.isFinite(item.ms)&&item.ms>=1000)out.push({type:'think',ms:Math.round(Math.min(item.ms,36e5))});
+      else if(item?.type==='more'&&Number.isInteger(item.count)&&item.count>0)out.push({type:'more',count:Math.min(item.count,9999)});
+    }
+    return out;
+  };
+  // An answer whose run is no longer kept in full keeps its plain list of steps.
+  const plainSteps=m=>m.steps?.length?m.steps:(m.timeline||[]).filter(item=>item.type==='step').slice(0,MAX_STEPS).map(item=>({kind:STEP_KINDS.has(item.kind)?item.kind:'browse',detail:item.detail}));
+  // A stopped or finished run leaves nothing spinning.
+  const settled=list=>list.map(item=>item.type==='step'&&item.status==='running'?{...item,status:'done'}:item);
 
   function create({chrome,request,cancel,config,openTask,capture,transcript=null,pdfText=null,shrink=null,now=Date.now,uuid=()=>crypto.randomUUID()}){
     const chats=new Map(),tabChats=new Map(),clients=new Set();
@@ -92,7 +110,7 @@
     function revive(c){
       if(!c||typeof c.id!=='string'||!Array.isArray(c.messages))return null;
       const messages=c.messages.filter(m=>m&&typeof m.text==='string'&&(m.role==='user'||m.role==='assistant')).slice(-MAX_MESSAGES)
-        .map(m=>{const steps=stepsOf(m.steps);const {steps:_,shot:__,shots:____,page:___,...rest}=m;const shots=shotsOf(m);const page=m.page&&typeof m.page.url==='string'?{url:str(m.page.url,8192),title:str(m.page.title,500)}:null;return {...rest,...(steps.length?{steps}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
+        .map(m=>{const steps=stepsOf(m.steps),timeline=timelineOf(m.timeline);const {steps:_,timeline:_____,shot:__,shots:____,page:___,...rest}=m;const shots=shotsOf(m);const page=m.page&&typeof m.page.url==='string'?{url:str(m.page.url,8192),title:str(m.page.title,500)}:null;return {...rest,...(steps.length?{steps}:{}),...(timeline.length?{timeline:settled(timeline)}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
       let draft=str(c.draft,QUESTION_MAX);
       // The extension restarted before this question was answered: put it back in the box.
       let restore=null;
@@ -133,7 +151,7 @@
       // so history stays small.
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
       const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,
-        messages:(shots=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.stopped?{stopped:true}:{}),...(m.at?{at:m.at}:{}),...(m.steps?.length?{steps:m.steps}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c))}));
+        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.stopped?{stopped:true}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
       local.set({cindyChats:saved}).catch(()=>{});
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(c=>c.quote||c.tabs.length||c.queue.length)
         .map(c=>[c.id,{quote:c.quote,quotePinned:!!c.quotePinned,tabs:c.tabs,queue:c.queue.map(q=>q.question),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
@@ -142,7 +160,7 @@
     function save(){clearTimeout(saveTimer);saveTimer=setTimeout(persist,250);}
 
     const view=chat=>chat&&{id:chat.id,url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quote:chat.quote,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.shots?.length?{shot:true}:{})})),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
-      pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
+      pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
       canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
     const trashed=new Map();
@@ -153,7 +171,7 @@
     }
     function historyChanged(){for(const c of clients)if(c.history)post(c,{type:'history',items:history()});}
     function publish(chat,{except}={}){for(const c of clients)if(c.chatId===chat.id&&c!==except)post(c,{type:'chat',chat:view(chat)});historyChanged();}
-    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',steps:p?.steps||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
+    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
 
     function fresh(tab){
       const url=str(tab?.url,8192);
@@ -235,7 +253,7 @@
       if(regenerate){replaced=chat.messages.pop();const asked=chat.messages.at(-1);question=asked.text;quote=asked.quote||null;extra=[];shots=sameShots(asked.shots,chat.lastShots)?chat.lastShots:[];}
       else{if(!question)return;chat.messages.push({role:'user',text:question,...(chat.url?{page:{url:chat.url,title:chat.title}}:{}),...(quote?{quote}:{}),...(extra.length?{tabs:extra.map(t=>({title:t.title,url:t.url}))}:{}),...(shots.length?{shots:shots.map(shotView)}:{}),at:now()});if(chat.messages.length===1&&!chat.title)chat.title=question.slice(0,80);}
       const id=uuid(),modelName=str(m.modelName,200),revised=chat.revised===true;
-      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],waiting:false};chat.draft='';chat.notice=null;chat.updated=now();chat.revised=false;
+      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],timeline:[],waiting:false};chat.draft='';chat.notice=null;chat.updated=now();chat.revised=false;
       if(!m.queued&&!regenerate){chat.quote=null;chat.quotePinned=false;chat.tabs=[];chat.shots=[];}
       if(shots.length)chat.lastShots=shots;
       publish(chat);save();
@@ -327,14 +345,18 @@
         const result=await request({
           request:payload(),
           tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,
-          onProgress:p=>{if(!live())return;if(typeof p?.text==='string')chat.pending.text=p.text;if(typeof p?.stage==='string')chat.pending.stage=p.stage;
-            if(Array.isArray(p?.steps))chat.pending.steps=stepsOf(p.steps);chat.pending.waiting=p?.waiting===true;
+          // Words in flight are only what Cindy reports now: once a step starts they are narration in the timeline.
+          onProgress:p=>{if(!live())return;chat.pending.text=typeof p?.text==='string'?p.text:'';if(typeof p?.stage==='string')chat.pending.stage=p.stage;
+            if(Array.isArray(p?.steps))chat.pending.steps=stepsOf(p.steps);if(Array.isArray(p?.timeline))chat.pending.timeline=timelineOf(p.timeline);chat.pending.waiting=p?.waiting===true;
             chat.pending.interaction=chat.pending.waiting?interactionOf(p?.interaction):null;stream(chat);},
         },id);
         if(!live())return;
         if(!result?.ok)throw Object.assign(Error(result?.error||'MODEL_UNAVAILABLE'),{detail:typeof result?.detail==='string'?result.detail.slice(0,300):undefined});
         const steps=stepsOf(result.steps).length?stepsOf(result.steps):chat.pending.steps;
-        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length?{steps,worked:now()-chat.pending.started}:{}),at:now()});
+        // What the agent said last is the answer itself; a live timeline may still hold it as narration.
+        const sofar=chat.pending.timeline.slice();while(sofar.at(-1)?.type==='text')sofar.pop();
+        const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
+        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
         chat.notice=page?.truncated?{key:'partial'}:notice;
       }catch(error){
         if(!live())return;
@@ -361,7 +383,10 @@
     function stop(chat,{notice=true}={}){
       const p=chat?.pending;if(!p)return;
       cancel(p.id);chat.pending=null;
-      if(p.text.trim()||p.steps?.length)chat.messages.push({role:'assistant',text:p.text,model:p.model,stopped:true,...(p.steps?.length?{steps:p.steps,worked:now()-p.started}:{}),at:now()});
+      // A step cut off by Stop did not finish; words already shown as the answer are not narration too.
+      const cut=(p.timeline||[]).map(item=>item.type==='step'&&item.status==='running'?{...item,status:'skipped'}:item);
+      if(p.text.trim())while(cut.at(-1)?.type==='text')cut.pop();
+      if(p.text.trim()||p.steps?.length||cut.length)chat.messages.push({role:'assistant',text:p.text,model:p.model,stopped:true,...(p.steps?.length||cut.length?{worked:now()-p.started}:{}),...(p.steps?.length?{steps:p.steps}:{}),...(cut.length?{timeline:cut}:{}),at:now()});
       if(chat.queue.length)unqueue(chat);
       if(notice)chat.notice={key:'stopped'};
       chat.updated=now();publish(chat);save();

@@ -18,6 +18,17 @@
 <a id="toccount" href="#Syntax">♥ 12</a>
 <input name="Billing"><a id="tocinput" href="#Billing">Billing</a>
 <a name="Notes"></a><a id="tocname" href="#Notes">Notes</a>
+<form id="pizza" action="/post" method="post"><label><input type="radio" name="size" value="medium" id="radioMedium"> Medium</label><label><input type="checkbox" name="topping" value="bacon" id="boxBacon"> Bacon</label>
+<select id="formSelect" name="size2"><option>a</option><option>b</option></select><label><input type="checkbox" name="wipe" id="wipeBox"> Delete my saved addresses</label><input type="checkbox" id="autoBox" onchange="this.form.submit()"><input type="checkbox" role="switch" id="switchBox"><label><input type="checkbox" name="terms" id="termsBox"> I have read the terms</label><fieldset><legend>Crust</legend><label><input type="radio" name="crust" id="crustThin"> Thin</label></fieldset><button id="pizzaSubmit">Submit order</button></form>
+<form id="prefs" action="/prefs" method="post"><fieldset><legend>Language</legend><label><input type="radio" name="lang" id="instantRadio"> English</label></fieldset></form>
+<form id="live" action="/live" method="post" data-turbo-action="advance"><label><input type="checkbox" name="digest" id="liveBox"> Weekly digest</label><button>Save</button></form>
+<form id="masked" action="/masked" method="post"><label><input type="checkbox" id="maskedBox" aria-label="Option 1"> I agree to the terms</label><select id="maskedSelect" name="next"><option value="stay">Stay</option><option value="delete_account">Proceed</option></select><button type="submit">Continue</button></form>
+<form id="ghostSend" action="/ghost" method="post"><label><input type="radio" name="plan" id="ghostRadio"> Monthly</label><button type="submit" style="display:none">Send</button></form>
+<form id="iconOnly" action="/icon" method="post"><label><input type="radio" name="plan2" id="iconRadio"> Yearly</label><button>?</button></form>
+<form id="elsewhere" action="https://other.example/pay" method="post"><label><input type="radio" name="plan3" id="awayRadio"> Weekly</label><button type="submit">Pay</button></form>
+<form id="statusForm" action="/status" method="post"><label>Status: <select id="statusSelect" name="status"><option value="draft">Draft</option><option value="published">Public</option></select></label><button TYPE="SUBMIT">Update</button></form>
+<form id="addForm" action="/add" method="post"><label><input type="checkbox" name="extra" id="addBox"> Add extra cheese</label><button type="submit">Order</button></form>
+<input type="checkbox" id="looseBox"><label><input type="radio" name="theme" id="looseRadio"> Dark mode</label><span id="pickLabel">Delivery time</span><select id="looseSelect" aria-labelledby="pickLabel"><option>now</option><option>later</option></select>
 <a id="railsdel" href="/posts/5" data-method="delete">x</a>
 <a id="turbo" href="/orders/9/submit" data-turbo-method="post">Place order</a>
 <a id="paylink" href="/orders/9/pay">Pay now</a>
@@ -99,6 +110,32 @@ refusedAs('a section link with a Stimulus action still needs the user','tocstim'
 refusedAs('a section link that shows only a count still needs the user','toccount','click',{},'action');
 refusedAs('a # link to a form field of that name is not a section link','tocinput','click',{},'action');
 allowed('a link to an old-style named anchor is low risk','tocname','click');
+allowed('choosing a radio button in a form is low risk','radioMedium','click');
+allowed('ticking a box in a form is low risk','boxBacon','click');
+allowed('picking an option of a list in a form is low risk','formSelect','select',{values:['b']});
+refusedAs('a tick box that submits as soon as it changes still needs the user','autoBox','click',{},'action');
+refusedAs('a switch still needs the user','switchBox','click',{},'action');
+refusedAs('a tick box worded as an action still needs the user','wipeBox','click',{},'action');
+refusedAs('a tick box outside a form still needs the user','looseBox','click',{},'action');
+refusedAs('sending the form still needs the user','pizzaSubmit','click',{},'submit');
+refusedAs('agreeing to terms still needs the user','termsBox','click',{},'action');
+refusedAs('a choice in a form with nothing to send it applies at once and needs the user','instantRadio','click',{},'action');
+refusedAs('a choice in a form a script sends still needs the user','liveBox','click',{},'action');
+refusedAs('a hidden name does not cover a visible promise','maskedBox','click',{},'action');
+check('the card names a control by what the user sees',R.classify($('maskedBox'),'click')?.label==='I agree to the terms');
+refusedAs('an option whose value is an action still needs the user','maskedSelect','select',{values:['delete_account']},'choose');
+allowed('a plain option in the same form is low risk','maskedSelect','select',{values:['stay']});
+refusedAs('a form whose send button is hidden still needs the user','ghostRadio','click',{},'action');
+refusedAs('a form with only an icon button still needs the user','iconRadio','click',{},'action');
+refusedAs('a form that sends to another site still needs the user','awayRadio','click',{},'action');
+allowed('a tick box that starts with an adding word is low risk in a form','addBox','click');
+allowed('a harmless option is not judged by the other options in its label','statusSelect','select',{values:['draft']});
+refusedAs('making something public still needs the user','statusSelect','select',{values:['published']},'choose');
+check('a list in a label is named by the label alone',R.classify($('statusSelect'),'select',{values:['published']})?.label==='Status:');
+allowed('a radio button in a fieldset of a form is low risk','crustThin','click');
+check('a choice in a group is named with its question',R.classify($('instantRadio'),'click')?.label==='Language · English'&&R.classify($('termsBox'),'click')?.label==='I have read the terms');
+check('a control is named by its label, not "a control"',R.classify($('looseRadio'),'click')?.label==='Dark mode');
+check('a list is named by the text it is labelled by',R.classify($('looseSelect'),'select',{values:['later']})?.label==='Delivery time');
 refusedAs('a link that deletes through data-method needs the user','railsdel','click',{},'action');
 refusedAs('a link that posts through Turbo needs the user','turbo','click',{},'action');
 refusedAs('a plain link that pays needs the user','paylink','click',{},'action');

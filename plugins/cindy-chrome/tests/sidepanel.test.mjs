@@ -49,7 +49,7 @@ for (const [name, page] of pages) {
   try {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
-      `--user-data-dir=${profile}`, '--virtual-time-budget=150000', '--dump-dom',
+      `--user-data-dir=${profile}`, '--virtual-time-budget=200000', '--dump-dom',
       address(page),
     ], {encoding: 'utf8', timeout: 60000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');

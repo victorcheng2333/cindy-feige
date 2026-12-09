@@ -976,6 +976,25 @@ async function pageOperation(job) {
     if (el.isContentEditable) return el.textContent.trim() ? ' (filled)' : ' (empty)';
     return '';
   };
+  // A form control is named by the text it is labelled by, as a screen reader names it: its
+  // aria-labelledby text or its <label>, without the text inside other controls in that label (a
+  // list's options, a text area's contents). Inputs are listed by what they are (radio, checkbox,
+  // textbox, button), so "Medium" and "Bacon" are told apart from each other and from a text field.
+  const labelText = el => {
+    const parts = [];
+    const add = node => {
+      const walker = document.createTreeWalker(node,NodeFilter.SHOW_TEXT,{acceptNode:t => { const host = t.parentElement; return !host || host.closest('select,textarea,option,script,style,[hidden]') || notRendered(host) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; }});
+      for (let t = walker.nextNode(); t; t = walker.nextNode()) parts.push(t.nodeValue);
+    };
+    const root = el.getRootNode();
+    for (const id of (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)) { const node = root.getElementById?.(id) || document.getElementById(id); if (node) add(node); }
+    if (!parts.length && (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && el.labels) for (const label of el.labels) add(label);
+    return parts.join(' ').replace(/\s+/g,' ').trim().replace(/\s*[:：]$/,'').slice(0,120);
+  };
+  const pressable = el => el instanceof HTMLInputElement && ['button','submit','reset','image'].includes(el.type);
+  const roleOf = el => (el.getAttribute('role') || '').trim().split(/\s+/)[0] || (el instanceof HTMLInputElement
+    ? (['checkbox','radio'].includes(el.type) ? el.type : pressable(el) ? 'button' : el.type === 'range' ? 'slider' : ['text','search','email','url','tel','number','password'].includes(el.type) ? 'textbox' : 'input')
+    : el.tagName.toLowerCase());
   // Rendered-text extraction that never touches the live DOM: removing and re-inserting nodes fires
   // custom element lifecycle callbacks and MutationObserver, which would make a plain read mutate the
   // page. Rendering is approximated by skipping non-rendered and sensitive subtrees.
@@ -1223,8 +1242,8 @@ async function pageOperation(job) {
         if (!visible(el) || sensitive(el)) continue;
         const ref = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2,'0')).join(''); refs.set(ref,el);
         const editable = el.isContentEditable || el instanceof HTMLTextAreaElement;
-        const name = String(el.getAttribute('aria-label') || el.getAttribute('placeholder') || (editable ? '' : readableText(el,120)) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
-        const line = '['+ref+'] '+(el.getAttribute('role') || el.tagName.toLowerCase())+' '+name+controlState(el);
+        const name = String(el.getAttribute('aria-label') || (pressable(el) ? el.value || el.alt : '') || labelText(el) || el.getAttribute('placeholder') || (editable ? '' : readableText(el,120)) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
+        const line = '['+ref+'] '+roleOf(el)+' '+name.replace(/"/g,"'")+controlState(el);
         if (length+line.length > lengthMax || elements.length >= elementMax) { truncated = true; refs.delete(ref); break; }
         elements.push(line); length += line.length;
       }
@@ -1797,7 +1816,9 @@ async function handle(job,policy,target) {
     if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED') {
       const asked = !!result.approval && chatService.needsApproval(tab.id,{kind:result.kind,label:result.label,site:siteOfUrl(actual.url),token:result.approval});
       delete result.approval;
-      if (!asked) result.message = 'This step has consequences ('+result.kind+': '+result.label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.';
+      // Cindy words its reply to the agent from this: the side panel is asking the user right now.
+      if (asked) result.askedUser = true;
+      else result.message = 'This step has consequences ('+result.kind+': '+result.label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.';
     }
     if (job.payload?.guard === true && result?.allowedByUser === true) chatService.allowanceUsed(tab.id);
     if (!result) return fail('NO_PAGE_RESULT','Chrome returned no result. Check the page before repeating an interaction.',failureState());

@@ -1657,12 +1657,19 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     const otherUserTab = await side({ action: 'act', targetId: `${CLIENT}:8`, request: { kind: 'click', ref: 'r4' } });
     expect(otherUserTab).toMatchObject({ ok: false, errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST' });
 
+    expect(await side({ action: 'act', targetId: '7', request: { kind: 'click', ref: 'r6' } })).toMatchObject({ ok: true, data: { targetId: leasedId } });
+    expect(await side({ action: 'act', targetId: '8', request: { kind: 'click', ref: 'r7' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('未知 targetId'),
+    });
+    expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42, 7]);
+
     leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser' });
     expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r5' } })).toMatchObject({
       ok: false,
       message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
     });
-    expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42]);
+    expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42, 7]);
   });
 
   it('keeps navigate and open on the leased site and tells the agent to hand other links to the user', async () => {
@@ -1746,6 +1753,26 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     });
     expect(result.message).toContain('purchase,「Place order」,网站 shop.test');
     expect(result.message).toMatch(/没有执行.*用户.*自己.*不要重试.*绕过/);
+  });
+
+  it('tells the agent the side panel is asking the user when the extension showed an approval card', async () => {
+    const { fake, side } = leased();
+    fake.responses.set('click', () => ({
+      ok: false,
+      error: 'CONFIRMATION_REQUIRED',
+      execution: 'not_executed',
+      message: 'Needs the user',
+      kind: 'submit',
+      label: 'Send',
+      site: 'shop.test',
+      askedUser: true,
+    }));
+
+    const result = await side({ action: 'act', request: { kind: 'click', ref: 'send' } });
+
+    expect(result).toMatchObject({ ok: false, data: { error: 'CONFIRMATION_REQUIRED', askedUser: true } });
+    expect(result.message).toMatch(/侧边栏已经弹出确认.*不要重试.*结束这次回答.*允许后.*原样执行一次/);
+    expect(result.message).not.toMatch(/自己在页面上完成/);
   });
 
   it('refuses page scripts, debugger commands, network reads, console and dialogs without sending them', async () => {

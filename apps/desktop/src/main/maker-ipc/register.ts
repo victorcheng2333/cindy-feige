@@ -17855,7 +17855,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await service.get(pluginId, request.taskId);
         if (getCurrentDbClientSnapshot() !== snapshot) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
         return { ...(progressRun ? { progressForRun: progressRun.runId } : {}),
-          items: page.items.map(({ id, clientId, role, content, createdAt }) => ({ id: clientId ?? id, role, content, createdAt })),
+          items: page.items.map(({ id, clientId, role, content, toolUseId, createdAt }) => ({
+            id: clientId ?? id, role, content, ...(toolUseId ? { toolUseId } : {}), createdAt })),
           nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
       }
       case 'getRun': return service.getRun(pluginId, request.runId);

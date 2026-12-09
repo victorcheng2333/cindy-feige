@@ -843,6 +843,38 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       expect(progress.waiting).toBeUndefined();
       expect(progress.steps).toEqual(expected);
     }
+    const timeline = [
+      { type: 'more', count: 4 },
+      { type: 'text', text: '先读一下左侧列表。' },
+      { type: 'step', kind: 'page', detail: 'calc() - CSS | MDN', status: 'done', ms: 1200 },
+      { type: 'step', kind: 'click', detail: 'clamp()', status: 'failed', ms: 800, error: 'PAGE_LEASE_ENDED' },
+      { type: 'step', kind: 'wait', detail: '', status: 'skipped' },
+      { type: 'think', ms: 3000 },
+      { type: 'step', kind: 'click', detail: 'Place order', status: 'waiting', ms: 400 },
+    ];
+    bridge.relayProgress(job.id, { stage: 'model', timeline });
+    expect((await c.signed('/learning/result', { id: job.id })).progress.timeline).toEqual(timeline);
+    const timelineCases: unknown[] = [
+      [{ type: 'step', kind: 'shell', detail: 'rm -rf', status: 'done' }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'exploded' }],
+      [{ type: 'text', text: 'x'.repeat(601) }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'failed', error: 'e'.repeat(161) }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'done', ms: -1 }],
+      [{ type: 'html', text: '<b>' }],
+      Array.from({ length: 82 }, () => ({ type: 'think', ms: 1000 })),
+      Array.from({ length: 8 }, () => ({ type: 'text', text: 'x'.repeat(600) })),
+      [{ type: 'think', ms: 1000 }, { type: 'more', count: 2 }],
+      [{ type: 'more', count: 10_000 }],
+      [{ type: 'text', text: '   ' }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'done', error: 'leak' }],
+      'timeline',
+    ];
+    for (const bad of timelineCases) {
+      bridge.relayProgress(job.id, { stage: 'model', text: 'still here', timeline: bad });
+      const progress = (await c.signed('/learning/result', { id: job.id })).progress;
+      expect(progress.timeline).toBeUndefined();
+      expect(progress.text).toBe('still here');
+    }
     for (const progress of [{ stage: 'validating', text: 'x'.repeat(32_769) }, { stage: 'not-a-stage', text: 'leak' }]) {
       bridge.relayProgress(job.id, progress);
       const { stage, text } = (await c.signed('/learning/result', { id: job.id })).progress;

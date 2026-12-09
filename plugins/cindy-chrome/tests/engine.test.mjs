@@ -414,3 +414,134 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.match(sent.at(-1).text,/Do not change files or act on websites unless the user asks/,'without a lease the agent is told not to act');
   console.log('23 ok a page chat leases the tab it may act on');
 }
+
+// 24. a run becomes a timeline: narration, each real step with its outcome, thinking; nothing private
+{
+  const {createTimeline,TIMELINE_MAX}=await import(P+'/translation-task.js');
+  const use=(input,name='mcp__cindy_browser__call_tool')=>({role:'tool_use',createdAt:t+=100,content:JSON.stringify({toolUseId:'u'+t,toolName:name,input})});
+  const done=content=>({role:'tool_result',createdAt:t+=400,content:typeof content==='string'?content:JSON.stringify(content)});
+  const browser=args=>use({name:'browser',args});
+  let t=1000;
+  const tl=createTimeline();
+  for(const m of [
+    {role:'user',createdAt:t,content:'click calc()'},
+    {role:'thinking',createdAt:t+=50,content:JSON.stringify({kind:'thinking',text:'',durationMs:2400})},
+    use({query:'select:mcp__cindy_browser__call_tool'},'ToolSearch'),
+    browser({action:'snapshot',targetId:'2069894892'}),
+    done('<tool_use_error>{"ok":false,"action":"snapshot","errorCode":"BROWSER_RUNTIME_INVALID_REQUEST","message":"未知 targetId 2069894892"}</tool_use_error>'),
+    browser({action:'snapshot',targetId:'t1'}),
+    done({ok:true,action:'snapshot',data:{title:'color-mix() - CSS | MDN',snapshot:'# color-mix()\n## interactive\n- a "calc()" [ref=8ba37bcccf7a6691]\n- textbox "Search" [ref=feed1234]'}}),
+    {role:'assistant',createdAt:t+=10,content:'找到了 calc()，先点开它。'},
+    browser({action:'batch',targetId:'t1',steps:[{action:'act',request:{kind:'click',ref:'8ba37bcccf7a6691'}},{action:'act',request:{kind:'type',ref:'feed1234',text:'my secret password'}},{action:'snapshot'}]}),
+    done('<tool_use_error>'+JSON.stringify({ok:false,action:'batch',completed:1,total:3,failedStep:1,steps:[{ok:true,action:'act'},{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'CONFIRMATION_REQUIRED:这一步有实际后果'}]})+'</tool_use_error>'),
+    use({command:'cat ~/.ssh/id_rsa',description:'Read key'},'Bash'),
+    done('<tool_use_error>cat: secret output here</tool_use_error>'),
+    {role:'assistant',createdAt:t+=10,content:'calc() 用来做运算。'},
+  ])tl.add(m);
+  const live=tl.items();
+  assert.equal(live.at(-1).type,'text','while the run goes on, its latest words are kept');
+  tl.finish(false);
+  const items=tl.items(),json=JSON.stringify(items);
+  assert.deepEqual(items.map(i=>i.type==='step'?i.kind+':'+i.status:i.type),['think','page:failed','page:done','text','click:done','type:failed','page:skipped','run:failed'],json);
+  assert.equal(items[1].error,'未知 targetId 2069894892','the failed read keeps Cindy\'s reason, without the generic code');
+  assert.equal(items[2].detail,'color-mix() - CSS | MDN','a read is named by the page it read');
+  assert.equal(items[4].detail,'calc()','a click is named by the element the page calls it');
+  assert.equal(items[5].detail,'Search','a field is named, never what was typed');
+  assert.ok(!json.includes('secret'),'typed text, commands and command output stay in Cindy');
+  assert.equal(items[7].error,undefined,'a failed command shows no output');
+  assert.equal(items[7].detail,'Read key');
+  assert.ok(items[2].ms>0&&items[0].ms===2400);
+  assert.ok(!items.some(i=>i.type==='text'&&i.text.includes('运算')),'the answer itself is not narration');
+  const big=createTimeline();
+  for(let i=0;i<TIMELINE_MAX+5;i++){big.add(use({action:'tabs'}));}
+  big.finish(true);
+  const capped=big.items();
+  assert.equal(capped.length,TIMELINE_MAX+1);
+  assert.deepEqual(capped[0],{type:'more',count:5},'a long run folds its oldest steps and keeps the newest');
+  assert.ok(capped.slice(1).every(i=>i.status==='failed'),'a failed run leaves no step running');
+  assert.equal(big.steps().length,40,'older panels still get at most 40 plain steps');
+  console.log('24 ok a run becomes a timeline');
+}
+
+// 25. a run as Cindy hands it back: decoded results, each paired with its call by id, held steps
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  let t=5000;
+  const call=(id,input,name='mcp__cindy_browser__call_tool')=>({role:'tool_use',toolUseId:id,createdAt:t+=100,content:{toolUseId:id,toolName:name,input}});
+  const back=(id,content)=>({role:'tool_result',toolUseId:id,createdAt:t+=300,content});
+  const tl=createTimeline();
+  for(const m of [
+    call('q',{query:'select:mcp__cindy_browser__call_tool'},'ToolSearch'),
+    back('q',{matches:['mcp__cindy_browser__call_tool']}),
+    call('a',{name:'browser',args:{action:'snapshot',targetId:'7'}}),
+    call('b',{name:'browser',args:{action:'snapshot',targetId:'7'}}),
+    back('b',{ok:false,action:'snapshot',errorCode:'BROWSER_RUNTIME_NAVIGATION_FAILED',message:'could not open https://shop.example/cart?session=abc123&token=xyz'}),
+    back('a',{ok:true,action:'snapshot',truncated:true,summary:{ok:true,action:'snapshot',data:{title:'Pizza order',snapshot:'- input " (empty)" [ref=empty001]\n- checkbox "Bacon (not checked)" [ref=bacon006]'}}}),
+    call('k',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'click',ref:'bacon006'}}}),
+    back('k',{ok:true,action:'act',afterSnapshot:{ok:true,action:'snapshot',data:{snapshot:'- button "Place order" [ref=place007]'}}}),
+    call('l',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'hover',ref:'place007'}}}),
+    back('l',{ok:true,action:'act'}),
+    call('c',{name:'browser',args:{action:'readResult',resultId:'r1'}}),
+    back('c',{ok:true,action:'readResult',text:'{\\"ok\\":true,\\"data\\":{\\"snapshot\\":\\"\\n- radio \\"Medium\\" [ref=size0002]\\n- button \\"Submit order\\" [ref=send0003]'}),
+    call('d',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'click',ref:'size0002'}}}),
+    back('d',{ok:true,action:'act'}),
+    call('e',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'click',ref:'empty001'}}}),
+    back('e',{ok:true,action:'act'}),
+    call('f',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'select',ref:'nope0004',values:['me@example.com']}}}),
+    back('f',{ok:true,action:'act'}),
+    call('g',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'click',ref:'send0003'}}}),
+    back('g',{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'CONFIRMATION_REQUIRED:这一步有实际后果',data:{error:'CONFIRMATION_REQUIRED',askedUser:true}}),
+    call('i',{name:'browser',args:{action:'snapshot',targetId:'7'}}),
+    back('i','<tool_use_error>'+JSON.stringify({ok:false,action:'snapshot',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'CONTENT_NOT_READY:Expected content did not appear before the deadline. Check sign-in.',data:{error:'CONTENT_NOT_READY'}})+'</tool_use_error>'),
+    call('j',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'scroll'}}}),
+    back('j',{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'SOMETHING_NEW:页面没有响应。请稍后再试,不要换别的方式绕过。'}),
+    call('h',{name:'browser',args:{action:'act',targetId:'7',request:{kind:'type',ref:'pw000005',text:'hunter2'}}}),
+    back('h',{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'CONFIRMATION_REQUIRED:这一步有实际后果',data:{error:'CONFIRMATION_REQUIRED'}}),
+  ])tl.add(m);
+  tl.finish(false);
+  const items=tl.items(),json=JSON.stringify(items);
+  assert.equal(items.find(i=>i.kind==='click')?.detail,'Bacon','a control is named without its state');
+  assert.equal(items.find(i=>i.kind==='hover')?.detail,'Place order','refs from the snapshot a step ends with are named too');
+  items.splice(items.findIndex(i=>i.kind==='click'),1);items.splice(items.findIndex(i=>i.kind==='hover'),1);
+  assert.deepEqual(items.map(i=>i.kind+':'+i.status),['page:done','page:failed','page:done','click:done','click:done','choose:done','click:waiting','page:failed','scroll:failed','type:failed'],json);
+  assert.equal(items[7].error,'CONTENT_NOT_READY','a known failure is passed as its code, for the panel to word');
+  assert.equal(items[8].error,'SOMETHING_NEW:页面没有响应','an unknown failure keeps what happened, not the advice to the agent');
+  assert.equal(items[0].detail,'Pizza order','a decoded result names the page it read');
+  assert.equal(items[1].error,'could not open https://shop.example/cart','an address in a reason loses its query');
+  assert.equal(items[3].detail,'Medium','names come from a snapshot read back in pieces too');
+  assert.equal(items[4].detail,'','a placeholder name is not shown');
+  assert.equal(items[5].detail,'','a chosen value that looks like an address is left out');
+  assert.equal(items[6].error,undefined,'a step the side panel asks about is waiting, not failed');
+  assert.equal(items[9].error,'CONFIRMATION_REQUIRED','a step the user has to take is marked, without Cindy\'s words to the agent');
+  assert.ok(!json.includes('hunter2')&&!json.includes('token')&&!json.includes('me@example'));
+  console.log('25 ok a decoded run pairs results by call');
+}
+
+// 26. edges a review found: quiet steps inside a batch, wide characters, long runs, pieces of a page
+{
+  const {createTimeline,TIMELINE_MAX}=await import(P+'/translation-task.js');
+  let t=9000;
+  const call=(id,args)=>({role:'tool_use',toolUseId:id,createdAt:t+=100,content:{toolUseId:id,toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args}}});
+  const back=(id,content)=>({role:'tool_result',toolUseId:id,createdAt:t+=300,content});
+  const tl=createTimeline();
+  tl.add(call('b',{action:'batch',targetId:'7',steps:[{action:'status'},{action:'act',request:{kind:'click',selector:'#a'}},{action:'act',request:{kind:'click',selector:'#b'}}]}));
+  tl.add(back('b','<tool_use_error>'+JSON.stringify({ok:false,action:'batch',failedStep:2,steps:[{ok:true,action:'status'},{ok:true,action:'act'},{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'ELEMENT_NOT_FOUND:gone',data:{error:'ELEMENT_NOT_FOUND'}}]})+'</tool_use_error>'));
+  tl.add(call('s',{action:'snapshot',targetId:'7',selector:'#main'}));
+  tl.add(call('r',{action:'readResult',resultId:'x'}));
+  tl.add(back('r',{ok:true,action:'readResult',text:'{"ok":true,"data":{"title":"Say \\"hi\\" page","snapshot":"- a'}));
+  tl.add({role:'assistant',createdAt:t+=10,content:'看看 😀'.repeat(200)});
+  tl.add(call('z',{action:'snapshot',targetId:'7'}));
+  tl.add(back('z',{ok:true,action:'snapshot',data:{snapshot:'- select "Preferred language for all of the notices we send you about your account '+'and its billing (selected: English (US))" [ref=lang0008]'}}));
+  tl.add(call('y',{action:'act',targetId:'7',request:{kind:'select',ref:'lang0008',values:['en-US']}}));
+  const items=tl.items();
+  assert.equal(items.at(-1).detail,'Preferred language for all of the notices we send you about your account and its billing','a long name with a bracketed choice is learned without its state');
+  assert.deepEqual(items.slice(0,2).map(i=>i.detail+':'+i.status+':'+(i.error||'')),['#a:done:','#b:failed:ELEMENT_NOT_FOUND'],'a quiet step in a batch does not shift the outcomes after it');
+  assert.equal(items[2].detail,'#main','a read of part of a page names that part');
+  assert.equal(items[3].detail,'Say "hi" page','a page read back in pieces is named by its title');
+  const said=items.find(i=>i.type==='text');
+  assert.ok(said.text.length<=600&&!/[\uD800-\uDBFF]$/.test(said.text),'narration fits Cindy\'s length check and never ends in half a character');
+  const long=createTimeline();
+  for(let i=0;i<TIMELINE_MAX*3;i++){long.add({role:'assistant',createdAt:i,content:'说明 '+i+' '+'字'.repeat(80)});long.add(call('l'+i,{action:'tabs'}));long.add(back('l'+i,{ok:true,action:'tabs'}));}
+  assert.ok(long.items().slice(-6).some(i=>i.type==='text'),'a long run keeps narrating as old narration leaves');
+  console.log('26 ok edges of steps and narration');
+}
