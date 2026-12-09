@@ -27,6 +27,7 @@ export interface UserBrowserPageControl {
 export interface UserBrowserBackendOptions {
   getPageControl(): UserBrowserPageControl | null;
   getTabLease?(taskId: string): BrowserTabLease | undefined;
+  getTaskPermission?(taskId: string): string | undefined;
   getUnavailableReason?(): 'plugin-missing' | 'plugin-updating' | 'plugin-selection-required';
   resolveUploadRoots?(sessionId: string): Promise<string[]>;
   logger: {
@@ -375,17 +376,25 @@ function confirmationRequired(
   const site = pageLabel(job.site, 253);
   const what = [kind, label && `「${label}」`, site && `网站 ${site}`].filter(Boolean).join(',');
   const asked = (job as { askedUser?: unknown }).askedUser === true;
+  const confirm = (job as { review?: unknown }).review === true ? pageLabel((job as { confirm?: unknown }).confirm, 300) : '';
+  const halted = (job as { halted?: unknown }).halted === true;
   return {
     ok: false,
     action,
     errorCode: 'BROWSER_RUNTIME_ACTION_FAILED',
-    message: asked
+    message: halted
+      ? `CONFIRMATION_REQUIRED:这一步开始了但没有完成${what ? `(${what})` : ''}:按下和松开已经发给页面,点击生效前元素变成了有实际后果的操作,所以没有发出点击。页面可能已经对按下做出反应,结果不确定:先重新读取页面核对,再告诉用户这一步需要用户自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`
+      : confirm
+      ? `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},要先经过审批,现在没有执行。如果它正是用户要求的,把同一步原样再做一次,并在 request 里加上 "confirm": ${JSON.stringify(confirm)};Cindy 会对照用户的要求审批,必要时问用户。如果不是用户要求的,就不要做,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`
+      : asked
       ? `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。用户正在看的侧边栏已经弹出确认,问他是否允许这一步。现在不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过;用一句话告诉用户这一步会做什么,然后结束这次回答。用户允许后你会收到消息,届时只把这同一步原样执行一次。`
       : `CONFIRMATION_REQUIRED:这一步有实际后果${what ? `(${what})` : ''},没有执行。请告诉用户这一步需要他自己在页面上完成;不要重试,也不要换别的方式(回车、坐标点击、改地址或打开新页面等)绕过。`,
     data: {
       error: 'CONFIRMATION_REQUIRED',
-      execution: 'not_executed',
+      execution: halted ? 'unknown' : 'not_executed',
+      ...(halted ? { halted: true } : {}),
       ...(asked ? { askedUser: true } : {}),
+      ...(confirm ? { review: true, confirm } : {}),
       ...(kind ? { kind } : {}),
       ...(label ? { label } : {}),
       ...(site ? { site } : {}),
@@ -639,7 +648,11 @@ export class UserBrowserBackend implements BrowserBackend {
     taskId?: string,
   ): Promise<BrowserExtensionJobResult> {
     const body = this.opts.getTabLease && BROWSER_EXTENSION_GUARDED_ACTIONS.includes(kind)
-      ? { ...payload, guard: true }
+      ? {
+          ...payload,
+          guard: true,
+          access: taskId && this.opts.getTaskPermission?.(taskId) === 'bypassPermissions' ? 'full' : 'review',
+        }
       : payload;
     const getLease = this.opts.getTabLease;
     const scope = taskId && getLease ? this.leaseScopes.get(taskId) : undefined;
@@ -1652,7 +1665,9 @@ export class UserBrowserBackend implements BrowserBackend {
             ...extra,
           })
         : this.failureResult(req.action, job);
+    const confirmExtra = scope && typeof request.confirm === 'string' ? { confirm: request.confirm.slice(0, 300) } : {};
     const pointerExtra = {
+      ...confirmExtra,
       ...(request.button ? { button: request.button } : {}),
       ...(request.doubleClick ? { doubleClick: true } : {}),
       ...(request.modifiers?.length ? { modifiers: request.modifiers } : {}),
@@ -1709,6 +1724,7 @@ export class UserBrowserBackend implements BrowserBackend {
             ...(request.submit ? { submit: true } : {}),
             ...(request.key ? { key: request.key } : {}),
             ...(request.values ? { values: request.values } : {}),
+            ...confirmExtra,
           },
           taskId,
         );

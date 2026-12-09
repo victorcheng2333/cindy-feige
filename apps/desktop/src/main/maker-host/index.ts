@@ -468,6 +468,7 @@ import {
   type ProjectSkillLinksPrepHandoffToken,
 } from './shared-global-skills.js';
 import { followReferenceModelPricingAfterProviderChange } from '../usage/referenceModelPricing.js';
+import { setTaskPermissionReader } from '../browser-extension/tab-leases.js';
 import {
   DESKTOP_CAPABILITY_ROUTING_POLICY,
   withHostSuppressedSkillPaths,
@@ -483,6 +484,7 @@ type RemoteCcQuery = Awaited<
 >;
 
 let _maker: Maker | null = null;
+setTaskPermissionReader((taskId) => _maker?.getSession(taskId)?.stablePermissionModeState?.mode ?? undefined);
 setPluginModelPickerAgentProvider(() => listSelectableAgents());
 setPluginRouteAgentStatusProvider(async (agent) => _maker?.getAgentStatus(agent as AgentKind, { binaryOnly: true }));
 let remoteWorkerBridge: ReturnType<typeof createOrcaRemoteWorkerBridge> | null = null;

@@ -10,6 +10,10 @@
 </div>
 <div id="panel" class="ant-picker-dropdown" hidden><table><tr id="days"></tr></table></div>
 <div id="blank">blank area</div>
+<form id="post" action="/post" method="post"><textarea id="body"></textarea><button id="publish" type="submit">发布</button></form>
+<form id="post2" action="/post2" method="post"><button id="publish2" type="submit">发布</button></form>
+<input id="pw" type="password">
+<script src="/plugin/extension/page-risk.js"></script>
 <script>
 // A range picker built the way common UI libraries build theirs: which end it fills follows focus, choosing
 // the start date moves focus to the end field, typed text is taken when the field loses focus or on Enter,
@@ -123,6 +127,116 @@ const fresh = () => { resetPicker(); document.activeElement?.blur?.(); globalThi
     end.focus();
     await act('hover', {selector: '#blank'});
     check('a field the page merely left active is not announced by an unrelated step', toldByCindy === 0 && picker.active === null, state());
+
+    let submits = 0;
+    document.getElementById('post').addEventListener('submit', e => { e.preventDefault(); submits++; });
+    let submits2 = 0;
+    document.getElementById('post2').addEventListener('submit', e => { e.preventDefault(); submits2++; });
+    const asked = await act('click', {selector: '#publish', guard: true});
+    check('with auto-review a step with consequences comes back with a one-time challenge describing it', asked.error === 'CONFIRMATION_REQUIRED' && asked.review === true && /^submit: 发布 #[0-9a-f]{24}$/.test(asked.confirm || '') && !asked.approval && submits === 0, JSON.stringify(asked));
+    const wrong = await act('click', {selector: '#publish', guard: true, confirm: 'submit: 发布'});
+    check('the description alone does not pass', wrong.error === 'CONFIRMATION_REQUIRED' && submits === 0, JSON.stringify(wrong));
+    const elsewhere = await act('click', {selector: '#publish2', guard: true, confirm: asked.confirm});
+    check('the challenge does not pass a control of the same name elsewhere', elsewhere.error === 'CONFIRMATION_REQUIRED' && submits2 === 0, JSON.stringify(elsewhere));
+    const reviewed = await act('click', {selector: '#publish', guard: true, confirm: asked.confirm});
+    check('the same step repeated with its challenge runs', reviewed.ok === true && submits === 1, JSON.stringify(reviewed));
+    const again = await act('click', {selector: '#publish', guard: true, confirm: asked.confirm});
+    check('a challenge is spent once', again.error === 'CONFIRMATION_REQUIRED' && submits === 1, JSON.stringify(again));
+    const typed = await act('type', {selector: '#body', guard: true, text: 'hello', submit: true});
+    const changed = await act('type', {selector: '#body', guard: true, text: 'something else', submit: true, confirm: typed.confirm});
+    check('a challenge does not pass the step with other arguments', typed.review === true && changed.error === 'CONFIRMATION_REQUIRED' && submits === 1, JSON.stringify([typed, changed]));
+    const replaced = await act('click', {selector: '#publish', guard: true});
+    const old = document.getElementById('publish'), copy = old.cloneNode(true); old.replaceWith(copy);
+    const swapped = await act('click', {selector: '#publish', guard: true, confirm: replaced.confirm});
+    check('a challenge does not pass a control the page has replaced', swapped.error === 'CONFIRMATION_REQUIRED' && submits === 1, JSON.stringify(swapped));
+    const publish = () => document.getElementById('publish');
+    const turnsInto = word => { globalThis.CindyAgentCursor = {go: async () => { publish().textContent = word; return true; }}; };
+    const calm = () => { delete globalThis.CindyAgentCursor; publish().textContent = '发布'; };
+    const before = submits;
+    const toReview = await act('click', {selector: '#publish', guard: true});
+    turnsInto('付款');
+    const turned = await act('click', {selector: '#publish', guard: true, confirm: toReview.confirm});
+    check('a reviewed step whose control turns into a payment during the pointer\'s glide is not taken', turned.error === 'CONFIRMATION_REQUIRED' && turned.review !== true && submits === before, JSON.stringify(turned));
+    calm();
+    const stillGood = await act('click', {selector: '#publish', guard: true, confirm: toReview.confirm});
+    check('the challenge is not spent by a step that was refused after the glide', stillGood.ok === true && submits === before + 1, JSON.stringify(stillGood));
+    const R = globalThis.CindyPageRisk, risk = R.classify(publish(), 'click', {}), token = R.remember(risk, publish(), 'click', {});
+    globalThis.__cindyAllowed = {token};
+    turnsInto('付款');
+    const allowedTurned = await act('click', {selector: '#publish', guard: true});
+    check('an OK from the side panel does not pass a control that turned into a payment during the glide', allowedTurned.error === 'CONFIRMATION_REQUIRED' && submits === before + 1, JSON.stringify(allowedTurned));
+    calm(); globalThis.__cindyAllowed = null; globalThis.__cindyRefused = null;
+    const secret = await act('type', {selector: '#pw', guard: true, text: 'x', confirm: 'secret: a password or security code field #' + 'a'.repeat(24)});
+    check('a password never goes to review and a confirmation does not pass it', secret.error === 'CONFIRMATION_REQUIRED' && secret.review !== true && !secret.confirm && document.getElementById('pw').value === '', JSON.stringify(secret));
+    const beforeFull = submits;
+    const full = await act('click', {selector: '#publish', guard: true, auto: true});
+    check('with full access the step runs without asking', full.ok === true && submits === beforeFull + 1, JSON.stringify(full));
+    const fullSecret = await act('type', {selector: '#pw', guard: true, auto: true, text: 'x'});
+    check('with full access a password still asks', fullSecret.error === 'CONFIRMATION_REQUIRED' && document.getElementById('pw').value === '', JSON.stringify(fullSecret));
+
+    const toPay = () => { publish().textContent = '付款'; };
+    const beforeHover = submits;
+    const hovered = await act('click', {selector: '#publish', guard: true});
+    publish().addEventListener('pointerover', toPay, {once: true});
+    const hoverTurned = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
+    check('a reviewed step whose control turns into a payment when the pointer comes over it is not taken', hoverTurned.error === 'CONFIRMATION_REQUIRED' && hoverTurned.execution === 'not_executed' && hoverTurned.review !== true && submits === beforeHover, JSON.stringify(hoverTurned));
+    calm();
+    const hoverCalm = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
+    const hoverAgain = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
+    check('the reviewed step, its control back as it was, then runs once', hoverCalm.ok === true && hoverAgain.error === 'CONFIRMATION_REQUIRED' && submits === beforeHover + 1, JSON.stringify([hoverCalm, hoverAgain]));
+    publish().addEventListener('pointerover', toPay, {once: true});
+    const fullHover = await act('click', {selector: '#publish', guard: true, auto: true});
+    check('with full access a control that turns into a payment when the pointer comes over it still asks', fullHover.error === 'CONFIRMATION_REQUIRED' && submits === beforeHover + 1, JSON.stringify(fullHover));
+    calm();
+    const pressed = await act('click', {selector: '#publish', guard: true});
+    publish().addEventListener('mousedown', toPay, {once: true});
+    const pressTurned = await act('click', {selector: '#publish', guard: true, confirm: pressed.confirm});
+    check('a control that turns into a payment while it is pressed is not clicked, and the press is not called not done', pressTurned.error === 'CONFIRMATION_REQUIRED' && pressTurned.halted === true && pressTurned.execution === 'unknown' && /press and release went to the page/.test(pressTurned.message) && submits === beforeHover + 1, JSON.stringify(pressTurned));
+    calm();
+
+    const unfocus = () => { document.activeElement?.blur?.(); globalThis.__cindyFocus = null; };
+    const turning = document.createElement('input'); turning.id = 'turning'; document.body.append(turning);
+    turning.addEventListener('focus', () => { turning.type = 'password'; }, {once: true});
+    const toSecret = await act('type', {selector: '#turning', guard: true, text: 'plain words'});
+    check('a plain field that turns into a password field when focused is not written', toSecret.error === 'CONFIRMATION_REQUIRED' && toSecret.kind === 'secret' && turning.type === 'password' && turning.value === '', JSON.stringify(toSecret));
+    turning.type = 'text'; unfocus();
+    turning.addEventListener('focus', () => { turning.type = 'password'; }, {once: true});
+    const fullToSecret = await act('type', {selector: '#turning', guard: true, auto: true, text: 'plain words'});
+    check('with full access too', fullToSecret.error === 'CONFIRMATION_REQUIRED' && turning.value === '', JSON.stringify(fullToSecret));
+    turning.type = 'text'; unfocus();
+    turning.addEventListener('focus', () => { turning.readOnly = true; }, {once: true});
+    const toReadOnly = await act('type', {selector: '#turning', guard: true, text: 'plain words'});
+    check('a field that stops taking text when focused is not written', toReadOnly.error === 'INVALID_ELEMENT' && turning.value === '', JSON.stringify(toReadOnly));
+    turning.readOnly = false; unfocus();
+    turning.addEventListener('focus', () => { turning.remove(); }, {once: true});
+    const toGone = await act('type', {selector: '#turning', guard: true, text: 'plain words'});
+    check('a field that goes away when focused is not written', toGone.error === 'ELEMENT_NOT_FOUND' && turning.value === '', JSON.stringify(toGone));
+    const plainField = document.createElement('input'); plainField.id = 'plain-field'; document.body.append(plainField);
+    const plainTyped = await act('type', {selector: '#plain-field', guard: true, text: 'plain words'});
+    check('an ordinary field is written as before', plainTyped.ok === true && plainField.value === 'plain words', JSON.stringify(plainTyped));
+    const lateForm = document.createElement('form'); lateForm.innerHTML = '<input id="late-field">'; document.body.append(lateForm);
+    let lateSubmits = 0; lateForm.addEventListener('submit', e => { e.preventDefault(); lateSubmits++; });
+    const lateField = lateForm.querySelector('#late-field');
+    lateField.addEventListener('input', () => { lateField.type = 'password'; }, {once: true});
+    const lateRun = await act('type', {selector: '#late-field', guard: true, auto: true, text: 'plain words', submit: true});
+    check('a field that turns into a password field as the text goes in is not submitted, and says so', lateRun.ok === true && lateRun.submitted === false && lateSubmits === 0, JSON.stringify(lateRun));
+    plainField.remove(); lateForm.remove(); unfocus();
+
+    fresh();
+    const host = document.createElement('div'); document.body.append(host);
+    const shadow = host.attachShadow({mode: 'open'});
+    shadow.innerHTML = '<input id="first" placeholder="first"><input id="second" placeholder="second">';
+    const first = shadow.getElementById('first'), second = shadow.getElementById('second');
+    first.focus(); globalThis.__cindyFocus = null;
+    await act('press', {key: 'Tab'});
+    check('Tab inside a component moves to its next field', shadow.activeElement === second, String(shadow.activeElement?.id || document.activeElement?.id));
+    await act('press', {key: 'Tab', modifiers: ['Shift']});
+    check('Shift+Tab inside a component moves back to its first field', shadow.activeElement === first, String(shadow.activeElement?.id || document.activeElement?.id));
+    const odd = document.createElement('div'); odd.tabIndex = -1; odd.textContent = 'not in the order'; document.body.append(odd);
+    odd.focus(); globalThis.__cindyFocus = null;
+    await act('press', {key: 'Tab'});
+    check('Tab from a control the order cannot place leaves focus where it is', document.activeElement === odd, String(document.activeElement?.id || document.activeElement?.tagName));
+    host.remove(); odd.remove();
 
     fresh();
     pageFocused = true;

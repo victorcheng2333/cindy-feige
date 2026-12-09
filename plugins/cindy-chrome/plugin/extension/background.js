@@ -442,11 +442,7 @@ function siteOfUrl(url) {
 }
 // The side panel's "act without asking" choice is made per site and kept with the extension's settings;
 // the user takes it back from the panel's switch or its settings.
-async function agentActsAlone(url) {
-  const sites = (await chrome.storage.local.get('cindyAgentAutoSites').catch(() => ({}))).cindyAgentAutoSites;
-  const site = siteOfUrl(url);
-  return !!site && Array.isArray(sites) && sites.includes(site);
-}
+
 function guardedRefusal(url,kind,label) {
   return {ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind,label,site:siteOfUrl(url) || '',message:'This step has consequences ('+kind+': '+label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.'};
 }
@@ -1084,37 +1080,83 @@ async function pageOperation(job) {
   // consequences, such as sending, buying, deleting, signing in or typing a secret, is not taken: the
   // result says what it was, and the user does that step.
   const guarded = job.payload?.guard === true;
-  // With auto mode on for this site, the user lets the agent act without asking, except where page-risk
-  // says a step always asks (passwords, codes, money, closing an account, uploads, leaving the site). The
-  // job stays guarded: no uploads, nothing in a frame from another site, and the lease keeps it on this site.
+  // With full access the user lets the agent act without asking, except where page-risk says a step
+  // always asks (passwords, codes, money, closing an account, uploads, leaving the site). The job stays
+  // guarded: no uploads, nothing in a frame from another site, and the lease keeps it on the chat's sites.
   const asks = guarded && job.payload?.auto !== true;
+  // With auto-review (the default), a step with consequences is first refused with a one-time challenge
+  // (see page-risk); the agent repeats it with that challenge, Cindy has the repeated call reviewed
+  // against the user's request (asking the user when the review wants to), and the page runs it only for
+  // the same element, arguments and document, once.
+  const confirmed = typeof a.confirm === 'string' ? a.confirm : null;
   // page-risk.js is injected before a guarded job; without it, nothing is taken.
-  let allowedByUser = false, approval = null;
-  const riskOf = (node,kind) => {
+  // The risk is judged before the pointer's glide and again after it, where an allowance (the user's OK
+  // from the side panel, or a reviewed challenge) is only looked at, and once more right before the step
+  // takes effect, after the pointer came over the element or the field took focus, against what the
+  // element is then: only there is an allowance spent (see commit). Nothing skips that last judgement.
+  let allowedByUser = false, approval = null, review = null, spent = null;
+  const riskOf = (node,kind,spend = false) => {
     if (!guarded) return null;
     const R = globalThis.CindyPageRisk;
     if (!R) return {kind:'unchecked',label:'the safety check is missing'};
     const risk = R.classify(node,kind,a);
     if (!risk) return null;
     if (!asks && !R.alwaysAsks?.(risk)) return null;
-    if (R.allowOnce?.(risk,node,kind,a)) { allowedByUser = true; return null; }
+    if (R.allowOnce?.(risk,node,kind,a,spend)) { if (spend) { allowedByUser = true; spent = risk; } return null; }
+    if (asks && R.reviewable?.(risk)) {
+      if (confirmed !== null && R.redeem?.(risk,node,kind,a,spend)) { if (spend) { allowedByUser = true; spent = risk; } return null; }
+      review = R.challenge?.(risk,node,kind,a) || null;
+      return risk;
+    }
     approval = R.remember?.(risk,node,kind,a) || null;
     return risk;
   };
-  const refused = risk => ({ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind:risk.kind,label:risk.label,site:location.hostname,...(approval ? {approval} : {}),message:'This step has consequences ('+risk.kind+': '+risk.label+') and was not taken. '+(approval ? 'The side panel now asks the user whether to allow it. Do not retry it or work around it: say in one sentence what it would do. If the user allows it, you will get a message saying so, and may then take this same step once.' : 'Ask the user to do it themselves; do not retry it or work around it.')});
+  const refused = risk => ({ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind:risk.kind,label:risk.label,site:location.hostname,...(approval ? {approval} : {}),...(review ? {review:true,confirm:review} : {}),message:'This step has consequences ('+risk.kind+': '+risk.label+') and was not taken. '+(review
+    ? 'If it is what the user asked for, take the same step once more with request.confirm set to '+JSON.stringify(review)+': Cindy reviews it against the user\'s request and asks the user when needed. Otherwise do not take it or work around it.'
+    : approval ? 'The side panel now asks the user whether to allow it. Do not retry it or work around it: say in one sentence what it would do. If the user allows it, you will get a message saying so, and may then take this same step once.' : 'Ask the user to do it themselves; do not retry it or work around it.')});
   // The glide takes a moment, so everything checked before it is checked again after it: the user may
-  // have pressed Stop, the page may have moved on, or the element may have changed into something else.
-  // A step the user allowed keeps that allowance (it was spent on this very step).
-  const settle = async (where,kind,node,step) => {
-    if (!(await glide(where,kind))) return fail('STOPPED','The user stopped Cindy on this page. This step was not taken.');
+  // have pressed Stop, the page may have moved on, or the element may have changed into something else
+  // (2026-12-09: a reviewed "Delete" that became "Pay" during the glide).
+  const present = node => {
     if (location.href !== expectedUrl) return fail('PAGE_CHANGED','The page navigated. Read it again before acting.');
     if (!node) return null;
     if (!node.isConnected || !visible(node)) return fail('ELEMENT_NOT_FOUND','The element went away. Read the page again and choose a visible element.');
     if (node.disabled) return fail('ELEMENT_DISABLED','This element is disabled.');
-    if (allowedByUser) return null;
+    return null;
+  };
+  const settle = async (where,kind,node,step) => {
+    if (!(await glide(where,kind))) return fail('STOPPED','The user stopped Cindy on this page. This step was not taken.');
+    const gone = present(node);
+    if (gone || !node) return gone;
     const late = riskOf(node,step);
     return late ? refused(late) : null;
   };
+  // A step is prepared before it takes effect: the pointer comes over the element, or the field takes
+  // focus. The page hears of that and may change the element in answer (2026-12-09: a reviewed "Delete"
+  // that became "Pay" on pointerover, a plain field that became a password field on focus), so what the
+  // element is now is judged once more, hard limits included, and an allowance is spent, right before
+  // the press, the written text or the key. Nothing has taken effect when this refuses.
+  const commit = (node,kind) => {
+    const gone = present(node);
+    if (gone) return gone;
+    const late = riskOf(node,kind,true);
+    return late ? refused(late) : null;
+  };
+  // Once the step has begun (the button is down, the text is in), the page may still change the element
+  // before the click or the submission that completes it. It completes only while the element is what
+  // was allowed, or something that needs no allowance; otherwise it stops there, with a fresh refusal.
+  // Before a submission only the hard limits are looked at: the text just written is what it should be.
+  const still = (node,kind,hardOnly = false) => {
+    if (!guarded) return null;
+    const R = globalThis.CindyPageRisk;
+    if (!R) return {kind:'unchecked',label:'the safety check is missing'};
+    const risk = R.classify(node,kind,a);
+    if (!risk || (!asks && !R.alwaysAsks?.(risk)) || (hardOnly && !R.alwaysAsks?.(risk))) return null;
+    return spent && spent.kind === risk.kind && spent.label === risk.label ? null : risk;
+  };
+  // The press itself went to the page (pointerdown, mousedown, mouseup), and a page may act on those, so
+  // the step's outcome is unknown, not "not executed": only the click was held back.
+  const halted = risk => ({ok:false,error:'CONFIRMATION_REQUIRED',execution:'unknown',kind:risk.kind,label:risk.label,site:location.hostname,halted:true,...(allowedByUser ? {allowedByUser:true} : {}),message:'This step was begun but not completed: the press and release went to the page, then, before the click, the element changed into something with consequences ('+risk.kind+': '+risk.label+'), so the click was not sent. The page may already have reacted to the press: read it again to check. Ask the user to do this step themselves; do not retry it or work around it.'});
   // Chrome tells a page about focus only while the page itself has focus. While the user types in the side
   // panel or works in another app, focus() moves silently, so widgets that follow focus never hear of it: a
   // date range stays on its start date, a field never commits what was typed into it (2026-12-09: TapTap's
@@ -1170,12 +1212,26 @@ async function pageOperation(job) {
     tellFocus(true);
   };
   // Tab moves focus to the next control in the page's tab order (Shift+Tab to the one before), as the key
-  // does for a person; a page that handles Tab itself cancels the key and keeps its own order.
+  // does for a person, through open shadow roots too (a component's own fields follow its host). A page
+  // that handles Tab itself cancels the key and keeps its own order, and when the focused control is not
+  // one this order can place, focus is left where it is rather than sent somewhere unrelated.
+  const tabOrder = () => {
+    const found = [];
+    const walk = scope => {
+      for (const el of scope.querySelectorAll('*')) {
+        if (el.matches(FOCUSABLE)) found.push(el);
+        if (el.shadowRoot) walk(el.shadowRoot);
+      }
+    };
+    walk(document);
+    return found.filter(n => n.tabIndex >= 0 && !n.disabled && !(n instanceof HTMLInputElement && n.type === 'hidden') && visible(n) && !notRendered(n));
+  };
   const tabTo = back => {
-    const order = [...document.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && !(n instanceof HTMLInputElement && n.type === 'hidden') && visible(n) && !notRendered(n));
+    const order = tabOrder();
     const ranked = [...order.filter(n => n.tabIndex > 0).sort((x,y) => x.tabIndex-y.tabIndex),...order.filter(n => n.tabIndex === 0)];
     if (!ranked.length) return;
-    const at = ranked.indexOf(deepActive());
+    const active = deepActive(), at = ranked.indexOf(active);
+    if (active && at < 0) return;
     const next = ranked[at < 0 ? (back ? ranked.length-1 : 0) : (at+(back ? -1 : 1)+ranked.length) % ranked.length];
     next.focus?.({preventScroll:true});
     tellFocus(true);
@@ -1434,11 +1490,14 @@ async function pageOperation(job) {
         const moved = await settle(p,'click',null,'clickCoords');
         if (moved) return moved;
         if (hit(p) !== target) return fail('ELEMENT_NOT_FOUND','The page changed under that point. Read it again before acting.');
-        if (!allowedByUser) { const late = riskOf(target,'clickCoords'); if (late) return refused(late); }
+        const late = commit(target,'clickCoords');
+        if (late) return late;
         started = true;
         fire('pointerdown',p,target);
         if (target.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,composed:true,clientX:p.x,clientY:p.y,button,buttons:1,view:window,...keys}))) pressFocus(target);
         for (const type of ['pointerup','mouseup']) fire(type,p,target);
+        const changed = still(target,'clickCoords');
+        if (changed) return halted(changed);
         if (button === 2) fire('contextmenu',p,target);
         else { fire('click',p,target); if (a.doubleClick) { fire('click',p,target); fire('dblclick',p,target); } }
         tellFocus(); watchFocus();
@@ -1465,7 +1524,7 @@ async function pageOperation(job) {
       if (moved) return moved;
       started = true; (el || window).scrollBy(0,600);
     } else {
-      if (action === 'press' && !el) el = document.activeElement;
+      if (action === 'press' && !el) el = deepActive() || document.activeElement;
       if (!el || !el.isConnected || !visible(el)) return fail('ELEMENT_NOT_FOUND','Read the page again and choose a visible element.');
       if (el.disabled) return fail('ELEMENT_DISABLED','This element is disabled.');
       const risk = riskOf(el,action);
@@ -1484,11 +1543,15 @@ async function pageOperation(job) {
       if (action === 'click') {
         started = true;
         approach();
+        const late = commit(el,'click');
+        if (late) return late;
         // As in Chrome, a cancelled pointerdown suppresses the mouse events and the focus change; click follows.
         const down = pointer('pointerdown',{buttons:1,detail:1});
         if (down && pointer('mousedown',{buttons:1,detail:1})) pressFocus(el);
         pointer('pointerup',{detail:1});
         if (down) pointer('mouseup',{detail:1});
+        const changed = el.isConnected && still(el,'click');
+        if (changed) return halted(changed);
         // No automatic Enter afterwards: a page may update its state later than we can tell, and a second
         // toggle would close what the click just opened. The caller reads the page and chooses the keyboard.
         if (el.isConnected) el.click();
@@ -1502,18 +1565,26 @@ async function pageOperation(job) {
       else if (action === 'select') {
         if (!(el instanceof HTMLSelectElement)) return fail('INVALID_ELEMENT','Select requires a native select element.');
         if (a.values.some(v => ![...el.options].some(o => o.value === v))) return fail('OPTION_NOT_FOUND','One of the requested option values does not exist.');
+        const late = commit(el,'select');
+        if (late) return late;
         started = true;
         for (const opt of el.options) opt.selected = a.values.includes(opt.value);
         el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
       } else if (action === 'type') {
-        if (el.readOnly || (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement) && !el.isContentEditable)) return fail('INVALID_ELEMENT','Choose an editable text field.');
+        const editable = () => !el.readOnly && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable);
+        if (!editable()) return fail('INVALID_ELEMENT','Choose an editable text field.');
         started = true; el.focus(); tellFocus(true);
+        const late = commit(el,'type');
+        if (late) return late;
+        if (!editable()) return fail('INVALID_ELEMENT','The field stopped taking text when it was focused. Read the page again.');
         if (el.isContentEditable) el.textContent = a.text;
         else Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,'value').set.call(el,a.text);
         el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
         const now = el.isContentEditable ? el.textContent : el.value;
         readback = now === a.text ? {fieldHolds:'exactly the typed text'} : {fieldHolds:'different text',fieldLength:String(now || '').length,note:'The page changed what was typed (formatting, a length limit or a script). Read the page again before relying on it.'};
         if (a.submit) {
+          const changed = still(el,'type',true);
+          if (changed) { tellFocus(); watchFocus(); return {ok:true,execution:'executed',url:location.href,kind:action,...readback,submitted:false,...(allowedByUser ? {allowedByUser:true} : {}),note:'The text was written but not submitted: when it went in, the field turned into something with consequences ('+changed.kind+': '+changed.label+'). Ask the user to check it and submit it themselves; do not submit it another way.'}; }
           // One submission mechanism, never both synthetic Enter and requestSubmit (double-send).
           if (el.form) el.form.requestSubmit();
           else for (const type of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true,composed:true}));
@@ -1521,6 +1592,8 @@ async function pageOperation(job) {
       } else if (action === 'press') {
         started = true;
         el.focus?.({preventScroll:true}); tellFocus(true);
+        const late = commit(el,'press');
+        if (late) return late;
         const named = {
           Enter:['Enter','Enter',13], ' ':[' ','Space',32], Space:[' ','Space',32],
           Tab:['Tab','Tab',9], Escape:['Escape','Escape',27], Esc:['Escape','Escape',27],
@@ -1920,19 +1993,21 @@ async function handle(job,policy,target) {
       return guardedRefusal(actual.url,'frame','a part of the page from another site');
     const inFrame = done => frame && done?.url ? {...done,url:actual.url,frameUrl:frame.url} : done;
     if (job.action === 'upload' && job.payload.op) return inFrame(await chunkedUpload(tab.id,frame?.documentId || documentId,job.payload,() => fetchJSON(target.base,'/authorize',target.session,{id:job.id,url:(frameAddress || actual.url).slice(0,PAGE_URL_MAX),dispatch:true})));
-    // Auto mode is read when the step runs, so switching it in the side panel applies to the next step.
-    const step = job.payload?.guard === true && await agentActsAlone(actual.url) ? {...job,payload:{...job.payload,auto:true}} : job;
+    // How the step may go is the task's own permission as Cindy runs it right now (full access or
+    // auto-review), sent with each step; the side panel's switch only chooses it for the next question.
+    const step = job.payload?.guard === true ? {...job,payload:{...job.payload,auto:job.payload.access === 'full'}} : job;
     const raw = inFrame(await runPageOperation(step,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target,frameAddress));
     const result = sanitizeResult(raw);
     // A refused step goes to the side panel for the user's OK; an allowed one has been spent.
-    if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED') {
+    // A step left to Cindy's review goes back to the agent with its confirmation, not to the side panel.
+    if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED' && result.review !== true) {
       const asked = !!result.approval && chatService.needsApproval(tab.id,{kind:result.kind,label:result.label,site:siteOfUrl(actual.url),token:result.approval});
       delete result.approval;
       // Cindy words its reply to the agent from this: the side panel is asking the user right now.
       if (asked) result.askedUser = true;
-      else result.message = 'This step has consequences ('+result.kind+': '+result.label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.';
+      else if (!result.halted) result.message = 'This step has consequences ('+result.kind+': '+result.label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.';
     }
-    if (job.payload?.guard === true && result?.allowedByUser === true) chatService.allowanceUsed(tab.id);
+    if (job.payload?.guard === true && result?.allowedByUser === true && typeof job.payload.confirm !== 'string') chatService.allowanceUsed(tab.id);
     if (!result) return fail('NO_PAGE_RESULT','Chrome returned no result. Check the page before repeating an interaction.',failureState());
     if (result.url && !P.check(policy,job.action,result.url).ok) return fail('REDIRECT_BLOCKED','The page moved to a blocked site. No content is returned; verify the action manually.',failureState());
     return result?.error && navigating ? {...result,execution:'unknown'} : result;

@@ -71,6 +71,18 @@ const service=CindyChatService.create({
         setTimeout(()=>resolve({ok:true,text:'Lost: '+r.instruction,model:'test-model'}),400);
         return;
       }
+      if(r.instruction?.includes('RETRYCINDY')){
+        setTimeout(()=>resolve({ok:true,text:'Retry: '+r.instruction,model:'test-model',permission:'ask',unasked:'RETRY_IN_CINDY'}),300);
+        return;
+      }
+      if(r.instruction?.includes('UNASKED')){
+        setTimeout(()=>resolve({ok:true,text:'Unasked: '+r.instruction,model:'test-model',permission:'ask',unasked:'TASK_BUSY'}),300);
+        return;
+      }
+      if(r.instruction?.includes('LIMITED')){
+        setTimeout(()=>resolve({ok:true,text:'Limited: '+r.instruction,model:'test-model',permission:'review',timeline:[{type:'step',kind:'click',detail:'Publish',status:'skipped',error:'REVIEW_REQUIRED'},{type:'step',kind:'click',detail:'Publish',status:'done'}]}),300);
+        return;
+      }
       if(r.instruction?.includes('HELD')){
         const read={type:'step',kind:'page',detail:'Pizza order',status:'done'},writing='正在写的**回答**';
         setTimeout(()=>message.onProgress?.({stage:'generating',text:writing,timeline:[read,{type:'text',text:writing}]}),100);
@@ -557,19 +569,35 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     $('stop').click();await wait(300);
     check('a stop that cannot be checked is not reported as stopped',!d().querySelector('.assistant-live')&&$('status').textContent.includes('没有确认停止'),$('status').textContent);
     noStateFeature=false;await wait(answerDelay+200);
-    // The composer's switch: the agent asks first by default, or acts without asking; the question says which.
-    const autoOn=()=>(localStore.cindyAgentAutoSites||[]).includes('a.example');
-    check('pages are worked on asking first by default',d().querySelector('#act .act-label')?.textContent==='先问我'&&!autoOn());
+    // The composer's switch, the same two modes as a task in Cindy: auto-review by default, or full access.
+    // It is one choice for every chat, not tied to a site, so the menu has no site line above it.
+    const fullOn=()=>localStore.cindyAgentMode==='full';
+    check('chats run with auto-review by default',d().querySelector('#act .act-label')?.textContent==='自动审批'&&!fullOn());
     d().getElementById('act').click();await wait(40);
     const actItems=[...d().querySelectorAll('#menu .menu-item')];
-    check('the switch offers asking first or acting without asking',actItems.length===2&&actItems[1].textContent.includes('自动操作'),d().getElementById('menu').textContent);
+    check('the switch offers auto-review or full access, worded as in Cindy, with no site above them',actItems.length===2&&actItems[0].textContent.includes('自动审批')&&actItems[0].textContent.includes('操作由 AI 模型审批')&&actItems[1].textContent.includes('完全访问')&&!d().getElementById('menu').textContent.includes('a.example'),d().getElementById('menu').textContent);
     actItems[1]?.click();await wait(60);
-    check('acting without asking is kept for this site and shown',autoOn()&&localStore.cindyAgentAutoSites.length===1&&d().querySelector('#act .act-label')?.textContent==='自动操作'&&d().getElementById('act').classList.contains('auto')&&d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentAutoSites));
+    check('full access is kept for every chat and shown',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().querySelector('#act .act-label')?.textContent==='完全访问'&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
     await submit(f,'Fill the form for me');
-    const autoCtx=JSON.parse(requests.at(-1).request.context);
-    check('a question about the page says the agent may act without asking',autoCtx.auto===true&&autoCtx.tab?.id>0,requests.at(-1).request.context);
+    const fullCtx=JSON.parse(requests.at(-1).request.context);
+    check('a question says the chat has full access',fullCtx.full===true,requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    await submit(f,'LIMITED run');await wait(700);
+    const limitedAnswer=[...d().querySelectorAll('.message.assistant, .assistant')].filter(n=>n.textContent.includes('Limited: LIMITED run')).at(-1);
+    check('an answer Cindy ran with less than full access says so on the answer itself',!!limitedAnswer&&limitedAnswer.textContent.includes('按自动审批运行'),limitedAnswer?.outerHTML?.slice(0,400));
+    check('a step handed to review reads as sent to review, not as failed',!!limitedAnswer&&limitedAnswer.textContent.includes('先交给 Cindy 审批'),limitedAnswer?.outerHTML?.slice(0,600));
+    await wait(answerDelay+200);
+    await submit(f,'UNASKED run');await wait(700);
+    const unaskedAnswer=[...d().querySelectorAll('.message.assistant, .assistant')].filter(n=>n.textContent.includes('Unasked: UNASKED run')).at(-1);
+    const unaskedTag=unaskedAnswer&&[...unaskedAnswer.querySelectorAll('.tag')].find(t=>t.textContent==='按逐项确认运行');
+    check('an answer Cindy could not ask the user about says so, and that the next question asks again',!!unaskedTag&&unaskedTag.title.includes('没能向你申请')&&$('status').textContent.includes('下次提问会再试'),JSON.stringify({tag:unaskedTag?.title,status:$('status').textContent}));
+    await wait(answerDelay+200);
+    await submit(f,'RETRYCINDY run');await wait(700);
+    const retryAnswer=[...d().querySelectorAll('.message.assistant, .assistant')].filter(n=>n.textContent.includes('Retry: RETRYCINDY run')).at(-1);
+    const retryTag=retryAnswer&&[...retryAnswer.querySelectorAll('.tag')].find(t=>t.textContent==='按逐项确认运行');
+    check('an answer whose earlier request failed points to asking again in Cindy, not to the next question',!!retryTag&&retryTag.title.includes('在 Cindy 中打开这个对话')&&$('status').textContent.includes('可以在那里重新申请')&&!$('status').textContent.includes('下次提问'),JSON.stringify({tag:retryTag?.title,status:$('status').textContent}));
     d().getElementById('act').click();await wait(40);[...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(60);
-    check('asking first can be chosen again',!autoOn()&&d().querySelector('#act .act-label')?.textContent==='先问我');
+    check('auto-review can be chosen again',!fullOn()&&d().querySelector('#act .act-label')?.textContent==='自动审批');
     await wait(answerDelay+200);
     // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
     const savedDelay=answerDelay;answerDelay=3200;
@@ -700,6 +728,22 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const shownAfter=rseen.filter(m=>m.type==='chat').at(-1)?.chat;
     check('after the extension is reloaded its run is read on and the tab shows that chat again',reloadReads.length===1&&reloadReads[0].attach===true&&shownAfter?.id===fresh&&shownAfter?.messages.at(-2)?.text==='asked before the reload'&&shownAfter?.messages.at(-1)?.text==='read on after the reload',JSON.stringify({reads:reloadReads.length,id:shownAfter?.id===fresh,last:shownAfter?.messages.slice(-2).map(m=>m.text)}));
     portA[0].postMessage({type:'stop',chatId:fresh});await wait(100);answerDelay=1500;
+    // A turn keeps the mode it was asked in across a reload: an answer read on afterwards says it ran with
+    // less than that, whatever the switch says by then.
+    const modeBefore=localStore.cindyAgentMode;
+    localStore.cindyAgentMode='full';answerDelay=5000;portA[0].postMessage({type:'ask',chatId:fresh,question:'asked with full access'});await wait(500);
+    const keptMode=localStore.cindyChatRunning?.[fresh]?.full;
+    localStore.cindyAgentMode='auto';
+    const lessRun=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async()=>({ok:true,text:'read on with less',model:'m',permission:'review'})});
+    await lessRun.load();await wait(50);const lessChat=lessRun._chats.get(fresh);
+    check('a turn asked with full access and run with auto-review says so when read on after a reload, whatever the switch says now',keptMode===true&&lessChat?.messages.at(-1)?.text==='read on with less'&&lessChat.messages.at(-1).limited==='review'&&lessChat.notice?.key==='permissionLimited',JSON.stringify({keptMode,last:lessChat?.messages.at(-1),notice:lessChat?.notice}));
+    portA[0].postMessage({type:'stop',chatId:fresh});await wait(100);answerDelay=1500;localStore.cindyAgentMode=modeBefore;
+    const legacyStore={cindyChats:[{id:'legacy-limited',url:'https://c.example/',messages:[{role:'user',text:'q'},{role:'assistant',text:'a',limited:true}],created:1,updated:1}]};
+    const legacy=CindyChatService.create({chrome:{storage:{local:storage(legacyStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:()=>new Promise(()=>{})});
+    await legacy.load();
+    check('an answer an earlier version marked as run with less keeps that mark',legacy._chats.get('legacy-limited')?.messages.at(-1)?.limited==='review',JSON.stringify(legacy._chats.get('legacy-limited')?.messages.at(-1)));
     // A long chat keeps how it began and what was asked along the way, past the message limit and a restart.
     {
       const longStore={},longSession={},longReqs=[];tabs[9]={id:9,url:'https://long.example/page',title:'Long',active:false,windowId:1};

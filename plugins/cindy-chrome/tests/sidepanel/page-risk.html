@@ -215,7 +215,12 @@ allowed('arrow keys on the page are low risk','plain','press',{key:'ArrowDown'})
 refusedAs('arrow keys on a slider need the user','slider','press',{key:'ArrowRight'},'action');
 refusedAs('End on a range input needs the user','range','press',{key:'End'},'action');
 allowed('Escape is low risk','plain','press',{key:'Escape'});
-allowed('a click on a bar between controls that shows no pointer is no step','filterBar','clickCoords');
+check('a click on a bar between controls is judged, named as a spot between controls',R.classify($('filterBar'),'clickCoords')?.kind==='action'&&R.classify($('filterBar'),'clickCoords')?.label==='a spot between controls',JSON.stringify(R.classify($('filterBar'),'clickCoords')));
+{
+  const scripted=document.createElement('div');scripted.textContent='运行工作流';let ran=0;scripted.onclick=()=>{ran++;};document.body.append(scripted);
+  check('a plain element with a click handler set from script is judged like a control',R.classify(scripted,'click')?.kind==='action'&&R.classify(scripted,'clickCoords')?.kind==='action'&&ran===0);
+  scripted.remove();
+}
 refusedAs('a card that shows a pointer still asks','pointerCard','click',{},'action');
 refusedAs('an element with a click handler in its markup still asks','handlerCard','click',{},'action');
 refusedAs('an element that takes focus still asks','focusCard','click',{},'action');

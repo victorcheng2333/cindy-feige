@@ -65,6 +65,7 @@ export interface BrowserActRequest {
   y?: number;
   text?: string;
   submit?: boolean;
+  confirm?: string;
   slowly?: boolean;
   key?: string;
   delayMs?: number;

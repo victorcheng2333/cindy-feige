@@ -1579,6 +1579,7 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     lease?: Partial<BrowserTabLease> | null;
     instanceId?: string;
     tabs?: Record<string, Tab[]>;
+    permission?: () => string | undefined;
   } = {}) {
     const tabs = options.tabs ?? {
       [CLIENT]: [
@@ -1606,6 +1607,7 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     const b = new UserBrowserBackend({
       getPageControl: () => control,
       getTabLease: (taskId) => leases.get(taskId),
+      ...(options.permission ? { getTaskPermission: options.permission } : {}),
       reconnectWaitMs: 0,
       logger: { info: vi.fn(), warn: vi.fn() },
     });
@@ -1842,6 +1844,56 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     });
     expect(result.message).toContain('purchase,「Place order」,网站 shop.test');
     expect(result.message).toMatch(/没有执行.*用户.*自己.*不要重试.*绕过/);
+  });
+
+  it('says a click held back after the press went to the page may have had an effect, instead of calling it not executed', async () => {
+    const { fake, side } = leased();
+    fake.responses.set('click', () => ({
+      ok: false,
+      error: 'CONFIRMATION_REQUIRED',
+      execution: 'unknown',
+      halted: true,
+      message: 'Begun but not completed',
+      kind: 'action',
+      label: '付款',
+      site: 'shop.test',
+    }));
+
+    const result = await side({ action: 'act', request: { kind: 'click', ref: 'delete' } });
+
+    expect(result).toMatchObject({ ok: false, data: { error: 'CONFIRMATION_REQUIRED', execution: 'unknown', halted: true, label: '付款' } });
+    expect(result.message).toMatch(/开始了但没有完成.*按下和松开已经发给页面.*没有发出点击.*结果不确定.*重新读取页面/);
+    expect(result.message).not.toMatch(/没有执行/);
+  });
+
+  it('hands a step left to review back with its confirmation, and passes the confirmation on when the step is repeated', async () => {
+    const { fake, side } = leased();
+    fake.responses.set('click', (payload) => payload.confirm === 'submit: Send'
+      ? { ok: true, execution: 'executed', allowedByUser: true }
+      : { ok: false, error: 'CONFIRMATION_REQUIRED', execution: 'not_executed', kind: 'submit', label: 'Send', site: 'shop.test', review: true, confirm: 'submit: Send' });
+
+    const first = await side({ action: 'act', request: { kind: 'click', ref: 'send' } });
+    expect(first).toMatchObject({ ok: false, data: { error: 'CONFIRMATION_REQUIRED', review: true, confirm: 'submit: Send' } });
+    expect(first.message).toContain('"confirm": "submit: Send"');
+    expect(first.message).toMatch(/审批.*必要时问用户/);
+
+    const again = await side({ action: 'act', request: { kind: 'click', ref: 'send', confirm: 'submit: Send' } });
+    expect(again.ok).toBe(true);
+    expect(fake.jobs.filter(([action]) => action === 'click').at(-1)?.[1]).toMatchObject({ ref: 'send', confirm: 'submit: Send', guard: true });
+  });
+
+  it('sends each guarded step the permission the task runs with right now, and auto-review when it is unknown', async () => {
+    let mode: string | undefined = 'bypassPermissions';
+    const { fake, side } = leased({ permission: () => mode });
+    fake.responses.set('click', () => ({ ok: true, execution: 'executed' }));
+    await side({ action: 'act', request: { kind: 'click', ref: 'a' } });
+    expect(fake.jobs.filter(([action]) => action === 'click').at(-1)?.[1]).toMatchObject({ guard: true, access: 'full' });
+    mode = 'auto';
+    await side({ action: 'act', request: { kind: 'click', ref: 'a' } });
+    expect(fake.jobs.filter(([action]) => action === 'click').at(-1)?.[1]).toMatchObject({ guard: true, access: 'review' });
+    mode = undefined;
+    await side({ action: 'act', request: { kind: 'click', ref: 'a' } });
+    expect(fake.jobs.filter(([action]) => action === 'click').at(-1)?.[1]).toMatchObject({ guard: true, access: 'review' });
   });
 
   it('tells the agent the side panel is asking the user when the extension showed an approval card', async () => {

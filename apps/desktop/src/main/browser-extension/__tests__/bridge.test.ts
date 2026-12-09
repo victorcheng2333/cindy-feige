@@ -894,6 +894,8 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       { type: 'think', ms: 3000 },
       { type: 'step', kind: 'click', detail: 'Place order', status: 'waiting', ms: 400 },
       { type: 'step', kind: 'type', detail: 'Name', status: 'unknown' },
+      { type: 'step', kind: 'click', detail: 'Publish', status: 'skipped', error: 'REVIEW_REQUIRED' },
+      { type: 'step', kind: 'click', detail: 'Delete', status: 'unknown', error: 'STEP_HALTED' },
     ];
     bridge.relayProgress(job.id, { stage: 'model', timeline });
     expect((await c.signed('/learning/result', { id: job.id })).progress.timeline).toEqual(timeline);
@@ -902,6 +904,7 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       [{ type: 'step', kind: 'click', detail: 'x', status: 'exploded' }],
       [{ type: 'text', text: 'x'.repeat(601) }],
       [{ type: 'step', kind: 'click', detail: 'x', status: 'failed', error: 'e'.repeat(161) }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'unknown', error: 'PAGE_CHANGED' }],
       [{ type: 'step', kind: 'click', detail: 'x', status: 'done', ms: -1 }],
       [{ type: 'html', text: '<b>' }],
       Array.from({ length: 82 }, () => ({ type: 'think', ms: 1000 })),
@@ -910,6 +913,7 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       [{ type: 'more', count: 10_000 }],
       [{ type: 'text', text: '   ' }],
       [{ type: 'step', kind: 'click', detail: 'x', status: 'done', error: 'leak' }],
+      [{ type: 'step', kind: 'click', detail: 'x', status: 'skipped', error: 'STALE_REF' }],
       'timeline',
     ];
     for (const bad of timelineCases) {

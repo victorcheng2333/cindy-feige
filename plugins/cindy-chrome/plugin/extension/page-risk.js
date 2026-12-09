@@ -241,11 +241,10 @@
       if(consequential.test(label)||leading.test(shown||label))return risk('action',label);
       const plain=target.tagName==='BUTTON'||target.tagName==='A'||attr(target,'role')==='button'||attr(target,'role')==='link'||(target instanceof HTMLInputElement&&target.type==='button');
       if(plain&&shown&&revealing.test(shown))return null;
-      // A spot with no control under it (text, or a panel between controls) that does not even show a
-      // pointer is no step: a click there does nothing a person would ask about (2026-12-09: a click that
-      // missed a date field landed on the filter bar and asked about all of its words). Options and menu
-      // entries are controls however they look, and words of commitment or money still ask.
-      if(!plain&&target===node&&(!said||plainWords)&&!optionLike(node)&&!closest(node,'[onclick],[tabindex],[role=menu],[role=menuitem],[role=listbox],[class*="menu-item"],[class*="dropdown-menu"]')&&!bound(node)&&getComputedStyle(node).cursor!=='pointer')return null;
+      // A spot with no control of its own may still run a script the page attached to it (a handler set from
+      // script, a delegated listener), so it is judged like any control: under auto-review Cindy reviews it,
+      // with full access it runs. A spot that holds other controls is named as such, not by all their words.
+      if(!plain&&target===node&&node.querySelector?.('a,button,input,select,textarea,[role=button],[role=tab],[role=link]'))return risk('action','a spot between controls');
       return risk('action',label||'this control');
     }
     return risk('unknown',label);
@@ -260,18 +259,46 @@
   function remember(risk,node,action,args){
     if(!risk||!APPROVABLE.has(risk.kind)||!node)return null;
     const token=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join('');
-    globalThis.__cindyRefused={token,node,kind:risk.kind,key:stepKey(action,args),url:location.href};
+    globalThis.__cindyRefused={token,node,kind:risk.kind,label:risk.label,key:stepKey(action,args),url:location.href};
     return token;
   }
-  function allowOnce(risk,node,action,args){
+  // An allowance is looked at (spend false) before the step's pointer glide and checked again and spent
+  // (spend true) right before the step, against what the element says then: allowing "Delete" never
+  // passes an element that has meanwhile become "Pay".
+  function allowOnce(risk,node,action,args,spend=true){
     const granted=globalThis.__cindyAllowed,refused=globalThis.__cindyRefused;
     if(!granted||!refused||!risk||!APPROVABLE.has(risk.kind))return false;
-    if(granted.token!==refused.token||refused.node!==node||refused.kind!==risk.kind||refused.key!==stepKey(action,args)||refused.url!==location.href)return false;
-    globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;
+    if(granted.token!==refused.token||refused.node!==node||refused.kind!==risk.kind||refused.label!==risk.label||refused.key!==stepKey(action,args)||refused.url!==location.href)return false;
+    if(spend){globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;}
     return true;
   }
-  // What still asks with auto mode on: passwords and one-time codes, money (paying, buying, ordering,
-  // subscribing, transfers), closing an account, uploads and leaving the site. Auto mode covers the rest.
+  // What always asks the user, in either mode: passwords and one-time codes, money (paying, buying,
+  // ordering, subscribing, transfers), closing an account, uploads and leaving the site.
   const alwaysAsks=risk=>!!risk&&(['secret','leave','upload'].includes(risk.kind)||risk.money===true||MONEY.test(risk.label||''));
-  globalThis.CindyPageRisk={classify,siteOf,remember,allowOnce,alwaysAsks};
+  // With auto-review, any other step with consequences goes to Cindy's review instead of the side panel.
+  // The refusal carries a one-time challenge: a readable account of the step for the review, and a
+  // random token kept in this isolated world (the page cannot reach it) with the element, the action
+  // and its arguments, the address and a deadline. The agent repeats the step with it; the call carrying
+  // it is reviewed by Cindy, and the step runs only for that same element, arguments and document,
+  // once. The readable part is never what grants it.
+  const REVIEW_MS=10*60_000,REVIEWS_MAX=20;
+  const reviewable=risk=>!!risk&&APPROVABLE.has(risk.kind)&&!alwaysAsks(risk);
+  const describe=risk=>(risk.kind+': '+risk.label).replace(/[\u0000-\u001f\u007f\u2028\u2029#]/g,' ').replace(/\s+/g,' ').trim().slice(0,200);
+  function challenge(risk,node,action,args){
+    if(!reviewable(risk)||!node)return null;
+    const pending=globalThis.__cindyReviews instanceof Map?globalThis.__cindyReviews:(globalThis.__cindyReviews=new Map());
+    for(const [token,held] of pending)if(held.until<Date.now())pending.delete(token);
+    while(pending.size>=REVIEWS_MAX)pending.delete(pending.keys().next().value);
+    const token=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join('');
+    pending.set(token,{node,kind:risk.kind,label:risk.label,key:stepKey(action,args),url:location.href,until:Date.now()+REVIEW_MS});
+    return describe(risk)+' #'+token;
+  }
+  function redeem(risk,node,action,args,spend=true){
+    const token=/#([0-9a-f]{24})$/.exec(typeof args?.confirm==='string'?args.confirm:'')?.[1];
+    const pending=globalThis.__cindyReviews,held=token&&pending instanceof Map?pending.get(token):null;
+    if(!held||!reviewable(risk)||held.until<Date.now()||held.node!==node||held.kind!==risk.kind||held.label!==risk.label||held.key!==stepKey(action,args)||held.url!==location.href)return false;
+    if(spend)pending.delete(token);
+    return true;
+  }
+  globalThis.CindyPageRisk={classify,siteOf,remember,allowOnce,alwaysAsks,reviewable,challenge,redeem};
 })();

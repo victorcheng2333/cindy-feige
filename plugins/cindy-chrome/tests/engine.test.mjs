@@ -6,7 +6,7 @@ function fakeHost({runMs=200}={}){
   const t0=Date.now();
   const tasks={
     capabilities:async()=>({operations:['create','get','send','getRun','readMessages','cancel','setModel','archive','setHidden'],hiddenTasks:true,pluginDefaultModel:true,remoteRoutes:true}),
-    create:async a=>{for(const t of tasksById.values())if(t.requestKey===a.requestKey)return {...t};const t={taskId:'t'+(++seq),requestKey:a.requestKey,revision:1,status:'active',title:a.title,messages:[]};tasksById.set(t.taskId,t);log.push(['create',a.requestKey,a.title,a.hidden===true]);return {...t};},
+    create:async a=>{for(const t of tasksById.values())if(t.requestKey===a.requestKey)return {...t};const t={taskId:'t'+(++seq),requestKey:a.requestKey,revision:1,status:'active',title:a.title,messages:[],permissionMode:a.permissionMode||'ask'};tasksById.set(t.taskId,t);log.push(['create',a.requestKey,a.title,a.hidden===true,a.permissionMode]);return {...t};},
     setHidden:async a=>{log.push(['setHidden',a.taskId,a.hidden]);},
     get:async a=>{const t=tasksById.get(a.taskId);if(!t)throw Object.assign(Error('x'),{code:'TASK_NOT_FOUND'});return {...t};},
     setModel:async a=>{const t=tasksById.get(a.taskId);log.push(['setModel',a.taskId,a.route]);return {task:{...t}};},
@@ -406,12 +406,14 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(r.ok);
   assert.deepEqual(log.slice(0,2),['lease:7:string','send'],'the tab is leased before the question is sent');
   assert.match(sent.at(-1).text,/tab 7 in their own Chrome/);
-  assert.match(sent.at(-1).text,/CONFIRMATION_REQUIRED and was not taken/);
-  await chat({scope:'act-alone',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'set the date',prompt:'q',tabId:7,autoAct:true});
-  assert.match(sent.at(-1).text,/turned on auto mode/,'in auto mode the agent is told its steps run without asking');
-  assert.doesNotMatch(sent.at(-1).text,/Only such low-risk steps run/,'in auto mode ordinary steps are not held back');
-  assert.match(sent.at(-1).text,/Passwords, one-time codes and money .* still come back as CONFIRMATION_REQUIRED/,'passwords, codes and money still ask');
-  assert.match(sent.at(-1).text,/Uploads are still not possible/);
+  assert.match(sent.at(-1).text,/runs with auto-review.*CONFIRMATION_REQUIRED with a confirm value and was not taken.*request\.confirm set to exactly that value.*Cindy reviews it against the user's request/,'by default a step with consequences goes to Cindy\'s review');
+  assert.equal(h.log.filter(x=>x[0]==='create').at(-1)[4],'auto','a chat task runs with auto-review');
+  await chat({scope:'act-alone',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'set the date',prompt:'q',tabId:7,fullAccess:true});
+  assert.match(sent.at(-1).text,/gave this chat full access/,'with full access the agent is told its steps run without asking');
+  assert.equal(h.log.filter(x=>x[0]==='create').at(-1)[4],'bypassPermissions','a full-access chat task runs with full access');
+  assert.doesNotMatch(sent.at(-1).text,/auto-review/,'with full access ordinary steps are not held back');
+  assert.match(sent.at(-1).text,/Money steps .* still come back as CONFIRMATION_REQUIRED: the side panel asks the user/,'money still asks the user');
+  assert.match(sent.at(-1).text,/Passwords, one-time codes and uploads .* the user does on the page themselves/,'passwords, codes and uploads are the user\'s own');
   assert.match(sent.at(-1).text,/PAGE_OUT_OF_SCOPE, and the side panel then offers the user to allow that site for this chat/,'the agent hears how another site is reached');
   await new Promise(r=>setTimeout(r,10));
   assert.equal(log.at(-1),'release:string','the tab is given back afterwards');
@@ -824,4 +826,142 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   letGo();await next;
   assert.deepEqual(events,['grant 1','release 1','grant 2','release 2'],'give back, then lease again, in order');
   console.log('33 ok turns of one task lease in order');
+}
+
+// 34. a chat runs with the side panel's permission: auto-review by default, full access when chosen; a switch
+// moves the chat to a new task with that permission, and a plugin that may not use it gets its default
+{
+  const h=fakeHost({runMs:20}),st=mkStore();
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const creates=()=>h.log.filter(x=>x[0]==='create');
+  await chat({scope:'mode',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  const first=st.s.value.entries['webpage-chat:mode'].taskId;
+  assert.equal(creates().at(-1)[4],'auto');
+  await chat({scope:'mode',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.equal(creates().length,1,'the same permission keeps the same task');
+  await chat({scope:'mode',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q3',prompt:'q3',fullAccess:true});
+  assert.equal(creates().length,2);assert.equal(creates().at(-1)[4],'bypassPermissions');
+  assert.notEqual(st.s.value.entries['webpage-chat:mode'].taskId,first,'a switch moves the chat to a new task');
+  const old=mkStore({v:3,entries:{'webpage-chat:old':{taskId:'t1',requestKey:creates()[0][1],title:'t',sends:1,base:'webpage-chat:old'}},creating:{},recent:[],current:{},serial:9});
+  const chat2=createTranslationTask({tasks:h.tasks,load:old.load,save:old.save,kind:'chat',...opts});
+  await chat2({scope:'old',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.equal(creates().at(-1)[4],'auto','a chat task from before the two modes goes on with auto-review');
+  const strict=fakeHost({runMs:20}),strictSt=mkStore(),made=[];
+  const tasks={...strict.tasks,create:async a=>{made.push(a.permissionMode);if(a.permissionMode)throw Object.assign(Error('Requested permission exceeds plugin dispatch policy'),{code:'PERMISSION_DENIED'});return strict.tasks.create(a);}};
+  const sent3=[];const tasks3={...tasks,send:async a=>{sent3.push(a.text);return strict.tasks.send(a);}};
+  const chat4=createTranslationTask({tasks:tasks3,load:strictSt.load,save:strictSt.save,kind:'chat',...opts,leaseTab:async()=>({ok:true}),releaseTab:async()=>({ok:true})});
+  const r=await chat4({scope:'strict',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q',tabId:3,fullAccess:true});
+  assert.ok(r.ok);assert.deepEqual(made,['bypassPermissions',undefined],'a plugin limited to less gets its default permission');
+  assert.equal(r.permission,'ask','the side panel hears the permission the chat actually ran with');
+  assert.match(sent3.at(-1),/runs with Cindy's default permission, which asks the user.*Cindy asks the user to allow it/,'the agent is told the permission the task actually has');
+  assert.doesNotMatch(sent3.at(-1),/full access/);
+  await chat4({scope:'strict',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2',tabId:3,fullAccess:true});
+  assert.equal(made.length,2,'the chat stays on its task instead of trying again every question');
+  const asking=fakeHost({runMs:20}),askingSt=mkStore(),asked=[],progressed=[];
+  const grant={...asking.tasks,capabilities:async()=>({...(await asking.tasks.capabilities()),operations:[...(await asking.tasks.capabilities()).operations,'requestWriteAccess']}),
+    create:async a=>{if(a.permissionMode)throw Object.assign(Error('Requested permission exceeds plugin dispatch policy'),{code:'PERMISSION_DENIED'});return asking.tasks.create(a);},
+    requestWriteAccess:async a=>{asked.push(a.mode);const t=await asking.tasks.get({taskId:a.taskId});return {granted:true,task:{...t,permissionMode:a.mode}};}};
+  const chat5=createTranslationTask({tasks:grant,load:askingSt.load,save:askingSt.save,kind:'chat',...opts});
+  const granted=await chat5({scope:'grant',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'},{progress:async(stage,extra)=>{progressed.push([stage,extra?.waiting===true]);}});
+  assert.deepEqual(asked,['auto'],'Cindy is asked once for the permission the user chose');
+  assert.equal(granted.permission,'review','a granted request runs the chat with it');
+  const refusing=fakeHost({runMs:20}),refusingSt=mkStore(),refusedAsks=[];
+  const refuse={...refusing.tasks,capabilities:async()=>({...(await refusing.tasks.capabilities()),operations:[...(await refusing.tasks.capabilities()).operations,'requestWriteAccess']}),
+    create:async a=>{if(a.permissionMode)throw Object.assign(Error('Requested permission exceeds plugin dispatch policy'),{code:'PERMISSION_DENIED'});return refusing.tasks.create(a);},
+    requestWriteAccess:async a=>{refusedAsks.push(a.mode);return {granted:false,reason:'declined'};}};
+  const chat6=createTranslationTask({tasks:refuse,load:refusingSt.load,save:refusingSt.save,kind:'chat',...opts});
+  const no1=await chat6({scope:'no-1',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  const no2=await chat6({scope:'no-2',source:{url:'https://b.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.deepEqual(refusedAsks,['auto'],'a no is not asked again for the next chat');
+  assert.equal(no1.permission,'ask');assert.equal(no2.permission,'ask');
+  console.log('34 ok chat permission follows the side panel');
+}
+
+// 35. asking Cindy for the chosen permission: the chat's task is bound before Cindy waits for the user, so
+// the side panel can open it and Stop ends the turn; only the user's no is remembered, and a request Cindy
+// could not show is asked again on the chat's next question, also after a restart
+{
+  const h=fakeHost({runMs:20}),st=mkStore(),asked=[],sent=[];let mode='busy',answer=null,arrived=null;
+  const withAsk=over=>({...h.tasks,capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'requestWriteAccess']}),
+    create:async a=>{if(a.permissionMode)throw Object.assign(Error('Requested permission exceeds plugin dispatch policy'),{code:'PERMISSION_DENIED'});return h.tasks.create(a);},
+    send:async a=>{sent.push(a.taskId);return h.tasks.send(a);},...over});
+  const chat=createTranslationTask({tasks:withAsk({requestWriteAccess:async a=>{
+    asked.push(a.mode);
+    if(mode==='busy')throw Object.assign(Error('A permission request is already open'),{code:'TASK_BUSY'});
+    if(mode==='wait')return new Promise(r=>{answer=r;arrived?.();});
+    return {granted:true,task:{...await h.tasks.get({taskId:a.taskId}),permissionMode:a.mode}};}}),load:st.load,save:st.save,kind:'chat',...opts});
+  const busy=await chat({scope:'busy',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.equal(busy.permission,'ask');assert.equal(busy.unasked,'TASK_BUSY','the answer says Cindy could not ask');
+  assert.equal(st.s.value.declined,undefined,'a busy Cindy is not the user\'s no');
+  assert.equal(st.s.value.entries['webpage-chat:busy'].asking,'auto','the task keeps its request open');
+  mode='grant';
+  const later=await chat({scope:'busy',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.deepEqual(asked,['auto','auto'],'the same task asks again on the next question');
+  assert.equal(later.permission,'review');assert.equal(later.unasked,undefined);
+  assert.equal(st.s.value.entries['webpage-chat:busy'].asking,undefined);
+  mode='wait';let cancelled=false;
+  const entered=new Promise(r=>{arrived=r;});
+  const waiting=chat({scope:'wait',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'},{active:async()=>{if(cancelled)throw Error('REQUEST_CANCELLED');}});
+  await entered;
+  const shown=await chat.reveal({scope:'wait',purpose:'webpage-chat'});
+  assert.equal(shown.taskId,st.s.value.entries['webpage-chat:wait'].taskId,'the chat opens in Cindy while Cindy waits for the user');
+  assert.equal((await chat.state({scope:'wait',purpose:'webpage-chat'})).ended,false,'a turn waiting for the user has not ended');
+  const sentBefore=sent.length;cancelled=true;
+  await assert.rejects(waiting,/REQUEST_CANCELLED/);
+  assert.equal(sent.length,sentBefore,'Stop while Cindy waits for the user sends nothing');
+  assert.equal((await chat.state({scope:'wait',purpose:'webpage-chat'})).ended,true,'and the turn has ended');
+  assert.equal(st.s.value.entries['webpage-chat:wait'].asking,'auto');
+  answer({granted:false});await new Promise(r=>setTimeout(r,30));
+  assert.equal(st.s.value.declined,undefined,'an answer the stopped turn no longer waits for decides nothing by itself');
+  const yes=mkStore(JSON.parse(JSON.stringify(st.s.value))),yesAsked=[];
+  const afterYes=createTranslationTask({tasks:withAsk({get:async a=>({...await h.tasks.get(a),permissionMode:'auto'}),requestWriteAccess:async a=>{yesAsked.push(a.mode);return {granted:true};}}),load:yes.load,save:yes.save,kind:'chat',...opts});
+  const allowed=await afterYes({scope:'wait',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.deepEqual(yesAsked,[],'after a restart, a task the user allowed meanwhile is not asked again');
+  assert.equal(allowed.permission,'review');assert.equal(yes.s.value.entries['webpage-chat:wait'].asking,undefined);
+  const noAsked=[];
+  const again=createTranslationTask({tasks:withAsk({requestWriteAccess:async a=>{noAsked.push(a.mode);return {granted:false,reason:'declined',remembered:true};}}),load:st.load,save:st.save,kind:'chat',...opts});
+  const after=await again({scope:'wait',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.deepEqual(noAsked,['auto'],'after a restart, a task still waiting for an answer asks again');
+  assert.equal(after.permission,'ask');assert.equal(after.unasked,undefined,'a no is not reported as Cindy being unable to ask');
+  assert.ok(Number.isFinite(st.s.value.declined?.auto),'the user\'s no is remembered');
+  await again({scope:'other',source:{url:'https://b.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.deepEqual(noAsked,['auto'],'after a no, another chat does not ask again for a week');
+  const failSt=mkStore(),failAsked=[];let failMode='throw';
+  const failing=createTranslationTask({tasks:withAsk({requestWriteAccess:async a=>{failAsked.push(a.mode);
+    if(failMode==='throw')throw Object.assign(Error('Task changed while awaiting permission'),{code:'TASK_BUSY'});
+    return failMode==='failed'?{granted:false,reason:'failed',remembered:true}:failMode==='pending'?{granted:false,reason:'pending'}:{granted:false};}}),load:failSt.load,save:failSt.save,kind:'chat',...opts});
+  const f1=await failing({scope:'fail',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  failMode='failed';
+  const f2=await failing({scope:'fail',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.equal(f1.unasked,'TASK_BUSY');assert.equal(f2.unasked,'RETRY_IN_CINDY','a failure Cindy remembers points to its own retry, not to the next question');
+  assert.equal(failSt.s.value.declined,undefined,'a failure Cindy remembers is not the user\'s no');
+  assert.equal(failSt.s.value.entries['webpage-chat:fail'].asking,undefined);
+  await failing({scope:'fail',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q3',prompt:'q3'});
+  assert.equal(failAsked.length,2,'that task does not ask again by itself');
+  failMode='pending';
+  const pend=await failing({scope:'pending',source:{url:'https://b.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.equal(pend.unasked,'PENDING');assert.equal(failSt.s.value.entries['webpage-chat:pending'].asking,'auto','a request still open keeps the task asking');
+  failMode='old';
+  const old1=await failing({scope:'old-1',source:{url:'https://c.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  const before=failAsked.length;
+  await failing({scope:'old-2',source:{url:'https://d.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.equal(old1.unasked,undefined);assert.equal(failSt.s.value.declined,undefined,'an older Cindy\'s bare no holds no other chat back');
+  assert.equal(failAsked.length,before+1,'another chat still asks');
+  await failing({scope:'old-1',source:{url:'https://c.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
+  assert.equal(failAsked.length,before+1,'the same task is not asked again');
+  console.log('35 ok asking Cindy for a permission');
+}
+
+// 36. a click held back after its press went to the page: its outcome is unknown, neither failed nor done
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  let t=9000;
+  const tl=createTimeline();
+  tl.add({role:'tool_use',toolUseId:'x',createdAt:t+=100,content:{toolUseId:'x',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'act',targetId:'7',request:{kind:'click',ref:'del00001'}}}}});
+  tl.add({role:'tool_result',toolUseId:'x',createdAt:t+=300,content:{ok:false,action:'act',errorCode:'BROWSER_RUNTIME_ACTION_FAILED',message:'CONFIRMATION_REQUIRED:这一步开始了但没有完成',data:{error:'CONFIRMATION_REQUIRED',execution:'unknown',halted:true}}});
+  tl.finish(false);
+  const step=tl.items().find(i=>i.kind==='click');
+  assert.equal(step?.status,'unknown','the press reached the page, so the step is not called not done');
+  assert.equal(step?.error,'STEP_HALTED');
+  console.log('36 ok a click held back mid-press is unknown');
 }

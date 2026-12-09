@@ -17610,7 +17610,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             detail: t(copy.detail),
             buttons: [t('pluginTaskWriteAccess.allow'), t('pluginTaskWriteAccess.cancel')], defaultId: 1, cancelId: 1,
           });
-          if (result.response !== 0) return { granted: false };
+          if (result.response !== 0) return { granted: false, reason: 'declined' as const };
           return await withBotPermissionChange(task.taskId, () => withSessionPermissionChange(task.taskId, () => service.completeOperation(() => withSessionRestartLock(task.taskId, async () => {
             assertRequestCurrent();
             if (snapshot !== getCurrentDbClientSnapshot() || before !== JSON.stringify(getPluginTaskDefaults(pluginId))) throw new PluginTaskError('PERMISSION_DENIED', 'Account or permission settings changed');

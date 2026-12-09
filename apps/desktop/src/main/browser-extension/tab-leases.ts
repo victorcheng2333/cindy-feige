@@ -37,3 +37,19 @@ export class BrowserTabLeases {
 }
 
 export const browserTabLeases = new BrowserTabLeases();
+
+type TaskPermissionReader = (taskId: string) => string | undefined;
+let readTaskPermission: TaskPermissionReader | null = null;
+
+export function setTaskPermissionReader(reader: TaskPermissionReader | null): void {
+  readTaskPermission = reader;
+}
+
+export function taskPermission(taskId: string | undefined): string | undefined {
+  if (!taskId || !readTaskPermission) return undefined;
+  try {
+    return readTaskPermission(taskId);
+  } catch {
+    return undefined;
+  }
+}

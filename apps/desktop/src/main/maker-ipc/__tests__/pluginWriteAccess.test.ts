@@ -202,7 +202,7 @@ describe('plugin write confirmation interleavings', () => {
  it('uses the Full access warning and leaves permissions unchanged on cancellation', async () => {
   const f = fixture();
   f.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
-  await expect(f.run('bypassPermissions')).resolves.toEqual({ granted: false });
+  await expect(f.run('bypassPermissions')).resolves.toEqual({ granted: false, reason: 'declined' });
   expect(f.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
    type: 'warning', title: 'pluginTaskWriteAccess.fullTitle', message: 'pluginTaskWriteAccess.fullMessage',
    detail: 'pluginTaskWriteAccess.fullDetail', defaultId: 1, cancelId: 1,
@@ -221,9 +221,9 @@ describe('plugin write confirmation interleavings', () => {
 
  it('remembers refusal across modes and repeats, and only Host retry opens the original confirmation',async()=>{
   const f=fixture();f.dialog.showMessageBox.mockResolvedValueOnce({response:1});
-  await expect(f.run()).resolves.toEqual({granted:false});
-  await expect(f.run('auto')).resolves.toEqual({granted:false});
-  await expect(f.run()).resolves.toEqual({granted:false});
+  await expect(f.run()).resolves.toEqual({granted:false,reason:'declined'});
+  await expect(f.run('auto')).resolves.toEqual({granted:false,reason:'declined',remembered:true});
+  await expect(f.run()).resolves.toEqual({granted:false,reason:'declined',remembered:true});
   expect(f.gate.recoverable(JSON.stringify(['plugin','task']),'owner-epoch-install')).toBe('acceptEdits');
   expect(f.dialog.showMessageBox).toHaveBeenCalledOnce();expect(f.write).not.toHaveBeenCalled();
   await expect(f.run('acceptEdits',true)).resolves.toMatchObject({granted:true});
@@ -232,7 +232,7 @@ describe('plugin write confirmation interleavings', () => {
  it('retains failed confirmation suppression, then permits a new owner/install identity',async()=>{
   const f=fixture();f.dialog.showMessageBox.mockRejectedValueOnce(new Error('dialog unavailable'));
   await expect(f.run()).rejects.toThrow('dialog unavailable');
-  await expect(f.run()).resolves.toEqual({granted:false});
+  await expect(f.run()).resolves.toEqual({granted:false,reason:'failed',remembered:true});
   f.identity('new-owner-install');
   await expect(f.run()).resolves.toMatchObject({granted:true});
   expect(f.dialog.showMessageBox).toHaveBeenCalledTimes(2);

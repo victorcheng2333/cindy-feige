@@ -437,7 +437,8 @@ function parseRelayTimelineItem(value: unknown): RelayTimelineItem | undefined {
   if (!(RELAY_TIMELINE_STATES as readonly unknown[]).includes(item.status)) return undefined;
   if (typeof item.detail !== 'string' || item.detail.length > RELAY_PROGRESS_STEP_DETAIL_MAX_CHARS) return undefined;
   if (item.ms !== undefined && relayDuration(item.ms) === undefined) return undefined;
-  if (item.error !== undefined && (item.status !== 'failed' || typeof item.error !== 'string' || item.error.length > RELAY_TIMELINE_ERROR_MAX_CHARS)) return undefined;
+  const errorAllowed = item.status === 'failed' || (item.status === 'skipped' && item.error === 'REVIEW_REQUIRED') || (item.status === 'unknown' && item.error === 'STEP_HALTED');
+  if (item.error !== undefined && (!errorAllowed || typeof item.error !== 'string' || item.error.length > RELAY_TIMELINE_ERROR_MAX_CHARS)) return undefined;
   return {
     type: 'step',
     kind: item.kind as (typeof RELAY_PROGRESS_TIMELINE_KINDS)[number],

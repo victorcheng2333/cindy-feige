@@ -1,8 +1,58 @@
 # Side panel agent acts on the current page
 
-Status: built and verified in real Chrome. Low-risk steps run at once; a refused step with
-consequences can be allowed once from the side panel. Decision from the user: no confirmation for
-simple, low-risk page actions; only actions with real consequences need an OK.
+Status: built and verified in real Chrome. Low-risk steps run at once. Decision from the user: no
+confirmation for simple, low-risk page actions; only actions with real consequences need an OK.
+
+## Permission (2026-12-09, decision from the user)
+
+The side panel offers the same two modes as a task in Cindy, one choice for every chat and not tied to
+a site (the agent works on whichever sites the chat was allowed):
+
+- Auto-review (default; chat task `permissionMode: 'auto'`): a step with consequences comes back as
+  `CONFIRMATION_REQUIRED` with `review: true` and a `confirm` value: a readable account of the step
+  (`kind: label`) and a one-time challenge (`#` and 24 hex digits). The challenge is kept in the
+  extension's isolated world with the element, the action and its arguments, the address and a
+  ten-minute deadline. The agent repeats the same step with `request.confirm`; the desktop approval
+  policy sends any call carrying it to review (`prompt`), so Cindy's review model checks it against
+  the user's request and asks the user when it wants to. The page runs it only for that same element,
+  arguments and document, once; the readable part grants nothing.
+- Full access (`permissionMode: 'bypassPermissions'`): ordinary steps run without asking.
+- In both modes money steps and closing an account ask the user from the side panel card (allow once);
+  passwords, one-time codes, uploads and links to other sites are refused for the user to do on the
+  page themselves. None of them pass on a confirmation.
+
+A step is judged against what the element is when it takes effect. Its preparation (the pointer's
+glide, the pointer coming over the element, the field taking focus) only looks at an allowance; the
+element is judged again, hard limits included, and the allowance spent, after that and right before
+the press, the written text or the key. A control that changes while it is pressed is not clicked, and
+a field that turns into a password field as the text goes in is not submitted (the result says so).
+
+Each turn keeps the mode it was asked in, with its run across an extension restart; the answer says
+when Cindy ran it with less (`limited: 'review' | 'ask'`), whether it arrived at once or was read on
+after the restart. A run kept by an older version has no recorded mode, so only `ask` is marked then;
+an answer an older version marked `limited: true` reads as `review`.
+
+When the plugin's AI settings allow less than the chosen mode, the chat's task is created with the
+default permission and bound to the chat first (marked `asking`), then Cindy asks the user in its own
+window. While Cindy waits, the side panel can open that task in Cindy, and Stop ends the turn without
+sending the question. Only the user's no (`granted: false`) is a decision: it is kept, and no chat asks
+again for a week. When Cindy could not ask at all (another request open, the task busy, Cindy not
+ready, the account changed) or the plugin stopped meanwhile, nothing is decided: the turn runs with what
+the task has, the answer says Cindy could not ask (`unasked`), and the same task tries again on the next
+question. A task the user allowed while the plugin was away is not asked again.
+
+Cindy says why it did not grant a request (`reason`, added 2026-12-09 next to `granted`): `declined` (the
+user's no, now or remembered for that task), `pending` (a request for that task is still open: asked
+again next time) or `failed` (an earlier request for that task failed; Cindy suppresses repeats and
+offers its own retry in that chat, so the answer points there instead of promising the next question).
+A bare `granted: false` from an older Cindy stops that task asking but holds no other chat back.
+
+The source of truth is the permission Cindy runs the task with, read live for every page step
+(`access: 'full' | 'review'` in the job). The side panel's switch only chooses the permission for the
+next question: an answer under way keeps its own, and the chat then goes on in a new task with the new
+permission. A chat task from before the two modes goes on with auto-review. A plugin whose AI settings
+allow less gets its default permission; the agent is told the permission the task actually has, and
+the side panel says so when full access could not be used.
 
 ## Goal
 

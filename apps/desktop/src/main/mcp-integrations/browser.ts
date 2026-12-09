@@ -70,7 +70,7 @@ import {
 
 export { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 import { BrowserBackendController, resolveBackendProfile } from './browser-backend/controller.js';
-import { browserTabLeases } from '../browser-extension/tab-leases.js';
+import { browserTabLeases, taskPermission } from '../browser-extension/tab-leases.js';
 import { BrowserBackendHealthService } from './browser-backend/health-service.js';
 import { ExternalChromeBackend } from './browser-backend/external-chrome-backend.js';
 import type { BackendKind, BrowserBackend, BrowserBackendCallOptions } from './browser-backend/types.js';
@@ -356,6 +356,7 @@ function createLeasedUserBrowserBackend(): UserBrowserBackend {
   return (leasedUserBrowserBackend = new UserBrowserBackend({
     ...userBrowserBackendOptions(),
     getTabLease: (taskId) => browserTabLeases.get(taskId),
+    getTaskPermission: (taskId) => taskPermission(taskId),
   }));
 }
 

@@ -100,7 +100,7 @@
     for(const item of list.slice(0,MAX_TIMELINE+1)){
       if(item?.type==='text'&&typeof item.text==='string'&&item.text.trim())out.push({type:'text',text:str(item.text,600)});
       else if(item?.type==='step'&&TIMELINE_KINDS.has(item.kind)&&STEP_STATES.has(item.status))out.push({type:'step',kind:item.kind,detail:str(item.detail,240),status:item.status,
-        ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...(item.status==='failed'&&typeof item.error==='string'&&item.error.trim()?{error:str(item.error,160)}:{}),
+        ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...((item.status==='failed'&&typeof item.error==='string'&&item.error.trim())||(item.status==='skipped'&&item.error==='REVIEW_REQUIRED')||(item.status==='unknown'&&item.error==='STEP_HALTED')?{error:str(item.error,160)}:{}),
         ...(item.status==='failed'&&item.error==='PAGE_OUT_OF_SCOPE'&&siteName(item.site)?{site:item.site}:{})});
       else if(item?.type==='think'&&Number.isFinite(item.ms)&&item.ms>=1000)out.push({type:'think',ms:Math.round(Math.min(item.ms,36e5))});
       else if(item?.type==='more'&&Number.isInteger(item.count)&&item.count>0)out.push({type:'more',count:Math.min(item.count,9999)});
@@ -128,11 +128,12 @@
       let restore=null,pending=null,revivedRun=false;
       const reading=run&&typeof run.id==='string'&&/^[a-f0-9-]{36}$/.test(run.id)&&messages.at(-1)?.role==='user';
       if(reading)revivedRun=true;
-      if(reading)pending={id:run.id,text:'',stage:'reconnecting',model:str(run.model,200),question:messages.at(-1).text,regenerate:false,started:num(run.started)||now(),steps:[],timeline:[],waiting:false,sent:true,reattach:true};
+      if(reading)pending={id:run.id,text:'',stage:'reconnecting',model:str(run.model,200),question:messages.at(-1).text,regenerate:false,started:num(run.started)||now(),steps:[],timeline:[],waiting:false,sent:true,reattach:true,...(typeof run.full==='boolean'?{full:run.full}:{})};
       else if(messages.at(-1)?.role==='user'){const q=messages.pop();draft=[q.text,draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX);restore=uuid();}
       const sites=[...new Set((Array.isArray(c.sites)?c.sites:[]).map(siteName).filter(Boolean))].slice(0,MAX_SITES);
       for(const m of messages){
         if(m.widen!=='allowed'&&m.widen!=='declined')delete m.widen;
+        if(m.limited===true)m.limited='review';if(m.limited!=='review'&&m.limited!=='ask')delete m.limited;if(!(m.unasked===true||m.unasked==='cindy')||m.limited!=='ask')delete m.unasked;
         if(!(typeof m.cindyId==='string'&&m.cindyId.length<=100)){delete m.cindyId;delete m.inCindy;delete m.running;}
       }
       const goal=str(c.goal,GOAL_MAX)||(messages[0]?.role==='user'?messages[0].text.slice(0,GOAL_MAX):''),asks=asksOf(c.asks);
@@ -180,11 +181,11 @@
       // so history stays small.
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
       const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,syncCursor:c.syncCursor||null}:{}),
-        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.stopped?{stopped:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
+        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.limited==='review'||m.limited==='ask'?{limited:m.limited,...(m.unasked&&m.limited==='ask'?{unasked:m.unasked}:{})}:{}),...(m.stopped?{stopped:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
       local.set({cindyChats:saved}).catch(()=>{});
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(c=>c.quote||c.tabs.length||c.queue.length)
         .map(c=>[c.id,{quote:c.quote,quotePinned:!!c.quotePinned,tabs:c.tabs,queue:c.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.tabs?.length?{tabs:q.tabs}:{}),...(q.route?{route:q.route}:{}),...(q.modelName?{modelName:q.modelName}:{}),...(q.page?{page:q.page}:{}),...(q.shots?.length||q.lostImages?{lostImages:(q.shots?.length||0)+(q.lostImages||0)}:{})})),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
-      const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started}]));
+      const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started,...(typeof c.pending.full==='boolean'?{full:c.pending.full}:{})}]));
       // What is being asked and typed is kept where a reload or update of the extension leaves it; which
       // tab shows which chat is not, since tab numbers start again with the browser.
       local.set({cindyChatComposer:composer,cindyChatRunning:running}).catch(()=>{});
@@ -252,8 +253,8 @@
       if(!chat.goal&&!chat.messages.some(m=>m.role==='user'))chat.goal=question.slice(0,GOAL_MAX);
       chat.asks=[...asksOf(chat.asks),{text:question.slice(0,ASK_MAX),at:now()}].slice(-ASKS_MAX);
     }
-    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId,auto=false,cut=false,unseen=0,resumeOf='',sites=[]}){
-      const ctx={v:2,...(Number.isInteger(tabId)&&sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(auto&&Number.isInteger(tabId)?{auto:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
+    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId,full=false,cut=false,unseen=0,resumeOf='',sites=[]}){
+      const ctx={v:2,...(Number.isInteger(tabId)&&sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(full?{full:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
       // How the conversation began (where lasting instructions usually are) goes along whenever the
       // recent turns below no longer reach back to it.
       const earlierTurns=chat.messages.slice(0,-1),opening=(chat.goal||(earlierTurns[0]?.role==='user'?earlierTurns[0].text:'')).slice(0,GOAL_MAX);
@@ -393,10 +394,10 @@
           page=page?{...page,text:(page.text+joined).slice(0,19900),truncated:page.truncated||truncated||page.text.length+joined.length>19900}:{text:joined.trimStart().slice(0,19900),source:{url:'',title:''},truncated};
         }
         const route=m.route&&typeof m.route==='object'?m.route:undefined;
-        // The agent is told how the page's steps will go: asked about first, or taken without asking.
-        const autoSites=(await chrome.storage.local.get('cindyAgentAutoSites').catch(()=>({}))).cindyAgentAutoSites;
-        const auto=Array.isArray(autoSites)&&!!siteOf(chat.url)&&autoSites.includes(siteOf(chat.url));
+        // The chat runs in the mode chosen in the side panel: auto-review, or full access.
+        const full=(await chrome.storage.local.get('cindyAgentMode').catch(()=>({}))).cindyAgentMode==='full';
         if(!live())return;
+        chat.pending.full=full;
         // A screenshot goes only with a question about the page it shows; a picture the user added goes
         // with any question. Both need a Cindy that carries pictures, and several need a newer one.
         let pictures=shots.filter(s=>uploaded(s)||samePage(s.url,chat.url));
@@ -409,7 +410,7 @@
         const images=pictures.map(s=>s.base64);
         // Cindy takes no empty text: a page with none goes as "-", which the plugin reads as no text.
         const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?.text.trim()?page.text:'-',
-          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined,auto,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,sites:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
+          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined,full,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,sites:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
           ...(images.length===1?{image:images[0]}:images.length>1?{images}:{})});
         // Cindy takes at most REQUEST_MAX bytes per question. Several pictures are made smaller to fit
         // beside the page text; a single one keeps its size and the page text gives way.
@@ -447,8 +448,9 @@
         // What the agent said last is the answer itself; a live timeline may still hold it as narration.
         const sofar=chat.pending.timeline.slice();while(sofar.at(-1)?.type==='text')sofar.pop();
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
-        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
-        chat.notice=page?.truncated?{key:'partial'}:result.freshTask===true?{key:'freshTask'}:notice;
+        const limited=limitedOf(full,result.permission),unasked=unaskedOf(limited,result.unasked);
+        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        chat.notice=page?.truncated?{key:'partial'}:result.freshTask===true?{key:'freshTask'}:limited?{key:limitedNotice(limited,unasked)}:notice;
       }catch(error){
         if(!live())return;
         const p=chat.pending;
@@ -466,6 +468,16 @@
         if(live()&&!chat.pending.stopping)finishTurn(chat);
       }
     }
+    // Cindy ran a turn with less than the user chose for it (the plugin's settings in Cindy allow less, or the
+    // user declined there): the answer itself says with what, for as long as it is kept. What was chosen is
+    // the turn's own, kept with its run across a restart; a turn whose choice is not known (started by an
+    // older version) is marked only when it ran asking the user, which is less than either choice.
+    const limitedOf=(full,ran)=>ran==='ask'?'ask':full===true&&ran==='review'?'review':null;
+    // Cindy could not ask the user for the chosen permission this time (unasked): that is no decision of
+    // theirs. Either the chat tries again on its next question, or an earlier request failed and only
+    // Cindy's own retry in that chat reopens it ('cindy').
+    const unaskedOf=(limited,code)=>limited==='ask'&&typeof code==='string'?(code==='RETRY_IN_CINDY'?'cindy':true):false;
+    const limitedNotice=(limited,unasked)=>limited==='review'?'permissionLimited':unasked==='cindy'?'permissionRetryInCindy':unasked?'permissionUnasked':'permissionAsking';
     // Reads on a run that was being answered when the extension's worker stopped. Its result comes back as
     // any answer does; a run Cindy no longer holds ends as unfinished, with what the user can do next.
     async function reattach(chat){
@@ -475,8 +487,9 @@
           onProgress:x=>{if(!live())return;p.text=typeof x?.text==='string'?x.text:'';if(typeof x?.stage==='string')p.stage=x.stage;if(Array.isArray(x?.steps))p.steps=stepsOf(x.steps);if(Array.isArray(x?.timeline))p.timeline=timelineOf(x.timeline);p.waiting=x?.waiting===true;p.interaction=p.waiting?interactionOf(x?.interaction):null;stream(chat);}},id);
         if(!live()||p.stopping)return;
         if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');
-        const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline);
-        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:p.model||str(result.model,200),...(steps.length||timeline.length?{worked:now()-p.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline),limited=limitedOf(p.full,result.permission),unasked=unaskedOf(limited,result.unasked);
+        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:p.model||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(steps.length||timeline.length?{worked:now()-p.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        if(limited)chat.notice={key:limitedNotice(limited,unasked)};
       }catch(error){
         if(!live()||p.stopping)return;
         const code=error?.message==='REQUEST_EXPIRED'?'RUN_NOT_RECOVERED':error?.message||'MODEL_UNAVAILABLE';

@@ -265,6 +265,19 @@ describe('desktop MCP approval policy', () => {
       })).toBe('auto-approve');
     }
   });
+  it('sends a page step repeated with its confirmation through review, and leaves ordinary steps alone', () => {
+    const confirmed = { action: 'act', targetId: '7', request: { kind: 'click', ref: 'a', confirm: 'submit: 发布' } };
+    const plain = { action: 'act', targetId: '7', request: { kind: 'click', ref: 'a' } };
+    const batch = { action: 'batch', targetId: '7', steps: [{ action: 'snapshot' }, { action: 'act', request: { kind: 'press', key: 'Enter', confirm: 'submit: 搜索' } }] };
+    for (const toolName of ['call_tool', undefined]) {
+      for (const args of [confirmed, JSON.stringify(confirmed), batch]) {
+        expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName, toolParams: { name: 'browser', args } }))
+          .toBe('prompt');
+      }
+      expect(getDesktopMcpToolApprovalPolicy({ serverName: 'cindy_browser', toolName, toolParams: { name: 'browser', args: plain } }))
+        .toBe('auto-approve');
+    }
+  });
   it('reviews switching browser backend in any direction', () => {
     for (const backend of ['user-browser', 'external', 'rsb-webview', undefined]) {
       const payload = backend === undefined ? { action: 'setBackend' } : { action: 'setBackend', backend };

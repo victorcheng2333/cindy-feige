@@ -860,6 +860,11 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           y: z.number().finite().optional(),
           text: z.string().optional(),
           submit: z.boolean().optional(),
+          confirm: z
+            .string()
+            .max(300)
+            .optional()
+            .describe('只在这一步返回 CONFIRMATION_REQUIRED 并给出 confirm 值时使用:原样带上它重做同一步,交给 Cindy 对照用户要求审批'),
           slowly: z.boolean().optional(),
           key: z.string().optional(),
           delayMs: z.number().int().nonnegative().optional(),

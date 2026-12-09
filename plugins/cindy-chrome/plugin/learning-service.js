@@ -184,12 +184,12 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quote?{quote}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId,...(ctx.auto===true?{autoAct:true}:{}),...(sites.length?{sites}:{})}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+(req.text||''):'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId,...(sites.length?{sites}:{})}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+(req.text||''):'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
       if(typeof r.text!=='string'||!r.text.trim()||r.text.length>40000)throw Error('BAD_MODEL_OUTPUT');
       // The run's final timeline goes back whole: it is the record of what happened, not the last progress.
-      return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.freshTask===true?{freshTask:true}:{})};
+      return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.freshTask===true?{freshTask:true}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
     }
     // An answer from the side panel to what the chat's run waits for (a confirmation or a question).
     if(req.op==='answer'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')){

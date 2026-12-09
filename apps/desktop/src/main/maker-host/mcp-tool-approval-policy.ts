@@ -188,6 +188,10 @@ export function getDesktopMcpToolApprovalPolicy(
       const action = (step as { action?: unknown } | null)?.action;
       return typeof action !== 'string' || ['recipe', 'upload', 'setBackend', 'batch'].includes(action);
     }))) return 'prompt-each-time';
+    const confirms = (request: unknown) => readJsonObject(request)?.confirm !== undefined;
+    if (name === 'browser' && ((args?.action === 'act' && confirms(args.request))
+      || (args?.action === 'batch' && Array.isArray(args.steps)
+        && args.steps.some((step) => confirms(readJsonObject(step)?.request))))) return 'prompt';
   }
   if (serverName === 'cindy_computer') {
     const params = readJsonObject(toolParams);
