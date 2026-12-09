@@ -28,7 +28,7 @@
     for(const rec of translations.values())unpresent(rec);translations.clear();
     for(const entry of document.querySelectorAll('[data-cindy-player-entry]'))entry.remove();
     selectionButton?.remove();selectionButton=null;host?.remove();host=null;shadow=null;footer=null;status=null;
-    clearTimeout(agentMarkTimer);agentMark?.remove();agentMark=null;agentLabelNode=agentLabelText=agentTaskAction=agentTaskText=null;openedMark?.remove();openedMark=null;clearOpenedTitle();
+    clearTimeout(agentMarkTimer);agentMark?.remove();agentMark=null;agentCursor=null;openedMark?.remove();openedMark=null;clearOpenedTitle();
     try{api?.runtime?.onMessage?.removeListener(onRuntimeMessage);api?.storage?.onChanged?.removeListener(onPreferencesChanged);}catch{}
   }
   let localeKnown=false,subtitleCacheSupported=false,expandedLanguages=false,prefs={selectionButton:false,videoTarget:'zh-CN',videoMode:'both',videoSize:'medium',autoVideo:true,bufferPause:false,backgroundFill:false,captionTheme:'dark',autoSites:{}},selectionPoint=null,configuring=null,subtitleSegmentation=false,subtitleEditorial=false,locale=/^zh/i.test(globalThis.navigator?.language||'')?'zh-CN':'en',t=U.copy(locale),target='zh-CN',host,shadow,body,status,footer,cancelButton,selected='',selectedContext='',lastResult='',taskKey='',taskPayload='',generation=0,translated=false;
@@ -929,15 +929,14 @@
       @media(prefers-color-scheme:dark){.bar{background:#2c2c2a;border-color:#3c3c3a;color:#d4d4d4;box-shadow:0 4px 16px rgba(0,0,0,.5)}button:hover{background:#3c3c3a}}`),bar);
     document.documentElement.append(h);selectionButton=h;
   },{signal:lifecycle.signal});
-  // While the agent works on this page: Cindy's own pointer, which glides to each step before it happens
-  // and ripples where it clicks (like a person's mouse, no veil over the page), and a small quiet label
-  // at the bottom. Neither takes page clicks; when a Cindy task owns the activity, the label offers
-  // "View task" (or Stop for a side panel chat). Everything lives in a closed shadow root (so page reads
-  // do not see it) and fades a few seconds after the last action (long enough to bridge thinking between
-  // steps). Screenshots hide it first.
+  // While the agent works on this page: Cindy's own pointer, the same bright arrow Cindy's computer use
+  // shows on the desktop, which glides to each step before it happens and ripples where it clicks (like a
+  // person's mouse: no veil, no label, no bar over the page). It takes no page clicks, lives in a closed
+  // shadow root (so page reads do not see it) and fades a while after the last action (long enough to
+  // bridge thinking between steps). Screenshots hide it first.
   const AGENT_MARK_MS=20000;
-  let agentMark,agentMarkTimer,agentCopy,agentMarkSeq=0,agentLabelNode,agentLabelText,agentTaskAction,agentTaskText,agentTaskArrow,agentPanel=false,agentCursor,cursorAt=null,agentStops=0;
-  function endAgentMark(){agentMarkSeq++;clearTimeout(agentMarkTimer);const leaving=agentMark;if(!leaving)return;leaving.classList.add('leaving');agentMarkTimer=setTimeout(()=>{leaving.remove();if(agentMark===leaving){agentMark=null;agentLabelNode=agentLabelText=agentTaskAction=agentTaskText=agentCursor=null;cursorAt=null;}},800);}
+  let agentMark,agentMarkTimer,agentCopy,agentMarkSeq=0,agentCursor,cursorAt=null;
+  function endAgentMark(){agentMarkSeq++;clearTimeout(agentMarkTimer);const leaving=agentMark;if(!leaving)return;leaving.classList.add('leaving');agentMarkTimer=setTimeout(()=>{leaving.remove();if(agentMark===leaving){agentMark=null;agentCursor=null;cursorAt=null;}},800);}
   async function agentStrings(){
     if(!agentCopy){agentCopy=t;try{const r=await request({op:'config'});agentCopy=U.copy(r.locale||'en');sendMessage({type:'cindy-ui-locale',locale:r.locale||'en'}).catch(()=>{});}catch{}}
     return agentCopy;
@@ -976,22 +975,14 @@
     const pill=el('div',undefined,'pill');const icon=el('img');icon.src=brandURL;icon.alt='';pill.append(icon,el('span',copy.agentOpened),el('span',undefined,'dot'));
     root.append(pill);document.documentElement.append(openedMark);
   }
-  async function markAgent(hidden,clear,opened,ms,hasTask,panel){
+  async function markAgent(hidden,clear,opened,ms){
     if(opened){await showOpenedMark();return;}
     if(clear){endAgentMark();return;}
     if(hidden){agentMarkSeq++;agentMark?.style.setProperty('display','none','important');openedMark?.style.setProperty('display','none','important');return;}
-    const seq=++agentMarkSeq;
+    agentMarkSeq++;
     openedMark?.style.setProperty('display','block','important');
-    await agentStrings();
-    if(disposed||seq!==agentMarkSeq)return;
+    if(disposed)return;
     ensureAgentMark();
-    agentPanel=panel===true;
-    const actionable=hasTask===true||agentPanel;
-    agentLabelText.textContent=agentCopy.agentWorking;
-    agentTaskText.textContent=agentPanel?agentCopy.stop:agentCopy.viewTask;
-    agentTaskArrow.hidden=agentPanel;
-    agentLabelNode.classList.toggle('has-task',actionable);
-    agentTaskAction.hidden=!actionable;
     keepAgentMark(ms);
   }
   function keepAgentMark(ms){
@@ -1002,60 +993,35 @@
   }
   function ensureAgentMark(){
     if(!agentMark?.isConnected){
-      const words=agentCopy||t;
       agentMark=el('div');agentMark.setAttribute('data-cindy-agent-mark','');
       isolateHost(agentMark,{position:'fixed',inset:'0',display:'block','z-index':'2147483645','pointer-events':'none'});
       const root=agentMark.attachShadow({mode:'closed'});
-      root.append(el('style',`@keyframes fade{to{opacity:0}}:host(.leaving) .cursor,:host(.leaving) .label{animation:fade .8s ease forwards;pointer-events:none}
+      root.append(el('style',`@keyframes fade{to{opacity:0}}:host(.leaving) .cursor{animation:fade .8s ease forwards}
 .cursor{position:fixed;left:0;top:0;opacity:0;pointer-events:none;transform:translate(var(--x,50vw),var(--y,60vh));transition:transform var(--glide,.4s) cubic-bezier(.22,.61,.36,1),opacity .18s ease;will-change:transform}
 .cursor.on{opacity:1}
-.cursor svg{display:block;width:22px;height:22px;margin:-2px 0 0 -4px;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.4));transition:transform .12s ease}
-.cursor path{fill:#1f1f1f;stroke:#fff;stroke-width:1.6;stroke-linejoin:round}
+.cursor svg{display:block;width:26px;height:26px;margin:-3px 0 0 -5px;filter:drop-shadow(0 0 6px rgba(223,12,39,.55)) drop-shadow(0 1px 2px rgba(0,0,0,.35));transition:transform .12s ease}
+.cursor path{fill:url(#cindy-cursor-fill);stroke:#fff;stroke-width:1.6;stroke-linejoin:round}
 .cursor.down svg{transform:scale(.84)}
-.cursor .tag{position:absolute;left:14px;top:17px;padding:2px 8px;border-radius:999px;background:#d93a3a;color:#fff;font:600 11px/16px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.22)}
-.cursor .ring{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;border:2px solid rgba(217,58,58,.9);opacity:0;transform:scale(.3)}
+.cursor .ring{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;border:2px solid rgba(223,12,39,.9);box-shadow:0 0 10px rgba(223,12,39,.45);opacity:0;transform:scale(.3)}
 .cursor.click .ring{animation:ring .5s ease-out}
 @keyframes ring{from{opacity:.95;transform:scale(.3)}to{opacity:0;transform:scale(1.7)}}
-.label{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;padding:6px 12px 6px 8px;border-radius:999px;background:rgba(32,32,32,.86);color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.18);white-space:nowrap;pointer-events:none;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.label.has-task{padding:4px 5px 4px 8px;pointer-events:auto;cursor:pointer;transition:background-color .15s ease,box-shadow .15s ease}
-.label.has-task:hover{background:rgba(20,20,20,.94);box-shadow:0 6px 18px rgba(0,0,0,.24)}
-.label.has-task:active{background:rgba(10,10,10,.96)}
-.label img{width:16px;height:16px;border-radius:50%;background:#fff;flex:none}
-.task-link{all:unset;display:inline-flex;align-items:center;gap:3px;padding:2px 8px;margin-left:1px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font-family:inherit;font-size:11px;font-weight:600;line-height:1.2;cursor:pointer;transition:background-color .15s ease}
-.label.has-task:hover .task-link,.task-link:hover{background:rgba(255,255,255,.28)}
-.task-link:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.task-link .arrow{font-size:11px;line-height:1}
-.task-link[hidden]{display:none}
-@media (prefers-reduced-motion:reduce){.cursor,.cursor svg{transition:opacity .18s ease}.cursor.click .ring{animation:none}.label.has-task,.task-link{transition:none}}`));
-      agentLabelNode=el('div',undefined,'label');const icon=el('img');icon.src=brandURL;icon.alt='';
-      agentLabelText=el('span',words.agentWorking);
-      agentTaskAction=el('button',undefined,'task-link');agentTaskAction.type='button';agentTaskAction.hidden=true;
-      agentTaskText=el('span',words.viewTask);agentTaskArrow=el('span','↗','arrow');agentTaskArrow.setAttribute('aria-hidden','true');
-      agentTaskAction.append(agentTaskText,agentTaskArrow);
-      const stopPageEvent=e=>{if(agentLabelNode?.classList.contains('has-task'))e.stopPropagation();};
-      agentLabelNode.addEventListener('pointerdown',stopPageEvent);
-      agentLabelNode.addEventListener('mousedown',stopPageEvent);
-      agentLabelNode.addEventListener('click',e=>{
-        if(!e.isTrusted||!agentLabelNode?.classList.contains('has-task')||agentMark?.classList.contains('leaving')||!runtimeReady())return;
-        e.preventDefault();e.stopPropagation();
-        if(agentPanel)agentStops++;
-        sendMessage({type:agentPanel?'cindy-stop-panel-agent':'cindy-open-agent-task'}).catch(()=>{});
-      });
-      agentLabelNode.append(icon,agentLabelText,agentTaskAction);
+@media (prefers-reduced-motion:reduce){.cursor,.cursor svg{transition:opacity .18s ease}.cursor.click .ring{animation:none}}`));
       agentCursor=el('div',undefined,'cursor');
-      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
-      const arrow=document.createElementNS('http://www.w3.org/2000/svg','path');arrow.setAttribute('d','M4 2.5v16.6l4.6-4.2 3 6.6 2.9-1.3-3-6.5 6.3-.3z');svg.append(arrow);
-      agentCursor.append(svg,el('span','Cindy','tag'),el('span',undefined,'ring'));
-      root.append(agentCursor,agentLabelNode);
+      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+      // Cindy's red, as on the desktop: a gradient from #DF0C27 to #A61629 with a soft red glow.
+      const defs=document.createElementNS(ns,'defs'),fill=document.createElementNS(ns,'linearGradient');fill.setAttribute('id','cindy-cursor-fill');fill.setAttribute('x1','0');fill.setAttribute('y1','0');fill.setAttribute('x2','1');fill.setAttribute('y2','1');
+      for(const [offset,color] of [['0','#DF0C27'],['1','#A61629']]){const stop=document.createElementNS(ns,'stop');stop.setAttribute('offset',offset);stop.setAttribute('stop-color',color);fill.append(stop);}
+      defs.append(fill);
+      const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M4 2.5v16.6l4.6-4.2 3 6.6 2.9-1.3-3-6.5 6.3-.3z');svg.append(defs,arrow);
+      agentCursor.append(svg,el('span',undefined,'ring'));
+      root.append(agentCursor);
       document.documentElement.append(agentMark);
     }
   }
   // Called by the agent's page steps (same extension world, never the page): the pointer glides to
-  // (x, y) in the viewport and resolves when it is there, with false if the user pressed Stop on the page
-  // meanwhile; a click or a key press ripples there.
+  // (x, y) in the viewport and resolves when it is there; a click or a key press ripples there.
   function cursorGo(x,y,kind){
     if(disposed||!Number.isFinite(x)||!Number.isFinite(y))return Promise.resolve(true);
-    const stops=agentStops;
     ensureAgentMark();keepAgentMark();
     const to={x:Math.max(0,Math.min(innerWidth-1,x)),y:Math.max(0,Math.min(innerHeight-1,y))};
     const from=cursorAt||{x:innerWidth*.62,y:innerHeight*.7},still=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1068,11 +1034,11 @@
         agentCursor.classList.remove('click');void agentCursor.offsetWidth;agentCursor.classList.add('click','down');
         setTimeout(()=>agentCursor?.classList.remove('down'),140);
       }
-      done(agentStops===stops);
+      done(true);
     },ms));
   }
   globalThis.CindyAgentCursor={go:cursorGo};
-  function onRuntimeMessage(m,_sender,reply){if(!runtimeReady())return;if(m?.type==='cindy-agent-mark'&&_sender.id===api.runtime.id){markAgent(m.hidden===true,m.clear===true,m.opened===true,m.ms,m.task===true,m.panel===true).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}if(m?.type==='cindy-learning-progress'){if(_sender.id===api.runtime.id)progressHandlers.get(m.id)?.(m.progress);return;}// Side panel page commands use their own type: older page scripts open their panel for any unknown cindy-ui action.
+  function onRuntimeMessage(m,_sender,reply){if(!runtimeReady())return;if(m?.type==='cindy-agent-mark'&&_sender.id===api.runtime.id){markAgent(m.hidden===true,m.clear===true,m.opened===true,m.ms).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}if(m?.type==='cindy-learning-progress'){if(_sender.id===api.runtime.id)progressHandlers.get(m.id)?.(m.progress);return;}// Side panel page commands use their own type: older page scripts open their panel for any unknown cindy-ui action.
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='selection'){selectionFollowed=true;reportedSelection=pageSelectionText();reply({text:reportedSelection});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='unwatch'){selectionFollowed=false;reply({ok:true});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&['state','translate'].includes(m.action)){pageCommand(m.action).then(r=>{if(!disposed)reply(r);},e=>{if(!disposed)reply({ok:false,error:e?.message||String(e)});});return true;}

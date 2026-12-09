@@ -17356,7 +17356,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const revision = Number.parseInt(pluginTaskConfigHash('sha256').update(JSON.stringify([revisionConfig, row.permissionMode, row.planModeEnabled, row.workingDir, row.status, row.orcaRole])).digest('hex').slice(0, 12), 16);
         return { taskId, title: row.title, status: row.status, revision, resolvedConfig, workingDir: row.workingDir ?? undefined,
           workspaceKind: row.workspaceKind === 'dialogue' ? 'dialogue' : 'project',
-          permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null };
+          permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null,
+          running: maker.getSession(taskId)?.isTurnRunning() === true };
       },
       scheduleAutoTitle: schedulePluginAutoTitle,
       dispatch: async (pluginId, taskId, clientId, text, images = [], context, relay, contextItems = []) => {

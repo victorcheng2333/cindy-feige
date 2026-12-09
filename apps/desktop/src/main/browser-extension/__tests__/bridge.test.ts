@@ -1,4 +1,4 @@
-import { parseRelayInteraction, validateRelayRequest } from '../relay-protocol.js';
+import { parseRelayInteraction, validateRelayRequest, relayRequestTimeout, RELAY_TIMING } from '../relay-protocol.js';
 import crypto, { webcrypto } from 'node:crypto';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -539,6 +539,21 @@ describe('bridge · 作业生命周期', () => {
     expect(await pending).toMatchObject({ ok: true, text: 'cart page' });
   });
 
+  it('lets a leased job act on any site the user allowed for the task and nowhere else', async () => {
+    const { bridge, client } = await fixture();
+    const c = await client({ paired: true, capabilities: 'page-guard-v1' });
+    await c.health();
+    const pending = bridge.act('snapshot', { url: 'https://docs.test/guide', tabId: 42 }, { taskId: 'side-1', sites: ['shop.test', 'docs.test'] });
+    const { job } = await c.request('/poll');
+    await c.request('/ack', { id: job.id });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://docs.test/guide', dispatch: true })).toMatchObject({ ok: true });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://shop.test/cart', dispatch: true })).toMatchObject({ ok: true });
+    expect(await c.request('/authorize', { id: job.id, url: 'https://mail.test/inbox', dispatch: true }))
+      .toMatchObject({ status: 403, error: 'PAGE_LEASE_ENDED' });
+    await c.request('/result', { id: job.id, result: { ok: true, execution: 'executed' } });
+    expect(await pending).toMatchObject({ ok: true });
+  });
+
   it('drains an accepted action before update without replaying or accepting another click', async () => {
     const { bridge, ready } = await fixture();
     const c = await ready();
@@ -779,6 +794,33 @@ describe('bridge · 作业生命周期', () => {
 });
 
 describe('bridge · 转交请求(翻译/字幕)', () => {
+  it('a side panel request waiting for the user stays open past its working time, up to half an hour', async () => {
+    let now = Date.now();
+    const { bridge, ready } = await fixture({ now: () => now });
+    const c = await ready();
+    const job = {
+      id: crypto.randomUUID(),
+      request: { op: 'conversation', scenario: 'webpage-chat', instruction: 'fill the form', text: 'page', source: { url: 'https://example.test/' } },
+    };
+    const late = { ...job, id: crypto.randomUUID() };
+    expect((await c.signed('/learning/start', job)).ok).toBe(true);
+    expect((await c.signed('/learning/start', late)).ok).toBe(true);
+    const working = relayRequestTimeout(job.request as never) + RELAY_TIMING.transport;
+    bridge.relayProgress(late.id, { stage: 'model', waiting: true });
+    now += working - 60_000;
+    bridge.relayProgress(job.id, { stage: 'model', waiting: true });
+    now += 20 * 60_000;
+    expect(bridge.relayActive(job.id).active).toBe(true);
+    bridge.relayProgress(job.id, { stage: 'model' });
+    now += 50_000;
+    expect(bridge.relayActive(job.id).active).toBe(true);
+    now += 20_000;
+    expect(bridge.relayActive(job.id).active).toBe(false);
+    expect(bridge.relayActive(late.id).active).toBe(true);
+    now += RELAY_TIMING.waitForUser;
+    expect(bridge.relayActive(late.id).active).toBe(false);
+  });
+
   it('转交请求必须由配对密钥签名;去重、进度投影、取消与策略撤销都按合同', async () => {
     const { bridge, ready, relays } = await fixture();
     const c = await ready();
@@ -851,6 +893,7 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       { type: 'step', kind: 'wait', detail: '', status: 'skipped' },
       { type: 'think', ms: 3000 },
       { type: 'step', kind: 'click', detail: 'Place order', status: 'waiting', ms: 400 },
+      { type: 'step', kind: 'type', detail: 'Name', status: 'unknown' },
     ];
     bridge.relayProgress(job.id, { stage: 'model', timeline });
     expect((await c.signed('/learning/result', { id: job.id })).progress.timeline).toEqual(timeline);

@@ -1259,6 +1259,20 @@ describe('browserExtensionSlot · tab leases for side panel tasks', () => {
     await h.slot.dispose();
   });
 
+  it('carries the extra sites the user allowed and refuses anything that is not a plain site name', async () => {
+    const h = await leasing();
+    h.connect('client-a');
+    for (const sites of ['docs.test', ['www.docs.test'], ['https://docs.test/'], ['DOCS.test'], [7], Array.from({ length: 9 }, (_, i) => `s${i}.test`)])
+      expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7, sites })).toMatchObject({ ok: false, errorCode: 'INVALID_REQUEST' });
+    expect(h.tabLeases.get('own-1')).toBeUndefined();
+
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7, url: 'https://shop.test/cart', sites: ['docs.test', 'docs.test', 'mail.example'] })).toEqual({ ok: true });
+    expect(h.tabLeases.get('own-1')?.sites).toEqual(['docs.test', 'mail.example']);
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7, sites: [] })).toEqual({ ok: true });
+    expect(h.tabLeases.get('own-1')?.sites).toBeUndefined();
+    await h.slot.dispose();
+  });
+
   it('replaces a lease, releases it on request, and drops leases when the plugin stops', async () => {
     const h = await leasing();
     await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 });

@@ -8,6 +8,7 @@ export const RELAY_TIMING = Object.freeze({
   queue: 30_000,
   transport: 30_000,
   resultRetention: 330_000,
+  waitForUser: 1_800_000,
 });
 
 const OPERATIONS = new Set([
@@ -402,7 +403,7 @@ const RELAY_TIMELINE_TEXT_MAX_CHARS = 600;
 const RELAY_TIMELINE_TEXT_TOTAL_CHARS = 4_096;
 const RELAY_TIMELINE_MORE_MAX = 9_999;
 const RELAY_TIMELINE_ERROR_MAX_CHARS = 160;
-const RELAY_TIMELINE_STATES = ['running', 'done', 'failed', 'skipped', 'waiting'] as const;
+const RELAY_TIMELINE_STATES = ['running', 'done', 'failed', 'skipped', 'waiting', 'unknown'] as const;
 export type RelayTimelineItem =
   | { type: 'text'; text: string }
   | {

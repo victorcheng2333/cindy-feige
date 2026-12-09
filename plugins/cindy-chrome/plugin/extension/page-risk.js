@@ -157,9 +157,36 @@
     const view=words.includes('sort')||words.includes('orderby')||(words.includes('order')&&words.includes('by'))||words.includes('perpage')||(words.includes('per')&&words.includes('page'))||words.includes('pagesize')||(words.includes('page')&&words.includes('size'))||['scope','category','lang','language'].some(w=>words.includes(w));
     return view&&(!node.form||(attr(node.form,'method')||'get').toLowerCase()==='get');
   };
+  // Date and time pickers: their fields, the calendar they open, its presets ("Last 30 days") and its OK
+  // only choose which dates to look at. A picker is told by the markup common picker libraries use and
+  // by dates in it (a day grid, a year and month, "start date"); a picker of people, colours or files is
+  // not one, so its OK and its fields are judged as any other control.
+  const PICKER=/picker|calendar|date-?(editor|table|panel|range|cell|grid)/i,NOT_DATES=/colou?r|emoji|member|user|people|person|contact|file|font|icon|avatar|city|region|address/i;
+  const DATES=/\d{4}\s*[-/.年]\s*\d{1,2}|\d{1,2}\s*月|日期|时间|時間|日历|日曆|开始|结束|結束|今天|今日|星期|周[一二三四五六日]|\b(date|time|calendar|start|end|today|week|month|year|mon|tue|wed|thu|fri|sat|sun)\b/i;
+  const classOf=n=>typeof n.className==='string'?n.className:n.getAttribute?.('class')||'';
+  const inPicker=node=>{
+    let picker=null;
+    for(let n=node,depth=0;n&&n.nodeType===1&&depth<12;n=n.parentElement,depth++){
+      if(['grid','gridcell'].includes(attr(n,'role'))&&/date|calendar|日期|日历|日曆/i.test(attr(n,'aria-label')||''))return true;
+      const c=classOf(n);
+      if(PICKER.test(c)){if(NOT_DATES.test(c))return false;picker=n;}
+    }
+    if(!picker)return false;
+    const fields=[...picker.querySelectorAll('input,[title],[aria-label]')].slice(0,40).flatMap(x=>[attr(x,'placeholder'),x instanceof HTMLInputElement?x.value:'',attr(x,'title'),attr(x,'aria-label')]);
+    return DATES.test([attr(picker,'aria-label'),...fields,(picker.textContent||'').slice(0,800)].filter(Boolean).join(' '));
+  };
+  const pickerField=node=>node instanceof HTMLInputElement&&(['date','time','month','week','datetime-local'].includes(node.type)||(['text','search'].includes(node.type)&&inPicker(node)));
+  const PICKER_OK=/^(ok|apply|done|today|now|clear|确定|确认|應用|应用|完成|今天|此刻|现在|清除|清空|適用|今日|확인|오늘)$/i;
+  // Choices of what period or slice of data to show: a list option worded like this only changes the view.
+  const VIEW_CHOICE=/^(all|today|yesterday|this (week|month|quarter|year)|last (week|month|quarter|year)|(last|past) \d+ (days|weeks|months)|custom( range)?|全部|今天|今日|昨天|昨日|本周|本週|上周|上週|本月|上月|本季度|今年|去年|近\s*\d+\s*(天|日|周|週|个月|個月|月)|最近\s*\d+\s*(天|日|周|週|个月|個月)|过去\s*\d+\s*(天|日)|自定义|自訂|自定義|カスタム|사용자 지정|전체|오늘|어제)$/i;
+  const optionLike=node=>!!node.closest?.('[role=option],[role=menuitemradio],[class*="select-item"],[class*="select-option"],[class*="dropdown-item"],[class*="option-item"]');
   const widget=node=>node.closest?.('[role=slider],[role=spinbutton],[role=radiogroup],[role=radio],[role=listbox],[role=option],[role=switch],[role=checkbox],[role=menuitemradio],[role=menuitemcheckbox],[role=tree],[role=grid],input[type=range],input[type=radio],input[type=checkbox],input[type=number],input[type=date],input[type=time],select');
+  // Money and closing an account, in every language the words above cover: these steps keep asking even
+  // in auto mode. Words in scripts without word boundaries stand alone.
+  const MONEY=/\b(pay|payment|buy|purchase|checkout|check out|place (your )?order|order now|subscribe|upgrade|donate|transfer|top ?up|(delete|close|deactivate) (my |your |the )?account|kaufen|bezahlen|zahlungspflichtig|bestellen|abonnieren|acheter|payer|commander|s'abonner|comprar|pagar|suscribirse|realizar pedido)\b|купить|оплатить|оплата|заказать|перевести|支付|付款|购买|購買|结算|結算|结账|結帳|下单|下單|订阅|訂閱|转账|轉帳|充值|打赏|捐赠|捐款|注销账号|註銷帳號|删除账号|刪除帳號|注销帐号|購入|支払|決済|注文|お支払|購読|送金|チャージ|退会|구매|결제|주문|송금|충전|구독|탈퇴/i;
   function classify(node,kind,args={}){
-    const risk=(type,label)=>({kind:type,label:String(label||'').slice(0,80)});
+    // A step that spends money or closes an account says so, whatever its kind.
+    const risk=(type,label)=>{const text=String(label||'').slice(0,80);return {kind:type,label:text,...(MONEY.test(text)?{money:true}:{})};};
     if(kind==='upload')return risk('upload','file upload');
     if(kind==='drag')return risk('drag','drag and drop');
     if(kind==='hover'||kind==='scroll'||kind==='focus')return null;
@@ -170,6 +197,7 @@
     const named=()=>attr(target,'aria-label')||attr(target,'name')||'';
     if(kind==='type'){
       if(secretField(target))return risk('secret','a password or security code field');
+      if(pickerField(target)&&args.submit!==true)return null;
       if(!ordinaryField(target))return risk('edit',attr(target,'aria-label')||'an editable area');
       if(args.submit===true&&!submitsSearch(target))return risk('submit',named()||'a form');
       if(!searchBox(target)&&target.value)return risk('edit',named()||'a field that already has text');
@@ -177,7 +205,7 @@
     }
     if(kind==='press'){
       const key=String(args.key||''),held=(args.modifiers||[]).filter(mod=>mod!=='Shift');
-      if(key==='Enter')return submitsSearch(target)&&!(args.modifiers||[]).length?null:risk('submit',label||'Enter');
+      if(key==='Enter')return (submitsSearch(target)||pickerField(target)&&!target.form)&&!(args.modifiers||[]).length?null:risk('submit',label||'Enter');
       if(held.length)return risk('action','a keyboard shortcut');
       if(/^(Tab|Escape|Esc)$/.test(key))return null;
       if(/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(key))return widget(target)?risk('action',label||'a control'):null;
@@ -199,11 +227,25 @@
         return !overridden&&searchForm(target.form)&&untouched(target.form)&&!consequential.test(label)&&!leading.test(shown)&&searchLike?null:risk('submit',label||'a form');
       }
       if(formChoice(target))return null;
+      // Clicking into a text or date field only puts the cursor there or opens its picker; typing is judged
+      // on its own.
+      if(field&&!(target instanceof HTMLSelectElement)&&(ordinaryField(target)||pickerField(target))&&!secretField(target)&&!target.disabled)return null;
+      const said=(shown||label).trim(),plainWords=said&&!commitment.test(said)&&!MONEY.test(said);
+      // In a date picker, a click on its calendar itself (between or around the days) only picks or moves
+      // between dates, however many words the calendar holds.
+      const panelSpot=target===node&&!closest(node,'a,button,input,select,textarea,[role=button],[role=link],[role=menuitem],[role=option]');
+      if(inPicker(node)&&plainWords&&(said.length<=24||panelSpot)&&(!consequential.test(said)||PICKER_OK.test(said)))return null;
+      if(optionLike(node)&&plainWords&&(VIEW_CHOICE.test(said)||revealing.test(said))&&!consequential.test(said))return null;
       if(widget(target))return risk('action',label||'a control');
       if(target.tagName==='SUMMARY'||attr(target,'aria-expanded')!=null||attr(target,'role')==='tab')return consequential.test(shown)&&!revealing.test(shown)?risk('action',label):null;
       if(consequential.test(label)||leading.test(shown||label))return risk('action',label);
       const plain=target.tagName==='BUTTON'||target.tagName==='A'||attr(target,'role')==='button'||attr(target,'role')==='link'||(target instanceof HTMLInputElement&&target.type==='button');
       if(plain&&shown&&revealing.test(shown))return null;
+      // A spot with no control under it (text, or a panel between controls) that does not even show a
+      // pointer is no step: a click there does nothing a person would ask about (2026-12-09: a click that
+      // missed a date field landed on the filter bar and asked about all of its words). Options and menu
+      // entries are controls however they look, and words of commitment or money still ask.
+      if(!plain&&target===node&&(!said||plainWords)&&!optionLike(node)&&!closest(node,'[onclick],[tabindex],[role=menu],[role=menuitem],[role=listbox],[class*="menu-item"],[class*="dropdown-menu"]')&&!bound(node)&&getComputedStyle(node).cursor!=='pointer')return null;
       return risk('action',label||'this control');
     }
     return risk('unknown',label);
@@ -228,5 +270,8 @@
     globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;
     return true;
   }
-  globalThis.CindyPageRisk={classify,siteOf,remember,allowOnce};
+  // What still asks with auto mode on: passwords and one-time codes, money (paying, buying, ordering,
+  // subscribing, transfers), closing an account, uploads and leaving the site. Auto mode covers the rest.
+  const alwaysAsks=risk=>!!risk&&(['secret','leave','upload'].includes(risk.kind)||risk.money===true||MONEY.test(risk.label||''));
+  globalThis.CindyPageRisk={classify,siteOf,remember,allowOnce,alwaysAsks};
 })();

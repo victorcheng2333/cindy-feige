@@ -7,10 +7,10 @@
 'use strict';
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
-const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[];let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[];
+const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[];
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
-let answerDelay=1500,oneImage=false;
+let answerDelay=1500,oneImage=false,cancelFails=false;
 const live=new Map();
 // The background's chat service, with a fake Cindy behind it.
 const transcripts={},pdfTexts={},pdfBudgets=[];
@@ -20,16 +20,22 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1'])]}),
+  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1'])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
   capture:async tabId=>{captures.push(tabId);if(captureDelay)await new Promise(r=>setTimeout(r,captureDelay));if(captureFails)throw Error('SCREENSHOT_UNAVAILABLE');return {base64:'/9j/'+'B'.repeat(200),thumb:'/9j/'+'C'.repeat(40),url:tabs[tabId].url};},
-  cancel:id=>{log.push('cancel:'+id);live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});},
+  cancel:id=>{log.push('cancel:'+id);if(cancelFails)return {ok:false};live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});return {ok:true};},
   openTask:async taskId=>{opened.push(taskId);},
   request:(message,id)=>{
-    const r=message.request;requests.push({...message,id});
-    if(r.op==='task')return Promise.resolve({ok:true,taskId:'task-of-'+message.chatId});
+    const r=message.request;
+    // Reading a chat back from Cindy happens on its own while the panel is open; it is kept apart.
+    if(r.op==='task'&&r.text==='sync'){syncs.push({...message,id});return Promise.resolve(syncReply);}
+    // Whether a stopped run has really ended, and a site taken back while the chat answers.
+    if(r.op==='task'&&r.text==='state'){states.push({...message,id});return stateHangs?new Promise(()=>{}):Promise.resolve({ok:true,ended:stateEnded});}
+    if(r.op==='task'&&r.text==='scope'){scopes.push({...message,id});return Promise.resolve(scopeReply);}
+    requests.push({...message,id});
+    if(r.op==='task')return Promise.resolve({ok:true,taskId:'task-of-'+message.chatId,cursor:'k0'});
     if(r.op==='answer'){answers.push(r);return new Promise(resolve=>setTimeout(()=>resolve(answerReply),answerWait));}
     return new Promise(resolve=>{
       live.set(id,resolve);
@@ -48,6 +54,21 @@ const service=CindyChatService.create({
           setTimeout(tick,60);
         };
         setTimeout(tick,60);
+        return;
+      }
+      // ELSEWHERE: the work stops at a site the chat may not use yet.
+      if(r.instruction?.includes('ELSEWHERE')){
+        setTimeout(()=>resolve({ok:true,text:'Need docs: '+r.instruction,model:'test-model',timeline:[{type:'step',kind:'page',detail:'Cart',status:'done'},{type:'step',kind:'open',detail:'docs.example/guide',status:'failed',error:'PAGE_OUT_OF_SCOPE',site:'docs.example'}]}),200);
+        return;
+      }
+      if(r.instruction?.includes('FAILS')){
+        setTimeout(()=>message.onProgress?.({stage:'model',timeline:[{type:'step',kind:'page',detail:'Form',status:'done'},{type:'step',kind:'type',detail:'Name',status:'running'}]}),100);
+        setTimeout(()=>resolve({ok:false,error:'TIMEOUT'}),300);
+        return;
+      }
+      if(r.instruction?.includes('LOST')){
+        setTimeout(()=>message.onProgress?.({stage:'model',timeline:[{type:'step',kind:'page',detail:'Form',status:'done'},{type:'step',kind:'click',detail:'Save',status:'running'}]}),100);
+        setTimeout(()=>resolve({ok:true,text:'Lost: '+r.instruction,model:'test-model'}),400);
         return;
       }
       if(r.instruction?.includes('HELD')){
@@ -128,6 +149,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('an empty box keeps its resting height however narrow the panel was when it opened',(()=>{const q=$('question');const before=q.offsetHeight;f.style.width='24px';q.dispatchEvent(new Event('input'));const narrow=q.style.height;f.style.width='400px';return before<=60&&(narrow===''||narrow==='auto');})(),$('question').style.height+' '+$('question').offsetHeight);
     check('privacy note only in the empty state, not under the box',!!d().querySelector('.empty .privacy')&&!d().querySelector('footer .privacy'),'');
     await submit(f,'What is page A about?');
+    {const opening=JSON.parse(requests.at(-1)?.request.context||'{}');check('the first question of a chat carries no earlier beginning or requests',!('first' in opening)&&!('asked' in opening)&&!('earlier' in opening),JSON.stringify(opening).slice(0,300));}
     await wait(300);
     check('live answer streams as Markdown',!!d().querySelector('.assistant-live strong'),d().querySelector('.assistant-live')?.innerHTML.slice(0,120));
     check('box stays usable while answering',!$('question').disabled&&!$('stop').hidden,'disabled');
@@ -226,7 +248,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('the queued question is sent after the answer',requests.at(-1).request.instruction==='typed while answering'&&!d().querySelector('.queued'),requests.at(-1).request.instruction);
     await type(f,'queued then stopped');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
-    check('Esc stops the answer and returns queued questions to the box',!d().querySelector('.assistant-live')&&$('stop').hidden&&$('question').value==='queued then stopped'&&!d().querySelector('.queued'),$('question').value);
+    check('Esc stops the answer; the queued question keeps its place, paused',!d().querySelector('.assistant-live')&&$('stop').hidden&&$('question').value===''&&d().querySelector('.queued .queued-question')?.textContent==='queued then stopped'&&!!d().querySelector('.queue-paused .queue-resume'),$('question').value+' | '+d().getElementById('queue').textContent);
+    const stopNote=$('status').textContent;
+    check('a stop Cindy took says stopped',stopNote==='已停止',stopNote);
+    d().querySelector('.queued .chip-close').click();await wait(80);
     await type(f,'');
     // The queue holds five; a sixth stays in the box. Questions given back join what is being typed.
     await submit(f,'Busy question');
@@ -237,12 +262,16 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('removing a queued question removes that one',[...d().querySelectorAll('.queued-text')].map(n=>n.textContent).join(',')==='queued-2,queued-3,queued-4,queued-5',[...d().querySelectorAll('.queued-text')].map(n=>n.textContent).join(','));
     await type(f,'still typing');
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
-    check('stopped questions join the text being typed',$('question').value==='queued-2\nqueued-3\nqueued-4\nqueued-5\nstill typing',JSON.stringify($('question').value));
+    check('stopping leaves the text being typed alone and the queue in order',$('question').value==='still typing'&&[...d().querySelectorAll('.queued-question')].map(n=>n.textContent).join(',')==='queued-2,queued-3,queued-4,queued-5',JSON.stringify($('question').value)+' '+d().getElementById('queue').textContent);
+    d().querySelector('.queue-resume')?.click();await wait(120);
+    check('going on sends the next queued question, in order',requests.at(-1).request.instruction==='queued-2'&&[...d().querySelectorAll('.queued-question')].map(n=>n.textContent).join(',')==='queued-3,queued-4,queued-5'&&!d().querySelector('.queue-paused'),requests.at(-1).request.instruction);
+    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
+    for(const x of [...d().querySelectorAll('.queued .chip-close')]){x.click();await wait(40);}
     await type(f,'');
     // The last question can be taken back and edited.
     const turns=texts(f).length;
     [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
-    check('editing takes the last question back into the box',$('question').value==='Busy question'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
+    check('editing takes the last question back into the box',$('question').value==='queued-2'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
     await submit(f,'typed while answering, revised');
     check('the revised question says it replaces the earlier one',JSON.parse(requests.at(-1).request.context).revised===true,requests.at(-1).request.context);
     await wait(answerDelay+200);
@@ -283,7 +312,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     tabs[1].empty=true;
     $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);d().querySelector('.menu-item').click();await wait(100);
     await submit(f,'What do the tabs say?');last=requests.at(-1);
-    check('added tabs go even when the page has no text',last.pageless===true&&last.request.text.includes('Readable text of Page B')&&JSON.parse(last.request.context).page!==false&&JSON.parse(last.request.context).tabs===1,JSON.stringify({pageless:last.pageless,ctx:last.request.context}).slice(0,300));
+    check('added tabs go even when the page has no text',last.request.text.includes('Readable text of Page B')&&JSON.parse(last.request.context).page!==false&&JSON.parse(last.request.context).tabs===1,JSON.stringify({pageless:last.pageless,ctx:last.request.context}).slice(0,300));
+    check('a page without readable text still goes by its address and tab, so the agent can look at it',last.pageless!==true&&last.request.source?.url==='https://a.example/page'&&JSON.parse(last.request.context).tab?.id===1,JSON.stringify({pageless:last.pageless,src:last.request.source,status:$('status').textContent}));
+    await wait(answerDelay+200);
+    await submit(f,'What can I do on this page?');last=requests.at(-1);
+    check('a page with no text and nothing added still goes, with a placeholder Cindy accepts',last.pageless!==true&&last.request.text==='-'&&last.request.source?.url==='https://a.example/page'&&JSON.parse(last.request.context).tab?.id===1,JSON.stringify({pageless:last.pageless,text:last.request.text,src:last.request.source}));
     delete tabs[1].empty;
     await wait(answerDelay+200);
     // A selection on the page becomes the quote while the panel shows that tab, and leaves with it.
@@ -432,6 +465,112 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('back in its chat, the picture note shows again',$('status').textContent.includes('最多带 3 张'),$('status').textContent);
     answerDelay=usualDelay;
     $('stop').click();await wait(200);await removeShots();await service.selection(1,'');await wait(80);
+    // A step whose result never came back is not shown as done.
+    await submit(f,'Please LOST this');await wait(700);
+    const lost=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');lost?.querySelector('summary')?.click();await wait(40);
+    check('a step whose outcome never came back reads as not confirmed',lost?.querySelector('.work-step[data-status=unknown] .work-unknown')?.textContent==='结果未确认'&&!!lost.querySelector('.work-step[data-status=done]'),lost?.innerHTML?.slice(0,400));
+    // A run that fails after it started keeps the question and what it did; the user finishes the rest.
+    await submit(f,'Please FAILS this');await wait(500);
+    const failedTurn=[...d().querySelectorAll('.message.assistant')].at(-1);
+    check('a run that failed partway keeps the question and what it did',[...d().querySelectorAll('.turn.user .user-text')].at(-1)?.textContent==='Please FAILS this'&&$('question').value===''&&failedTurn?.querySelector('.tag.failed')?.textContent==='未完成'&&!!failedTurn.querySelector('.turn-error')&&!!failedTurn.querySelector('.work'),failedTurn?.innerHTML?.slice(0,300));
+    failedTurn?.querySelector('.turn-resume')?.click();await wait(120);
+    const resumeCtx=JSON.parse(requests.at(-1).request.context);
+    check('finishing the rest tells the agent what to finish, not to start again',resumeCtx.resume==='Please FAILS this'&&requests.at(-1).request.instruction==='继续完成我上一个请求里还没做完的部分。',requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    // Work that needs another site stops there; the user allows that site for this chat and it goes on.
+    const lastAnswer=()=>[...d().querySelectorAll('.message.assistant')].at(-1);
+    await submit(f,'Please ELSEWHERE this');await wait(400);
+    let widen=lastAnswer()?.querySelector('.widen');
+    check('an answer that stopped at another site offers to allow it, not at once',widen?.querySelector('.waiting-text')?.textContent==='要接着做，Cindy 需要在 docs.example 上操作。'&&widen.querySelector('[data-act=widen-allow]')?.disabled===true&&!d().querySelector('#context .chip.site'),lastAnswer()?.innerHTML?.slice(0,300));
+    await wait(700);
+    const beforeAllow=requests.length;
+    lastAnswer()?.querySelector('.widen [data-act=widen-allow]')?.click();await wait(150);
+    const widenCtx=requests.length>beforeAllow?JSON.parse(requests.at(-1).request.context):{};
+    check('allowing it lets this chat work there and goes on with the task',requests.at(-1)?.request.instruction==='我允许这个对话在 docs.example 上操作了，请接着完成刚才的任务。'&&JSON.stringify(widenCtx.sites)==='["docs.example"]',requests.at(-1)?.request.context);
+    await wait(answerDelay+200);
+    check('the allowed site shows by the box and the answer says it was allowed',d().querySelector('#context .chip.site .chip-text')?.textContent==='也可在 docs.example 操作'&&[...d().querySelectorAll('.message.assistant .tag')].some(t=>t.textContent==='已允许在 docs.example 上操作')&&!d().querySelector('.widen'),d().getElementById('context').textContent);
+    d().querySelector('#context .chip.site .chip-close')?.click();await wait(80);
+    await submit(f,'Plain question after taking it back');await wait(80);
+    check('a site taken back no longer goes with the next question',!d().querySelector('#context .chip.site')&&!('sites' in JSON.parse(requests.at(-1).request.context)),requests.at(-1).request.context);
+    await wait(answerDelay+200);
+    await submit(f,'Again ELSEWHERE please');await wait(1100);
+    const beforeDecline=requests.length;
+    lastAnswer()?.querySelector('.widen [data-act=widen-decline]')?.click();await wait(120);
+    check('declining keeps what was done and asks nothing more',requests.length===beforeDecline&&!d().querySelector('.widen')&&lastAnswer()?.querySelector('.tag.failed')?.textContent==='没有允许在 docs.example 上操作，已完成的部分保留'&&lastAnswer()?.textContent.includes('Need docs: Again ELSEWHERE please'),[requests.length,beforeDecline,!!d().querySelector('.widen'),lastAnswer()?.querySelector('.meta')?.textContent].join(' | '));
+    // A site taken back while an answer runs: the tab is lent again without it; if that cannot be done, the
+    // answer stops rather than go on there.
+    const mainChat=[...service._chats.values()].find(c=>c.tabId===1);
+    mainChat.sites=['docs.example'];const scopesBefore=scopes.length;
+    answerDelay=3000;await submit(f,'Work there for a while');await wait(150);
+    d().querySelector('#context .chip.site .chip-close')?.click();await wait(250);
+    const scoped=scopes[scopesBefore];
+    check('taking a site back mid-answer lends the tab again without it, and the answer goes on',scopes.length===scopesBefore+1&&scoped?.scope===true&&JSON.stringify(JSON.parse(scoped.request.context).sites)==='[]'&&!!d().querySelector('.assistant-live')&&!mainChat.sites.length,JSON.stringify({n:scopes.length-scopesBefore,ctx:scoped?.request.context}));
+    await wait(3300);
+    mainChat.sites=['docs.example'];scopeReply={ok:true,applied:false};
+    await submit(f,'Work there again');await wait(150);
+    d().querySelector('#context .chip.site .chip-close')?.click();await wait(400);
+    check('if Cindy cannot take the site back from the running answer, the answer stops and says why',!d().querySelector('.assistant-live')&&$('status').textContent==='已收回这个网站，当前回答也随之停止。',$('status').textContent);
+    scopeReply={ok:true,applied:true};answerDelay=1500;await wait(300);
+    // The chat was opened in Cindy earlier: what is asked there comes back into it, marked, in time order.
+    const askedAt=Date.now(),firstCursor=JSON.parse(syncs[0]?.request.context||'{}').cursor;
+    syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'',at:askedAt,running:true}],cursor:'k1'};
+    await wait(5300);
+    const lastQuestionRow=()=>[...d().querySelectorAll('.turn.user')].at(-1);
+    check('a question asked in Cindy shows in the chat while it is still answered there',firstCursor==='k0'&&lastQuestionRow()?.querySelector('.user-text')?.textContent==='Asked in Cindy'&&lastQuestionRow()?.querySelector('.tag')?.textContent==='在 Cindy 中'&&!lastQuestionRow()?.querySelector('[aria-label="修改后重发"]')&&lastAnswer()?.querySelector('.in-cindy-running')?.firstChild?.textContent==='Cindy 里还在回答…'&&lastAnswer()?.querySelector('.in-cindy-running .turn-resume')?.textContent==='在 Cindy 中查看',[firstCursor,lastQuestionRow()?.innerHTML?.slice(0,200),lastAnswer()?.innerHTML?.slice(0,200)].join(' | '));
+    syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'Answered in **Cindy**',at:askedAt,answeredAt:askedAt+1}],cursor:'k2'};
+    await wait(5300);
+    check('its answer takes the note\'s place once written, read on from where the last read ended',lastAnswer()?.textContent.includes('Answered in Cindy')&&!d().querySelector('.in-cindy-running')&&lastAnswer()?.querySelector('.meta .tag')?.textContent==='在 Cindy 中'&&!lastAnswer()?.querySelector('[aria-label="重新生成"]')&&syncs.some(x=>JSON.parse(x.request.context).cursor==='k1')&&[...d().querySelectorAll('.turn.user .user-text')].filter(x=>x.textContent==='Asked in Cindy').length===1,[JSON.stringify(syncs.at(-1)?.request.context),lastAnswer()?.innerHTML?.slice(0,300)].join(' | '));
+    syncReply={ok:true,turns:[],cursor:'k2'};
+    // What is typed while an answer runs is kept, and comes back when the panel opens again.
+    await submit(f,'Long draft answer');await wait(100);
+    await type(f,'typed while it answers');await wait(400);
+    const draftChat=[...service._chats.values()].find(c=>c.pending?.question==='Long draft answer');
+    check('what is typed while an answer runs is kept',draftChat?.draft==='typed while it answers',JSON.stringify(draftChat?.draft));
+    // A queued question is about the page it was asked on: if the tab moves on, it waits.
+    await type(f,'about the first page');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
+    const movedChat=draftChat,firstPage=movedChat.url,movedTo=firstPage.replace(/\/?$/,'/moved-on'),movedTab=tabs[movedChat.tabId],tabWas=movedTab?.url;
+    movedChat.url=movedTo;if(movedTab)movedTab.url=movedTo;
+    await wait(answerDelay+300);
+    check('a queued question waits when the page changed',!!d().querySelector('.queue-paused')&&d().querySelector('.queue-resume')?.textContent==='按当前页面发送'&&!requests.some(r=>r.request.instruction==='about the first page'),d().getElementById('queue').textContent);
+    d().querySelector('.queue-resume')?.click();await wait(120);
+    check('the user can send it about the page now',requests.at(-1).request.instruction==='about the first page'&&!d().querySelector('.queue-paused'),requests.at(-1).request.instruction);
+    await wait(answerDelay+200);movedChat.url=firstPage;if(movedTab)movedTab.url=tabWas;await type(f,'');
+    // A stop Cindy cannot confirm is not reported as a clean stop.
+    cancelFails=true;await submit(f,'Stop me unconfirmed');await wait(100);
+    $('stop').click();await wait(300);
+    check('a stop Cindy did not confirm says so',$('status').textContent.includes('没有确认停止'),$('status').textContent);
+    cancelFails=false;await wait(answerDelay+200);
+    // Cindy took the stop, but the run has not ended yet: the answer keeps saying it is stopping until it has.
+    stateEnded=false;await submit(f,'Stop me slowly');await wait(100);
+    $('stop').click();await wait(1200);
+    check('a stop Cindy took waits for the run to really end',!!d().querySelector('.assistant-live')&&$('status').textContent!=='已停止'&&states.length>1&&states.every(x=>x.state===true),$('status').textContent+' | '+states.length);
+    stateEnded=true;await wait(700);
+    check('once the run has ended it says stopped',!d().querySelector('.assistant-live')&&$('status').textContent==='已停止',$('status').textContent);
+    await wait(answerDelay+200);
+    // The whole stop has one deadline: Cindy never saying whether the run ended, or not being able to be
+    // asked, ends as not confirmed, never as stopped.
+    stateHangs=true;await submit(f,'Stop me, never told');await wait(100);
+    $('stop').click();await wait(15600);
+    check('a stop Cindy never reports on ends as not confirmed when its time is up',!d().querySelector('.assistant-live')&&$('status').textContent.includes('没有确认停止'),$('status').textContent);
+    stateHangs=false;await wait(answerDelay+200);
+    noStateFeature=true;await submit(f,'Stop me, cannot ask');await wait(100);
+    $('stop').click();await wait(300);
+    check('a stop that cannot be checked is not reported as stopped',!d().querySelector('.assistant-live')&&$('status').textContent.includes('没有确认停止'),$('status').textContent);
+    noStateFeature=false;await wait(answerDelay+200);
+    // The composer's switch: the agent asks first by default, or acts without asking; the question says which.
+    const autoOn=()=>(localStore.cindyAgentAutoSites||[]).includes('a.example');
+    check('pages are worked on asking first by default',d().querySelector('#act .act-label')?.textContent==='先问我'&&!autoOn());
+    d().getElementById('act').click();await wait(40);
+    const actItems=[...d().querySelectorAll('#menu .menu-item')];
+    check('the switch offers asking first or acting without asking',actItems.length===2&&actItems[1].textContent.includes('自动操作'),d().getElementById('menu').textContent);
+    actItems[1]?.click();await wait(60);
+    check('acting without asking is kept for this site and shown',autoOn()&&localStore.cindyAgentAutoSites.length===1&&d().querySelector('#act .act-label')?.textContent==='自动操作'&&d().getElementById('act').classList.contains('auto')&&d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentAutoSites));
+    await submit(f,'Fill the form for me');
+    const autoCtx=JSON.parse(requests.at(-1).request.context);
+    check('a question about the page says the agent may act without asking',autoCtx.auto===true&&autoCtx.tab?.id>0,requests.at(-1).request.context);
+    d().getElementById('act').click();await wait(40);[...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(60);
+    check('asking first can be chosen again',!autoOn()&&d().querySelector('#act .act-label')?.textContent==='先问我');
+    await wait(answerDelay+200);
     // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
     const savedDelay=answerDelay;answerDelay=3200;
     await submit(f,'Please WORK on this');await wait(400);
@@ -474,7 +613,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // Stop leaves the step it cut off as not run, never as done.
     await submit(f,'Please WORK then stop');await wait(400);$('stop').click();await wait(200);
     const cutOff=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');
-    check('a step cut off by Stop reads as not run',[...(cutOff?.querySelectorAll('.work-step')||[])].map(x=>x.dataset.status).join(',')==='done,skipped',cutOff?.innerHTML?.slice(0,300));
+    check('a step cut off by Stop reads as not confirmed',[...(cutOff?.querySelectorAll('.work-step')||[])].map(x=>x.dataset.status).join(',')==='done,unknown',cutOff?.innerHTML?.slice(0,300));
     await wait(3400);
     // What the run waits for shows as a card: deny or answer here, allow through Cindy.
     await submit(f,'This ASKS twice');await wait(300);
@@ -538,9 +677,48 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a new chat with only a quote survives a restart',!!back&&back.quote==='a passage from B'&&back.quotePinned===true&&back.tabId===2,JSON.stringify(back&&{q:back.quote,p:back.quotePinned,t:back.tabId}));
     answerDelay=5000;
     const portA=portPair('cindy-chat');service.connect(portA[1]);portA[0].postMessage({type:'ask',chatId:fresh,question:'asked before the restart'});await wait(500);
-    const again=restartWith();await again.load();const revived=again._chats.get(fresh);
-    check('a question cut off by a restart comes back with a fresh restore mark',!!revived&&revived.draft.startsWith('asked before the restart')&&typeof revived.restore==='string'&&revived.restore.length>8,JSON.stringify(revived&&{d:revived.draft,r:revived.restore}));
+    // A question that reached Cindy is read on by its run after a restart, never asked again.
+    const reads=[];
+    const again=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async(m,id)=>{reads.push({...m,id});return {ok:true,text:'answer read on',model:'m',timeline:[{type:'step',kind:'page',detail:'B',status:'done'}]};}});
+    await again.load();await wait(50);const revived=again._chats.get(fresh);
+    check('a question that reached Cindy is read on after a restart, not asked again',reads.length===1&&reads[0].attach===true&&revived?.messages.at(-2)?.text==='asked before the restart'&&revived?.messages.at(-1)?.text==='answer read on'&&!revived.draft.includes('asked before the restart')&&!revived.pending,JSON.stringify({reads:reads.map(r=>r.attach),last:revived?.messages.slice(-2).map(m=>m.text),draft:revived?.draft}));
+    const lostRun=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async()=>({ok:false,error:'REQUEST_EXPIRED'})});
+    await lostRun.load();await wait(50);const notRead=lostRun._chats.get(fresh);
+    check('a run Cindy no longer holds ends as unfinished, keeping the question',notRead?.messages.at(-1)?.failed==='RUN_NOT_RECOVERED'&&notRead.messages.at(-2)?.text==='asked before the restart'&&!notRead.pending,JSON.stringify(notRead?.messages.slice(-2)));
     portA[0].postMessage({type:'stop',chatId:fresh});await wait(100);answerDelay=1500;
+    // Reloading or updating the extension clears its session storage: the run is still read on, and the
+    // tab finds its chat again.
+    answerDelay=5000;portA[0].postMessage({type:'ask',chatId:fresh,question:'asked before the reload'});await wait(500);
+    const reloadReads=[];
+    const reloaded=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async(m,id)=>{reloadReads.push({...m,id});return {ok:true,text:'read on after the reload',model:'m'};}});
+    await reloaded.load();await wait(50);
+    const rp=portPair('cindy-chat');reloaded.connect(rp[1]);const rseen=[];rp[0].onMessage.addListener(m=>rseen.push(m));
+    rp[0].postMessage({type:'watch',tab:{id:2,url:'https://b.example/page',title:'Page B'}});await wait(80);
+    const shownAfter=rseen.filter(m=>m.type==='chat').at(-1)?.chat;
+    check('after the extension is reloaded its run is read on and the tab shows that chat again',reloadReads.length===1&&reloadReads[0].attach===true&&shownAfter?.id===fresh&&shownAfter?.messages.at(-2)?.text==='asked before the reload'&&shownAfter?.messages.at(-1)?.text==='read on after the reload',JSON.stringify({reads:reloadReads.length,id:shownAfter?.id===fresh,last:shownAfter?.messages.slice(-2).map(m=>m.text)}));
+    portA[0].postMessage({type:'stop',chatId:fresh});await wait(100);answerDelay=1500;
+    // A long chat keeps how it began and what was asked along the way, past the message limit and a restart.
+    {
+      const longStore={},longSession={},longReqs=[];tabs[9]={id:9,url:'https://long.example/page',title:'Long',active:false,windowId:1};
+      const mk=()=>CindyChatService.create({chrome:{storage:{local:storage(longStore),session:storage(longSession)},tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
+        scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:'Long page',source:{url:tabs[target.tabId].url,title:'Long'},truncated:false}}]}},
+        config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1']}),cancel:()=>({ok:true}),openTask:async()=>{},
+        request:async m=>{longReqs.push(m);return {ok:true,text:'Une longue réponse. '.repeat(20),model:'m'};}});
+      const open=svc=>{const [x,y]=portPair('cindy-chat');svc.connect(y);const got=[];x.onMessage.addListener(m=>got.push(m));x.postMessage({type:'watch',tab:{id:9,url:tabs[9].url,title:'Long'}});return {x,got};};
+      const first=open(mk());await wait(60);
+      const longChat=first.got.filter(m=>m.type==='chat').at(-1)?.chat?.id;
+      const asks=['Always answer in French. The goal: plan a 3-day Kyoto trip.',...Array.from({length:26},(_,i)=>i===8?'From now on keep every answer under 50 words.':'Next step '+i)];
+      for(const q of asks){first.x.postMessage({type:'ask',chatId:longChat,question:q});await wait(30);}
+      await wait(200);
+      const second=open(mk());await wait(80);
+      second.x.postMessage({type:'ask',chatId:longChat,question:'What is still left to do?'});await wait(120);
+      const sent=JSON.parse(longReqs.at(-1)?.request.context||'{}');
+      check('a long chat keeps how it began and what was asked along the way, past the message limit and a restart',sent.first?.startsWith('Always answer in French')&&(sent.asked||[]).includes('From now on keep every answer under 50 words.')&&!(sent.earlier||'').includes('From now on keep'),JSON.stringify({first:sent.first,asked:sent.asked,left:sent.askedLeftOut,earlier:(sent.earlier||'').length}));
+      delete tabs[9];
+    }
     // A screenshot belongs to the page it shows: following a link drops it.
     const portB=portPair('cindy-chat');service.connect(portB[1]);const seen=[];portB[0].onMessage.addListener(m=>seen.push(m));
     tabs[2].url='https://b.example/page';portB[0].postMessage({type:'watch',tab:{id:2,url:tabs[2].url,title:'Page B'}});await wait(60);
@@ -629,6 +807,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('Enter never approves a page step',service.allowanceFor(2,'b.example')===null&&!!d().querySelector('.approval.card'));
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(200);
     check('Esc sets the page step aside',!d().querySelector('.approval.card')&&service.allowanceFor(2,'b.example')===null);
+    // A control the page gives no name is described in the user's language.
+    service.needsApproval(2,{kind:'action',label:'this control',site:'b.example',token:'t-unnamed'});await wait(120);
+    const unnamedCard=d().querySelector('.approval.card');
+    check('a control without a name is described in the user\'s language, not in English',!!unnamedCard&&unnamedCard.textContent.includes('点击 “页面上的一个控件”')&&!unnamedCard.textContent.includes('this control'),unnamedCard?.textContent);
+    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(200);
     service.needsApproval(2,{kind:'submit',label:'Pay now',site:'b.example',token:'t5'});await wait(80);
     check('the allow button waits a moment after the card appears',d().querySelector('.approval.card [data-act="approve"]')?.disabled===true);
     await wait(700);d().querySelector('.approval.card [data-act="approve"]')?.click();await wait(250);
@@ -638,10 +821,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     service.needsApproval(2,{kind:'submit',label:'Pay now',site:'b.example',token:'t6'});await wait(80);
     const during=seenC.filter(m=>m.type==='chat').at(-1)?.chat?.approval;
     portC[0].postMessage({type:'approval',chatId:runChat,id:during?.id,decision:'allow',question:'I allow this step.'});await wait(120);
-    check('allowing while the answer still runs does nothing yet',service.allowanceFor(2,'b.example')===null&&seenC.filter(m=>m.type==='chat').at(-1)?.chat?.approval?.id===during?.id);
+    const kept=seenC.filter(m=>m.type==='chat').at(-1)?.chat?.approval;
+    check('allowing while the answer still runs is kept for when it ends',service.allowanceFor(2,'b.example')===null&&kept?.id===during?.id&&kept?.allowed===true,JSON.stringify(kept));
+    const asksBefore=requests.length;
     await wait(2800);answerDelay=slowAgain;
-    portC[0].postMessage({type:'approval',chatId:runChat,id:during?.id,decision:'allow',question:'I allow this step.'});await wait(200);
-    check('allowing once the answer ended lets the step pass',service.allowanceFor(2,'b.example')?.token==='t6');}
+    check('the allowed step passes as soon as the answer ends, without another click',service.allowanceFor(2,'b.example')?.token==='t6'&&requests.slice(asksBefore).some(r=>r.request.instruction==='I allow this step.'),JSON.stringify(requests.slice(asksBefore).map(r=>r.request.instruction)));}
     service.allowanceUsed(2);await until(()=>!service._chats.get(runChat)?.pending);
     // The panel follows its tab as Chrome reports the move.
     const go=async(url,title,extra={})=>{Object.assign(tabs[2],{url,title,pdf:false},extra);const before=seenC.length;portC[0].postMessage({type:'watch',tab:{id:2,url,title}});listeners.updated.forEach(f=>f(2,{url,status:'complete'},{...tabs[2]}));await wait(120);return seenC.slice(before).find(m=>m.type==='chat')?.chat;};

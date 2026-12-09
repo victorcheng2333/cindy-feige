@@ -1,0 +1,140 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>page actions</title>
+<style>td{padding:4px 6px;border:1px solid #ccc}#blank{height:40px}</style></head>
+<body>
+<pre id="result">RUNNING</pre>
+<div class="ant-picker ant-picker-range" id="range">
+  <input id="start" placeholder="开始日期" value="2026-11-10">
+  <span>→</span>
+  <input id="end" placeholder="结束日期" value="2026-12-09">
+</div>
+<div id="panel" class="ant-picker-dropdown" hidden><table><tr id="days"></tr></table></div>
+<div id="blank">blank area</div>
+<script>
+// A range picker built the way common UI libraries build theirs: which end it fills follows focus, choosing
+// the start date moves focus to the end field, typed text is taken when the field loses focus or on Enter,
+// and the calendar cancels mouse presses so the field keeps focus.
+const start = document.getElementById('start'), end = document.getElementById('end'), panel = document.getElementById('panel');
+for (let d = 1; d <= 10; d++) { const td = document.createElement('td'); td.title = '2026-12-' + String(d).padStart(2, '0'); td.className = 'ant-picker-cell ant-picker-cell-in-view' + (d === 10 ? ' ant-picker-cell-disabled' : ''); td.textContent = d; document.getElementById('days').append(td); }
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+let picker;
+const resetPicker = () => {
+  picker = {active: null, values: ['2026-11-10', '2026-12-09'], applied: ['2026-11-10', '2026-12-09']};
+  start.value = picker.values[0]; end.value = picker.values[1]; panel.hidden = true;
+};
+resetPicker();
+for (const [i, input] of [[0, start], [1, end]]) {
+  input.addEventListener('focus', () => { picker.active = i; panel.hidden = false; });
+  input.addEventListener('blur', () => {
+    if (DAY.test(input.value)) picker.values[i] = input.value; else input.value = picker.values[i];
+    if (picker.active === i) picker.active = null;
+  });
+}
+end.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && DAY.test(start.value) && DAY.test(end.value)) { picker.values = [start.value, end.value]; picker.applied = [...picker.values]; }
+});
+panel.addEventListener('mousedown', e => e.preventDefault());
+panel.addEventListener('click', e => {
+  const td = e.target.closest('td[title]');
+  if (!td || picker.active == null) return;
+  const i = picker.active;
+  picker.values[i] = td.title; (i ? end : start).value = td.title;
+  if (i === 0) setTimeout(() => end.focus(), 0);
+  else { picker.applied = [...picker.values]; panel.hidden = true; }
+});
+
+// The page is not focused: the user is typing in the side panel. Chrome then moves focus without telling
+// the page, which is what is reproduced here.
+let pageFocused = false;
+document.hasFocus = () => pageFocused;
+for (const type of ['focus', 'blur', 'focusin', 'focusout']) window.addEventListener(type, e => { if (e.isTrusted && !pageFocused) e.stopImmediatePropagation(); }, true);
+let toldByCindy = 0;
+for (const type of ['focus', 'blur']) window.addEventListener(type, e => { if (!e.isTrusted) toldByCindy++; }, true);
+
+Object.defineProperty(globalThis, 'chrome', {value: {runtime: {sendMessage(message, reply) { reply(location.href); }}}, configurable: true, writable: true});
+const checks = [], check = (name, ok, detail = '') => checks.push((ok ? 'ok ' : 'FAIL ') + name + (ok ? '' : ' :: ' + detail));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const fresh = () => { resetPicker(); document.activeElement?.blur?.(); globalThis.__cindyFocus = null; toldByCindy = 0; };
+
+(async () => {
+  try {
+    const source = await (await fetch('/plugin/extension/background.js')).text();
+    const from = source.indexOf('async function pageOperation(job) {'), to = source.indexOf('\nconst LINK_URL_MAX', from);
+    const pageOperation = (0, eval)('(' + source.slice(from, to) + ')');
+    let id = 0;
+    const act = (action, payload) => pageOperation({id: 'job-' + (++id), action, payload});
+    const state = () => JSON.stringify(picker);
+
+    fresh();
+    await act('click', {selector: '#start'});
+    check('clicking the start field of an unfocused page tells the page it has focus', picker.active === 0, state());
+    await act('click', {selector: "td[title='2026-12-01']"});
+    await sleep(200);
+    check('the end field the page moves focus to hears of it', picker.active === 1, state());
+    await act('click', {selector: "td[title='2026-12-07']"});
+    check('choosing two days applies that range', picker.applied.join() === '2026-12-01,2026-12-07', state());
+
+    fresh();
+    await act('type', {selector: '#start', text: '2026-12-02'});
+    await act('type', {selector: '#end', text: '2026-12-08'});
+    check('typing into the end field takes the start date typed before it', picker.values[0] === '2026-12-02' && picker.active === 1, state());
+    await act('press', {selector: '#end', key: 'Enter'});
+    check('Enter in the end field applies the typed range', picker.applied.join() === '2026-12-02,2026-12-08', state());
+
+    fresh();
+    await act('type', {selector: '#start', text: '2026-12-03'});
+    await act('press', {selector: '#start', key: 'Tab'});
+    check('Tab leaves the start field, which takes its text, and moves to the end field', picker.values[0] === '2026-12-03' && picker.active === 1 && document.activeElement === end, state());
+    await act('press', {selector: '#end', key: 'Tab', modifiers: ['Shift']});
+    check('Shift+Tab goes back to the start field', picker.active === 0 && document.activeElement === start, state());
+
+    fresh();
+    await act('click', {selector: '#start'});
+    await act('click', {selector: '#blank'});
+    check('a click on a spot without a control takes focus away, as a mouse does', picker.active === null && document.activeElement === document.body, state());
+
+    fresh();
+    await act('click', {selector: '#start'});
+    await act('click', {selector: "td[title='2026-12-04']"});
+    await sleep(200);
+    check('a calendar that cancels the press keeps focus in the picker', picker.active === 1 && document.activeElement === end, state());
+
+    fresh();
+    await act('click', {selector: '#start'});
+    const shot = await act('snapshot', {});
+    const lines = String(shot.elements || '').split('\n');
+    const dayLine = lines.find(line => / day 2026-12-02$/.test(line)) || '';
+    check('an open date picker lists its days by date, before the rest of the page', !!dayLine && lines.indexOf(dayLine) < lines.findIndex(line => /textbox/.test(line)), String(shot.elements));
+    check('a day that cannot be chosen is not listed', !lines.some(line => / day 2026-12-10$/.test(line)), String(shot.elements));
+    await act('click', {ref: dayLine.slice(1, 33)});
+    await sleep(200);
+    await act('click', {ref: (lines.find(line => / day 2026-12-06$/.test(line)) || '').slice(1, 33)});
+    check('days chosen by their refs apply the range', picker.applied.join() === '2026-12-02,2026-12-06', state());
+
+    fresh();
+    start.focus();
+    await act('type', {selector: '#start', text: '2026-12-05'});
+    check('typing into a field that was left active when the page lost focus tells the page it has focus again', picker.active === 0, state());
+    fresh();
+    start.focus();
+    await act('click', {selector: '#start'});
+    check('clicking that field tells the page too', picker.active === 0, state());
+    fresh();
+    end.focus();
+    await act('hover', {selector: '#blank'});
+    check('a field the page merely left active is not announced by an unrelated step', toldByCindy === 0 && picker.active === null, state());
+
+    fresh();
+    pageFocused = true;
+    await act('click', {selector: '#start'});
+    await act('click', {selector: '#blank'});
+    await sleep(200);
+    check('a focused page hears only from Chrome', toldByCindy === 0, String(toldByCindy));
+    pageFocused = false;
+  } catch (error) {
+    check('page actions ran', false, String(error?.stack || error));
+  }
+  document.getElementById('result').textContent = 'DONE\n' + checks.join('\n');
+})();
+</script>
+</body></html>

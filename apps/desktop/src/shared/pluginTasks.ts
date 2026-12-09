@@ -67,6 +67,7 @@ export interface PluginTaskView {
   permissionMode?: string;
   planModeEnabled?: boolean;
   hidden?: boolean;
+  running?: boolean;
 }
 export interface PluginBackgroundTask {
   taskId: string;

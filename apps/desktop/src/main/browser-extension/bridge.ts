@@ -69,6 +69,7 @@ export type BrowserExtensionJobResult = { ok: boolean; [key: string]: unknown };
 export interface BrowserExtensionActOptions {
   taskId?: string;
   site?: string;
+  sites?: readonly string[] | (() => readonly string[]);
 }
 
 export interface BrowserExtensionTrustedClient {
@@ -159,7 +160,7 @@ interface Job {
   action: BrowserExtensionAction;
   payload: BrowserExtensionJobPayload;
   taskId?: string;
-  site?: string;
+  sites?: () => readonly string[];
   clientId: string;
   state: JobState;
   resolve: (result: BrowserExtensionJobResult) => void;
@@ -178,6 +179,8 @@ interface RelayItem {
   payload: RelayRequest;
   created: number;
   expiresAt: number;
+  waitingSince?: number;
+  waitedMs?: number;
   result: unknown;
   retired?: boolean;
   progress: {
@@ -920,7 +923,7 @@ export class BrowserExtensionBridge {
       if (typeof b.id !== 'string' || !/^[a-f0-9-]{36}$/.test(b.id))
         return this.send(res, failure('INVALID_ID', 'Invalid request.'), 400);
       for (const [key, item] of this.relays)
-        if (this.now() > item.expiresAt) this.relays.delete(key);
+        if (this.now() > this.relayExpiresAt(item)) this.relays.delete(key);
       const previous = this.relays.get(b.id);
       if (previous?.clientId === clientId && previous.retired)
         return this.send(
@@ -1060,7 +1063,7 @@ export class BrowserExtensionBridge {
         this.finish(job, result);
         return this.send(res, result, 403);
       }
-      if (req.url === '/authorize' && job.site && browserExtensionSite(b.url) !== job.site) {
+      if (req.url === '/authorize' && job.sites && !job.sites().includes(browserExtensionSite(b.url) ?? '')) {
         const result = failure('PAGE_LEASE_ENDED', 'The tab is no longer on the site this task may act on.');
         if (b.dispatch === true) return this.send(res, result, 403);
         this.finish(job, result);
@@ -1491,13 +1494,22 @@ export class BrowserExtensionBridge {
     return { ok: true };
   }
 
+  private relayWaitedMs(item: RelayItem): number {
+    const current = item.waitingSince === undefined ? 0 : Math.max(0, this.now() - item.waitingSince);
+    return Math.min(RELAY_TIMING.waitForUser, (item.waitedMs ?? 0) + current);
+  }
+
+  private relayExpiresAt(item: RelayItem): number {
+    return item.expiresAt + this.relayWaitedMs(item);
+  }
+
   private relayItem(id: string): { item: RelayItem; valid: boolean } | null {
     const item = this.relays.get(id);
     if (!item) return null;
     const client = this.clients.get(item.clientId);
     const valid =
       !!client?.trusted &&
-      this.now() <= item.expiresAt &&
+      this.now() <= this.relayExpiresAt(item) &&
       (!item.payload.source.url ||
         this.gate('text', item.payload.source.url).ok);
     return { item, valid };
@@ -1532,6 +1544,11 @@ export class BrowserExtensionBridge {
       const steps = parseRelayProgressSteps(p.steps);
       const timeline = parseRelayProgressTimeline(p.timeline);
       const waiting = p.waiting === true;
+      if (waiting && item.waitingSince === undefined) item.waitingSince = this.now();
+      if (!waiting && item.waitingSince !== undefined) {
+        item.waitedMs = this.relayWaitedMs(item);
+        delete item.waitingSince;
+      }
       const interaction = waiting ? parseRelayInteraction(p.interaction) : undefined;
       const changed = previous.stage !== stage || previous.attempt !== attempt || previous.text !== text
         || JSON.stringify(previous.steps ?? null) !== JSON.stringify(steps ?? null)
@@ -1679,14 +1696,19 @@ export class BrowserExtensionBridge {
       return failure('PAGE_GUARD_UNSUPPORTED', 'This Cindy Chrome extension cannot check page actions for consequences. Update it first.');
     if (this.jobs.size >= 16) return failure('BRIDGE_BUSY', 'Wait for browser tasks to finish.');
     const taskId = normalizeTaskId(options?.taskId);
-    const site = typeof options?.site === 'string' && options.site && options.site.length <= 253 ? options.site : undefined;
+    const siteName = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 253;
+    const given = options?.sites;
+    const fixed = [options?.site, ...(Array.isArray(given) ? given : [])].filter(siteName).slice(0, 16);
+    const sites = typeof given === 'function'
+      ? () => [...(siteName(options?.site) ? [options.site] : []), ...given().filter(siteName)].slice(0, 16)
+      : fixed.length ? () => fixed : undefined;
     return new Promise((resolve) => {
       const job: Job = {
         id: crypto.randomUUID(),
         action: kind,
         payload,
         ...(taskId ? { taskId } : {}),
-        ...(site ? { site } : {}),
+        ...(sites ? { sites } : {}),
         clientId: client.id,
         state: 'queued',
         resolve,

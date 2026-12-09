@@ -3,7 +3,7 @@
 // running when the panel closes or another tab comes forward, and a reopened panel picks up the
 // answer where it is. Panels connect over a port named "cindy-chat" and only render what they get.
 (()=>{
-  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=40000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000;
+  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=40000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000,STOP_WAIT_MS=15000,STOP_POLL_MS=400;
   const APPROVABLE=new Set(['submit','action','edit','choose']);
   // Cindy accepts 20000 characters of page text per question: one page gets most of it, added tabs share it.
   const PAGE_BUDGET=18000,MAIN_WITH_TABS=10000,TABS_BUDGET=8400,MAX_TABS=3,MAX_QUEUE=5,REQUEST_MAX=480000,MAX_SHOTS=4,MAX_IMAGES=3;
@@ -54,7 +54,9 @@
     const primary=document.querySelector('main,article,[role="main"]');
     let res=primary?read(primary):{text:'',truncated:false};
     if(res.text.length<200&&document.body&&primary!==document.body){const whole=read(document.body);if(whole.text.length>res.text.length)res=whole;}
-    return {text:res.text,source:{url:location.href,title:document.title.slice(0,500)},truncated:res.truncated,...(document.contentType==='application/pdf'?{pdf:true}:{})};
+    // Charts, drawings and embedded frames the text leaves out, counted when they are big enough to matter.
+    let unseen=0;for(const node of document.querySelectorAll('canvas,iframe,svg,embed,object')){if(unseen>=50)break;const box=node.getBoundingClientRect();if(box.width>=120&&box.height>=80&&!node.closest('[aria-hidden="true"],[hidden]'))unseen++;}
+    return {text:res.text,source:{url:location.href,title:document.title.slice(0,500)},truncated:res.truncated,...(unseen?{unseen}:{}),...(document.contentType==='application/pdf'?{pdf:true}:{})};
   }
 
   const str=(v,max=2000)=>typeof v==='string'?v.slice(0,max):'';
@@ -62,6 +64,13 @@
   const pageable=url=>/^https?:/i.test(url||'');
   const hostOf=url=>{try{const u=new URL(url);return /^https?:$/.test(u.protocol)?u.hostname.replace(/^www\./,''):'';}catch{return '';}};
   const siteOf=url=>{const host=hostOf(url).toLowerCase(),labels=host.split('.');return labels.length>2&&['m','mobile'].includes(labels[0])?labels.slice(1).join('.'):host;};
+  // Other sites the user let one chat work on, beyond the page's own; a plain site name each.
+  const MAX_SITES=8,RUN_KEEP_MS=2*60*60*1000;
+  // How a long chat began and what the user asked along the way, kept apart from the messages (which
+  // keep only the last MAX_MESSAGES): each request shortened to ASK_MAX, at most ASKS_MAX of them.
+  const GOAL_MAX=1000,ASK_MAX=160,ASKS_MAX=100,ASKED_ROOM=1500;
+  const asksOf=list=>(Array.isArray(list)?list:[]).filter(a=>a&&typeof a.text==='string'&&a.text.trim()).slice(-ASKS_MAX).map(a=>({text:a.text.slice(0,ASK_MAX),at:Number.isFinite(a.at)?a.at:0}));
+  const siteName=v=>typeof v==='string'&&/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(v)?v:null;
   const favicon=tab=>{const f=str(tab?.favIconUrl,4000);return /^(https?:|data:image\/)/.test(f)&&f.length<4000?f:'';};
   // The small preview of a page screenshot or of a picture the user added, kept with the question it
   // was sent with.
@@ -84,14 +93,15 @@
   const interactionOf=v=>v&&typeof v==='object'&&typeof v.ref==='string'&&/^[0-9a-f]{32}$/.test(v.ref)&&['permission','question','plan','other'].includes(v.kind)?v:null;
   const stepsOf=list=>Array.isArray(list)?list.filter(s=>s&&STEP_KINDS.has(s.kind)).slice(0,MAX_STEPS).map(s=>({kind:s.kind,detail:str(s.detail,240)})):[];
   // The run as Cindy reports it, in order: what the agent said, each step with its outcome, thinking.
-  const TIMELINE_KINDS=new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS]),STEP_STATES=new Set(['running','done','failed','skipped','waiting']);
+  const TIMELINE_KINDS=new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS]),STEP_STATES=new Set(['running','done','failed','skipped','waiting','unknown']);
   const timelineOf=list=>{
     if(!Array.isArray(list))return [];
     const out=[];
     for(const item of list.slice(0,MAX_TIMELINE+1)){
       if(item?.type==='text'&&typeof item.text==='string'&&item.text.trim())out.push({type:'text',text:str(item.text,600)});
       else if(item?.type==='step'&&TIMELINE_KINDS.has(item.kind)&&STEP_STATES.has(item.status))out.push({type:'step',kind:item.kind,detail:str(item.detail,240),status:item.status,
-        ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...(item.status==='failed'&&typeof item.error==='string'&&item.error.trim()?{error:str(item.error,160)}:{})});
+        ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...(item.status==='failed'&&typeof item.error==='string'&&item.error.trim()?{error:str(item.error,160)}:{}),
+        ...(item.status==='failed'&&item.error==='PAGE_OUT_OF_SCOPE'&&siteName(item.site)?{site:item.site}:{})});
       else if(item?.type==='think'&&Number.isFinite(item.ms)&&item.ms>=1000)out.push({type:'think',ms:Math.round(Math.min(item.ms,36e5))});
       else if(item?.type==='more'&&Number.isInteger(item.count)&&item.count>0)out.push({type:'more',count:Math.min(item.count,9999)});
     }
@@ -100,45 +110,64 @@
   // An answer whose run is no longer kept in full keeps its plain list of steps.
   const plainSteps=m=>m.steps?.length?m.steps:(m.timeline||[]).filter(item=>item.type==='step').slice(0,MAX_STEPS).map(item=>({kind:STEP_KINDS.has(item.kind)?item.kind:'browse',detail:item.detail}));
   // A stopped or finished run leaves nothing spinning.
-  const settled=list=>list.map(item=>item.type==='step'&&item.status==='running'?{...item,status:'done'}:item);
+  // A step whose outcome never came back is not reported as done: its result is unknown.
+  const settled=list=>list.map(item=>item.type==='step'&&item.status==='running'?{...item,status:'unknown'}:item);
 
   function create({chrome,request,cancel,config,openTask,capture,transcript=null,pdfText=null,shrink=null,now=Date.now,uuid=()=>crypto.randomUUID()}){
     const chats=new Map(),tabChats=new Map(),clients=new Set();
     const local=chrome.storage.local,session=chrome.storage.session;
     let loaded=null,saveTimer=null;
 
-    function revive(c){
+    function revive(c,run){
       if(!c||typeof c.id!=='string'||!Array.isArray(c.messages))return null;
       const messages=c.messages.filter(m=>m&&typeof m.text==='string'&&(m.role==='user'||m.role==='assistant')).slice(-MAX_MESSAGES)
         .map(m=>{const steps=stepsOf(m.steps),timeline=timelineOf(m.timeline);const {steps:_,timeline:_____,shot:__,shots:____,page:___,...rest}=m;const shots=shotsOf(m);const page=m.page&&typeof m.page.url==='string'?{url:str(m.page.url,8192),title:str(m.page.title,500)}:null;return {...rest,...(steps.length?{steps}:{}),...(timeline.length?{timeline:settled(timeline)}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
       let draft=str(c.draft,QUESTION_MAX);
-      // The extension restarted before this question was answered: put it back in the box.
-      let restore=null;
-      if(messages.at(-1)?.role==='user'){const q=messages.pop();draft=[q.text,draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX);restore=uuid();}
-      return {id:c.id,tabId:null,url:str(c.url,8192),title:str(c.title,500),site:str(c.site,200),favicon:str(c.favicon,4000),messages,draft,detached:c.detached===true,quote:null,tabs:[],queue:[],shots:[],notice:null,pending:null,restore,created:num(c.created),updated:num(c.updated)};
+      // The extension restarted before this question was answered. If its run had reached Cindy, the
+      // chat reads that run on (see reattach); otherwise the question goes back in the box.
+      let restore=null,pending=null,revivedRun=false;
+      const reading=run&&typeof run.id==='string'&&/^[a-f0-9-]{36}$/.test(run.id)&&messages.at(-1)?.role==='user';
+      if(reading)revivedRun=true;
+      if(reading)pending={id:run.id,text:'',stage:'reconnecting',model:str(run.model,200),question:messages.at(-1).text,regenerate:false,started:num(run.started)||now(),steps:[],timeline:[],waiting:false,sent:true,reattach:true};
+      else if(messages.at(-1)?.role==='user'){const q=messages.pop();draft=[q.text,draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX);restore=uuid();}
+      const sites=[...new Set((Array.isArray(c.sites)?c.sites:[]).map(siteName).filter(Boolean))].slice(0,MAX_SITES);
+      for(const m of messages){
+        if(m.widen!=='allowed'&&m.widen!=='declined')delete m.widen;
+        if(!(typeof m.cindyId==='string'&&m.cindyId.length<=100)){delete m.cindyId;delete m.inCindy;delete m.running;}
+      }
+      const goal=str(c.goal,GOAL_MAX)||(messages[0]?.role==='user'?messages[0].text.slice(0,GOAL_MAX):''),asks=asksOf(c.asks);
+      const inCindy=c.inCindy===true,syncCursor=typeof c.syncCursor==='string'&&c.syncCursor.length<=200?c.syncCursor:null;
+      return {id:c.id,tabId:null,url:str(c.url,8192),title:str(c.title,500),site:str(c.site,200),favicon:str(c.favicon,4000),messages,draft,sites,...(goal?{goal}:{}),asks,...(inCindy?{inCindy,syncCursor}:{}),...(revivedRun?{revivedRun}:{}),detached:c.detached===true,quote:null,tabs:[],queue:[],shots:[],notice:null,pending,restore,created:num(c.created),updated:num(c.updated)};
     }
     function load(){
       return loaded||=(async()=>{
-        try{const saved=(await local.get('cindyChats')).cindyChats;for(const c of Array.isArray(saved)?saved:[]){const chat=revive(c);if(chat&&!chats.has(chat.id))chats.set(chat.id,chat);}}catch{}
+        // Turns that were being answered when the extension's worker stopped, or the extension was reloaded
+        // or updated (which clears its session storage): their runs go on in Cindy. Older ones are let go.
+        const stored=async key=>{try{const v=(await local.get(key))?.[key];if(v!==undefined)return v;}catch{}try{return (await session?.get(key))?.[key];}catch{return undefined;}};
+        let running={};{const kept=await stored('cindyChatRunning');if(kept&&typeof kept==='object')running=Object.fromEntries(Object.entries(kept).filter(([,r])=>now()-num(r?.started)<RUN_KEEP_MS));}
+        try{const saved=(await local.get('cindyChats')).cindyChats;for(const c of Array.isArray(saved)?saved:[]){const chat=revive(c,running[c?.id]);if(chat&&!chats.has(chat.id))chats.set(chat.id,chat);}}catch{}
         // The background was restarted (Chrome stops idle extension workers): the quote and tabs come
         // back, a chat that had only those is made again, and questions that were waiting in the
         // queue go back into the box after the one being asked.
         try{
-          const kept=(await session?.get('cindyChatComposer'))?.cindyChatComposer;
+          const kept=await stored('cindyChatComposer');
           for(const [chatId,c] of Array.isArray(kept)?kept:[]){
             if(typeof chatId!=='string'||!c||typeof c!=='object')continue;
             let chat=chats.get(chatId);
             if(!chat){const url=str(c.url,8192);chat={id:chatId,tabId:null,url,title:str(c.title,500),site:hostOf(url),favicon:favicon({favIconUrl:c.favicon}),messages:[],draft:'',detached:false,quote:null,tabs:[],queue:[],shots:[],notice:null,pending:null,restore:null,created:num(c.created),updated:num(c.created)};chats.set(chatId,chat);}
             const quote=str(c.quote,QUOTE_MAX).trim();if(quote){chat.quote=quote;chat.quotePinned=c.quotePinned===true;}
             chat.tabs=tabList(c.tabs);
-            const queued=(Array.isArray(c.queue)?c.queue:[]).map(q=>str(q,QUESTION_MAX).trim()).filter(Boolean);
-            if(queued.length){chat.draft=[chat.draft,...queued].filter(Boolean).join('\n').slice(0,QUESTION_MAX);chat.restore=uuid();}
+            // Each waiting question comes back as itself, with its quote, tabs, model and the page it was
+            // asked about; pictures are too big to keep and are said to be gone.
+            const queued=(Array.isArray(c.queue)?c.queue:[]).map(queueItemOf).filter(Boolean);
+            if(queued.length&&!chat.queue.length){chat.queue=queued;chat.queuePaused='restored';}
           }
         }catch{}
         try{
           const bound=(await session?.get('cindyChatTabs'))?.cindyChatTabs;
           for(const [tabId,chatId] of Array.isArray(bound)?bound:[]){const chat=chats.get(chatId);if(Number.isInteger(tabId)&&chat){chat.tabId=tabId;tabChats.set(tabId,chatId);}}
         }catch{}
+        for(const chat of chats.values())if(chat.pending?.reattach)reattach(chat);
       })();
     }
     const kept=chat=>chat.messages.length>0||!!chat.draft.trim();
@@ -150,18 +179,29 @@
       // Previews of the last few pictures in a chat are kept, at most MAX_SHOTS in all; older ones go,
       // so history stays small.
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
-      const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,
-        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.stopped?{stopped:true}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
+      const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,syncCursor:c.syncCursor||null}:{}),
+        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.stopped?{stopped:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
       local.set({cindyChats:saved}).catch(()=>{});
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(c=>c.quote||c.tabs.length||c.queue.length)
-        .map(c=>[c.id,{quote:c.quote,quotePinned:!!c.quotePinned,tabs:c.tabs,queue:c.queue.map(q=>q.question),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
-      session?.set({cindyChatTabs:[...tabChats],cindyChatComposer:composer}).catch(()=>{});
+        .map(c=>[c.id,{quote:c.quote,quotePinned:!!c.quotePinned,tabs:c.tabs,queue:c.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.tabs?.length?{tabs:q.tabs}:{}),...(q.route?{route:q.route}:{}),...(q.modelName?{modelName:q.modelName}:{}),...(q.page?{page:q.page}:{}),...(q.shots?.length||q.lostImages?{lostImages:(q.shots?.length||0)+(q.lostImages||0)}:{})})),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
+      const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started}]));
+      // What is being asked and typed is kept where a reload or update of the extension leaves it; which
+      // tab shows which chat is not, since tab numbers start again with the browser.
+      local.set({cindyChatComposer:composer,cindyChatRunning:running}).catch(()=>{});
+      session?.set({cindyChatTabs:[...tabChats]}).catch(()=>{});
     }
     function save(){clearTimeout(saveTimer);saveTimer=setTimeout(persist,250);}
 
-    const view=chat=>chat&&{id:chat.id,url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quote:chat.quote,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.shots?.length?{shot:true}:{})})),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
-      pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
-      canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site}}:{})};
+    // The last answer stopped at a site this chat may not use yet: the user is offered to allow it.
+    const widenOf=chat=>{
+      const last=chat.messages.at(-1);
+      if(chat.pending||last?.role!=='assistant'||last.widen)return null;
+      const own=siteOf(chat.url),allowed=chat.sites||[];
+      return [...(last.timeline||[])].reverse().find(i=>i.type==='step'&&i.error==='PAGE_OUT_OF_SCOPE'&&i.site&&i.site!==own&&!allowed.includes(i.site))?.site||null;
+    };
+    const view=chat=>chat&&{id:chat.id,...(chat.inCindy?{inCindy:true}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quote:chat.quote,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
+      pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
+      canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
     const trashed=new Map();
     const allowances=new Map();
@@ -171,7 +211,7 @@
     }
     function historyChanged(){for(const c of clients)if(c.history)post(c,{type:'history',items:history()});}
     function publish(chat,{except}={}){for(const c of clients)if(c.chatId===chat.id&&c!==except)post(c,{type:'chat',chat:view(chat)});historyChanged();}
-    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
+    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',stopping:!!p?.stopping,steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
 
     function fresh(tab){
       const url=str(tab?.url,8192);
@@ -186,6 +226,9 @@
     // One chat per tab and page: a tab that moves to another page starts a new chat; the old one stays in history.
     function chatFor(tab){
       let chat=chats.get(tabChats.get(tab.id));
+      // After the extension was reloaded or updated no tab knows its chat: a chat whose answer was read on
+      // after it, on this same page, is the one this tab was showing.
+      if(!chat&&!tabChats.has(tab.id)){const bound=new Set(tabChats.values());chat=[...chats.values()].filter(c=>c.revivedRun&&!bound.has(c.id)&&samePage(c.url,tab.url)).sort((a,b)=>b.updated-a.updated)[0]||null;if(chat)delete chat.revivedRun;}
       if(chat&&!samePage(chat.url,tab.url)){
         if(!chat.messages.length&&!chat.pending){chat.url=str(tab.url,8192);chat.title=str(tab.title,500);chat.site=hostOf(chat.url);chat.shots=chat.shots.filter(uploaded);}
         // A chat whose answer is still being written follows its tab, as when its agent opens a link.
@@ -203,15 +246,36 @@
       bind(tab,chat);return chat;
     }
 
-    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId}){
-      const ctx={v:2,...(page?{}:{page:false}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
-      let earlier='';
-      for(const m of chat.messages.slice(0,-1).reverse()){
+    // The chat's first question is its goal; every question is noted, shortened, for when the recent
+    // turns no longer reach back to it.
+    function noteAsk(chat,question){
+      if(!chat.goal&&!chat.messages.some(m=>m.role==='user'))chat.goal=question.slice(0,GOAL_MAX);
+      chat.asks=[...asksOf(chat.asks),{text:question.slice(0,ASK_MAX),at:now()}].slice(-ASKS_MAX);
+    }
+    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId,auto=false,cut=false,unseen=0,resumeOf='',sites=[]}){
+      const ctx={v:2,...(Number.isInteger(tabId)&&sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(auto&&Number.isInteger(tabId)?{auto:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
+      // How the conversation began (where lasting instructions usually are) goes along whenever the
+      // recent turns below no longer reach back to it.
+      const earlierTurns=chat.messages.slice(0,-1),opening=(chat.goal||(earlierTurns[0]?.role==='user'?earlierTurns[0].text:'')).slice(0,GOAL_MAX);
+      // Requests made before what the recent turns below reach back to: the newest that fit, oldest first,
+      // with how many older ones were left out.
+      const olderAsks=window=>{
+        const since=window.length?Number(window[0].at)||Infinity:Infinity,list=asksOf(chat.asks).slice(0,-1).filter(a=>a.at<since&&a.text!==opening.slice(0,ASK_MAX));
+        const kept=[];let used=0;
+        for(const a of [...list].reverse()){if(used+a.text.length>ASKED_ROOM)break;kept.unshift(a.text);used+=a.text.length;}
+        return kept.length?{asked:kept,...(list.length>kept.length?{askedLeftOut:list.length-kept.length}:{})}:{};
+      };
+      let earlier='',reached=0;
+      const reserve=(opening?opening.length+40:0)+(asksOf(chat.asks).length>1?ASKED_ROOM+200:0),room=CONTEXT_MAX-reserve;
+      for(const m of [...earlierTurns].reverse()){
         const text=m.text.length>1500?m.text.slice(0,1500)+'…':m.text,line=m.role+': '+text+'\n';
-        if(JSON.stringify({...ctx,earlier:line+earlier}).length>CONTEXT_MAX)break;
-        earlier=line+earlier;
+        if(JSON.stringify({...ctx,earlier:line+earlier}).length>room)break;
+        earlier=line+earlier;reached++;
       }
-      return JSON.stringify(earlier?{...ctx,earlier}:ctx);
+      // The recent turns reach back to the start only when nothing was cut, here or by the message limit.
+      const whole=reached===earlierTurns.length&&(!chat.goal||!earlierTurns.length||earlierTurns[0]?.role==='user'&&earlierTurns[0].text.slice(0,GOAL_MAX)===chat.goal);
+      const first=opening&&!whole?{first:opening}:{},asked=whole?{}:olderAsks(earlierTurns.slice(earlierTurns.length-reached));
+      return JSON.stringify(earlier?{...ctx,...first,...asked,earlier}:{...ctx,...first,...asked});
     }
 
     // Reads the tabs added to a question, sharing one budget; a tab that is gone or unreadable is skipped.
@@ -231,6 +295,15 @@
       }
       return {tabs:out,moved};
     }
+    // A question waiting its turn, as kept: what it asks and everything that goes with it.
+    const queueItemOf=q=>{
+      if(typeof q==='string'){const question=str(q,QUESTION_MAX).trim();return question?{id:uuid(),question,shots:[]}:null;}
+      if(!q||typeof q!=='object')return null;
+      const question=str(q.question,QUESTION_MAX).trim();if(!question)return null;
+      const page=q.page&&typeof q.page.url==='string'?{url:str(q.page.url,8192),title:str(q.page.title,500)}:null;
+      const quote=str(q.quote,QUOTE_MAX).trim();
+      return {id:typeof q.id==='string'?q.id.slice(0,64):uuid(),question,...(quote?{quote}:{}),tabs:tabList(q.tabs),shots:[],...(q.route&&typeof q.route==='object'?{route:q.route}:{}),...(typeof q.modelName==='string'?{modelName:str(q.modelName,200)}:{}),...(page?{page}:{}),...(Number.isInteger(q.lostImages)&&q.lostImages>0?{lostImages:Math.min(q.lostImages,MAX_IMAGES)}:{})};
+    };
     const tabList=list=>{const picked=(Array.isArray(list)?list:[]).filter(t=>t&&Number.isInteger(t.id)&&pageable(t.url)).slice(0,MAX_TABS)
       .map(t=>({id:t.id,title:str(t.title,200)||str(t.url,200),url:str(t.url,2000),favicon:favicon(t)||favicon({favIconUrl:t.favicon})}));return picked.filter((t,i)=>picked.findIndex(x=>x.id===t.id)===i);};
     async function ask(m){
@@ -243,17 +316,23 @@
       if(chat.pending){
         const question=str(m.question,QUESTION_MAX).trim();
         if(!question||m.regenerate===true||chat.queue.length>=MAX_QUEUE)return;
-        chat.queue.push({id:uuid(),question,quote:chat.quote,tabs:chat.tabs,shots:chat.shots,route:m.route,modelName:m.modelName});
-        chat.quote=null;chat.quotePinned=false;chat.tabs=[];chat.shots=[];chat.draft='';publish(chat);save();return;
+        // It is about the page the user is looking at now; if the tab moves on before its turn, it waits.
+        // A queue that had emptied starts afresh, not paused.
+        if(!chat.queue.length)chat.queuePaused=null;
+        chat.queue.push({id:uuid(),question,quote:chat.quote,tabs:chat.tabs,shots:chat.shots,route:m.route,modelName:m.modelName,...(chat.url?{page:{url:chat.url,title:chat.title}}:{})});
+        chat.quote=null;chat.quotePinned=false;chat.tabs=[];chat.shots=[];chat.draft='';chat.draftClearedAt=now();publish(chat);save();return;
       }
       const last=chat.messages.at(-1),regenerate=m.regenerate===true&&last?.role==='assistant'&&chat.messages.at(-2)?.role==='user';
       // An answer is regenerated only on the page its question was asked on.
       if(regenerate&&chat.messages.at(-2).page?.url&&!samePage(chat.messages.at(-2).page.url,chat.url))return;
       let question=str(m.question,QUESTION_MAX).trim(),quote=m.queued?m.queued.quote:chat.quote,extra=(m.queued?m.queued.tabs:chat.tabs)||[],shots=(m.queued?m.queued.shots:chat.shots)||[],replaced=null;
       if(regenerate){replaced=chat.messages.pop();const asked=chat.messages.at(-1);question=asked.text;quote=asked.quote||null;extra=[];shots=sameShots(asked.shots,chat.lastShots)?chat.lastShots:[];}
-      else{if(!question)return;chat.messages.push({role:'user',text:question,...(chat.url?{page:{url:chat.url,title:chat.title}}:{}),...(quote?{quote}:{}),...(extra.length?{tabs:extra.map(t=>({title:t.title,url:t.url}))}:{}),...(shots.length?{shots:shots.map(shotView)}:{}),at:now()});if(chat.messages.length===1&&!chat.title)chat.title=question.slice(0,80);}
+      else{if(!question)return;noteAsk(chat,question);chat.messages.push({role:'user',text:question,...(chat.url?{page:{url:chat.url,title:chat.title}}:{}),...(quote?{quote}:{}),...(extra.length?{tabs:extra.map(t=>({title:t.title,url:t.url}))}:{}),...(shots.length?{shots:shots.map(shotView)}:{}),at:now()});if(chat.messages.length===1&&!chat.title)chat.title=question.slice(0,80);}
       const id=uuid(),modelName=str(m.modelName,200),revised=chat.revised===true;
-      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],timeline:[],waiting:false};chat.draft='';chat.notice=null;chat.updated=now();chat.revised=false;
+      // Continuing a request that failed partway: the agent is told what it was, to finish only what is missing.
+      const resumeOf=m.resume===true?str(chat.messages.slice(0,-1).findLast(x=>x.role==='user'&&!x.resume)?.text,1500):'';
+      if(m.resume===true&&!regenerate){const asked=chat.messages.at(-1);if(asked?.role==='user')asked.resume=true;}
+      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],timeline:[],waiting:false};chat.draft='';chat.draftClearedAt=now();chat.notice=null;chat.updated=now();chat.revised=false;
       if(!m.queued&&!regenerate){chat.quote=null;chat.quotePinned=false;chat.tabs=[];chat.shots=[];}
       if(shots.length)chat.lastShots=shots;
       publish(chat);save();
@@ -294,7 +373,9 @@
             if(doc?.text)page={...read,text:('## PDF document '+mark+(title?': '+title:'')+' ('+doc.pages+' pages'+(doc.truncated?', first '+doc.read+' read':'')+')\n'+doc.text).slice(0,19900),truncated:!!doc.truncated,documentId:top.documentId,pdf:true};
             else page={...read,text:'## PDF document '+mark+'\nThis tab shows a PDF: '+read.source.url+(title?'\nTitle: '+title:'')+'\nIts text is not part of the page. Before answering anything about what it says, download the PDF from that address with your tools and read it; do not answer from memory or from the title alone.',documentId:top.documentId,pdf:true};
           }
-          else if(read.text.trim())page={...read,documentId:top.documentId};else notice={key:'noText'};
+          // A page with no text to read (a form, a canvas, a page still filling in) still goes with the
+          // question by its address and tab, so the agent can look at it and act on it with its own tools.
+          else{page={...read,text:read.text.trim()?read.text:'',documentId:top.documentId};if(!read.text.trim())notice={key:'noText'};}
         }
         // The question keeps the title its page really had; a single-page site may not have updated the
         // tab's title when the chat moved.
@@ -312,6 +393,10 @@
           page=page?{...page,text:(page.text+joined).slice(0,19900),truncated:page.truncated||truncated||page.text.length+joined.length>19900}:{text:joined.trimStart().slice(0,19900),source:{url:'',title:''},truncated};
         }
         const route=m.route&&typeof m.route==='object'?m.route:undefined;
+        // The agent is told how the page's steps will go: asked about first, or taken without asking.
+        const autoSites=(await chrome.storage.local.get('cindyAgentAutoSites').catch(()=>({}))).cindyAgentAutoSites;
+        const auto=Array.isArray(autoSites)&&!!siteOf(chat.url)&&autoSites.includes(siteOf(chat.url));
+        if(!live())return;
         // A screenshot goes only with a question about the page it shows; a picture the user added goes
         // with any question. Both need a Cindy that carries pictures, and several need a newer one.
         let pictures=shots.filter(s=>uploaded(s)||samePage(s.url,chat.url));
@@ -322,8 +407,9 @@
         // The question shows only the pictures that really went with it.
         if(pictures.length<shots.length){const asked=chat.messages.findLast(x=>x.role==='user');if(asked){if(pictures.length)asked.shots=pictures.map(shotView);else delete asked.shots;}chat.lastShots=pictures;}
         const images=pictures.map(s=>s.base64);
-        const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?page.text:'-',
-          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
+        // Cindy takes no empty text: a page with none goes as "-", which the plugin reads as no text.
+        const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?.text.trim()?page.text:'-',
+          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined,auto,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,sites:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
           ...(images.length===1?{image:images[0]}:images.length>1?{images}:{})});
         // Cindy takes at most REQUEST_MAX bytes per question. Several pictures are made smaller to fit
         // beside the page text; a single one keeps its size and the page text gives way.
@@ -342,6 +428,9 @@
         }
         if(over>0&&page){page={...page,text:page.text.slice(0,Math.max(0,page.text.length-Math.ceil(over/2)-200)),truncated:true};over=size()-REQUEST_MAX;}
         if(over>0)throw Error('REQUEST_TOO_LARGE');
+        // From here the run may act on the page: what it did is kept, whatever happens next, and a restart
+        // of this worker reads the same run on rather than asking again.
+        chat.pending.sent=true;persist();
         const result=await request({
           request:payload(),
           tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,
@@ -352,50 +441,145 @@
         },id);
         if(!live())return;
         if(!result?.ok)throw Object.assign(Error(result?.error||'MODEL_UNAVAILABLE'),{detail:typeof result?.detail==='string'?result.detail.slice(0,300):undefined});
+        // The answer arrived before the stop took effect: it is shown, and the queue stays where it is.
+        if(chat.pending.stopping){chat.pending.stopping=false;if(chat.queue.length)chat.queuePaused='stopped';}
         const steps=stepsOf(result.steps).length?stepsOf(result.steps):chat.pending.steps;
         // What the agent said last is the answer itself; a live timeline may still hold it as narration.
         const sofar=chat.pending.timeline.slice();while(sofar.at(-1)?.type==='text')sofar.pop();
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
         chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
-        chat.notice=page?.truncated?{key:'partial'}:notice;
+        chat.notice=page?.truncated?{key:'partial'}:result.freshTask===true?{key:'freshTask'}:notice;
       }catch(error){
         if(!live())return;
+        const p=chat.pending;
+        // Stopping: the stop itself settles this turn once Cindy confirms it (see stop).
+        if(p.stopping)return;
         chat.notice={error:error?.message||'MODEL_UNAVAILABLE',...(error?.detail?{detail:error.detail}:{})};
         if(regenerate){if(replaced)chat.messages.push(replaced);}
-        else if(chat.messages.at(-1)?.role==='user'){chat.messages.pop();if(quote&&!chat.quote){chat.quote=quote;chat.quotePinned=true;}if(extra.length&&!chat.tabs.length)chat.tabs=extra;if(shots.length&&!chat.shots.length)chat.shots=shots;unqueue(chat,question);}
+        // The run had started: what it said and did stays in the chat, with the reason it ended, and the
+        // user can continue from there instead of asking the same thing again.
+        else if(p.sent){chat.messages.push(endedTurn(p,{failed:error?.message||'MODEL_UNAVAILABLE'}));if(chat.queue.length)chat.queuePaused='failed';}
+        // Nothing reached Cindy: the question goes back to the box as it was, and the queue waits.
+        else if(chat.messages.at(-1)?.role==='user'){chat.messages.pop();if(quote&&!chat.quote){chat.quote=quote;chat.quotePinned=true;}if(extra.length&&!chat.tabs.length)chat.tabs=extra;if(shots.length&&!chat.shots.length)chat.shots=shots;
+          chat.draft=[question,chat.draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX);chat.restore=uuid();if(chat.queue.length)chat.queuePaused='failed';}
       }finally{
-        if(live()){
-          chat.pending=null;chat.updated=now();
-          const next=chat.notice?.error?null:chat.queue.shift();
-          publish(chat);save();
-          if(next)ask({chatId:chat.id,question:next.question,route:next.route,modelName:next.modelName,queued:next}).catch(()=>{});
-        }
+        if(live()&&!chat.pending.stopping)finishTurn(chat);
       }
     }
-    // Questions still waiting go back into the box, after the one given first.
-    // The first waiting question's quote and tabs come back too, unless something else is being composed.
-    function unqueue(chat,first=''){
-      const head=chat.queue[0];
-      if(head&&!first){if(head.quote&&!chat.quote){chat.quote=head.quote;chat.quotePinned=true;}if(head.tabs?.length&&!chat.tabs.length)chat.tabs=head.tabs;if(head.shots?.length&&!chat.shots.length)chat.shots=head.shots;}
-      chat.draft=[first,...chat.queue.map(q=>q.question),chat.draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX);chat.queue=[];chat.restore=uuid();
+    // Reads on a run that was being answered when the extension's worker stopped. Its result comes back as
+    // any answer does; a run Cindy no longer holds ends as unfinished, with what the user can do next.
+    async function reattach(chat){
+      const p=chat.pending,id=p.id,live=()=>chat.pending?.id===id;
+      try{
+        const result=await request({attach:true,request:{op:'conversation',scenario:'webpage-chat',instruction:p.question.slice(0,QUESTION_MAX)||'-',text:'-',source:{url:'',title:''}},chatId:chat.id,pageless:true,
+          onProgress:x=>{if(!live())return;p.text=typeof x?.text==='string'?x.text:'';if(typeof x?.stage==='string')p.stage=x.stage;if(Array.isArray(x?.steps))p.steps=stepsOf(x.steps);if(Array.isArray(x?.timeline))p.timeline=timelineOf(x.timeline);p.waiting=x?.waiting===true;p.interaction=p.waiting?interactionOf(x?.interaction):null;stream(chat);}},id);
+        if(!live()||p.stopping)return;
+        if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');
+        const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline);
+        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:p.model||str(result.model,200),...(steps.length||timeline.length?{worked:now()-p.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+      }catch(error){
+        if(!live()||p.stopping)return;
+        const code=error?.message==='REQUEST_EXPIRED'?'RUN_NOT_RECOVERED':error?.message||'MODEL_UNAVAILABLE';
+        chat.messages.push(endedTurn(p,{failed:code}));chat.notice={error:code};
+      }
+      if(live()&&!p.stopping)finishTurn(chat);
     }
-    // Stop keeps what was already written, like the app.
-    function stop(chat,{notice=true}={}){
+    // What a turn did, kept as an answer when it ended without one: its words so far and each step, a step
+    // whose result never came back is not called done.
+    function endedTurn(p,mark){
+      const timeline=settled(p.timeline||[]);if(p.text.trim())while(timeline.at(-1)?.type==='text')timeline.pop();
+      return {role:'assistant',text:p.text,model:p.model,...mark,...(p.steps?.length||timeline.length?{worked:now()-p.started}:{}),...(p.steps?.length?{steps:p.steps}:{}),...(timeline.length?{timeline}:{}),at:now()};
+    }
+    // The turn is over: the next thing waiting goes, unless the queue is paused or its page has gone.
+    function finishTurn(chat){
+      chat.pending=null;chat.updated=now();
+      // A step the user allowed while the answer ran goes first, before any question waiting in line.
+      const allowed=chat.approval?.allowed?chat.approval:null;
+      let next=allowed||chat.queuePaused||chat.notice?.error?null:chat.queue[0]||null;
+      if(next&&next.page?.url&&chat.url&&!samePage(next.page.url,chat.url)){chat.queuePaused='pageChanged';next=null;}
+      if(next&&!allowed)chat.queue.shift();
+      publish(chat);save();
+      if(allowed)Promise.resolve(decide(chat,{id:allowed.id,decision:'allow',...allowed.allowed})).catch(()=>{});
+      else if(next)ask({chatId:chat.id,question:next.question,route:next.route,modelName:next.modelName,queued:next}).catch(()=>{});
+    }
+    // Stop keeps what was already written, like the app. The turn reads "stopping" until Cindy confirms
+    // the stop (or does not answer in time, which is said); a step that was under way may have taken
+    // effect, so it is not called "not run". Questions waiting in line stay there, paused.
+    function stop(chat,{notice=true,why=null}={}){
       const p=chat?.pending;if(!p)return;
-      cancel(p.id);chat.pending=null;
-      // A step cut off by Stop did not finish; words already shown as the answer are not narration too.
-      const cut=(p.timeline||[]).map(item=>item.type==='step'&&item.status==='running'?{...item,status:'skipped'}:item);
-      if(p.text.trim())while(cut.at(-1)?.type==='text')cut.pop();
-      if(p.text.trim()||p.steps?.length||cut.length)chat.messages.push({role:'assistant',text:p.text,model:p.model,stopped:true,...(p.steps?.length||cut.length?{worked:now()-p.started}:{}),...(p.steps?.length?{steps:p.steps}:{}),...(cut.length?{timeline:cut}:{}),at:now()});
-      if(chat.queue.length)unqueue(chat);
-      if(notice)chat.notice={key:'stopped'};
-      chat.updated=now();publish(chat);save();
+      // Stop means stop: a step allowed during the answer waits for the user again.
+      if(chat.approval)delete chat.approval.allowed;
+      if(chat.queue.length)chat.queuePaused='stopped';
+      const settle=confirmed=>{
+        if(chat.pending!==p)return;
+        if(p.text.trim()||p.steps?.length||p.timeline?.length)chat.messages.push(endedTurn(p,{stopped:true}));
+        if(notice)chat.notice={key:confirmed?why||'stopped':'stopUnconfirmed'};
+        finishTurn(chat);
+      };
+      // A chat that is going away (deleted, its tab closed) does not wait for the answer.
+      if(!notice){Promise.resolve(cancel(p.id)).catch(()=>{});settle(true);return;}
+      if(p.stopping)return;
+      p.stopping=true;publish(chat);stream(chat);
+      // Cindy taking the cancel is not yet a stopped run: Cindy is asked until the run has really ended.
+      // The whole stop has one deadline, kept by its own timer; each wait uses only what is left of it.
+      // A stop Cindy cannot confirm in time, or cannot be asked about, says so; it ends once, so a late
+      // reply changes nothing.
+      const deadline=now()+STOP_WAIT_MS,pause=ms=>new Promise(r=>setTimeout(r,ms));
+      let over=false;
+      const end=confirmed=>{if(over)return;over=true;clearTimeout(watchdog);settle(confirmed);};
+      const watchdog=setTimeout(()=>end(false),STOP_WAIT_MS);
+      const within=work=>Promise.race([Promise.resolve().then(work),pause(Math.max(0,deadline-now())).then(()=>null)]).catch(()=>null);
+      (async()=>{
+        const taken=await within(()=>cancel(p.id));
+        if(over)return;
+        if(taken?.ok!==true)return end(false);
+        const cfg=await within(()=>config());
+        if(over)return;
+        if(!cfg?.features?.includes('webpage-chat-state-v1'))return end(false);
+        while(!over&&chat.pending===p&&now()<deadline){
+          const seen=await within(()=>request({request:{op:'task',id:uuid(),text:'state',source:{url:'',title:''}},chatId:chat.id,state:true},uuid()));
+          if(over)return;
+          if(seen?.ok&&seen.ended===true)return end(true);
+          await pause(Math.min(STOP_POLL_MS,Math.max(0,deadline-now())));
+        }
+        end(false);
+      })();
     }
     async function continueInCindy(chat){
       if(!chat?.messages.some(m=>m.role==='assistant')&&!chat?.pending)throw Error('NO_TASK');
       const r=await request({request:{op:'task',id:uuid(),text:'continue',source:{url:'',title:''}},chatId:chat.id,reveal:true},uuid());
       if(!r?.ok||typeof r.taskId!=='string')throw Error(r?.error||'OPEN_TASK_FAILED');
+      // From now on the chat may go on in Cindy too; what is asked there is read back into this chat.
+      if(!chat.inCindy){chat.inCindy=true;chat.syncCursor=typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null;save();}
       await openTask(r.taskId);
+    }
+    // What was asked in Cindy on this chat's task, and the agent's last words on it, join the chat in
+    // time order, marked as said in Cindy. A turn read again updates its answer in place.
+    async function syncFromCindy(chat){
+      if(!chat?.inCindy||chat.syncing||chat.pending)return;
+      chat.syncing=true;
+      try{
+        const r=await request({request:{op:'task',id:uuid(),text:'sync',context:JSON.stringify({cursor:chat.syncCursor||null}),source:{url:'',title:''}},chatId:chat.id,sync:true},uuid());
+        if(!r?.ok||!Array.isArray(r.turns)||chat.pending)return;
+        let changed=false;
+        for(const t of r.turns.slice(0,20)){
+          if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string'||!t.question.trim())continue;
+          const at=num(t.at)||now(),answer=str(t.answer,MAX_TEXT),running=t.running===true;
+          let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
+          if(!asked){
+            asked={role:'user',text:str(t.question,QUESTION_MAX),cindyId:t.id,inCindy:true,at};
+            noteAsk(chat,asked.text);
+            const place=chat.messages.findIndex(m=>(m.at||0)>at);
+            chat.messages.splice(place<0?chat.messages.length:place,0,asked);changed=true;
+          }
+          const said=chat.messages.find(m=>m.role==='assistant'&&m.cindyId===t.id);
+          if(said){if(said.text!==answer||!!said.running!==running){said.text=answer;if(running)said.running=true;else delete said.running;changed=true;}}
+          else if(answer||running){chat.messages.splice(chat.messages.indexOf(asked)+1,0,{role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at});changed=true;}
+        }
+        if(typeof r.cursor==='string'&&r.cursor.length<=200&&r.cursor!==chat.syncCursor){chat.syncCursor=r.cursor;changed=true;}
+        if(changed){chat.updated=now();publish(chat);save();}
+      }catch{}
+      finally{chat.syncing=false;}
     }
 
     async function handle(client,m){
@@ -404,7 +588,7 @@
       switch(m?.type){
         case 'watch':{
           if(!m.tab||!Number.isInteger(m.tab.id)){client.chatId=null;post(client,{type:'chat',chat:null});return;}
-          const c=chatFor(m.tab);client.chatId=c.id;post(client,{type:'chat',chat:view(c)});return;
+          const c=chatFor(m.tab);client.chatId=c.id;post(client,{type:'chat',chat:view(c)});if(c.inCindy)syncFromCindy(c);return;
         }
         case 'config':{
           try{const r=await config();post(client,{type:'config',ok:true,locale:r?.locale||'en',features:r?.features||[]});}
@@ -417,7 +601,42 @@
           if(!m.tab||!Number.isInteger(m.tab.id))return;
           const c=fresh(m.tab);bind(m.tab,c);client.chatId=c.id;post(client,{type:'chat',chat:view(c)});return;
         }
-        case 'draft':if(chat&&!chat.pending){chat.draft=str(m.draft,QUESTION_MAX);if(chat.draft)chat.updated=Math.max(chat.updated,now());save();}return;
+        // What is being typed is kept while an answer runs too; a draft typed before the box was last
+        // emptied (a question sent or queued) does not come back.
+        case 'draft':if(chat&&!(Number(m.at)<(chat.draftClearedAt||0))){chat.draft=str(m.draft,QUESTION_MAX);if(chat.draft)chat.updated=Math.max(chat.updated,now());save();}return;
+        // Questions paused in the queue go on: the next one is asked now, about the page as it is.
+        // The user answers the offer to work on another site. Allowed, the site joins this chat's sites
+        // and the work goes on there; declined, what was done stays as it is.
+        case 'widen':{
+          const site=chat&&widenOf(chat);
+          if(!site||m.site!==site)return;
+          const allow=m.allow===true;
+          chat.messages.at(-1).widen=allow?'allowed':'declined';
+          if(allow)chat.sites=[...(chat.sites||[]).filter(s=>s!==site),site].slice(-MAX_SITES);
+          chat.updated=now();publish(chat);save();
+          const question=str(m.question,QUESTION_MAX).trim();
+          if(allow&&question)return ask({chatId:chat.id,question,route:m.route,modelName:m.modelName});
+          return;
+        }
+        case 'sync':if(chat)await syncFromCindy(chat);return;
+        case 'unwiden':{
+          if(!chat||typeof m.site!=='string')return;
+          chat.sites=(chat.sites||[]).filter(s=>s!==m.site);publish(chat);save();
+          // Taken back while an answer runs: the tab it holds is lent again without that site, so its next
+          // steps there are refused. If Cindy cannot do that, the answer stops rather than go on there.
+          const p=chat.pending;if(!p||p.stopping)return;
+          const canScope=(await config().catch(()=>null))?.features?.includes('webpage-chat-scope-v1');
+          const r=canScope?await request({request:{op:'task',id:uuid(),text:'scope',context:JSON.stringify({sites:chat.sites}),source:{url:'',title:''}},chatId:chat.id,scope:true},uuid()).catch(()=>null):null;
+          if(chat.pending===p&&(r?.ok!==true||r.applied!==true))stop(chat,{why:'scopeStopped'});
+          return;
+        }
+        case 'resumeQueue':{
+          if(!chat||!chat.queue.length)return;
+          chat.queuePaused=null;
+          if(chat.pending){publish(chat);save();return;}
+          const next=chat.queue.shift();publish(chat);save();
+          return ask({chatId:chat.id,question:next.question,route:next.route,modelName:next.modelName,queued:next});
+        }
         case 'quote':if(chat){
           // Removing a quote keeps the same selection from coming straight back.
           if(!m.quote)chat.dismissedQuote=chat.quote;
@@ -463,7 +682,7 @@
         }
         case 'unqueue':{
           const at=chat?(typeof m.id==='string'?chat.queue.findIndex(q=>q.id===m.id):-1):-1;
-          if(at>=0){chat.queue.splice(at,1);publish(chat);save();}return;
+          if(at>=0){chat.queue.splice(at,1);if(!chat.queue.length)chat.queuePaused=null;publish(chat);save();}return;
         }
         case 'edit':{
           // Take the last question back to change it; its answer goes with it.
@@ -567,11 +786,13 @@
       return {token:live.token,kind:live.kind,label:live.label,site:live.site};
     }
     const allowanceUsed=tabId=>{allowances.delete(tabId);};
-    // Allowing waits for the answer to end, so the agent is told at once and the time starts then; a card
-    // from another chat on the tab, or older than ten minutes, only goes away.
+    // Allowing while the answer still runs is kept and takes effect as it ends, so the agent is told at
+    // once and the time starts then; a card from another chat on the tab, or older than ten minutes, only
+    // goes away.
     function decide(chat,m){
       const a=chat?.approval;
-      if(!a||a.id!==m.id||chat.pending)return;
+      if(!a||a.id!==m.id)return;
+      if(chat.pending&&m.decision==='allow'){a.allowed={question:str(m.question,500),...(m.route?{route:m.route}:{}),...(typeof m.modelName==='string'?{modelName:str(m.modelName,200)}:{})};publish(chat);return;}
       chat.approval=null;
       const current=tabChats.get(a.tabId)===chat.id&&now()-a.at<=APPROVAL_MAX_MS;
       if(m.decision!=='allow'||!current){publish(chat);return;}

@@ -14,7 +14,7 @@ import {
   type NativeBinding,
   type NativeBindingOptions,
 } from '../browser-extension/native-binding.js';
-import { checkBrowserExtensionTarget, defaultBrowserExtensionPolicy } from '../browser-extension/policy.js';
+import { browserExtensionSite, checkBrowserExtensionTarget, defaultBrowserExtensionPolicy } from '../browser-extension/policy.js';
 import { browserTabLeases, type BrowserTabLeases } from '../browser-extension/tab-leases.js';
 import {
   ghostInstallApprovalToken,
@@ -89,6 +89,7 @@ function fail(
 
 const LEASE_TASK_ID_MAX = 256;
 const LEASE_URL_MAX = 8192;
+const LEASE_SITES_MAX = 8;
 
 function packageSource(ghost: InstalledGhost): string {
   return JSON.stringify([ghost.publishingSource ?? null, ghost.namespace ?? null]);
@@ -569,6 +570,8 @@ export class GhostBrowserExtensionSlot {
     if (req.url !== undefined && (typeof req.url !== 'string' || req.url.length > LEASE_URL_MAX ||
       !checkBrowserExtensionTarget('text', req.url).ok))
       return fail('INVALID_REQUEST', 'leaseTab 的 url 必须是网页地址');
+    const sites = leaseSites(req.sites);
+    if (!sites) return fail('INVALID_REQUEST', `leaseTab 的 sites 最多 ${LEASE_SITES_MAX} 个网站名`);
     if (!mayProvidePageControl(entry.ghost))
       return fail('PERMISSION_DENIED', '插件未申请页面控制(browserExtension.pageControl)');
     let owned = false;
@@ -590,6 +593,7 @@ export class GhostBrowserExtensionSlot {
       instanceId: entry.instanceId,
       ...(browser ? { browser } : {}),
       ...(typeof req.url === 'string' ? { url: req.url } : {}),
+      ...(sites.length ? { sites } : {}),
     });
     return { ok: true };
   }
@@ -769,6 +773,19 @@ export class GhostBrowserExtensionSlot {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function leaseSites(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > LEASE_SITES_MAX) return null;
+  const sites: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !item || item.length > 253) return null;
+    const site = browserExtensionSite(`https://${item}/`);
+    if (site !== item) return null;
+    if (!sites.includes(site)) sites.push(site);
+  }
+  return sites;
 }
 
 function leaseTaskId(value: unknown): string | undefined {

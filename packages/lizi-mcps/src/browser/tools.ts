@@ -458,11 +458,46 @@ function browserScreenshotError(
   };
 }
 
+function screenshotImageSize(buffer: Buffer, mimeType: string): { width: number; height: number } | undefined {
+  if (mimeType === 'image/png' && buffer.length >= 24 && buffer.toString('ascii', 12, 16) === 'IHDR') {
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (mimeType === 'image/webp' && buffer.length >= 30 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    const chunk = buffer.toString('ascii', 12, 16);
+    if (chunk === 'VP8X') return { width: 1 + buffer.readUIntLE(24, 3), height: 1 + buffer.readUIntLE(27, 3) };
+    if (chunk === 'VP8L') {
+      const bits = buffer.readUInt32LE(21);
+      return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >>> 14) & 0x3fff) };
+    }
+    if (chunk === 'VP8 ') return { width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
+  }
+  if (mimeType === 'image/jpeg') {
+    let at = 2;
+    while (at + 9 < buffer.length && buffer[at] === 0xff) {
+      const marker = buffer[at + 1];
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { width: buffer.readUInt16BE(at + 7), height: buffer.readUInt16BE(at + 5) };
+      }
+      at += 2 + buffer.readUInt16BE(at + 2);
+    }
+  }
+  return undefined;
+}
+
+function screenshotViewport(rawData: Record<string, unknown>): { width: number; height: number } | undefined {
+  const viewport = rawData.viewport;
+  if (!viewport || typeof viewport !== 'object' || Array.isArray(viewport)) return undefined;
+  const { width, height } = viewport as Record<string, unknown>;
+  const valid = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100_000;
+  return valid(width) && valid(height) ? { width: Math.round(width), height: Math.round(height) } : undefined;
+}
+
 function screenshotMetadata(
   result: BrowserControlResult,
   mimeType: string,
   bytes: number,
   originalBytes: number,
+  image?: { width: number; height: number },
 ): Record<string, unknown> {
   const rawData = result.data && typeof result.data === 'object' && !Array.isArray(result.data)
     ? result.data as Record<string, unknown>
@@ -480,6 +515,7 @@ function screenshotMetadata(
   const annotationCount = Array.isArray(rawData.annotations)
     ? rawData.annotations.length
     : undefined;
+  const viewport = screenshotViewport(rawData);
   return {
     ok: true,
     action: 'screenshot',
@@ -498,6 +534,13 @@ function screenshotMetadata(
       mimeType,
       bytes,
       ...(bytes !== originalBytes ? { originalBytes } : {}),
+      ...(image ? { width: image.width, height: image.height } : {}),
+      ...(viewport ? { viewport } : {}),
+      ...(image && viewport
+        ? {
+            coordinates: `clickCoords takes the page's CSS pixels. This image is ${image.width}×${image.height} pixels and shows ${viewport.width}×${viewport.height} CSS pixels of the page: multiply an x read from the image by ${(viewport.width / image.width).toFixed(3)} and a y by ${(viewport.height / image.height).toFixed(3)}. Prefer a ref from a snapshot to a position.`,
+          }
+        : {}),
     },
   };
 }
@@ -574,7 +617,7 @@ async function screenshotToolResult(
     content: [
       {
         type: 'text' as const,
-        text: resultText(screenshotMetadata(result, mimeType, buffer.byteLength, originalBytes)),
+        text: resultText(screenshotMetadata(result, mimeType, buffer.byteLength, originalBytes, screenshotImageSize(buffer, mimeType))),
       },
       {
         type: 'image' as const,

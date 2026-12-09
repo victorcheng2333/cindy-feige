@@ -1587,10 +1587,12 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
       ],
     };
     const fake = fakeControl({ version: '0.4.73', clients: Object.keys(tabs), tabs });
+    let nextTab = 42;
     fake.responses.set('open', (payload) => {
       const landed = String(payload.url).includes('/away') ? 'https://elsewhere.test/' : (payload.url as string);
-      fake.tabs[payload.browser as string].push({ id: 42, url: landed, title: 'Opened', cindyWindow: true });
-      return { ok: true, tabId: 42, url: landed, title: 'Opened' };
+      const id = nextTab++;
+      fake.tabs[payload.browser as string].push({ id, url: landed, title: 'Opened', cindyWindow: true });
+      return { ok: true, tabId: id, url: landed, title: 'Opened' };
     });
     fake.responses.set('navigate', (payload) => {
       const tab = fake.tabs[payload.browser as string].find((t) => t.id === payload.tabId);
@@ -1664,6 +1666,7 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     });
     expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42, 7]);
 
+    leases.release('side-1');
     leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser' });
     expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r5' } })).toMatchObject({
       ok: false,
@@ -1729,7 +1732,93 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     expect(sent('navigate')[0]).toMatchObject({ tabId: 7 });
     expect('guard' in sent('snapshot')[0]).toBe(false);
     expect('guard' in sent('tabs')[0]).toBe(false);
-    for (const action of ['snapshot', 'click']) expect(optionsOf(action)[0]).toEqual({ taskId: 'side-1', site: 'shop.test' });
+    for (const action of ['snapshot', 'click']) {
+      const { sites, ...rest } = optionsOf(action)[0] as { sites: () => string[] };
+      expect(rest).toEqual({ taskId: 'side-1' });
+      expect(sites()).toEqual(['shop.test']);
+    }
+  });
+
+  it('works on the sites the user allowed for the chat in tabs it opens, keeps the user page home, and names a site it may not reach', async () => {
+    const { side, sent, optionsOf } = leased({ lease: { url: 'https://shop.test/cart', sites: ['docs.test'] } });
+
+    const outside = await side({ action: 'open', url: 'https://mail.test/inbox' });
+    expect(outside).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
+      data: { error: 'PAGE_OUT_OF_SCOPE', site: 'mail.test' },
+    });
+    expect(outside.message).toContain('shop.test、docs.test');
+
+    const home = await side({ action: 'navigate', url: 'https://docs.test/guide' });
+    expect(home).toMatchObject({ ok: false, message: expect.stringContaining('用 open 在新标签页打开') });
+    expect(sent('navigate')).toEqual([]);
+
+    const opened = await side({ action: 'open', url: 'https://www.docs.test/guide' });
+    expect(opened).toMatchObject({ ok: true });
+    const ownId = (opened.data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+    expect(await side({ action: 'navigate', targetId: ownId, url: 'https://shop.test/orders' })).toMatchObject({ ok: true });
+    expect(await side({ action: 'navigate', targetId: ownId, url: 'https://docs.test/next' })).toMatchObject({ ok: true });
+
+    const listed = await side({ action: 'tabs' });
+    expect(tabsOf(listed).map((tab) => [tab.url, tab.owner])).toEqual([
+      ['https://www.shop.test/cart', 'user'],
+      ['https://docs.test/next', 'cindy'],
+    ]);
+    expect((listed.data as { note: string }).note).toContain('docs.test');
+    expect(JSON.stringify(listed)).not.toContain('mail.test');
+    expect((optionsOf('click')[0] as { sites: () => string[] }).sites()).toEqual(['shop.test', 'docs.test']);
+    expect(await side({ action: 'status' })).toMatchObject({ ok: true, data: { note: expect.stringContaining('docs.test') } });
+  });
+
+  it('takes a site back mid-turn: the next step there and a step already on its way are refused, the rest goes on', async () => {
+    const { side, leases, optionsOf } = leased({ lease: { url: 'https://shop.test/cart', sites: ['docs.test'] } });
+    const docs = ((await side({ action: 'open', url: 'https://docs.test/guide' })).data as { targetId: string }).targetId;
+    const shop = ((await side({ action: 'open', url: 'https://shop.test/help' })).data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: docs, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+    const onItsWay = optionsOf('click').at(-1) as { sites: () => string[] };
+    expect(onItsWay.sites()).toContain('docs.test');
+
+    leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser', url: 'https://shop.test/cart' });
+    expect(onItsWay.sites()).toEqual(['shop.test']);
+    expect(await side({ action: 'act', targetId: docs, request: { kind: 'click', ref: 'r2' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
+    });
+    expect(await side({ action: 'navigate', targetId: shop, url: 'https://docs.test/again' })).toMatchObject({
+      ok: false,
+      data: { error: 'PAGE_OUT_OF_SCOPE', site: 'docs.test' },
+    });
+    expect(await side({ action: 'act', targetId: shop, request: { kind: 'click', ref: 'r3' } })).toMatchObject({ ok: true });
+
+    leases.release('side-1');
+    expect(onItsWay.sites()).toEqual([]);
+  });
+
+  it('keeps each chat\'s own pages when another chat asks first after a site was taken back', async () => {
+    const { b, leases } = leased({
+      lease: { url: 'https://shop.test/cart', sites: ['docs.test'] },
+      tabs: { [CLIENT]: [
+        { id: 7, url: 'https://www.shop.test/cart', title: 'Cart', active: true },
+        { id: 8, url: 'https://news.test/today', title: 'News' },
+      ] },
+    });
+    leases.grant({ taskId: 'side-2', tabId: 8, instanceId: 'my-browser', url: 'https://news.test/today', sites: ['docs.test', 'wiki.test'] });
+    const first = (req: Record<string, unknown>) => call(b, { ...req, __mcpSessionId: 'side-1' });
+    const second = (req: Record<string, unknown>) => call(b, { ...req, __mcpSessionId: 'side-2' });
+    const opened = async (ask: typeof first, url: string) => ((await ask({ action: 'open', url })).data as { targetId: string }).targetId;
+    const firstDocs = await opened(first, 'https://docs.test/a');
+    const secondDocs = await opened(second, 'https://docs.test/b');
+    const secondWiki = await opened(second, 'https://wiki.test/c');
+
+    leases.grant({ taskId: 'side-2', tabId: 8, instanceId: 'my-browser', url: 'https://news.test/today', sites: ['wiki.test'] });
+    expect(await first({ action: 'act', targetId: firstDocs, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+    expect(await second({ action: 'act', targetId: secondWiki, request: { kind: 'click', ref: 'r2' } })).toMatchObject({ ok: true });
+    expect(await second({ action: 'act', targetId: secondDocs, request: { kind: 'click', ref: 'r3' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
+    });
   });
 
   it('turns CONFIRMATION_REQUIRED into a tool error that names the step and tells the agent to hand it to the user', async () => {

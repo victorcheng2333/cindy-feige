@@ -4,13 +4,18 @@ export interface BrowserTabLease {
   readonly instanceId: string;
   readonly browser?: string;
   readonly url?: string;
+  readonly sites?: readonly string[];
+  readonly continues?: boolean;
 }
 
 export class BrowserTabLeases {
   private readonly byTask = new Map<string, BrowserTabLease>();
 
   grant(lease: BrowserTabLease): BrowserTabLease {
-    const granted = Object.freeze({ ...lease });
+    const held = this.byTask.get(lease.taskId);
+    const continues = !!held && held.tabId === lease.tabId && held.instanceId === lease.instanceId;
+    const { continues: _ignored, ...given } = lease;
+    const granted = Object.freeze({ ...given, ...(continues ? { continues: true } : {}) });
     this.byTask.set(lease.taskId, granted);
     return granted;
   }

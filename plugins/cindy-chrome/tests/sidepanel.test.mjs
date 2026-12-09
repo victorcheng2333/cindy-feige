@@ -42,16 +42,16 @@ const port = await new Promise(resolve => server.stdout.once('data', data => res
 const address = page => page.startsWith('http:')
   ? `http://127.0.0.1:${port}/tests/sidepanel/${page.slice(5)}`
   : pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : '');
-const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html'], ['pdf text', 'http:pdf-text.html']];
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html'], ['page actions', 'http:page-ops.html'], ['pdf text', 'http:pdf-text.html']];
 let n = 0, failed = false;
 for (const [name, page] of pages) {
   const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));
   try {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
-      `--user-data-dir=${profile}`, '--virtual-time-budget=200000', '--dump-dom',
+      `--user-data-dir=${profile}`, '--virtual-time-budget=260000', '--dump-dom',
       address(page),
-    ], {encoding: 'utf8', timeout: 60000});
+    ], {encoding: 'utf8', timeout: 120000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');
     const report = (match?.[1] || '').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
     if (!report.startsWith('DONE')) {

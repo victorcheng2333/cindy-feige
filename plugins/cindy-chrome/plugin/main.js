@@ -281,7 +281,7 @@ async function getLearningService() {
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url)=>hostRequest('leaseTab',{taskId,tabId,...(url?{url}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,tabId,...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);
@@ -292,7 +292,7 @@ async function getLearningService() {
     models:sidePanelModels,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
-    revealChat:args=>chat.reveal(args),
+    revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),
     answerChat:args=>chat.answer(args)
   });});
   return learningService;

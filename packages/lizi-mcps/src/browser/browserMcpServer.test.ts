@@ -1450,6 +1450,49 @@ describe('createBrowserMcpServer', () => {
     await h.cleanup();
   });
 
+  it('tells the model how a scaled screenshot maps to the page CSS pixels it clicks in', async () => {
+    const png = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0);
+    png.writeUInt32BE(13, 8);
+    png.write('IHDR', 12, 'ascii');
+    png.writeUInt32BE(1280, 16);
+    png.writeUInt32BE(720, 20);
+    const h = await makeHarness(
+      { resolveScreenshot: async () => ({ buffer: png, mimeType: 'image/png' }) },
+      () => ({ targetId: 'tab-1', viewport: { width: 1600, height: 900 } }),
+    );
+
+    const result = await h.client.callTool({
+      name: 'call_tool',
+      arguments: { name: 'browser', args: { action: 'screenshot', targetId: 'tab-1' } },
+    });
+
+    expect(result.isError).not.toBe(true);
+    const text = (result.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
+    const data = (JSON.parse(text) as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ width: 1280, height: 720, viewport: { width: 1600, height: 900 } });
+    expect(data.coordinates).toContain('1.250');
+    await h.cleanup();
+  });
+
+  it('gives no mapping when the page size is not known', async () => {
+    const h = await makeHarness(
+      { resolveScreenshot: async () => ({ buffer: Buffer.from('not-an-image'), mimeType: 'image/png' }) },
+      () => ({ targetId: 'tab-1', viewport: { width: -1, height: 'tall' } }),
+    );
+
+    const result = await h.client.callTool({
+      name: 'call_tool',
+      arguments: { name: 'browser', args: { action: 'screenshot', targetId: 'tab-1' } },
+    });
+
+    const text = (result.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
+    const data = (JSON.parse(text) as { data: Record<string, unknown> }).data;
+    expect(data).not.toHaveProperty('viewport');
+    expect(data).not.toHaveProperty('coordinates');
+    await h.cleanup();
+  });
+
   it('keeps the truncated payload within the cap even for quote-heavy content (no double-escape blowup)', async () => {
     const big = '"\\'.repeat(200_000);
     const runtime: BrowserControlRuntime = {

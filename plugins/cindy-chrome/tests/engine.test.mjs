@@ -407,6 +407,12 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.deepEqual(log.slice(0,2),['lease:7:string','send'],'the tab is leased before the question is sent');
   assert.match(sent.at(-1).text,/tab 7 in their own Chrome/);
   assert.match(sent.at(-1).text,/CONFIRMATION_REQUIRED and was not taken/);
+  await chat({scope:'act-alone',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'set the date',prompt:'q',tabId:7,autoAct:true});
+  assert.match(sent.at(-1).text,/turned on auto mode/,'in auto mode the agent is told its steps run without asking');
+  assert.doesNotMatch(sent.at(-1).text,/Only such low-risk steps run/,'in auto mode ordinary steps are not held back');
+  assert.match(sent.at(-1).text,/Passwords, one-time codes and money .* still come back as CONFIRMATION_REQUIRED/,'passwords, codes and money still ask');
+  assert.match(sent.at(-1).text,/Uploads are still not possible/);
+  assert.match(sent.at(-1).text,/PAGE_OUT_OF_SCOPE, and the side panel then offers the user to allow that site for this chat/,'the agent hears how another site is reached');
   await new Promise(r=>setTimeout(r,10));
   assert.equal(log.at(-1),'release:string','the tab is given back afterwards');
   const refused=createTranslationTask({tasks,load:mkStore().load,save:mkStore().save,kind:'chat',...opts,leaseTab:async()=>({ok:false,errorCode:'PERMISSION_DENIED'}),releaseTab:async()=>({ok:true})});
@@ -458,7 +464,9 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const capped=big.items();
   assert.equal(capped.length,TIMELINE_MAX+1);
   assert.deepEqual(capped[0],{type:'more',count:5},'a long run folds its oldest steps and keeps the newest');
-  assert.ok(capped.slice(1).every(i=>i.status==='failed'),'a failed run leaves no step running');
+  assert.ok(capped.slice(1).every(i=>i.status==='unknown'),'a run that ended leaves no step running, and a step whose result never came back is neither done nor failed');
+  const quiet=createTimeline();quiet.add(browser({action:'act',request:{kind:'click',ref:'e1'}}));quiet.finish(false);
+  assert.deepEqual(quiet.items().map(i=>i.status),['unknown'],'a finished run does not call a step done without its result');
   assert.equal(big.steps().length,40,'older panels still get at most 40 plain steps');
   console.log('24 ok a run becomes a timeline');
 }
@@ -544,4 +552,276 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   for(let i=0;i<TIMELINE_MAX*3;i++){long.add({role:'assistant',createdAt:i,content:'说明 '+i+' '+'字'.repeat(80)});long.add(call('l'+i,{action:'tabs'}));long.add(back('l'+i,{ok:true,action:'tabs'}));}
   assert.ok(long.items().slice(-6).some(i=>i.type==='text'),'a long run keeps narrating as old narration leaves');
   console.log('26 ok edges of steps and narration');
+}
+
+// 27. a review's first round: the final record comes back, the model hears what the page text leaves out,
+// a rewrite does not redo steps, a chat opened in Cindy stays there, and waiting for the user is not working time
+{
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[],timeline=[{type:'step',kind:'click',detail:'Submit',status:'failed',error:'CONTENT_NOT_READY'}];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'done',model:'m',steps:[{kind:'browse',detail:'Submit'}],timeline};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const ask=context=>service.handle('00000000-0000-4000-8000-000000000001',{op:'conversation',scenario:'webpage-chat',instruction:'fill it',text:'page words',source:{url:'https://p.com',title:'P'},context:JSON.stringify(context)});
+  const answer=await ask({v:2,cut:true,unseen:2});
+  assert.deepEqual(answer.timeline,timeline,'the final timeline reaches the side panel');
+  assert.match(calls.at(-1).prompt,/page text was cut to fit/);
+  assert.match(calls.at(-1).prompt,/2 charts, drawings or embedded frames/);
+  await ask({v:2,regenerate:true});
+  assert.match(calls.at(-1).prompt,/Do not take any step on the page again/,'a rewrite does not repeat what was done');
+  assert.doesNotMatch(calls.at(-1).prompt,/page text was cut/);
+
+  const h=fakeHost({runMs:30}),st=mkStore();
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  await chat({scope:'shown',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  await chat.reveal({scope:'shown',purpose:'webpage-chat'});
+  const entry=Object.values(st.s.value.entries)[0];
+  assert.equal(entry.shown,true,'opening the chat in Cindy is remembered');
+  h.log.length=0;
+  await chat({scope:'shown',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'again',followUp:'again',prompt:'q'});
+  assert.ok(!h.log.some(x=>x[0]==='setHidden'&&x[2]===true),'a later question from Chrome does not hide it again');
+
+  const waiting=fakeHost({runMs:450}),ws=mkStore();
+  const getRun=waiting.tasks.getRun;
+  waiting.tasks.getRun=async a=>{const r=await getRun(a);return r.status==='running'?{...r,waitingForUser:Date.now()-started<400}:r;};
+  let started=Date.now();
+  const patient=createTranslationTask({tasks:waiting.tasks,load:ws.load,save:ws.save,kind:'chat',...opts,timeout:150});
+  const r=await patient({scope:'wait',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
+  assert.ok(r.ok,'time spent waiting for the user does not use up the run\'s working time: '+JSON.stringify(r));
+  const busy=fakeHost({runMs:450}),bs=mkStore();
+  const impatient=createTranslationTask({tasks:busy.tasks,load:bs.load,save:bs.save,kind:'chat',...opts,timeout:150});
+  const late=await impatient({scope:'busy',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'}).catch(e=>({ok:false,error:e.message}));
+  assert.equal(late.ok,false,'a run that works too long still times out');
+  console.log('27 ok the review\'s first round');
+}
+
+// 28. a long chat that moves to a new task keeps how it began, and says it moved
+{
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'fine',model:'m',freshTask:args.hasEarlier===true};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const r=await service.handle('00000000-0000-4000-8000-000000000001',{op:'conversation',scenario:'webpage-chat',instruction:'and now?',text:'page',source:{url:'https://p.com',title:'P'},context:JSON.stringify({v:2,first:'Always answer in a table.',earlier:'assistant: ok\n'})});
+  assert.match(calls.at(-1).prompt,/firstRequest is how this conversation began/);
+  assert.match(calls.at(-1).prompt,/"firstRequest":"Always answer in a table\."/);
+  assert.equal(calls.at(-1).hasEarlier,true);
+  assert.equal(r.freshTask,true,'the side panel hears that the chat moved to a new task');
+  const h=fakeHost({runMs:30}),st=mkStore();
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const first=await chat({scope:'long',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q',followUp:'f',hasEarlier:true});
+  assert.equal(first.freshTask,true,'a chat with earlier turns on a new task says so');
+  const next=await chat({scope:'long',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2',followUp:'f2',hasEarlier:true});
+  assert.equal(next.freshTask,undefined,'the next turn on the same task does not');
+  console.log('28 ok a long chat keeps how it began');
+}
+
+// 29. work that needs another site: the sites the user allowed reach Cindy's lease, the refused site is
+// kept on its step so the side panel can offer it, and only plain site names get through
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const h=fakeHost({runMs:30}),st=mkStore(),leases=[];
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts,
+    leaseTab:async(taskId,tabId,url,sites)=>{leases.push({tabId,url,sites});return {ok:true};},releaseTab:async()=>({ok:true})});
+  await chat({scope:'wide',source:{url:'https://shop.test/cart'},purpose:'webpage-chat',question:'q',prompt:'q',tabId:7,sites:['docs.test']});
+  assert.deepEqual(leases.at(-1),{tabId:7,url:'https://shop.test/cart',sites:['docs.test']},'the allowed sites go with the lease');
+  await chat({scope:'narrow',source:{url:'https://shop.test/cart'},purpose:'webpage-chat',question:'q',prompt:'q',tabId:7});
+  assert.deepEqual(leases.at(-1).sites,[],'a chat with no other site leases only its page');
+
+  let t=1000;const tl=createTimeline();
+  tl.add({role:'tool_use',createdAt:t+=10,content:JSON.stringify({toolUseId:'u1',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'open',url:'https://docs.test/guide'}}})});
+  tl.add({role:'tool_result',toolUseId:'u1',createdAt:t+=10,content:'<tool_use_error>'+JSON.stringify({ok:false,action:'open',errorCode:'BROWSER_RUNTIME_INVALID_REQUEST',message:'PAGE_OUT_OF_SCOPE:这个对话只能在 shop.test 上操作',data:{error:'PAGE_OUT_OF_SCOPE',site:'docs.test'}})+'</tool_use_error>'});
+  tl.add({role:'tool_use',createdAt:t+=10,content:JSON.stringify({toolUseId:'u2',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'open',url:'https://x.test/'}}})});
+  tl.add({role:'tool_result',toolUseId:'u2',createdAt:t+=10,content:'<tool_use_error>'+JSON.stringify({ok:false,action:'open',message:'PAGE_OUT_OF_SCOPE:x',data:{error:'PAGE_OUT_OF_SCOPE',site:'Evil Site/"><img>'}})+'</tool_use_error>'});
+  const [first,second]=tl.items().filter(i=>i.type==='step');
+  assert.deepEqual([first.status,first.error,first.site],['failed','PAGE_OUT_OF_SCOPE','docs.test'],'the refused site stays on its step');
+  assert.equal(second.site,undefined,'a site that is not a plain name is left out');
+  // A read of several pages keeps only each page's address and words: the site comes from the address.
+  const tl2=createTimeline();
+  tl2.add({role:'tool_use',createdAt:t+=10,content:JSON.stringify({toolUseId:'u3',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'read',urls:['https://www.example.com/']}}})});
+  tl2.add({role:'tool_result',toolUseId:'u3',createdAt:t+=10,content:'<tool_use_error>'+JSON.stringify({ok:false,action:'read',pages:[{ok:false,requested:'https://www.example.com/',message:'PAGE_OUT_OF_SCOPE:这个对话只能在 httpbin.org 上操作,example.com 不在范围内'}],message:'PAGE_OUT_OF_SCOPE:这个对话只能在 httpbin.org 上操作'})+'</tool_use_error>'});
+  tl2.add({role:'tool_use',createdAt:t+=10,content:JSON.stringify({toolUseId:'u4',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'navigate',url:'https://m.docs.test/a'}}})});
+  tl2.add({role:'tool_result',toolUseId:'u4',createdAt:t+=10,content:'<tool_use_error>'+JSON.stringify({ok:false,action:'navigate',message:'PAGE_OUT_OF_SCOPE:这个对话只能在 httpbin.org 上操作'})+'</tool_use_error>'});
+  tl2.add({role:'tool_use',createdAt:t+=10,content:JSON.stringify({toolUseId:'u5',toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'navigate',url:'https://httpbin.org/redirect-to?url=https://evil.test'}}})});
+  tl2.add({role:'tool_result',toolUseId:'u5',createdAt:t+=10,content:'<tool_use_error>'+JSON.stringify({ok:false,action:'navigate',message:'PAGE_OUT_OF_SCOPE:这个地址里还夹带着另一个网址'})+'</tool_use_error>'});
+  assert.deepEqual(tl2.items().filter(i=>i.type==='step').map(i=>i.site),['example.com','docs.test',undefined],'the site comes from the address turned away, never from one that hides another');
+
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'fine',model:'m'};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  await service.handle('00000000-0000-4000-8000-000000000002',{op:'conversation',scenario:'webpage-chat',instruction:'go on',text:'page',source:{url:'https://shop.test/cart',title:'Cart'},context:JSON.stringify({v:2,tab:{id:7},sites:['docs.test','Bad Site','docs.test','https://x.test']})});
+  assert.deepEqual(calls.at(-1).sites,['docs.test'],'only plain site names reach the task, once each');
+  assert.match(calls.at(-1).prompt,/the user allowed this chat to work on docs\.test: open those in new tabs/);
+  await service.handle('00000000-0000-4000-8000-000000000003',{op:'conversation',scenario:'webpage-chat',instruction:'go on',text:'page',source:{url:'https://shop.test/cart',title:'Cart'},context:JSON.stringify({v:2,page:false,sites:['docs.test']})});
+  assert.equal(calls.at(-1).sites,undefined,'a question without the page acts on no site');
+  console.log('29 ok work on another site the user allowed');
+}
+
+// 30. a chat opened in Cindy goes on there: what is asked in Cindy, and the agent's last words on it,
+// are read back; the side panel's own turns are not, and a chat never opened in Cindy reads nothing
+{
+  const h=fakeHost({runMs:30}),st=mkStore(),msgs=[];let n=0;
+  const tasks={...h.tasks,
+    send:async a=>{msgs.push({id:'p'+(++n),role:'user',content:a.text,createdAt:n});const r=await h.tasks.send(a);const out=(await h.tasks.readMessages({taskId:a.taskId})).items.at(-1);msgs.push({...out,createdAt:++n});return r;},
+    readMessages:async()=>({items:msgs.slice()})};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  await chat({scope:'both',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q1',prompt:'q1',followUp:'f1'});
+  assert.deepEqual(await chat.sync({scope:'both',purpose:'webpage-chat'}),{turns:[],cursor:null},'a chat never opened in Cindy reads nothing back');
+  const shown=await chat.reveal({scope:'both',purpose:'webpage-chat'});
+  assert.ok('cursor' in shown,'opening in Cindy hands the panel where to read from');
+  msgs.push({id:'c1',role:'user',content:'asked in Cindy',createdAt:Date.now()-2000},{id:'c1t',role:'tool_use',content:{toolName:'Bash'},createdAt:Date.now()-1000});
+  let r=await chat.sync({scope:'both',purpose:'webpage-chat',cursor:shown.cursor});
+  assert.deepEqual(r.turns.map(t=>[t.id,t.question,t.answer,t.running]),[['c1','asked in Cindy','',true]],'a question still being answered in Cindy reads as running');
+  msgs.push({id:'c1a',role:'assistant',content:[{type:'text',text:'answered in Cindy'}],createdAt:102});
+  r=await chat.sync({scope:'both',purpose:'webpage-chat',cursor:r.cursor});
+  assert.deepEqual(r.turns.map(t=>[t.id,t.answer,t.running]),[['c1','answered in Cindy',undefined]],'its last words come back once written');
+  // Cindy keeps a question the panel sent with the plugin's part after a "[Plugin context]" line, and a
+  // record between turns that has no words.
+  msgs.push({id:'p9',role:'user',content:JSON.stringify({text:'fill it in\n\n[Plugin context]\n网页问答请求\n{"url":"https://a.com/"}'}),createdAt:102.5},{id:'p9a',role:'assistant',content:'filled',createdAt:102.6},
+    {id:'rec',role:'assistant',content:JSON.stringify({version:1,turnId:'x:5',ownerInstanceId:'y'}),createdAt:102.7});
+  msgs.push({id:'c2',role:'user',content:JSON.stringify({text:'kept as an object'}),createdAt:103});
+  await chat({scope:'both',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q3',prompt:'q3',followUp:'f3'});
+  r=await chat.sync({scope:'both',purpose:'webpage-chat',cursor:null});
+  msgs.push({id:'c3',role:'user',content:'asked long ago',createdAt:Date.now()-11*60*1000},{id:'c3t',role:'tool_use',content:{toolName:'Bash'},createdAt:Date.now()-11*60*1000});
+  assert.equal((await chat.sync({scope:'both',purpose:'webpage-chat',cursor:null})).turns.at(-1).running,undefined,'a turn quiet for long ended without words');
+  msgs.splice(-2,2);
+  assert.deepEqual(r.turns.map(t=>[t.id,t.question,t.answer,!!t.running]),[['c1','asked in Cindy','answered in Cindy',false],['c2','kept as an object','',false]],'the side panel\'s own turns are left out, however Cindy keeps them; a record between turns is no answer');
+  const tl=(await import(P+'/translation-task.js')).createTimeline();
+  tl.add({role:'assistant',createdAt:1,content:JSON.stringify({version:1,turnId:'x:5',ownerInstanceId:'y'})});
+  assert.deepEqual(tl.items(),[],'a record between turns is not narration');
+
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const seen=[];
+  const service=createLearningService({model:async()=>({ok:true,text:'x',model:'m'}),revealChat:async a=>{seen.push(['reveal',a.scope]);return {taskId:'t1',cursor:'k'};},syncChat:async a=>{seen.push(['sync',a.scope,a.cursor]);return {turns:[],cursor:a.cursor};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const id='00000000-0000-4000-8000-0000000000a1';
+  await service.handle('00000000-0000-4000-8000-0000000000c1',{op:'task',id,text:'sync',view:'page-chat:abc',context:JSON.stringify({cursor:'m9'}),source:{url:'',title:''}});
+  await service.handle('00000000-0000-4000-8000-0000000000c1',{op:'task',id,text:'continue',view:'page-chat:abc',source:{url:'',title:''}});
+  assert.deepEqual(seen,[['sync','00000000-0000-4000-8000-0000000000c1/page-chat:abc','m9'],['reveal','00000000-0000-4000-8000-0000000000c1/page-chat:abc']],'reading back and opening go to their own paths');
+  console.log('30 ok a chat goes on in Cindy and reads back');
+}
+
+// 31. the second review: reading back leaves the panel's own questions out by the ids Cindy gave them,
+// with context or without; Cindy's running state decides whether a question asked there is answered;
+// waiting past the limit stops the run; Stop asks whether the run ended; a site taken back mid-answer
+// lends the tab again; earlier requests reach the model
+{
+  const {WAIT_FOR_USER_MAX}=await import(P+'/translation-task.js');
+  const h=fakeHost({runMs:1}),st=mkStore(),msgs=[];let n=0,busy=false;
+  const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),messageContext:true}),
+    get:async a=>({...await h.tasks.get(a),running:busy}),
+    send:async a=>{const id='p'+(++n);msgs.push({id,role:'user',content:JSON.stringify({text:a.text}),createdAt:n});const r=await h.tasks.send(a);msgs.push({...(await h.tasks.readMessages({taskId:a.taskId})).items.at(-1),createdAt:++n});return {...r,inputMessageId:id};},
+    getRun:async a=>({...await h.tasks.getRun(a),inputMessageId:'p'+n}),
+    readMessages:async()=>({items:msgs.slice()})};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  await chat({scope:'ctx',purpose:'webpage-chat',source:{url:'https://a.com'},question:'question sent from Chrome',prompt:'q'});
+  await chat.reveal({scope:'ctx',purpose:'webpage-chat'});
+  assert.deepEqual((await chat.sync({scope:'ctx',purpose:'webpage-chat'})).turns,[],'a question the panel sent is never read back, however Cindy keeps its text');
+  msgs.push({id:'c1',role:'user',content:'asked in Cindy',createdAt:100},{id:'c1n',role:'assistant',content:'Let me check the page first.',createdAt:101});
+  busy=true;
+  let r=await chat.sync({scope:'ctx',purpose:'webpage-chat'});
+  assert.deepEqual([r.turns[0].answer,r.turns[0].running,r.busy],['Let me check the page first.',true,true],'words written while Cindy still works are progress, not the answer');
+  busy=false;
+  r=await chat.sync({scope:'ctx',purpose:'webpage-chat'});
+  assert.deepEqual([r.turns[0].running,r.busy],[undefined,false],'once Cindy says the task stopped working, the last words are the answer');
+  msgs.push({id:'c2',role:'user',content:JSON.stringify({text:'leaked?\n\n[Plugin context]\n网页问答请求\n{"url":"https://a.com"}'}),createdAt:102});
+  r=await chat.sync({scope:'ctx',purpose:'webpage-chat'});
+  assert.ok(!JSON.stringify(r).includes('Plugin context')&&!JSON.stringify(r).includes('网页问答请求'),'what the plugin adds to a question is never shown back as the user\'s words');
+
+  // Stop asks Cindy whether the run has ended.
+  assert.deepEqual(await chat.state({scope:'ctx',purpose:'webpage-chat'}),{ended:true,status:'completed'},'a finished run has ended');
+  assert.deepEqual(await chat.state({scope:'nothing-yet',purpose:'webpage-chat'}),{ended:true},'a chat with no run has nothing running');
+
+  // Waiting for the user past the limit stops the run and leaves nothing pending.
+  {
+    const w=fakeHost({runMs:9999999}),ws=mkStore();let time=10000,cancels=0;
+    const wt={...w.tasks,getRun:async a=>{const x=await w.tasks.getRun(a);return x.status==='running'?{...x,waitingForUser:true}:x;},cancel:async a=>{cancels++;return w.tasks.cancel(a);}};
+    const waiting=createTranslationTask({tasks:wt,load:ws.load,save:ws.save,kind:'chat',timeout:500,now:()=>time,sleep:async()=>{time+=WAIT_FOR_USER_MAX/3;}});
+    await assert.rejects(waiting({scope:'wait',purpose:'webpage-chat',source:{url:'https://a.com'},question:'q',prompt:'q'}),/WAITED_TOO_LONG/);
+    assert.deepEqual({cancels,pending:!!ws.s.value.entries['webpage-chat:wait'].pending},{cancels:1,pending:false},'the run is stopped and nothing is left pending');
+    assert.equal((await waiting.state({scope:'wait',purpose:'webpage-chat'})).ended,true,'and Cindy reports it ended');
+  }
+
+  // A site taken back while the chat answers: its tab is lent again with the sites left.
+  {
+    const l=fakeHost({runMs:400}),ls=mkStore(),leases=[];
+    const leasing=createTranslationTask({tasks:l.tasks,load:ls.load,save:ls.save,kind:'chat',...opts,
+      leaseTab:async(taskId,tabId,url,sites)=>{leases.push({tabId,url,sites});return {ok:true};},releaseTab:async()=>({ok:true})});
+    const answering=leasing({scope:'scoped',purpose:'webpage-chat',source:{url:'https://shop.test/cart'},question:'q',prompt:'q',tabId:7,sites:['docs.test','mail.test']});
+    await new Promise(res=>setTimeout(res,120));
+    assert.deepEqual(await leasing.rescope({scope:'scoped',purpose:'webpage-chat',sites:['mail.test']}),{applied:true});
+    assert.deepEqual(leases.map(x=>x.sites),[['docs.test','mail.test'],['mail.test']],'the tab it holds is lent again without the site');
+    await answering;
+    assert.deepEqual(await leasing.rescope({scope:'scoped',purpose:'webpage-chat',sites:[]}),{applied:true},'with nothing lent, the next turn simply asks with the sites left');
+    assert.equal(leases.length,2,'nothing is lent after the answer');
+  }
+
+  // Requests made between how the chat began and the recent turns reach the model, with what was left out.
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'fine',model:'m'};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  await service.handle('00000000-0000-4000-8000-0000000000b1',{op:'conversation',scenario:'webpage-chat',instruction:'what is left?',text:'page',source:{url:'https://p.com',title:'P'},context:JSON.stringify({v:2,first:'Plan a Kyoto trip, answer in French.',asked:['Keep answers under 50 words.',7],askedLeftOut:3,earlier:'user: day 3?\nassistant: ...\n'})});
+  assert.match(calls.at(-1).prompt,/"earlierRequests":\["Keep answers under 50 words\."\]/);
+  assert.match(calls.at(-1).prompt,/3 older ones left out/);
+  assert.equal(calls.at(-1).hasEarlier,true);
+  console.log('31 ok the second review');
+}
+
+// 32. the third review: a site taken back while the tab is still being lent is applied once the grant
+// lands, in order however many changes come; ids Cindy gives decide what the panel sent, so the same
+// words typed in Cindy are kept
+{
+  const h=fakeHost({runMs:30}),st=mkStore(),leases=[],released=[];let entered,go;
+  const atLease=new Promise(r=>entered=r),hold=new Promise(r=>go=r);let first=true;
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts,
+    leaseTab:async(taskId,tabId,url,sites)=>{leases.push([...sites]);if(first){first=false;entered();await hold;}return {ok:true};},
+    releaseTab:async()=>{released.push(leases.length);return {ok:true};}});
+  const answer=chat({scope:'race',purpose:'webpage-chat',source:{url:'https://a.test'},question:'q',prompt:'q',tabId:7,sites:['b.test','c.test']});
+  await atLease;
+  const takeB=chat.rescope({scope:'race',purpose:'webpage-chat',sites:['c.test']});
+  const takeC=chat.rescope({scope:'race',purpose:'webpage-chat',sites:[]});
+  let early=false;takeB.then(()=>{early=!leases.some(x=>x.length===0)&&leases.length<2;});
+  go();
+  assert.deepEqual([await takeB,await takeC],[{applied:true},{applied:true}],'each change is reported once Cindy holds it');
+  assert.deepEqual(leases.at(-1),[],'the latest change is what Cindy ends up holding');
+  assert.ok(!leases.slice(1).some(x=>x.includes('b.test')),'a site taken back is never lent again');
+  assert.equal(early,false,'a change is not reported before the grant in flight has landed');
+  await answer;
+  assert.equal(released.length,1,'the tab is given back once, after the last grant');
+
+  const g=fakeHost({runMs:1}),gs=mkStore(),msgs=[];
+  const tasks={...g.tasks,capabilities:async()=>({...await g.tasks.capabilities(),messageContext:true}),
+    send:async a=>{const r=await g.tasks.send(a);msgs.push({id:'panel-input',role:'user',content:JSON.stringify({text:a.text}),createdAt:1},...(await g.tasks.readMessages({taskId:a.taskId})).items);return {...r,inputMessageId:'panel-input'};},
+    readMessages:async()=>({items:msgs.slice()})};
+  const same=createTranslationTask({tasks,load:gs.load,save:gs.save,kind:'chat',...opts});
+  await same({scope:'same',purpose:'webpage-chat',source:{url:'https://a.test'},question:'继续',prompt:'q'});
+  await same.reveal({scope:'same',purpose:'webpage-chat'});
+  msgs.push({id:'typed-in-cindy',role:'user',content:'继续',createdAt:100});
+  assert.deepEqual((await same.sync({scope:'same',purpose:'webpage-chat'})).turns.map(t=>t.id),['typed-in-cindy'],'the same words typed in Cindy are kept when Cindy names what the panel sent');
+
+  const o=fakeHost({runMs:1}),os=mkStore(),old=[];
+  const oldTasks={...o.tasks,send:async a=>{const r=await o.tasks.send(a);old.push({id:'u'+old.length,role:'user',content:JSON.stringify({text:a.text}),createdAt:old.length},...(await o.tasks.readMessages({taskId:a.taskId})).items);return r;},readMessages:async()=>({items:old.slice()})};
+  const older=createTranslationTask({tasks:{...oldTasks,capabilities:async()=>({...await o.tasks.capabilities(),messageContext:true})},load:os.load,save:os.save,kind:'chat',...opts});
+  await older({scope:'old',purpose:'webpage-chat',source:{url:'https://a.test'},question:'继续',prompt:'q'});
+  await older.reveal({scope:'old',purpose:'webpage-chat'});
+  assert.deepEqual((await older.sync({scope:'old',purpose:'webpage-chat'})).turns,[],'a host that names nothing is matched by the words of what the panel sent');
+  console.log('32 ok the third review');
+}
+
+// 33. a turn's tab is given back before the next turn of the same task leases it again, however late the
+// giving back is answered
+{
+  const h=fakeHost({runMs:40}),st=mkStore(),events=[];let held=null,granted=0,releases=0,letGo;
+  const slowRelease=new Promise(r=>letGo=r);
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts,
+    leaseTab:async()=>{held=++granted;events.push('grant '+held);return {ok:true};},
+    releaseTab:async()=>{const n=++releases;if(n===1)await slowRelease;held=null;events.push('release '+n);return {ok:true};}});
+  const args={scope:'turns',purpose:'webpage-chat',source:{url:'https://a.test'},question:'q',prompt:'q',tabId:7};
+  await chat(args);
+  const next=chat({...args,question:'q2',prompt:'q2'});
+  await new Promise(r=>setTimeout(r,120));
+  assert.deepEqual(events,['grant 1'],'the next turn waits while the last one is still giving its tab back');
+  letGo();await next;
+  assert.deepEqual(events,['grant 1','release 1','grant 2','release 2'],'give back, then lease again, in order');
+  console.log('33 ok turns of one task lease in order');
 }

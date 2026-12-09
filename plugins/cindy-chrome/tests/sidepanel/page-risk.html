@@ -61,6 +61,10 @@
 <label id="agreelabel" for="agree">I agree</label><input id="agree" type="checkbox">
 <label id="notify"><input id="notifybox" type="checkbox"> Email me</label>
 <div id="plain">Some text</div>
+<div id="filterBar"><div>商店数据 游戏数据 评分评价 社区互动</div><select><option>自定义</option></select> 安卓</div>
+<div id="pointerCard" style="cursor:pointer">iPhone 15 Pro 7999</div>
+<div id="handlerCard" onclick="void 0">Report card</div>
+<div id="focusCard" tabindex="0">Report card</div>
 <select id="pick" name="plan"><option>a</option><option>b</option></select>
 <select id="sort" name="sort"><option value="new">New</option><option value="top">Top</option></select>
 <select id="reviewer" name="reviewer"><option>a</option></select>
@@ -130,6 +134,39 @@ refusedAs('a form with only an icon button still needs the user','iconRadio','cl
 refusedAs('a form that sends to another site still needs the user','awayRadio','click',{},'action');
 allowed('a tick box that starts with an adding word is low risk in a form','addBox','click');
 allowed('a harmless option is not judged by the other options in its label','statusSelect','select',{values:['draft']});
+check('auto mode still asks for passwords, money and closing an account',R.alwaysAsks({kind:'secret',label:'password'})&&R.alwaysAsks({kind:'submit',label:'Pay now'})&&R.alwaysAsks({kind:'action',label:'立即购买'})&&R.alwaysAsks({kind:'action',label:'Delete my account'})&&R.alwaysAsks({kind:'leave',label:'x'})&&R.alwaysAsks({kind:'upload',label:'file'}));
+check('auto mode asks for money in every language the risk words cover',['購入','支払','お支払いへ進む','注文を確定する','구매','결제','주문하기','Jetzt kaufen','Zahlungspflichtig bestellen','Payer','Comprar ahora','Pagar','Купить','Оплатить','結帳','下單'].every(label=>R.alwaysAsks({kind:'submit',label})));
+{
+  const shop=document.createElement('div');shop.innerHTML='<button id="buyJa" type="button">購入する</button><button id="payKo" type="button">결제하기</button><button id="saveJa" type="button">保存</button>';document.body.append(shop);
+  const ja=R.classify($('buyJa'),'click'),ko=R.classify($('payKo'),'click'),save=R.classify($('saveJa'),'click');
+  check('a step that spends money is marked as such when it is classified',ja?.money===true&&ko?.money===true&&R.alwaysAsks(ja)&&R.alwaysAsks(ko)&&!!save&&!save.money&&!R.alwaysAsks(save),JSON.stringify([ja,ko,save]));
+  shop.remove();
+}
+{
+  // A date range filter the way common picker libraries build it, and a quick-range dropdown.
+  const box=document.createElement('div');
+  box.innerHTML='<div class="ant-picker ant-picker-range"><div class="ant-picker-input"><input id="rangeStart" placeholder="开始日期" value="2026-11-10" size="12" autocomplete="off"></div><span class="ant-picker-range-separator">→</span><div class="ant-picker-input"><input id="rangeEnd" placeholder="结束日期" value="2026-12-09"></div></div>'
+    +'<div class="ant-picker-dropdown"><div class="ant-picker-panel"><table class="ant-picker-content"><tbody><tr><td title="2026-12-01" class="ant-picker-cell"><div id="dayOne" class="ant-picker-cell-inner">1</div></td><td title="2026-12-07" class="ant-picker-cell"><div id="daySeven" class="ant-picker-cell-inner">7</div></td></tr></tbody></table>'
+    +'<ul class="ant-picker-presets"><li id="presetMonth">本月</li></ul><div class="ant-picker-footer"><button id="pickerOk" type="button" class="ant-btn">确定</button></div></div></div>'
+    +'<div class="ant-select-dropdown"><div class="ant-select-item ant-select-item-option" title="近 30 天"><div id="optThirty" class="ant-select-item-option-content">近 30 天</div></div><div class="ant-select-item ant-select-item-option"><div id="optCustom" class="ant-select-item-option-content">自定义</div></div><div class="ant-select-item ant-select-item-option"><div id="optDelete" class="ant-select-item-option-content">删除筛选方案</div></div><div class="ant-select-item ant-select-item-option"><div id="optPublic" class="ant-select-item-option-content">公开给所有人</div></div></div>'
+    +'<div class="ant-dropdown"><div class="ant-dropdown-menu-item"><span id="menuPublish">发布</span></div></div>';
+  document.body.append(box);
+  const none=(id,k,a)=>R.classify($(id),k,a)===null;
+  check('a date range filter opens, takes typed dates, confirms with Enter and picks days without asking',none('rangeStart','click')&&none('rangeEnd','click')&&none('rangeStart','type',{text:'2026-12-01'})&&none('rangeStart','press',{key:'Enter'})&&none('dayOne','click')&&none('daySeven','click')&&none('presetMonth','click')&&none('pickerOk','click'),JSON.stringify(['rangeStart','dayOne','pickerOk'].map(id=>R.classify($(id),'click'))));
+  check('a quick range in a dropdown only changes the view',none('optThirty','click')&&none('optCustom','click'));
+  check('options worded as actions, commitments or money still ask',R.classify($('optDelete'),'click')?.kind==='action'&&R.classify($('optPublic'),'click')?.kind==='action'&&R.classify($('menuPublish'),'click')?.kind==='action');
+  const post=document.createElement('form');post.method='post';post.innerHTML='<div class="ant-picker"><input id="postDate" value="2026-12-01"></div><button id="postGo">提交预约</button>';document.body.append(post);
+  check('a date in a form that is sent still asks when it is sent',R.classify($('postDate'),'type',{text:'2026-12-02',submit:true})?.kind==='submit'&&R.classify($('postGo'),'click')?.kind==='submit');
+  // A picker that holds no dates (people, a generic "picker" of names) is judged as any other control.
+  const people=document.createElement('div');
+  people.innerHTML='<div class="x-picker"><input id="peopleSearch" value="张三" placeholder="搜索成员"><ul><li id="peopleZhang">张三</li><li>李四</li></ul><button id="peopleOk" type="button">确定</button></div>'
+    +'<div class="member-picker"><input id="memberField" value="王五"><button id="memberOk" type="button">确定</button></div>';
+  document.body.append(people);
+  check('a picker without dates does not pass its OK or overwriting a filled field',R.classify($('peopleOk'),'click')?.kind==='action'&&R.classify($('memberOk'),'click')?.kind==='action'&&R.classify($('peopleSearch'),'type',{text:'李四'})?.kind==='edit'&&R.classify($('memberField'),'type',{text:'赵六'})?.kind==='edit',JSON.stringify(['peopleOk','memberOk'].map(id=>R.classify($(id),'click'))));
+  people.remove();
+  box.remove();post.remove();
+}
+check('auto mode covers ordinary steps with consequences',!R.alwaysAsks({kind:'submit',label:'Save changes'})&&!R.alwaysAsks({kind:'action',label:'Delete comment'})&&!R.alwaysAsks({kind:'edit',label:'Start date'})&&!R.alwaysAsks(null));
 refusedAs('making something public still needs the user','statusSelect','select',{values:['published']},'choose');
 check('a list in a label is named by the label alone',R.classify($('statusSelect'),'select',{values:['published']})?.label==='Status:');
 allowed('a radio button in a fieldset of a form is low risk','crustThin','click');
@@ -178,6 +215,10 @@ allowed('arrow keys on the page are low risk','plain','press',{key:'ArrowDown'})
 refusedAs('arrow keys on a slider need the user','slider','press',{key:'ArrowRight'},'action');
 refusedAs('End on a range input needs the user','range','press',{key:'End'},'action');
 allowed('Escape is low risk','plain','press',{key:'Escape'});
+allowed('a click on a bar between controls that shows no pointer is no step','filterBar','clickCoords');
+refusedAs('a card that shows a pointer still asks','pointerCard','click',{},'action');
+refusedAs('an element with a click handler in its markup still asks','handlerCard','click',{},'action');
+refusedAs('an element that takes focus still asks','focusCard','click',{},'action');
 allowed('a letter in an empty text field is low risk','g','press',{key:'a'});
 refusedAs('a buy button needs the user','buy','click',{},'action');
 refusedAs('a Chinese pay button needs the user','pay','click',{},'action');
@@ -235,6 +276,15 @@ allowed('a postal code field is an ordinary field','zip','type',{text:'94110'});
   check('a password step is never remembered for approval',R.remember(R.classify($('pw'),'type',{text:'x'}),$('pw'),'type',{text:'x'})===null);
   check('leaving the site is never remembered for approval',R.remember(R.classify($('offsite'),'click'),$('offsite'),'click',{})===null);
   globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;
+}
+{
+  // A whole month of a date picker: a click that lands on the calendar between its days.
+  const month=document.createElement('div');
+  month.innerHTML='<div class="ant-picker-dropdown"><div class="ant-picker-panel"><div class="ant-picker-header"><span>2026年 12月</span></div><table id="monthGrid" class="ant-picker-content"><thead><tr><th>一</th><th>二</th><th>三</th><th>四</th><th>五</th><th>六</th><th>日</th></tr></thead><tbody id="monthBody"><tr>'+Array.from({length:31},(_,i)=>'<td title="2026-12-'+String(i+1).padStart(2,'0')+'" class="ant-picker-cell ant-picker-cell-in-view"><div class="ant-picker-cell-inner">'+(i+1)+'</div></td>').join('')+'</tr></tbody></table><div class="ant-picker-footer"><button id="monthSave" type="button">保存并发布报告</button></div></div></div>';
+  document.body.append(month);
+  check('a click on the calendar between its days is no step, however many days it shows',R.classify($('monthGrid'),'clickCoords')===null&&R.classify($('monthBody'),'click')===null,JSON.stringify([R.classify($('monthGrid'),'clickCoords'),R.classify($('monthBody'),'click')]));
+  check('a button worded as an action inside the calendar still asks',R.classify($('monthSave'),'click')?.kind==='action');
+  month.remove();
 }
 allowed('scrolling and hovering are low risk','plain','scroll');
 refusedAs('dragging needs the user',null,'drag',{},'drag');

@@ -440,6 +440,13 @@ function siteOfUrl(url) {
     return labels.length > 2 && ['www','m','mobile'].includes(labels[0]) ? labels.slice(1).join('.') : host;
   } catch { return null; }
 }
+// The side panel's "act without asking" choice is made per site and kept with the extension's settings;
+// the user takes it back from the panel's switch or its settings.
+async function agentActsAlone(url) {
+  const sites = (await chrome.storage.local.get('cindyAgentAutoSites').catch(() => ({}))).cindyAgentAutoSites;
+  const site = siteOfUrl(url);
+  return !!site && Array.isArray(sites) && sites.includes(site);
+}
 function guardedRefusal(url,kind,label) {
   return {ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind,label,site:siteOfUrl(url) || '',message:'This step has consequences ('+kind+': '+label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.'};
 }
@@ -734,7 +741,16 @@ async function debuggerScreenshot(tab,a,taskId) {
     if (reminimize) await chrome.windows.update(tab.windowId,{state:'minimized'}).catch(() => {});
     markAgentTab(tab.id,undefined,taskId);
   });
-  return {ok:true,execution:'executed',tabId:tab.id,mimeType:'image/'+format,data:shot.data,bytes:Math.floor(shot.data.length*3/4),viaDebugger:true};
+  const view = clip ? null : await viewportOf(tab);
+  return {ok:true,execution:'executed',tabId:tab.id,mimeType:'image/'+format,data:shot.data,bytes:Math.floor(shot.data.length*3/4),viaDebugger:true,...(view ? {viewport:view} : {})};
+}
+// The visible area of a tab in the page's CSS pixels, or null when the page cannot be asked.
+async function viewportOf(tab) {
+  try {
+    const out = await withDeadline(chrome.scripting.executeScript({target:{tabId:tab.id},world:'ISOLATED',func:() => ({width:innerWidth,height:innerHeight})}),2000,Error('VIEWPORT_TIMEOUT'));
+    const size = out?.[0]?.result;
+    return Number.isFinite(size?.width) && Number.isFinite(size?.height) && size.width > 0 ? {width:Math.round(size.width),height:Math.round(size.height)} : null;
+  } catch { return null; }
 }
 async function connection(state) {
   await withDeadline(Promise.all([
@@ -1068,6 +1084,10 @@ async function pageOperation(job) {
   // consequences, such as sending, buying, deleting, signing in or typing a secret, is not taken: the
   // result says what it was, and the user does that step.
   const guarded = job.payload?.guard === true;
+  // With auto mode on for this site, the user lets the agent act without asking, except where page-risk
+  // says a step always asks (passwords, codes, money, closing an account, uploads, leaving the site). The
+  // job stays guarded: no uploads, nothing in a frame from another site, and the lease keeps it on this site.
+  const asks = guarded && job.payload?.auto !== true;
   // page-risk.js is injected before a guarded job; without it, nothing is taken.
   let allowedByUser = false, approval = null;
   const riskOf = (node,kind) => {
@@ -1076,6 +1096,7 @@ async function pageOperation(job) {
     if (!R) return {kind:'unchecked',label:'the safety check is missing'};
     const risk = R.classify(node,kind,a);
     if (!risk) return null;
+    if (!asks && !R.alwaysAsks?.(risk)) return null;
     if (R.allowOnce?.(risk,node,kind,a)) { allowedByUser = true; return null; }
     approval = R.remember?.(risk,node,kind,a) || null;
     return risk;
@@ -1093,6 +1114,71 @@ async function pageOperation(job) {
     if (allowedByUser) return null;
     const late = riskOf(node,step);
     return late ? refused(late) : null;
+  };
+  // Chrome tells a page about focus only while the page itself has focus. While the user types in the side
+  // panel or works in another app, focus() moves silently, so widgets that follow focus never hear of it: a
+  // date range stays on its start date, a field never commits what was typed into it (2026-12-09: TapTap's
+  // range picker set the start date twice and queried the wrong days). While the page is not focused, the
+  // blur and focus events Chrome would have sent are sent here, for the agent's own steps and for the focus
+  // moves the page makes in answer to them shortly after. Once the page really gains or loses focus, Chrome
+  // speaks for itself again and what was said here is forgotten. A page that lost focus was told its field
+  // lost it too, even though that field stays the active element: a step that clicks, types or presses a
+  // key there (explicit) tells the page again, while a field the page merely left active is not announced.
+  const FOCUS_WATCH_MS = 1500;
+  const deepActive = () => {
+    let node = document.activeElement;
+    while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+    return node && node !== document.body && node !== document.documentElement ? node : null;
+  };
+  const tellFocus = (explicit = false) => {
+    if (document.hasFocus()) { globalThis.__cindyFocus = null; return; }
+    if (!globalThis.__cindyFocusReset) {
+      globalThis.__cindyFocusReset = true;
+      for (const type of ['focus','blur']) addEventListener(type,e => { if (e.isTrusted && e.target === window) globalThis.__cindyFocus = null; },true);
+    }
+    const now = deepActive(), known = globalThis.__cindyFocus || {told:null,silent:now};
+    globalThis.__cindyFocus = known;
+    if (explicit ? now === (known.told?.isConnected ? known.told : null) : now === known.silent) return;
+    const before = known.told?.isConnected ? known.told : null;
+    globalThis.__cindyFocus = {told:now,silent:now};
+    if (before) {
+      before.dispatchEvent(new FocusEvent('blur',{relatedTarget:now}));
+      before.dispatchEvent(new FocusEvent('focusout',{bubbles:true,composed:true,relatedTarget:now}));
+    }
+    if (now) {
+      now.dispatchEvent(new FocusEvent('focus',{relatedTarget:before}));
+      now.dispatchEvent(new FocusEvent('focusin',{bubbles:true,composed:true,relatedTarget:before}));
+    }
+  };
+  const watchFocus = () => {
+    if (document.hasFocus()) return;
+    globalThis.__cindyFocusUntil = Date.now()+FOCUS_WATCH_MS;
+    if (globalThis.__cindyFocusTimer) return;
+    globalThis.__cindyFocusTimer = setInterval(() => {
+      try { tellFocus(); } catch {}
+      if (Date.now() > globalThis.__cindyFocusUntil) { clearInterval(globalThis.__cindyFocusTimer); globalThis.__cindyFocusTimer = null; }
+    },30);
+  };
+  // A press on the page focuses the nearest control around the point, or clears focus when there is none,
+  // as Chrome does for a person's mouse button; a page that cancels the press keeps focus where it was.
+  const FOCUSABLE = 'a[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable=""],[contenteditable=true]';
+  const pressFocus = node => {
+    let control = null;
+    for (let n = node; n && !control; n = n.parentElement || n.getRootNode?.().host) if (n.matches?.(FOCUSABLE)) control = n;
+    if (control && !control.disabled) control.focus?.({preventScroll:true});
+    else deepActive()?.blur?.();
+    tellFocus(true);
+  };
+  // Tab moves focus to the next control in the page's tab order (Shift+Tab to the one before), as the key
+  // does for a person; a page that handles Tab itself cancels the key and keeps its own order.
+  const tabTo = back => {
+    const order = [...document.querySelectorAll(FOCUSABLE)].filter(n => n.tabIndex >= 0 && !n.disabled && !(n instanceof HTMLInputElement && n.type === 'hidden') && visible(n) && !notRendered(n));
+    const ranked = [...order.filter(n => n.tabIndex > 0).sort((x,y) => x.tabIndex-y.tabIndex),...order.filter(n => n.tabIndex === 0)];
+    if (!ranked.length) return;
+    const at = ranked.indexOf(deepActive());
+    const next = ranked[at < 0 ? (back ? ranked.length-1 : 0) : (at+(back ? -1 : 1)+ranked.length) % ranked.length];
+    next.focus?.({preventScroll:true});
+    tellFocus(true);
   };
   try {
     if (['snapshot','text','extract','content'].includes(action)) {
@@ -1213,7 +1299,17 @@ async function pageOperation(job) {
       }
       const refs = new Map();
       globalThis.__myBrowserSnapshot = {url:location.href,refs};
-      const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=textbox],[role=searchbox],[role=tab],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=option],[contenteditable]';
+      // The days of an open date picker are table cells, not controls, yet they are what a person clicks
+      // there: they are listed too, by their date (2026-12-09: with no ref for a day, the agent clicked by
+      // position from a scaled-down picture and missed). Days of a neighbouring month and days that cannot
+      // be chosen are left out.
+      const DAY = '[class*=picker] td[title],[class*=calendar] td[title],[class*=picker] [role=gridcell],[class*=calendar] [role=gridcell],.flatpickr-day';
+      const isDay = el => el.matches(DAY);
+      const choosable = el => {
+        const cls = typeof el.className === 'string' ? el.className : '';
+        return !/disabled|prevMonthDay|nextMonthDay/i.test(cls) && el.getAttribute('aria-disabled') !== 'true' && !(/picker-cell/.test(cls) && !/in-view/.test(cls));
+      };
+      const sel = 'a,button,input,textarea,select,summary,[role=button],[role=link],[role=textbox],[role=searchbox],[role=tab],[role=combobox],[role=checkbox],[role=radio],[role=switch],[role=menuitem],[role=option],[contenteditable],'+DAY;
       // Open shadow roots hold real controls on component-built sites (2026-11-01: Google Cloud console).
       const collect = (scope,found = []) => {
         if (scope.matches?.(sel)) found.push(scope);
@@ -1233,17 +1329,21 @@ async function pageOperation(job) {
         }
         return false;
       };
-      const all = collect(root), primary = [], secondary = [];
-      for (const el of all) (focused(el) ? primary : secondary).push(el);
-      const nodes = [...primary, ...secondary];
+      // What is open on top of the page (a date picker, a list of choices, a menu) is what the user is in
+      // the middle of, so its controls come first.
+      const POPUP = '[class*=picker-dropdown],[class*=picker-panel],[class*=calendar],[class*=select-dropdown],[role=listbox],[role=menu]';
+      const all = collect(root).filter(el => !isDay(el) || choosable(el)), popped = [], primary = [], secondary = [];
+      for (const el of all) (el.closest?.(POPUP) ? popped : focused(el) ? primary : secondary).push(el);
+      const nodes = [...popped, ...primary, ...secondary];
       const elementMax = Math.min(a.limit || 80,500), lengthMax = Math.max(14000,Math.min(a.maxChars || 0,60000));
       const elements = []; let length = 0; let truncated = false;
       for (const el of nodes) {
         if (!visible(el) || sensitive(el)) continue;
         const ref = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2,'0')).join(''); refs.set(ref,el);
         const editable = el.isContentEditable || el instanceof HTMLTextAreaElement;
-        const name = String(el.getAttribute('aria-label') || (pressable(el) ? el.value || el.alt : '') || labelText(el) || el.getAttribute('placeholder') || (editable ? '' : readableText(el,120)) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
-        const line = '['+ref+'] '+roleOf(el)+' '+name.replace(/"/g,"'")+controlState(el);
+        const day = isDay(el) && !el.matches('button,[role=button],[role=option]');
+        const name = String((day && (el.getAttribute('aria-label') || el.getAttribute('title'))) || el.getAttribute('aria-label') || (pressable(el) ? el.value || el.alt : '') || labelText(el) || el.getAttribute('placeholder') || (editable ? '' : readableText(el,120)) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
+        const line = '['+ref+'] '+(day ? 'day' : roleOf(el))+' '+name.replace(/"/g,"'")+controlState(el);
         if (length+line.length > lengthMax || elements.length >= elementMax) { truncated = true; refs.delete(ref); break; }
         elements.push(line); length += line.length;
       }
@@ -1273,6 +1373,7 @@ async function pageOperation(job) {
       const fullText = [readableText(root,max + 1),...shadowTexts].filter(Boolean).join('\n');
       return {ok:true,url:location.href,title:document.title.slice(0,TITLE_MAX),elements:elements.join('\n'),text:fullText.slice(0,max),truncated:truncated || fullText.length > max || document.title.length > TITLE_MAX,untrusted_content:true};
     }
+    tellFocus();
     const snapshot = globalThis.__myBrowserSnapshot;
     let el = a.ref ? (snapshot?.url === location.href ? snapshot.refs.get(a.ref) : null) : a.selector ? document.querySelector(a.selector) : null;
     let readback = {};
@@ -1327,7 +1428,7 @@ async function pageOperation(job) {
         // A ref or selector clicks the element's centre (double, right and modified clicks on elements).
         const p = el ? point(a.ref,a.selector) : {x:a.x,y:a.y}, target = hit(p);
         if (!target) return fail('ELEMENT_NOT_FOUND','Nothing is at those coordinates in the visible viewport.');
-        if (guarded && (a.doubleClick || button !== 0 || mods.size)) return refused({kind:'action',label:'a double, right, middle or modified click'});
+        if (asks && (a.doubleClick || button !== 0 || mods.size)) return refused({kind:'action',label:'a double, right, middle or modified click'});
         const risk = riskOf(target,'clickCoords');
         if (risk) return refused(risk);
         const moved = await settle(p,'click',null,'clickCoords');
@@ -1335,10 +1436,12 @@ async function pageOperation(job) {
         if (hit(p) !== target) return fail('ELEMENT_NOT_FOUND','The page changed under that point. Read it again before acting.');
         if (!allowedByUser) { const late = riskOf(target,'clickCoords'); if (late) return refused(late); }
         started = true;
-        for (const type of ['pointerdown','mousedown','pointerup','mouseup']) fire(type,p,target);
+        fire('pointerdown',p,target);
+        if (target.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,composed:true,clientX:p.x,clientY:p.y,button,buttons:1,view:window,...keys}))) pressFocus(target);
+        for (const type of ['pointerup','mouseup']) fire(type,p,target);
         if (button === 2) fire('contextmenu',p,target);
         else { fire('click',p,target); if (a.doubleClick) { fire('click',p,target); fire('dblclick',p,target); } }
-        target.focus?.();
+        tellFocus(); watchFocus();
         return {ok:true,execution:'executed',url:location.href,kind:'clickCoords',target:(target.tagName || '').toLowerCase(),note:'Synthetic pointer events; sites that require trusted input may ignore them.',...(allowedByUser ? {allowedByUser:true} : {})};
       }
       const from = point(a.startRef,a.startSelector,a.startX,a.startY), to = point(a.endRef,a.endSelector,a.endX,a.endY);
@@ -1383,7 +1486,7 @@ async function pageOperation(job) {
         approach();
         // As in Chrome, a cancelled pointerdown suppresses the mouse events and the focus change; click follows.
         const down = pointer('pointerdown',{buttons:1,detail:1});
-        if (down && pointer('mousedown',{buttons:1,detail:1})) el.focus?.({preventScroll:true});
+        if (down && pointer('mousedown',{buttons:1,detail:1})) pressFocus(el);
         pointer('pointerup',{detail:1});
         if (down) pointer('mouseup',{detail:1});
         // No automatic Enter afterwards: a page may update its state later than we can tell, and a second
@@ -1404,7 +1507,7 @@ async function pageOperation(job) {
         el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
       } else if (action === 'type') {
         if (el.readOnly || (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement) && !el.isContentEditable)) return fail('INVALID_ELEMENT','Choose an editable text field.');
-        started = true; el.focus();
+        started = true; el.focus(); tellFocus(true);
         if (el.isContentEditable) el.textContent = a.text;
         else Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,'value').set.call(el,a.text);
         el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
@@ -1417,7 +1520,7 @@ async function pageOperation(job) {
         }
       } else if (action === 'press') {
         started = true;
-        el.focus?.({preventScroll:true});
+        el.focus?.({preventScroll:true}); tellFocus(true);
         const named = {
           Enter:['Enter','Enter',13], ' ':[' ','Space',32], Space:[' ','Space',32],
           Tab:['Tab','Tab',9], Escape:['Escape','Escape',27], Esc:['Escape','Escape',27],
@@ -1432,10 +1535,13 @@ async function pageOperation(job) {
           : [a.key,a.key,0]);
         const mods = new Set(a.modifiers || []), mac = /Mac/.test(navigator.platform);
         const modKeys = {altKey:mods.has('Alt'),shiftKey:mods.has('Shift'),ctrlKey:mods.has('Control') || (!mac && mods.has('ControlOrMeta')),metaKey:mods.has('Meta') || (mac && mods.has('ControlOrMeta'))};
+        const stroke = (type,node) => node.dispatchEvent(new KeyboardEvent(type,{key,code,keyCode,which:keyCode,bubbles:true,cancelable:true,composed:true,...modKeys}));
         if (key === 'Enter' && el.form && !mods.size) el.form.requestSubmit();
-        else for (const type of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(type,{key,code,keyCode,which:keyCode,bubbles:true,cancelable:true,composed:true,...modKeys}));
+        else if (key === 'Tab' && [...mods].every(m => m === 'Shift')) { if (stroke('keydown',el)) tabTo(mods.has('Shift')); stroke('keyup',deepActive() || el); }
+        else for (const type of ['keydown','keyup']) stroke(type,el);
       } else return fail('INVALID_ACTION','Unsupported page action.');
     }
+    tellFocus(); watchFocus();
     return {ok:true,execution:'executed',url:location.href,kind:action,note:'DOM action dispatched, not proof of business success. Read the page to verify. Synthetic keyboard/hover events may be ignored by sites requiring trusted input.',...readback,...(allowedByUser ? {allowedByUser:true} : {})};
   } catch {
     return fail('PAGE_OPERATION_FAILED',started ? 'The page operation was interrupted. Check the actual page before repeating it.' : 'Check the CSS selector and page state, then read again.',started ? 'unknown' : 'not_executed');
@@ -1544,7 +1650,11 @@ async function tabAction(job,tab,policy) {
     }
     const data = dataUrl.slice(dataUrl.indexOf(',')+1);
     const partial = a.fullPage || a.ref || a.selector;
-    return {ok:true,execution:'executed',tabId:tab.id,mimeType:'image/'+format,data,bytes:Math.floor(data.length*3/4),
+    // The picture has the screen's pixels and is scaled down on its way to the agent, while clickCoords
+    // takes the page's CSS pixels (2026-12-09: a click aimed from a picture landed on the calendar instead
+    // of a day). The page's own size travels with it, and Cindy tells the agent how the two map.
+    const view = await viewportOf(tab);
+    return {ok:true,execution:'executed',tabId:tab.id,mimeType:'image/'+format,data,bytes:Math.floor(data.length*3/4),...(view ? {viewport:view} : {}),
       ...(partial ? {note:"Only the visible area was captured. Full-page and element screenshots need Chrome's debugger, which this extension does not have; scroll and capture again, or use Cindy's dedicated browser if the user agrees."} : {})};
   }
   if (job.action === 'wait') {
@@ -1810,7 +1920,9 @@ async function handle(job,policy,target) {
       return guardedRefusal(actual.url,'frame','a part of the page from another site');
     const inFrame = done => frame && done?.url ? {...done,url:actual.url,frameUrl:frame.url} : done;
     if (job.action === 'upload' && job.payload.op) return inFrame(await chunkedUpload(tab.id,frame?.documentId || documentId,job.payload,() => fetchJSON(target.base,'/authorize',target.session,{id:job.id,url:(frameAddress || actual.url).slice(0,PAGE_URL_MAX),dispatch:true})));
-    const raw = inFrame(await runPageOperation(job,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target,frameAddress));
+    // Auto mode is read when the step runs, so switching it in the side panel applies to the next step.
+    const step = job.payload?.guard === true && await agentActsAlone(actual.url) ? {...job,payload:{...job.payload,auto:true}} : job;
+    const raw = inFrame(await runPageOperation(step,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target,frameAddress));
     const result = sanitizeResult(raw);
     // A refused step goes to the side panel for the user's OK; an allowed one has been spent.
     if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED') {
@@ -2177,7 +2289,7 @@ async function learningRequest(message,sender) {
       request.view='page-chat:'+message.chatId;
     }
     // "Continue in Cindy" shows that chat's own task in the app.
-    if(internal && request.op==='task' && message.reveal===true) {
+    if(internal && request.op==='task' && (message.reveal===true||message.sync===true||message.state===true||message.scope===true)) {
       if(!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       request.view='page-chat:'+message.chatId;
     }
@@ -2204,7 +2316,7 @@ async function learningRequest(message,sender) {
       }
     }
     await checkCurrent();
-    const deadline=Date.now()+globalThis.CindyLearning.learningRequestTimeout(request);let lastProgress;
+    let deadline=Date.now()+globalThis.CindyLearning.learningRequestTimeout(request),lastProgress,tick=Date.now(),waited=0;
     // The browser's link to Cindy can be renewed under a request: the extension's worker restarted, or
     // Cindy or the plugin did. Cindy then refuses the request before reading it, so it is reconnected
     // and sent again; an answer already being written is read on over the new link.
@@ -2216,7 +2328,10 @@ async function learningRequest(message,sender) {
       target=await discover();await checkCurrent();call.target=target;
       if(!target?.learning)throw error;
     };
-    for(;;){try{await learningFetch(target,'/learning/start',{id,request},()=>checkCurrent(),deadline);break;}catch(error){await renew(error,true);}}
+    // A side panel chat that was answering when this worker stopped reads its run on by the same id;
+    // nothing is sent again, so nothing is done twice.
+    const attaching=message.attach===true&&internal&&request.op==='conversation'&&request.scenario==='webpage-chat';
+    if(!attaching)for(;;){try{await learningFetch(target,'/learning/start',{id,request},()=>checkCurrent(),deadline);break;}catch(error){await renew(error,true);}}
     // A side panel answer is about the page as it was sent; the agent may then move the tab on.
     if(request.op==='conversation'&&request.scenario==='webpage-chat')page=null;
     while(Date.now()<deadline) {
@@ -2224,6 +2339,9 @@ async function learningRequest(message,sender) {
       let result;
       try{result=await learningFetch(target,'/learning/result',{id},()=>checkCurrent(),deadline);}catch(error){await renew(error);continue;}
       if(result.done)return result.result;
+      // While the run waits for the user's answer, this request waits too without using up its time,
+      // for as long as the task itself allows (half an hour).
+      {const at=Date.now();if(result.progress?.waiting===true&&waited<30*60*1000){deadline+=at-tick;waited+=at-tick;}tick=at;}
       if(result.progress){const serialized=JSON.stringify(result.progress);if(serialized!==lastProgress){lastProgress=serialized;
         // The side panel follows its own requests (and streams the answer text); pages get theirs by document.
         if(typeof message.onProgress==='function')message.onProgress(result.progress);
@@ -2299,9 +2417,13 @@ async function chatConfig(){
   if(typeof value?.locale==='string')localizeMenus(value.locale);
   return value;
 }
-function cancelLearning(id){
-  const call=learningCalls.get(id);if(!call)return;
-  call.cancelled=true;if(call.target)learningFetch(call.target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
+// Resolves with ok:true once Cindy took the cancel (or the request was not running), ok:false when it
+// could not be told: the side panel says so instead of claiming the run stopped.
+async function cancelLearning(id){
+  const call=learningCalls.get(id);if(!call)return {ok:true};
+  call.cancelled=true;if(!call.target)return {ok:true};
+  try{const r=await learningFetch(call.target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000);return {ok:r?.ok!==false||r?.error==='REQUEST_EXPIRED'};}
+  catch(error){return {ok:error?.message==='REQUEST_EXPIRED'};}
 }
 const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,transcript:videoTranscriptText,pdfText:pdfTabText,shrink:shrinkForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),

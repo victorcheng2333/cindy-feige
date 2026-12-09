@@ -2991,6 +2991,7 @@ it.each([
         assertCurrent: () => {}, snapshot: { client: db }, sessions: schema.sessions, eq,
         pluginTaskConfigHash: createHash, resolvePluginTaskReadRoute, readProviderGroupBinding: () => null,
         providerGroupService: null, agentSwitchPending: { get: () => undefined }, readSessionRuntimeProfiles: async () => null,
+        maker: { getSession: () => ({ isTurnRunning: () => false }) },
       });
       f.deps.resolveRoute = async (_plugin, requested) => resolveRemotePluginTaskRoute(requested!, {
         assertCurrent: () => {}, readProviders: async () => [], readPluginEngines: async () => [{
