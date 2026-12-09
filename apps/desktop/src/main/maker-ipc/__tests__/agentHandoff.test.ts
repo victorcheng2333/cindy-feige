@@ -1928,6 +1928,7 @@ describe('Handoff V2 unified policy, multi-engine ledger, and edge contracts', (
 
     const reviewWire = attachHandoffToUserMessage('/review auth.ts', 'HANDOFF', 'acp');
     expect(reviewWire).toEqual({ wire: '/review auth.ts\n\nHANDOFF', attached: true });
+    expect(attachHandoffToUserMessage('/review auth.ts', 'HANDOFF', 'antigravity')).toEqual({ wire: '/review auth.ts\n\nHANDOFF', attached: true });
     const compactWire = attachHandoffToUserMessage('/compact', 'HANDOFF', 'claude-code');
     expect(compactWire).toEqual({ wire: '/compact', attached: false });
   });

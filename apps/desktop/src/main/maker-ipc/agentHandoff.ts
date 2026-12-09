@@ -1865,7 +1865,7 @@ function preservesLeadingSlashCommand(message: HandoffWireMessage, agentKind?: s
   if (text === null) return false;
   const trimmed = text.trimStart();
   if (agentKind === 'pi') return trimmed.startsWith('/');
-  if (agentKind === 'acp') {
+  if (agentKind === 'acp' || agentKind === 'antigravity') {
     return /^\/[A-Za-z][A-Za-z0-9_-]*(?::[A-Za-z][A-Za-z0-9_-]*)?(?:\s|$)/.test(trimmed);
   }
   if (agentKind === 'claude-code') {

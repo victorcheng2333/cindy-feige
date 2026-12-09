@@ -12,7 +12,6 @@ import { unresponsiveDevicesStore } from '@/features/device-link/unresponsiveDev
 import {
   getRemoteDesktopProbeHub,
   remoteDesktopProbeFingerprint,
-  RETRYABLE_PROBE_REASONS,
 } from './remoteDesktopProbeCache';
 
 const REFRESH_MS = 15_000;
@@ -99,7 +98,7 @@ export function useTaskLiveScreens(
           cachedCaps.fingerprint === fingerprint &&
           cachedCaps.capabilities === null &&
           cachedCaps.reason !== null &&
-          RETRYABLE_PROBE_REASONS.has(cachedCaps.reason);
+          cachedCaps.autoRetryable;
         const entry = await hub.probeCapabilities(deviceId, fingerprint, {
           force: shouldForceCaps,
         });

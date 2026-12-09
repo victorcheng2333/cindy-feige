@@ -425,6 +425,20 @@ describe('AwayGuardController', () => {
     expect(guard.lockedUseCovered).toBe(false);
   });
 
+  it('treats a lock key pressed during Locked use as someone at the computer, so auto-unlock pauses', async () => {
+    const ended: string[] = [];
+    const { state, guard } = setup({ lockedUseEnded: (reason) => ended.push(reason) });
+    state.enabled = false;
+    await guard.coverLockedUse();
+    expect(guard.lockedUseCovered).toBe(true);
+    expect(await guard.lockCover('lock-key')).toBe(true);
+    expect(ended).toEqual(['touched']);
+    expect(guard.lockedUseCovered).toBe(false);
+    expect(state.events).toEqual(['show', 'lock']);
+    guard.screenLockedNow();
+    expect(ended).toEqual(['touched']);
+  });
+
   it('reads this user\'s lock state from the console session list', () => {
     const user = (uid: number, extra: string) =>
       `{"kCGSSessionOnConsoleKey"=Yes,"kCGSSessionUserIDKey"=${uid}${extra}}`;

@@ -154,6 +154,10 @@ export class AwayGuardController {
     if (this.mask === 'showing' && this.showing) await this.showing.catch(() => false);
     if (this.mask === 'ending') return true;
     if (this.mask !== 'shown') return false;
+    if (this.lockedUse) {
+      this.lockedUse = false;
+      this.deps.lockedUseEnded?.('touched');
+    }
     await this.end(true, reason);
     return true;
   }

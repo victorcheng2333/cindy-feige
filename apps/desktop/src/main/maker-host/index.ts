@@ -2120,7 +2120,7 @@ export function getMaker(): Maker {
     const sessionSkillLister = createPluginEngineSkillLister({
       listManagedSkills: listCindyManagedSkills,
       scanCustomizations: scanLocalCustomizations,
-      readDisabledSkillPaths: () => readDisabledSkillPaths(),
+      readDisabledSkillPaths: readRuntimeDisabledSkillPaths,
     });
     const piAgent = buildPiAgentForDesktop();
     if (piAgent) makerAgents.pi = withSubscriptionAccounts(piAgent, {
