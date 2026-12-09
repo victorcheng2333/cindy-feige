@@ -640,6 +640,22 @@ describe('noteAnthropicSdkSupportedModels(登录态门控 + 合并纪律)', () =
     expect(anthropicIds()).toEqual(['claude-opus-4-8']);
   });
 
+  it('a task report restricted by availableModels adds models but never removes probed ones', () => {
+    noteAnthropicSdkSupportedModels([
+      { value: 'claude-opus-5-5', displayName: 'Opus 5.5' },
+      { value: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' },
+      { value: 'claude-fable-5-2', displayName: 'Fable 5.2' },
+      { value: 'claude-opus-4-8', displayName: 'Opus 4.8' },
+    ]);
+    noteAnthropicSdkSupportedModels([
+      { value: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5' },
+      { value: 'claude-haiku-5-5', displayName: 'Haiku 5.5' },
+    ], undefined, 'session');
+    expect([...anthropicIds()].sort()).toEqual([
+      'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-4-8', 'claude-opus-5-5', 'claude-sonnet-5-5',
+    ]);
+  });
+
   it('直接换号边界先清旧账号清单与缓存,新账号发现失败也不继承(review P1 回归)', async () => {
     noteAnthropicSdkSupportedModels([
       { value: 'claude-opus-4-8', displayName: 'Account A Opus' },

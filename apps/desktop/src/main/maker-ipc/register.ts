@@ -8931,6 +8931,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         throw new Error('Antigravity model discovery failed');
       }
       const ref = resolveSubscriptionPoolProviderRef(providerId);
+      if (!ref && subscriptionAccountKind(providerId) === 'claude') {
+        if (!(await refreshSubscriptionAccountModels(providerId))) throw new Error('Claude connection model discovery did not produce a current snapshot');
+        return null;
+      }
       if (ref && !(await getMaker().refreshAgentLocalModels(ref.kind === 'anthropic' ? 'claude-code' : 'codex', {
         providerId, credentialMode: 'oauth-bearer',
       }))) throw new Error('Subscription model discovery did not produce a current snapshot');

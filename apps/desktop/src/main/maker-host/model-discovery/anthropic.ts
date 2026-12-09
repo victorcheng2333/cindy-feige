@@ -20,6 +20,9 @@ import { hasClaudeNativeLogin } from '../claude-native-auth.js';
 import { hasConnectedSubscriptionPool, refreshSubscriptionPoolClaudeModels, setSubscriptionPoolClaudeModelProbe,
   resetDefaultSubscriptionClaudeDiscovery } from '../../subscription-accounts/runtime.js';
 import { readPool } from '../../subscription-accounts/store.js';
+import { isDegenerateModelListShrink } from './modelListShrink.js';
+
+export { isDegenerateModelListShrink };
 
 const log = createLogger('model-discovery:anthropic');
 const hasConnectedClaudeAccount = () => hasClaudeNativeLogin() || hasConnectedSubscriptionPool('anthropic');
@@ -143,12 +146,6 @@ function toEfforts(raw: unknown): Effort[] | null {
   if (!Array.isArray(raw)) return null;
   const out = raw.filter((e): e is Effort => typeof e === 'string' && VALID_EFFORTS.has(e));
   return out;
-}
-
-export function isDegenerateModelListShrink(prevCount: number, nextCount: number): boolean {
-  if (prevCount === 0 || nextCount >= prevCount) return false;
-  if (prevCount - nextCount <= 1) return false;
-  return nextCount < Math.max(2, Math.ceil(prevCount / 2));
 }
 
 export interface SdkMappedModel {
@@ -483,9 +480,12 @@ export async function loadAnthropicModelsFromDiskCache(): Promise<void> {
   }
 }
 
+export type ClaudeModelReportSource = 'probe' | 'session';
+
 export function noteAnthropicSdkSupportedModels(
   raw: unknown,
   generation: number = authGeneration,
+  source: ClaudeModelReportSource = 'probe',
 ): void {
   if (!hasConnectedClaudeAccount() || generation !== authGeneration) return;
   const mapped = mapAnthropicSdkModels(raw);
@@ -505,6 +505,30 @@ export function noteAnthropicSdkSupportedModels(
   });
   const { models, explicitEffortIds, explicitFastModeIds } =
     mergeCapabilitiesWithPrevious(mappedWithWindows);
+  if (source === 'session') {
+    const reported = new Set(models.map((model) => model.id));
+    const kept = lastApplied.filter((model) => !reported.has(model.id));
+    for (const model of kept) {
+      if (explicitEffortModelIds.has(model.id)) explicitEffortIds.add(model.id);
+      if (explicitFastModeModelIds.has(model.id)) explicitFastModeIds.add(model.id);
+    }
+    const known = new Set(lastApplied.map((model) => model.id));
+    const added = models.filter((model) => !known.has(model.id)).map((model) => model.id);
+    const byId = new Map(models.map((model) => [model.id, model] as const));
+    const merged = [
+      ...lastApplied.map((model) => byId.get(model.id) ?? model),
+      ...models.filter((model) => !known.has(model.id)),
+    ];
+    if (added.length > 0) {
+      log.info('anthropic models added from session report', {
+        reported: models.length, previous: lastApplied.length, next: merged.length, added,
+      });
+    }
+    void applyModels(merged, true, generation, explicitEffortIds, explicitFastModeIds).catch((err) => {
+      log.warn('apply anthropic session models failed', { error: String(err) });
+    });
+    return;
+  }
   if (isDegenerateModelListShrink(lastApplied.length, models.length)) {
     const capabilityPatches = new Map(
       mapped

@@ -221,9 +221,31 @@ describe('managed Claude accounts', () => {
     await loginClaudeAccount('claude-a', () => true);
     finish(); await pending;
     expect(h.models).not.toHaveBeenCalled();
-    noteManagedClaudeModels([{ id: 'b-model' }], { providerId: 'claude-b', runtime: await readClaudeAccountContext('claude-b') });
+    noteManagedClaudeModels([{ id: 'b-model' }], { providerId: 'claude-b', runtime: await readClaudeAccountContext('claude-b') }, 'session');
     expect(h.models).toHaveBeenLastCalledWith('claude-b', 'claude-code', [{ id: 'b-model' }]);
     await vi.waitFor(() => expect(fs.existsSync(path.join(h.root, h.owner, 'model-discovery', 'claude-b-cli-models.json'))).toBe(true));
+  });
+
+  it('keeps models a restricted task did not report and lets only a full probe drop them gradually', async () => {
+    await loginClaudeAccount('claude-a', () => true);
+    const models = (count: number) => Array.from({ length: count }, (_, index) => ({ id: `model-${index}` }));
+    const ids = (entries: readonly { id: string }[]) => entries.map(entry => entry.id).sort();
+    const catalog = () => ids(h.models.mock.lastCall?.[2] as { id: string }[]);
+    const cache = () => ids(JSON.parse(fs.readFileSync(path.join(h.root, h.owner, 'model-discovery', 'claude-a-cli-models.json'), 'utf8')).raw);
+    let report = models(6);
+    h.probe.mockImplementation(async (_id, publish) => { publish(report); return true; });
+    expect(await refreshManagedClaudeModels('claude-a', { force: true })).toBe(true);
+    const context = { providerId: 'claude-a', runtime: await readClaudeAccountContext('claude-a') };
+    await noteManagedClaudeModels(models(2), context, 'session');
+    expect(catalog()).toEqual(ids(models(6)));
+    expect(cache()).toEqual(ids(models(6)));
+    report = models(2);
+    expect(await refreshManagedClaudeModels('claude-a', { force: true })).toBe(true);
+    expect(catalog()).toEqual(ids(models(6)));
+    report = models(5);
+    expect(await refreshManagedClaudeModels('claude-a', { force: true })).toBe(true);
+    expect(catalog()).toEqual(ids(models(5)));
+    expect(cache()).toEqual(ids(models(5)));
   });
 
   it('does not load an obsolete model cache or let one damaged account break catalog restoration', async () => {

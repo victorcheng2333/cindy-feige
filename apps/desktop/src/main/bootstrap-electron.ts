@@ -6399,9 +6399,9 @@ const registerIpcHandlers = () => {
   });
 
   setClaudeSupportedModelsListener((models, context) => {
-    if (context?.providerId && context.providerId !== 'anthropic') { noteManagedClaudeModels(models, context); return; }
+    if (context?.providerId && context.providerId !== 'anthropic') { void noteManagedClaudeModels(models, context, 'session'); return; }
     if (context?.runtime && (context.runtime.scopeKey !== activeOwnerScopeKey() || context.runtime.revision !== `system:${claudeCliLoginRevision()}`)) return;
-    noteAnthropicSdkSupportedModels(models);
+    noteAnthropicSdkSupportedModels(models, undefined, 'session');
   });
   onClaudeCliLoginStatusChange((status, configDir) => {
     if (configDir) {
