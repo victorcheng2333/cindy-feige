@@ -14,7 +14,8 @@ import {
   type NativeBinding,
   type NativeBindingOptions,
 } from '../browser-extension/native-binding.js';
-import { defaultBrowserExtensionPolicy } from '../browser-extension/policy.js';
+import { checkBrowserExtensionTarget, defaultBrowserExtensionPolicy } from '../browser-extension/policy.js';
+import { browserTabLeases, type BrowserTabLeases } from '../browser-extension/tab-leases.js';
 import {
   ghostInstallApprovalToken,
   type GhostPipeBrowserExtensionResult,
@@ -42,6 +43,8 @@ export interface BrowserExtensionSlotDeps {
   policyDir(): string;
   ownerScopeKey(): string;
   onOpenTask?(taskId: string): boolean | Promise<boolean>;
+  ownsTask?(pluginId: string, taskId: string): Promise<boolean>;
+  tabLeases?: BrowserTabLeases;
   createBridge?(options: BrowserExtensionBridgeOptions): BrowserExtensionBridge;
   createNativeBinding?(options: NativeBindingOptions): NativeBinding;
   now?(): number;
@@ -84,6 +87,9 @@ function fail(
   return { ok: false, errorCode, message };
 }
 
+const LEASE_TASK_ID_MAX = 256;
+const LEASE_URL_MAX = 8192;
+
 function packageSource(ghost: InstalledGhost): string {
   return JSON.stringify([ghost.publishingSource ?? null, ghost.namespace ?? null]);
 }
@@ -105,8 +111,11 @@ export class GhostBrowserExtensionSlot {
   private disposed = false;
   private roster: InstalledGhost[] = [];
   private readonly updating = new Set<string>();
+  private readonly leases: BrowserTabLeases;
 
-  constructor(private readonly deps: BrowserExtensionSlotDeps) {}
+  constructor(private readonly deps: BrowserExtensionSlotDeps) {
+    this.leases = deps.tabLeases ?? browserTabLeases;
+  }
 
   reconcile(ghosts: InstalledGhost[]): void {
     if (this.disposed) return;
@@ -347,6 +356,7 @@ export class GhostBrowserExtensionSlot {
     const entry = this.entries.get(instanceId);
     if (!entry || entry.closing) return this.stopping.get(instanceId) ?? Promise.resolve();
     entry.closing = true;
+    this.leases.releasePlugin(instanceId);
     clearTimeout(entry.nativeRetryTimer);
     entry.nativeRetryTimer = undefined;
     this.entries.delete(instanceId);
@@ -521,6 +531,14 @@ export class GhostBrowserExtensionSlot {
         case 'relayResult':
           if (typeof req.id !== 'string') return fail('INVALID_REQUEST', 'relayResult 需要 id');
           return entry.bridge.relayResult(req.id, req.result) as GhostPipeBrowserExtensionResult;
+        case 'leaseTab':
+          return await this.leaseTab(entry, ghostId, req);
+        case 'releaseTab': {
+          const taskId = leaseTaskId(req.taskId);
+          if (!taskId) return fail('INVALID_REQUEST', 'releaseTab 需要 taskId');
+          this.leases.release(taskId, entry.instanceId);
+          return { ok: true };
+        }
         default:
           return fail(
             'INVALID_REQUEST',
@@ -535,6 +553,45 @@ export class GhostBrowserExtensionSlot {
       });
       return fail('INTERNAL', errorText(err));
     }
+  }
+
+  private async leaseTab(
+    entry: Entry,
+    pluginId: string,
+    req: Record<string, unknown>,
+  ): Promise<GhostPipeBrowserExtensionResult> {
+    const taskId = leaseTaskId(req.taskId);
+    if (!taskId) return fail('INVALID_REQUEST', 'leaseTab 需要 taskId');
+    if (!Number.isSafeInteger(req.tabId) || (req.tabId as number) <= 0)
+      return fail('INVALID_REQUEST', 'leaseTab 需要正整数 tabId');
+    if (req.browser !== undefined && (typeof req.browser !== 'string' || !req.browser || req.browser.length > 128))
+      return fail('INVALID_REQUEST', 'leaseTab 的 browser 必须是浏览器连接 id');
+    if (req.url !== undefined && (typeof req.url !== 'string' || req.url.length > LEASE_URL_MAX ||
+      !checkBrowserExtensionTarget('text', req.url).ok))
+      return fail('INVALID_REQUEST', 'leaseTab 的 url 必须是网页地址');
+    if (!mayProvidePageControl(entry.ghost))
+      return fail('PERMISSION_DENIED', '插件未申请页面控制(browserExtension.pageControl)');
+    let owned = false;
+    try {
+      owned = (await this.deps.ownsTask?.(pluginId, taskId)) === true;
+    } catch {
+      owned = false;
+    }
+    if (!owned) return fail('PERMISSION_DENIED', '这个任务不属于该插件,或已不再可用');
+    if (!this.isLive(entry)) return fail('HOST_NOT_READY', '浏览器扩展桥接已重建;稍后重试');
+    if (this.getPageControl()?.instanceId !== entry.instanceId)
+      return fail('EXTENSION_UNAVAILABLE', 'Cindy 当前没有使用这个插件的浏览器扩展控制页面');
+    const clients = entry.bridge.connectedClients().filter((c) => req.browser === undefined || c.id === req.browser);
+    if (!clients.length) return fail('EXTENSION_UNAVAILABLE', '浏览器扩展未连接');
+    const browser = typeof req.browser === 'string' ? req.browser : clients.length === 1 ? clients[0].id : undefined;
+    this.leases.grant({
+      taskId,
+      tabId: req.tabId as number,
+      instanceId: entry.instanceId,
+      ...(browser ? { browser } : {}),
+      ...(typeof req.url === 'string' ? { url: req.url } : {}),
+    });
+    return { ok: true };
   }
 
   async activate(instanceId: string, assertAdmission?: () => void): Promise<boolean> {
@@ -712,6 +769,13 @@ export class GhostBrowserExtensionSlot {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function leaseTaskId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const taskId = value.trim();
+  const printable = Array.from(taskId).every((ch) => ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) !== 0x7f);
+  return taskId && taskId.length <= LEASE_TASK_ID_MAX && printable ? taskId : undefined;
 }
 
 export { defaultBrowserExtensionPolicy };

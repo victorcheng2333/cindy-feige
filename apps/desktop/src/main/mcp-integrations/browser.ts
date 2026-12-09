@@ -70,6 +70,7 @@ import {
 
 export { extractBrowserAvailability, type BrowserAvailability } from './browser-availability.js';
 import { BrowserBackendController, resolveBackendProfile } from './browser-backend/controller.js';
+import { browserTabLeases } from '../browser-extension/tab-leases.js';
 import { BrowserBackendHealthService } from './browser-backend/health-service.js';
 import { ExternalChromeBackend } from './browser-backend/external-chrome-backend.js';
 import type { BackendKind, BrowserBackend, BrowserBackendCallOptions } from './browser-backend/types.js';
@@ -340,13 +341,26 @@ function setUserBrowserPageControlProvider(
 }
 
 let currentUserBrowserBackend: UserBrowserBackend | null = null;
+let leasedUserBrowserBackend: UserBrowserBackend | null = null;
 function clearUserBrowserMarksForSession(sessionId: string): void {
+  void leasedUserBrowserBackend?.clearSessionMarks(sessionId).catch(() => undefined);
   if (backendController.kind !== 'user-browser') return;
   void currentUserBrowserBackend?.clearSessionMarks(sessionId).catch(() => undefined);
 }
 
 function createUserBrowserBackend(): UserBrowserBackend {
-  return (currentUserBrowserBackend = new UserBrowserBackend({
+  return (currentUserBrowserBackend = new UserBrowserBackend(userBrowserBackendOptions()));
+}
+
+function createLeasedUserBrowserBackend(): UserBrowserBackend {
+  return (leasedUserBrowserBackend = new UserBrowserBackend({
+    ...userBrowserBackendOptions(),
+    getTabLease: (taskId) => browserTabLeases.get(taskId),
+  }));
+}
+
+function userBrowserBackendOptions(): UserBrowserBackendOptions {
+  return {
     getPageControl: () => userBrowserPageControlProvider(),
     startBrowser: () => startUserBrowser({ resolveBrowser: () => resolveSourceBrowserFromOs() }),
     inspectBrowserState: async () => {
@@ -359,7 +373,7 @@ function createUserBrowserBackend(): UserBrowserBackend {
       ...(await resolveSessionUploadRoots(sessionId)),
     ],
     logger,
-  }));
+  };
 }
 
 const backendController = new BrowserBackendController({
@@ -367,6 +381,8 @@ const backendController = new BrowserBackendController({
   externalBackend,
   createRsbBackend,
   createUserBrowserBackend,
+  isTabLeased: (sessionId) => browserTabLeases.get(sessionId) !== undefined,
+  createLeasedBackend: createLeasedUserBrowserBackend,
   persistKind: writeBrowserBackendKind,
   logger,
 });

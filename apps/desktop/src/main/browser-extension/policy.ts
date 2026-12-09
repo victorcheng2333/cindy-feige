@@ -32,7 +32,40 @@ export const BROWSER_EXTENSION_INTERACT_ACTIONS = [
   'resize',
   'cdp',
 ] as const;
+export const BROWSER_EXTENSION_GUARDED_ACTIONS: readonly string[] = [
+  'click',
+  'type',
+  'press',
+  'select',
+  'hover',
+  'scroll',
+  'clickCoords',
+  'drag',
+  'upload',
+  'navigate',
+  'open',
+  'close',
+  'focus',
+  'resize',
+  'dialog',
+];
+export const BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY = 'page-guard-v1';
+const SITE_PREFIX_LABELS: readonly string[] = ['www', 'm', 'mobile'];
 const UNADDRESSED_ACTIONS: readonly unknown[] = ['tabs', 'debuggerAccess', 'unmark'];
+
+export function browserExtensionSite(url: unknown): string | null {
+  if (typeof url !== 'string') return null;
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return null;
+  }
+  const labels = host.split('.');
+  return labels.length > 2 && SITE_PREFIX_LABELS.includes(labels[0]) ? labels.slice(1).join('.') : host || null;
+}
 const EXTRACT_ATTRIBUTE_NAME = /^[A-Za-z_:][-A-Za-z0-9_:.]{0,99}$/;
 
 export type BrowserExtensionReadAction = (typeof BROWSER_EXTENSION_READ_ACTIONS)[number];
@@ -141,6 +174,7 @@ export interface BrowserExtensionJobPayload {
   multiple?: boolean;
   submit?: boolean;
   tabId?: number;
+  guard?: true;
   [key: string]: unknown;
 }
 
@@ -269,6 +303,12 @@ export function validateBrowserExtensionJob(
     (typeof payload.browser !== 'string' || payload.browser.length > 128)
   ) {
     throw new Error('Invalid browser connection id.');
+  }
+  if (
+    payload.guard != null &&
+    (payload.guard !== true || !BROWSER_EXTENSION_GUARDED_ACTIONS.includes(action as string))
+  ) {
+    throw new Error('guard must be true and is only for page actions.');
   }
   if (
     payload.limit != null &&

@@ -276,6 +276,38 @@ describe('BrowserBackendController', () => {
     expect(first.probeControl).not.toHaveBeenCalled();
     expect(second.probeControl).toHaveBeenCalledOnce();
   });
+
+  it('routes only a task holding a tab lease to the user browser, leaving the global backend alone', async () => {
+    const external = fakeBackend('external');
+    const leasedBackend = fakeBackend('user-browser');
+    const leased = new Set(['side-1']);
+    const createLeasedBackend = vi.fn(() => leasedBackend);
+    const controller = new BrowserBackendController({
+      initialKind: 'external',
+      externalBackend: external,
+      createRsbBackend: () => fakeBackend('rsb-webview'),
+      isTabLeased: (sessionId) => leased.has(sessionId),
+      createLeasedBackend,
+      logger: fakeLogger(),
+    });
+    const tabs = (sessionId?: string) =>
+      controller.call({ action: 'tabs', ...(sessionId ? { __mcpSessionId: sessionId } : {}) } as unknown as BrowserControlRequest);
+
+    expect(await tabs('side-1')).toMatchObject({ ok: true, data: { kind: 'user-browser' } });
+    expect(await tabs('side-1')).toMatchObject({ data: { kind: 'user-browser' } });
+    expect(await tabs('other-task')).toMatchObject({ data: { kind: 'external' } });
+    expect(await tabs()).toMatchObject({ data: { kind: 'external' } });
+    expect(controller.getCurrentBackendKind()).toBe('external');
+    expect(createLeasedBackend).toHaveBeenCalledOnce();
+
+    leased.delete('side-1');
+    expect(await tabs('side-1')).toMatchObject({ data: { kind: 'external' } });
+    expect(leasedBackend.call).toHaveBeenCalledTimes(2);
+
+    await controller.dispose();
+    expect(leasedBackend.dispose).toHaveBeenCalledOnce();
+    expect(external.dispose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('resolveBackendProfile', () => {

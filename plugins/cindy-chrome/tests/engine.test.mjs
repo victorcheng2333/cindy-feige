@@ -372,3 +372,23 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(r.ok,'the chat works again');
   console.log('22 ok an oversized question keeps its chat working');
 }
+
+// 23. a page chat leases the user's tab before sending, may act on it, and gives it back afterwards
+{
+  const h=fakeHost({runMs:40}),st=mkStore(),sent=[],log=[];
+  const tasks={...h.tasks,send:async a=>{sent.push(a);log.push('send');return h.tasks.send(a);}};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts,
+    leaseTab:async(taskId,tabId)=>{log.push('lease:'+tabId+':'+(typeof taskId));return {ok:true};},
+    releaseTab:async taskId=>{log.push('release:'+(typeof taskId));return {ok:true};}});
+  const r=await chat({scope:'act',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'open the docs',prompt:'q',tabId:7});
+  assert.ok(r.ok);
+  assert.deepEqual(log.slice(0,2),['lease:7:string','send'],'the tab is leased before the question is sent');
+  assert.match(sent.at(-1).text,/tab 7 in their own Chrome/);
+  assert.match(sent.at(-1).text,/CONFIRMATION_REQUIRED and was not taken/);
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(log.at(-1),'release:string','the tab is given back afterwards');
+  const refused=createTranslationTask({tasks,load:mkStore().load,save:mkStore().save,kind:'chat',...opts,leaseTab:async()=>({ok:false,errorCode:'PERMISSION_DENIED'}),releaseTab:async()=>({ok:true})});
+  await refused({scope:'act2',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q',tabId:7});
+  assert.match(sent.at(-1).text,/Do not change files or act on websites unless the user asks/,'without a lease the agent is told not to act');
+  console.log('23 ok a page chat leases the tab it may act on');
+}

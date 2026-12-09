@@ -9,6 +9,7 @@ import type {
   BrowserExtensionRelayNotice,
 } from '../../browser-extension/bridge';
 import { defaultBrowserExtensionPolicy } from '../../browser-extension/policy';
+import { BrowserTabLeases } from '../../browser-extension/tab-leases';
 import type { InstalledGhost } from '../../../shared/ghost';
 import { GhostBrowserExtensionSlot, type BrowserExtensionSlotDeps } from '../browserExtensionSlot';
 
@@ -1205,5 +1206,78 @@ describe('browserExtensionSlot · 准入复核', () => {
     } finally {
       await slot.dispose();
     }
+  });
+});
+
+describe('browserExtensionSlot · tab leases for side panel tasks', () => {
+  const INSTANCE = '_root__my-browser';
+
+  async function leasing(overrides: Partial<BrowserExtensionSlotDeps> = {}) {
+    const tabLeases = new BrowserTabLeases();
+    const ownsTask = vi.fn(async (_pluginId: string, taskId: string) => taskId.startsWith('own-'));
+    const ghosts = [extGhost()];
+    const h = await makeSlot({ ownsTask, tabLeases, ...overrides }, ghosts);
+    h.slot.reconcile(ghosts);
+    expect(await h.slot.handleRequest(INSTANCE, { kind: 'status' })).toMatchObject({ ok: true });
+    const connect = (...ids: string[]) => {
+      (h.bridges[0] as unknown as { connectedClients: () => unknown[] }).connectedClients = () => ids.map((id) => ({ id }));
+    };
+    connect('client-a');
+    const send = (payload: Record<string, unknown>) => h.slot.handleRequest(INSTANCE, payload);
+    return { ...h, ghosts, tabLeases, ownsTask, connect, send };
+  }
+
+  it('leases a tab only for a task that belongs to the calling plugin', async () => {
+    const h = await leasing();
+
+    expect(await h.send({ kind: 'leaseTab', taskId: 'someone-else', tabId: 7 })).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    expect(h.ownsTask).toHaveBeenCalledWith(INSTANCE, 'someone-else');
+    expect(h.tabLeases.get('someone-else')).toBeUndefined();
+
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toEqual({ ok: true });
+    expect(h.tabLeases.get('own-1')).toMatchObject({ taskId: 'own-1', tabId: 7, instanceId: INSTANCE, browser: 'client-a' });
+
+    const unwired = await leasing({ ownsTask: undefined });
+    expect(await unwired.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toMatchObject({ ok: false, errorCode: 'PERMISSION_DENIED' });
+    await h.slot.dispose();
+    await unwired.slot.dispose();
+  });
+
+  it('rejects bad tab ids and leases nothing while no extension is connected', async () => {
+    const h = await leasing();
+
+    for (const tabId of [0, -3, 1.5, '7', undefined])
+      expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId })).toMatchObject({ ok: false, errorCode: 'INVALID_REQUEST' });
+    h.connect();
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toMatchObject({ ok: false, errorCode: 'EXTENSION_UNAVAILABLE' });
+    h.connect('client-a', 'client-b');
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7, browser: 'client-c' })).toMatchObject({ ok: false, errorCode: 'EXTENSION_UNAVAILABLE' });
+    expect(h.tabLeases.get('own-1')).toBeUndefined();
+
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toEqual({ ok: true });
+    expect(h.tabLeases.get('own-1')?.browser).toBeUndefined();
+    await h.slot.dispose();
+  });
+
+  it('replaces a lease, releases it on request, and drops leases when the plugin stops', async () => {
+    const h = await leasing();
+    await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 });
+    await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 9, url: 'https://shop.test/cart' });
+    expect(h.tabLeases.get('own-1')).toMatchObject({ tabId: 9, url: 'https://shop.test/cart' });
+
+    expect(await h.send({ kind: 'releaseTab', taskId: 'own-1' })).toEqual({ ok: true });
+    expect(h.tabLeases.get('own-1')).toBeUndefined();
+    expect(await h.send({ kind: 'releaseTab', taskId: 'own-1' })).toEqual({ ok: true });
+
+    await h.send({ kind: 'leaseTab', taskId: 'own-2', tabId: 7 });
+    h.tabLeases.grant({ taskId: 'foreign', tabId: 3, instanceId: '_root__other' });
+    await h.send({ kind: 'releaseTab', taskId: 'foreign' });
+    expect(h.tabLeases.get('foreign')).toBeDefined();
+
+    h.ghosts[0] = extGhost({ enabled: false });
+    h.slot.reconcile(h.ghosts);
+    expect(h.tabLeases.get('own-2')).toBeUndefined();
+    expect(h.tabLeases.get('foreign')).toBeDefined();
+    await h.slot.dispose();
   });
 });

@@ -11,6 +11,8 @@ export interface BrowserBackendControllerOptions {
   externalBackend: BrowserBackend;
   createRsbBackend: () => BrowserBackend;
   createUserBrowserBackend?: () => BrowserBackend;
+  isTabLeased?: (sessionId: string) => boolean;
+  createLeasedBackend?: () => BrowserBackend;
   persistKind?: (kind: BackendKind) => void;
   logger: ControllerLogger;
 }
@@ -18,6 +20,7 @@ export interface BrowserBackendControllerOptions {
 export class BrowserBackendController implements BrowserBackend {
   private readonly router: BackendRouter;
   private transition: Promise<void> = Promise.resolve();
+  private leasedBackend: BrowserBackend | null = null;
 
   constructor(private readonly opts: BrowserBackendControllerOptions) {
     this.router = new BackendRouter(this.createBackend(opts.initialKind), opts.logger);
@@ -28,6 +31,9 @@ export class BrowserBackendController implements BrowserBackend {
   }
 
   call(request: BackendRequest): Promise<BackendResult> {
+    const sessionId = (request as { __mcpSessionId?: unknown }).__mcpSessionId;
+    if (typeof sessionId === 'string' && this.opts.createLeasedBackend && this.opts.isTabLeased?.(sessionId.trim()))
+      return (this.leasedBackend ??= this.opts.createLeasedBackend()).call(request);
     return this.router.call(request);
   }
 
@@ -65,7 +71,12 @@ export class BrowserBackendController implements BrowserBackend {
   }
 
   dispose(): Promise<void> {
-    return this.runLifecycle(() => this.router.dispose());
+    return this.runLifecycle(async () => {
+      const leased = this.leasedBackend;
+      this.leasedBackend = null;
+      await Promise.all([this.router.dispose(), leased?.dispose().catch((err: unknown) =>
+        this.opts.logger.warn('leased browser backend dispose threw (ignored on quit path)', err))]);
+    });
   }
 
   private createBackend(kind: BackendKind): BrowserBackend {

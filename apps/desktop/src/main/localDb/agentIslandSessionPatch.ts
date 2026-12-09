@@ -1,3 +1,5 @@
+import { browserTabLeases } from '../browser-extension/tab-leases.js';
+
 export interface AgentIslandSessionPatch {
   status?: unknown;
   title?: unknown;
@@ -12,6 +14,7 @@ export function notifyAgentIslandSessionPatch(
   sessionId: string,
   patch: AgentIslandSessionPatch,
 ): void {
+  if (patch.status === 'archived' || patch.status === 'deleted') browserTabLeases.release(sessionId);
   void import('../agent-island/service.js')
     .then(({ getAgentIslandService }) => {
       const service = getAgentIslandService();

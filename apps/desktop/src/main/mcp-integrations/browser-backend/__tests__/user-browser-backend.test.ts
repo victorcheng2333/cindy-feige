@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { BrowserControlRequest } from '@cindy/browser-control-runtime';
 
+import { BrowserTabLeases, type BrowserTabLease } from '../../../browser-extension/tab-leases';
 import {
   USER_BROWSER_CAPABILITIES,
   USER_BROWSER_PARITY_CAPABILITIES,
@@ -1565,6 +1566,302 @@ describe('automatic browser startup', () => {
       const match = calls.find(([kind]) => kind === action);
       expect(match?.[2]).toEqual({ taskId: 'task-1' });
       expect('taskId' in (match?.[1] ?? {})).toBe(false);
+      expect('guard' in (match?.[1] ?? {})).toBe(false);
     }
+  });
+});
+
+describe('UserBrowserBackend · page the user is looking at (tab lease)', () => {
+  const CLIENT = 'client-aaaaaaaa';
+  const OTHER = 'client-bbbbbbbb';
+
+  function leased(options: {
+    lease?: Partial<BrowserTabLease> | null;
+    instanceId?: string;
+    tabs?: Record<string, Tab[]>;
+  } = {}) {
+    const tabs = options.tabs ?? {
+      [CLIENT]: [
+        { id: 7, url: 'https://www.shop.test/cart', title: 'Cart', active: true },
+        { id: 8, url: 'https://mail.test/inbox', title: 'Mail' },
+      ],
+    };
+    const fake = fakeControl({ version: '0.4.73', clients: Object.keys(tabs), tabs });
+    fake.responses.set('open', (payload) => {
+      const landed = String(payload.url).includes('/away') ? 'https://elsewhere.test/' : (payload.url as string);
+      fake.tabs[payload.browser as string].push({ id: 42, url: landed, title: 'Opened', cindyWindow: true });
+      return { ok: true, tabId: 42, url: landed, title: 'Opened' };
+    });
+    fake.responses.set('navigate', (payload) => {
+      const tab = fake.tabs[payload.browser as string].find((t) => t.id === payload.tabId);
+      if (tab) tab.url = payload.url as string;
+      return { ok: true, tabId: payload.tabId, url: payload.url };
+    });
+    const leases = new BrowserTabLeases();
+    if (options.lease !== null)
+      leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser', ...options.lease });
+    const control = { ...fake.control, instanceId: options.instanceId ?? 'my-browser' };
+    const b = new UserBrowserBackend({
+      getPageControl: () => control,
+      getTabLease: (taskId) => leases.get(taskId),
+      reconnectWaitMs: 0,
+      logger: { info: vi.fn(), warn: vi.fn() },
+    });
+    const side = (req: Record<string, unknown>) => call(b, { ...req, __mcpSessionId: 'side-1' });
+    const sent = (action: string) => fake.jobs.filter(([kind]) => kind === action).map(([, payload]) => payload);
+    const optionsOf = (action: string) =>
+      (fake.control.bridge.act as ReturnType<typeof vi.fn>).mock.calls
+        .filter(([kind]) => kind === action)
+        .map(([, , opts]) => opts as Record<string, unknown> | undefined);
+    return { fake, leases, b, side, sent, optionsOf };
+  }
+
+  const tabsOf = (result: Awaited<ReturnType<typeof call>>) =>
+    (result.data as { tabs: Array<Record<string, unknown>> }).tabs;
+
+  it('lists the leased page first and otherwise only on-site pages the task opened in this lease', async () => {
+    const { side, sent } = leased();
+
+    const first = await side({ action: 'tabs' });
+    expect(tabsOf(first)).toEqual([
+      expect.objectContaining({
+        url: 'https://www.shop.test/cart',
+        owner: 'user',
+        current: true,
+        note: expect.stringContaining('the page the user is looking at'),
+      }),
+    ]);
+
+    await side({ action: 'open', url: 'https://m.shop.test/help' });
+    const second = await side({ action: 'tabs' });
+    expect(tabsOf(second).map((tab) => [tab.url, tab.owner])).toEqual([
+      ['https://www.shop.test/cart', 'user'],
+      ['https://m.shop.test/help', 'cindy'],
+    ]);
+    expect(sent('tabs').at(-1)).toMatchObject({ host: 'shop.test' });
+    expect(JSON.stringify(second)).not.toContain('mail.test');
+    expect(await side({ action: 'status' })).toMatchObject({ ok: true, data: { note: expect.stringContaining('用户正在看的页面') } });
+  });
+
+  it('acts on the leased page and its own pages, never on another tab', async () => {
+    const { side, sent, leases } = leased();
+    const leasedId = tabsOf(await side({ action: 'tabs' }))[0].targetId as string;
+
+    expect(await side({ action: 'act', request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true, data: { targetId: leasedId } });
+    expect(await side({ action: 'act', targetId: leasedId, request: { kind: 'type', ref: 'r2', text: 'shoes' } })).toMatchObject({ ok: true });
+    const opened = await side({ action: 'open', url: 'https://shop.test/orders' });
+    const ownId = (opened.data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r3' } })).toMatchObject({ ok: true });
+    expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42]);
+
+    const otherUserTab = await side({ action: 'act', targetId: `${CLIENT}:8`, request: { kind: 'click', ref: 'r4' } });
+    expect(otherUserTab).toMatchObject({ ok: false, errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST' });
+
+    leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser' });
+    expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r5' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
+    });
+    expect(sent('click').map((payload) => payload.tabId)).toEqual([7, 42]);
+  });
+
+  it('keeps navigate and open on the leased site and tells the agent to hand other links to the user', async () => {
+    const { side, sent } = leased({ lease: { url: 'https://shop.test/cart' } });
+
+    for (const request of [
+      { action: 'navigate', url: 'https://evil.test/phish' },
+      { action: 'open', url: 'https://shop.test.evil.test/' },
+      { action: 'open', url: 'https://accounts.shop.test/' },
+    ]) {
+      const result = await side(request);
+      expect(result).toMatchObject({ ok: false, errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST', message: expect.stringContaining('PAGE_OUT_OF_SCOPE') });
+      expect(result.message).toMatch(/链接发给用户/);
+    }
+    expect(sent('navigate')).toEqual([]);
+    expect(sent('open')).toEqual([]);
+
+    for (const url of [
+      'https://shop.test/redirect?to=https%3A%2F%2Fevil.test%2F%3Fd%3Dsecret',
+      'https://shop.test/out?u=//evil.test/collect',
+      'https://shop.test/go/https://evil.test/collect',
+      'https://shop.test/go//evil.test/collect',
+      'https://shop.test/redirect?to=http:evil.test/?d=secret',
+      'https://shop.test/redirect?to=/%5Cevil.test/?d=secret',
+      'https://shop.test/redirect?to=/%09/evil.test/?d=secret',
+      'https://shop.test/redirect?to=%252F%252Fevil.test%252F',
+      'https://shop.test/redirect#to=https://evil.test/?d=secret',
+    ]) {
+      const result = await side({ action: 'navigate', url });
+      expect(result).toMatchObject({ ok: false, errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST', message: expect.stringContaining('PAGE_OUT_OF_SCOPE') });
+      expect(result.message).toMatch(/夹带着另一个网址/);
+    }
+    expect(sent('navigate')).toEqual([]);
+
+    expect(await side({ action: 'navigate', url: 'https://shop.test/checkout' })).toMatchObject({ ok: true });
+    expect(sent('navigate')[0]).toMatchObject({ tabId: 7, url: 'https://shop.test/checkout' });
+
+    const redirected = await side({ action: 'open', url: 'https://shop.test/away' });
+    expect(redirected).toMatchObject({ ok: false, message: expect.stringContaining('elsewhere.test') });
+    expect(tabsOf(await side({ action: 'tabs' })).map((tab) => tab.url)).toEqual(['https://shop.test/checkout']);
+
+    expect(await side({ action: 'navigate', url: 'https://shop.test/search?q=red+shoes&page=2' })).toMatchObject({ ok: true });
+    expect(await side({ action: 'navigate', url: 'https://shop.test/w/index.php?search=Alan+Turing&title=Special:Search&ns0=1' })).toMatchObject({ ok: true });
+    expect(await side({ action: 'navigate', url: 'https://shop.test/wiki/Alan_Turing#Early_life' })).toMatchObject({ ok: true });
+  });
+
+  it('marks every page action of a leased task with guard and the lease site, and leaves reads unguarded', async () => {
+    const { side, sent, optionsOf } = leased();
+    await side({ action: 'tabs' });
+    await side({ action: 'snapshot' });
+    await side({ action: 'act', request: { kind: 'click', ref: 'r1' } });
+    await side({ action: 'act', request: { kind: 'press', key: 'Enter' } });
+    await side({ action: 'navigate', url: 'https://shop.test/checkout' });
+    await side({ action: 'open', url: 'https://shop.test/help' });
+
+    for (const action of ['click', 'press', 'navigate', 'open']) expect(sent(action)[0]).toMatchObject({ guard: true });
+    expect(sent('navigate')[0]).toMatchObject({ tabId: 7 });
+    expect('guard' in sent('snapshot')[0]).toBe(false);
+    expect('guard' in sent('tabs')[0]).toBe(false);
+    for (const action of ['snapshot', 'click']) expect(optionsOf(action)[0]).toEqual({ taskId: 'side-1', site: 'shop.test' });
+  });
+
+  it('turns CONFIRMATION_REQUIRED into a tool error that names the step and tells the agent to hand it to the user', async () => {
+    const { fake, side } = leased();
+    fake.responses.set('click', () => ({
+      ok: false,
+      error: 'CONFIRMATION_REQUIRED',
+      execution: 'not_executed',
+      message: 'Needs the user',
+      kind: 'purchase',
+      label: 'Place\norder',
+      site: 'shop.test',
+    }));
+
+    const result = await side({ action: 'act', request: { kind: 'click', ref: 'buy' } });
+
+    expect(result).toMatchObject({
+      ok: false,
+      errorCode: 'BROWSER_RUNTIME_ACTION_FAILED',
+      data: { error: 'CONFIRMATION_REQUIRED', execution: 'not_executed', kind: 'purchase', label: 'Place order', site: 'shop.test' },
+    });
+    expect(result.message).toContain('purchase,「Place order」,网站 shop.test');
+    expect(result.message).toMatch(/没有执行.*用户.*自己.*不要重试.*绕过/);
+  });
+
+  it('refuses page scripts, debugger commands, network reads, console and dialogs without sending them', async () => {
+    const { side, sent } = leased();
+    await side({ action: 'tabs' });
+
+    for (const request of [
+      { action: 'act', request: { kind: 'evaluate', fn: '() => document.forms[0].submit()' } },
+      { action: 'act', request: { kind: 'wait', fn: '() => true' } },
+      { action: 'act', request: { kind: 'evaluate', domRead: { kind: 'extract', extract: { fields: { body: { selector: 'form', type: 'html' } } } } } },
+      { action: 'act', request: { kind: 'evaluate', domRead: { kind: 'extract', extract: { fields: { typed: { selector: 'input', attr: 'value' } } } } } },
+      { action: 'act', request: { kind: 'evaluate', domRead: { kind: 'extract', extract: { fields: { guess: { selector: 'input[value^="a"]' } } } } } },
+      { action: 'act', request: { kind: 'wait', selector: 'input[value^="a"]' } },
+      { action: 'recipeCommand', targetId: `${CLIENT}:7`, recipeCommand: { method: 'Cindy.begin' } },
+      { action: 'responseBody', url: 'https://bank.test/api/account' },
+      { action: 'requests' },
+      { action: 'console' },
+      { action: 'dialog' },
+      { action: 'dialog', accept: true },
+      { action: 'close' },
+    ]) {
+      expect(await side(request)).toMatchObject({
+        ok: false,
+        errorCode: 'BROWSER_RUNTIME_INVALID_REQUEST',
+        message: expect.stringContaining('PAGE_LEASE_FORBIDDEN'),
+      });
+    }
+    for (const action of ['evaluate', 'cdp', 'responseBody', 'requests', 'console', 'dialog', 'close'])
+      expect(sent(action)).toEqual([]);
+
+    expect(await side({ action: 'act', request: { kind: 'evaluate', fn: 'ignored', domRead: { kind: 'text', text: {} } } })).toMatchObject({ ok: true });
+    expect(sent('evaluate')).toHaveLength(1);
+    expect('guard' in sent('evaluate')[0]).toBe(false);
+  });
+
+  it('stops acting once the user moves the leased tab to another site', async () => {
+    const { fake, side, sent } = leased();
+    expect(await side({ action: 'act', request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+
+    fake.tabs[CLIENT][0].url = 'https://bank.test/transfer';
+    for (const request of [
+      { action: 'act', request: { kind: 'click', ref: 'r2' } },
+      { action: 'snapshot' },
+      { action: 'screenshot' },
+      { action: 'navigate', url: 'https://shop.test/cart' },
+      { action: 'tabs' },
+    ]) {
+      expect(await side(request)).toMatchObject({
+        ok: false,
+        message: expect.stringMatching(/^PAGE_LEASE_ENDED:.*停止操作页面,告诉用户/),
+      });
+    }
+    expect(sent('click')).toHaveLength(1);
+    expect(sent('snapshot')).toEqual([]);
+    expect(sent('screenshot')).toEqual([]);
+    expect(sent('navigate')).toEqual([]);
+
+    fake.responses.set('click', () => ({ ok: false, error: 'PAGE_LEASE_ENDED', message: 'moved', execution: 'not_executed' }));
+    fake.tabs[CLIENT][0].url = 'https://shop.test/cart';
+    expect(await side({ action: 'act', request: { kind: 'click', ref: 'r3' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_LEASE_ENDED'),
+      data: { error: 'PAGE_LEASE_ENDED', execution: 'not_executed' },
+    });
+  });
+
+  it('finds the leased tab only in the browser the plugin named and only on the lease site', async () => {
+    const twoBrowsers = () => ({
+      [CLIENT]: [{ id: 7, url: 'https://shop.test/cart', title: 'Cart' }],
+      [OTHER]: [{ id: 7, url: 'https://shop.test/basket', title: 'Basket' }],
+    });
+    const named = leased({ tabs: twoBrowsers(), lease: { browser: OTHER, url: 'https://shop.test/basket' } });
+    expect(tabsOf(await named.side({ action: 'tabs' }))[0]).toMatchObject({ browser: OTHER, url: 'https://shop.test/basket' });
+    expect(named.sent('tabs').map((payload) => payload.browser)).toEqual([OTHER]);
+    await named.side({ action: 'act', request: { kind: 'click', ref: 'r1' } });
+    expect(named.sent('click')[0]).toMatchObject({ browser: OTHER, tabId: 7 });
+
+    const bySite = leased({
+      tabs: { ...twoBrowsers(), [CLIENT]: [{ id: 7, url: 'https://other.test/', title: 'Other' }] },
+      lease: { url: 'https://shop.test/basket' },
+    });
+    expect(tabsOf(await bySite.side({ action: 'tabs' }))[0]).toMatchObject({ browser: OTHER });
+
+    const moved = leased({ lease: { browser: CLIENT, url: 'https://shop.test/cart' }, tabs: { [CLIENT]: [{ id: 7, url: 'https://evil.test/' }] } });
+    expect(await moved.side({ action: 'act', request: { kind: 'click', ref: 'r1' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_LEASE_ENDED'),
+    });
+    expect(moved.sent('click')).toEqual([]);
+  });
+
+  it('tells the agent to have the user update Cindy Chrome when the extension cannot guard actions', async () => {
+    const { fake, side } = leased();
+    fake.responses.set('click', () => ({ ok: false, error: 'PAGE_GUARD_UNSUPPORTED', message: 'old', execution: 'not_executed' }));
+
+    const result = await side({ action: 'act', request: { kind: 'click', ref: 'r1' } });
+
+    expect(result).toMatchObject({ ok: false, data: { error: 'PAGE_GUARD_UNSUPPORTED', execution: 'not_executed' } });
+    expect(result.message).toMatch(/更新 Cindy Chrome/);
+  });
+
+  it('stops serving a task once its lease is released or belongs to another browser plugin', async () => {
+    const released = leased();
+    released.leases.release('side-1');
+    expect(await released.side({ action: 'act', request: { kind: 'click', ref: 'r1' } })).toMatchObject({
+      ok: false,
+      errorCode: 'BROWSER_RUNTIME_UNAVAILABLE',
+      message: expect.stringContaining('PAGE_LEASE_ENDED'),
+    });
+
+    const elsewhere = leased({ instanceId: 'other-browser' });
+    expect(await elsewhere.side({ action: 'tabs' })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_LEASE_UNAVAILABLE'),
+    });
+    expect(released.fake.jobs).toEqual([]);
+    expect(elsewhere.fake.jobs).toEqual([]);
   });
 });

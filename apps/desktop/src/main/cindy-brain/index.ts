@@ -652,6 +652,7 @@ import { recordGhostPickedDir, relocateGhostPickedDirs, issueGhostPickedDirector
 import { GhostPreviewSlot } from './previewSlot.js';
 import { GhostBrowserExtensionSlot } from './browserExtensionSlot.js';
 import { createNativeBinding } from '../browser-extension/native-binding.js';
+import { browserTabLeases } from '../browser-extension/tab-leases.js';
 import { loadWindowsTaskbarNative } from '../windowsTaskbarNative.js';
 import { broadcastTaskViewOpen, GhostTaskViewSlot } from './taskViewSlot.js';
 import { GhostSessionStateSlot, readGhostSessionStateRows } from './sessionStateSlot.js';
@@ -2659,6 +2660,7 @@ export function getGhostRuntime(): GhostRuntime {
           pluginLiveScreenViews.invalidate(storagePart);
           releasePluginUiRegions(storagePart);
           releasePluginAppearance(storagePart);
+          browserTabLeases.releasePlugin(storagePart);
         }
         getGhostPipeDispatcher().onRuntimeState(storagePart, state);
         if (state !== 'running') {
@@ -5033,6 +5035,11 @@ export function getGhostBrowserExtensionSlot(): GhostBrowserExtensionSlot {
         if (!getDeepLinkMainWindow()) return false;
         openMainWindowSession(sessionId, { focus: true });
         return true;
+      },
+      ownsTask: async (pluginId, taskId) => {
+        if (!pluginTaskHandler) return false;
+        const task = await pluginTaskHandler(pluginId, { type: 'tasks-request', kind: 'get', taskId });
+        return (task as { status?: unknown } | null)?.status === 'active';
       },
       log,
     });

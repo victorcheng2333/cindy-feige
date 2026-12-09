@@ -4,6 +4,8 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import {
+  BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY,
+  browserExtensionSite,
   checkBrowserExtensionTarget,
   defaultBrowserExtensionPolicy,
   isBrowserExtensionInteractAction,
@@ -64,6 +66,7 @@ export type BrowserExtensionJobResult = { ok: boolean; [key: string]: unknown };
 
 export interface BrowserExtensionActOptions {
   taskId?: string;
+  site?: string;
 }
 
 export interface BrowserExtensionTrustedClient {
@@ -86,6 +89,7 @@ export interface BrowserExtensionClientInfo {
   extensionId: string;
   publicKey?: string;
   boot?: string;
+  capabilities?: string[];
 }
 
 export interface BrowserExtensionBridgeStatus {
@@ -143,6 +147,7 @@ interface Client {
   session: string | null;
   trusted: boolean;
   boot?: string;
+  capabilities: string[];
 }
 
 type JobState = 'queued' | 'delivered' | 'acknowledged';
@@ -152,6 +157,7 @@ interface Job {
   action: BrowserExtensionAction;
   payload: BrowserExtensionJobPayload;
   taskId?: string;
+  site?: string;
   clientId: string;
   state: JobState;
   resolve: (result: BrowserExtensionJobResult) => void;
@@ -229,6 +235,12 @@ const WS_AUTH_TIMEOUT_DEFAULT_MS = 5_000;
 const TASK_ID_MAX = 256;
 const OPEN_TASK_TTL_MS = 10 * 60 * 1000;
 const CLIENT_TASK_ID_MAX = 64;
+
+function parseExtensionCapabilities(header: string | undefined): string[] {
+  if (!header || header.length > 2048) return [];
+  const names = header.split(',').map((name) => name.trim()).filter((name) => /^[a-z0-9][a-z0-9.-]{0,63}$/.test(name));
+  return [...new Set(names)].slice(0, 32);
+}
 
 function normalizeTaskId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -360,6 +372,7 @@ export class BrowserExtensionBridge {
       extensionId: c.extensionId,
       ...(c.publicKey ? { publicKey: c.publicKey } : {}),
       ...(c.boot ? { boot: c.boot } : {}),
+      capabilities: [...c.capabilities],
     };
   }
 
@@ -710,11 +723,13 @@ export class BrowserExtensionBridge {
           challenge: null,
           session: null,
           trusted: false,
+          capabilities: [],
         };
       }
       if (this.clients.has(clientId)) this.observeConnection(client);
       client.browser = family ?? client.browser;
       client.version = String(this.header(req, 'x-my-browser-version') || '').slice(0, 30);
+      client.capabilities = parseExtensionCapabilities(this.header(req, 'x-my-browser-capabilities'));
       const boot = this.header(req, 'x-my-browser-boot');
       if (typeof boot === 'string' && /^[0-9a-f-]{36}$/i.test(boot)) {
         if (client.boot && client.boot !== boot) {
@@ -1039,6 +1054,11 @@ export class BrowserExtensionBridge {
       );
       if (!gate.ok) {
         const result = this.jobFailure(job, gate.error, gate.message);
+        this.finish(job, result);
+        return this.send(res, result, 403);
+      }
+      if (req.url === '/authorize' && job.site && browserExtensionSite(b.url) !== job.site) {
+        const result = failure('PAGE_LEASE_ENDED', 'The tab is no longer on the site this task may act on.');
         this.finish(job, result);
         return this.send(res, result, 403);
       }
@@ -1647,14 +1667,18 @@ export class BrowserExtensionBridge {
         clients: candidates.map((c) => this.publicClient(c)),
       };
     }
+    if (payload.guard === true && !client.capabilities.includes(BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY))
+      return failure('PAGE_GUARD_UNSUPPORTED', 'This Cindy Chrome extension cannot check page actions for consequences. Update it first.');
     if (this.jobs.size >= 16) return failure('BRIDGE_BUSY', 'Wait for browser tasks to finish.');
     const taskId = normalizeTaskId(options?.taskId);
+    const site = typeof options?.site === 'string' && options.site && options.site.length <= 253 ? options.site : undefined;
     return new Promise((resolve) => {
       const job: Job = {
         id: crypto.randomUUID(),
         action: kind,
         payload,
         ...(taskId ? { taskId } : {}),
+        ...(site ? { site } : {}),
         clientId: client.id,
         state: 'queued',
         resolve,

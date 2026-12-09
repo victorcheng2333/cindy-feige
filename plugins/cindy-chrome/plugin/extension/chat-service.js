@@ -3,7 +3,8 @@
 // running when the panel closes or another tab comes forward, and a reopened panel picks up the
 // answer where it is. Panels connect over a port named "cindy-chat" and only render what they get.
 (()=>{
-  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=40000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000;
+  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=40000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000;
+  const APPROVABLE=new Set(['submit','action','edit','choose']);
   // Cindy accepts 20000 characters of page text per question: one page gets most of it, added tabs share it.
   const PAGE_BUDGET=18000,MAIN_WITH_TABS=10000,TABS_BUDGET=8400,MAX_TABS=3,MAX_QUEUE=5,REQUEST_MAX=480000,MAX_SHOTS=4;
   // The tool calls behind an answer, as Cindy reports them: a kind and what it was used on.
@@ -134,9 +135,10 @@
 
     const view=chat=>chat&&{id:chat.id,url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quote:chat.quote,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.shot?{shot:true}:{})})),restore:chat.restore,shot:shotView(chat.shot),detached:chat.detached,notice:chat.notice,
       pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
-      canContinue:chat.messages.some(m=>m.role==='assistant')};
+      canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
     const trashed=new Map();
+    const allowances=new Map();
     function history(){
       return [...chats.values()].filter(c=>c.messages.length).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
         .map(c=>({id:c.id,title:c.title||c.site||c.url,site:c.site,updated:c.updated,count:c.messages.length,preview:str(c.messages.find(m=>m.role==='user')?.text,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
@@ -160,6 +162,8 @@
       let chat=chats.get(tabChats.get(tab.id));
       if(chat&&!samePage(chat.url,tab.url)){
         if(!chat.messages.length&&!chat.pending){chat.url=str(tab.url,8192);chat.title=str(tab.title,500);chat.site=hostOf(chat.url);if(!uploaded(chat.shot))chat.shot=null;}
+        // A chat whose answer is still being written follows its tab, as when its agent opens a link.
+        else if(chat.pending){chat.url=str(tab.url,8192);chat.title=str(tab.title,500)||chat.title;chat.site=hostOf(chat.url);if(!uploaded(chat.shot))chat.shot=null;}
         else chat=null;
       }
       if(!chat)chat=fresh(tab);
@@ -168,8 +172,8 @@
       bind(tab,chat);return chat;
     }
 
-    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,upload}){
-      const ctx={v:2,...(page?{}:{page:false}),...(upload?{image:'upload'}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
+    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,upload,tabId}){
+      const ctx={v:2,...(page?{}:{page:false}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(upload?{image:'upload'}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
       let earlier='';
       for(const m of chat.messages.slice(0,-1).reverse()){
         const text=m.text.length>1500?m.text.slice(0,1500)+'…':m.text,line=m.role+': '+text+'\n';
@@ -200,6 +204,8 @@
       .map(t=>({id:t.id,title:str(t.title,200)||str(t.url,200),url:str(t.url,2000),favicon:favicon(t)||favicon({favIconUrl:t.favicon})}));return picked.filter((t,i)=>picked.findIndex(x=>x.id===t.id)===i);};
     async function ask(m){
       const chat=chats.get(m.chatId);if(!chat)return;
+      // Asking something else sets aside a step that was waiting for the user's OK.
+      if(chat.approval&&m.approved!==true)chat.approval=null;
       // A screenshot still being taken goes with this question, not the next one.
       if(chat.capturing)await chat.capturing;
       // Sent while an answer is being written: it waits its turn, like the app's queue.
@@ -251,7 +257,7 @@
         const upload=uploaded(shot);
         let image=shot&&(upload||samePage(shot.url,chat.url))?shot.base64:null;
         if(shot&&(!image||!cfg.features.includes('learning-image-v1')||(upload&&!cfg.features.includes('webpage-chat-upload-v1')))){image=null;notice=notice||{key:upload?'imageDropped':'shotDropped'};}
-        const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?page.text:'-',context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,upload:upload&&!!image}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),...(image?{image}:{})});
+        const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?page.text:'-',context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,upload:upload&&!!image,tabId:page?.documentId?tab?.id:undefined}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),...(image?{image}:{})});
         // Cindy takes at most REQUEST_MAX bytes per question: with a screenshot, the page text gives way.
         const size=()=>new TextEncoder().encode(JSON.stringify({id,request:payload()})).length;
         let over=size()-REQUEST_MAX;
@@ -351,6 +357,7 @@
           if(image){chat.shot=image;if(chat.notice&&!chat.notice.error)chat.notice=null;}else chat.notice={key:'imageFailed'};
           publish(chat);return;
         }
+        case 'approval':return decide(chat,m);
         case 'answer':{
           // The user's answer to what the run waits for. Allowing also asks in Cindy's own dialog.
           const p=chat?.pending;
@@ -443,7 +450,44 @@
       }
       publish(chat);save();
     }
-    return {connect,tabClosed,quote,selection,load,history,_chats:chats};
+    // The agent working on a tab is the side panel's own while that tab's chat waits for its answer;
+    // the page's working badge then offers Stop instead of opening a task the user never sees.
+    const waitingOn=tabId=>{const id=tabChats.get(tabId);return id?chats.get(id):null;};
+    const busyOn=tabId=>!!waitingOn(tabId)?.pending;
+    async function stopOn(tabId){await load();const chat=waitingOn(tabId);if(!chat?.pending)return false;stop(chat);return true;}
+    // A page step the agent was refused can be allowed once by the user from the panel. The allowance is
+    // kept here, outside the page and out of the agent's reach, for that tab, step and site only, and for
+    // two minutes; the page's check spends it on the matching step.
+    function needsApproval(tabId,step){
+      const chat=waitingOn(tabId);
+      if(!chat||!APPROVABLE.has(step?.kind)||typeof step.token!=='string'||!step.token)return false;
+      chat.approval={id:uuid(),kind:step.kind,label:str(step.label,80),site:str(step.site,200),tabId,token:step.token,at:now()};
+      publish(chat);
+      return true;
+    }
+    // An allowance holds for the chat that asked, on its tab and site, until it is spent or two minutes
+    // have passed since the agent was told.
+    function allowanceFor(tabId,site){
+      const granted=allowances.get(tabId);
+      if(granted&&(granted.until<now()||tabChats.get(tabId)!==granted.chatId))allowances.delete(tabId);
+      const live=allowances.get(tabId);
+      if(!live||live.site!==site)return null;
+      return {token:live.token,kind:live.kind,label:live.label,site:live.site};
+    }
+    const allowanceUsed=tabId=>{allowances.delete(tabId);};
+    // Allowing waits for the answer to end, so the agent is told at once and the time starts then; a card
+    // from another chat on the tab, or older than ten minutes, only goes away.
+    function decide(chat,m){
+      const a=chat?.approval;
+      if(!a||a.id!==m.id||chat.pending)return;
+      chat.approval=null;
+      const current=tabChats.get(a.tabId)===chat.id&&now()-a.at<=APPROVAL_MAX_MS;
+      if(m.decision!=='allow'||!current){publish(chat);return;}
+      allowances.set(a.tabId,{token:a.token,kind:a.kind,label:a.label,site:a.site,chatId:chat.id,until:now()+ALLOWANCE_MS});
+      publish(chat);
+      return ask({chatId:chat.id,question:m.question,...(m.route?{route:m.route}:{}),modelName:m.modelName,approved:true});
+    }
+    return {connect,tabClosed,quote,selection,load,history,busyOn,stopOn,needsApproval,allowanceFor,allowanceUsed,_chats:chats};
   }
   globalThis.CindyChatService={create,readChatPage,samePage};
 })();

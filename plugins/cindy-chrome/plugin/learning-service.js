@@ -150,7 +150,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       // Newer side panels send {v:2,earlier,quote,page,regenerate}; older ones send the earlier turns as plain text.
       let ctx={};
       if(req.context){try{const value=JSON.parse(req.context);ctx=value&&typeof value==='object'&&value.v===2?value:{earlier:req.context};}catch{ctx={earlier:req.context};}}
-      const withPage=ctx.page!==false,upload=ctx.image==='upload',quote=typeof ctx.quote==='string'&&ctx.quote.trim()?ctx.quote.trim():'',earlier=typeof ctx.earlier==='string'?ctx.earlier:'';
+      const withPage=ctx.page!==false,upload=ctx.image==='upload',tabId=withPage&&Number.isInteger(ctx.tab?.id)&&ctx.tab.id>0?ctx.tab.id:undefined,quote=typeof ctx.quote==='string'&&ctx.quote.trim()?ctx.quote.trim():'',earlier=typeof ctx.earlier==='string'?ctx.earlier:'';
       const style=' Reply in the language of the question. Use Markdown when it helps reading (short paragraphs, lists, tables, code blocks); keep it concise.'+
         (quote?' The user quoted a passage; focus on it.':'')+(ctx.regenerate===true?' The user asked for a new answer to the same question: write a fresh one.':'')+
         (ctx.revised===true?' The user took back their previous question and rewrote it: answer this version and disregard the earlier wording and its answer.':'')+
@@ -165,7 +165,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quote?{quote}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(typeof req.image==='string'?{image:req.image,imageName:upload?'image.jpg':'page-screenshot.jpg'}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+(req.text||''):'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(typeof req.image==='string'?{image:req.image,imageName:upload?'image.jpg':'page-screenshot.jpg'}:{}),...(tabId?{tabId}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+(req.text||''):'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
       if(typeof r.text!=='string'||!r.text.trim()||r.text.length>40000)throw Error('BAD_MODEL_OUTPUT');

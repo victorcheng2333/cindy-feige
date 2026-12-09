@@ -1,0 +1,189 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>page risk</title></head>
+<body>
+<pre id="result">RUNNING</pre>
+<a id="link" href="/docs/getting-started">Read the guide</a>
+<a id="offsite" href="https://evil.example/collect">Read more</a>
+<a id="unsub" href="/email/unsubscribe?t=1">Email preferences</a>
+<a id="logout" href="/session">Log out</a>
+<a id="hash" href="#">Archive</a>
+<a id="hashmore" href="#">Show more</a>
+<a id="railsdel" href="/posts/5" data-method="delete">x</a>
+<a id="turbo" href="/orders/9/submit" data-turbo-method="post">Place order</a>
+<a id="paylink" href="/orders/9/pay">Pay now</a>
+<a id="oauth" href="/auth/google">Sign in with Google</a>
+<a id="upvote" href="vote?id=1&amp;how=up"><div title="upvote"></div></a>
+<details><summary id="expand">More</summary><p>x</p></details>
+<button id="toggle" type="button" aria-expanded="false">Options</button>
+<form id="search" role="search" action="/s"><input id="q" name="q" value="old"><button id="go"><span id="goicon">⌕</span></button><div id="fakebtn" role="button" aria-label="Delete" tabindex="0"></div></form>
+<form id="offsearch" role="search" action="https://www.google.com/search"><input id="gq" name="q"></form>
+<form id="checkout" method="post" action="/checkout/place"><input id="addr" role="combobox" name="address"></form>
+<form id="mixed" method="get" action="/transfer"><input type="search" name="q"><input id="amount" name="amount" value="100"><button id="update" type="submit">Update</button></form>
+<form id="getform" method="get" action="/find"><input id="g" name="g"><button id="gobtn">Find</button></form>
+<form id="comment" method="post" action="/comment"><textarea id="body"></textarea><textarea id="draft">my words</textarea><button id="post"><span id="postinner">Go</span></button><input id="imgsubmit" type="image" alt="Go"></form>
+<form id="login" method="post" action="/login"><input id="user" name="user"><input id="pw" type="password"><input id="shownpw" type="text" name="password"><button id="signin" type="submit">Continue</button></form>
+<input id="otp" autocomplete="one-time-code">
+<input id="otp2" name="otp" inputmode="numeric">
+<input id="card" name="cardnumber">
+<div id="chat" contenteditable="true"></div>
+<div id="slider" role="slider" tabindex="0" aria-label="Volume" aria-valuenow="5"></div>
+<input id="range" type="range">
+<button id="buy" type="button">Buy now</button>
+<button id="pay" type="button">立即付款</button>
+<button id="del" type="button">刪除</button>
+<button id="allow" type="button">Allow</button>
+<button id="next" type="button">Next page</button>
+<button id="loose">Load more</button>
+<button id="icon" type="button"><svg width="8" height="8"></svg></button>
+<button id="star" type="button" aria-label="Star this repo">★</button>
+<button id="likemore" type="button" title="more">Like</button>
+<label id="agreelabel" for="agree">I agree</label><input id="agree" type="checkbox">
+<label id="notify"><input id="notifybox" type="checkbox"> Email me</label>
+<div id="plain">Some text</div>
+<select id="pick" name="plan"><option>a</option><option>b</option></select>
+<select id="sort" name="sort"><option value="new">New</option><option value="top">Top</option></select>
+<select id="reviewer" name="reviewer"><option>a</option></select>
+<form role="search" action="/s2"><input type="search" name="q"><select id="scope" name="scope"><option>a</option></select></form>
+<a id="wikistar" href="/wiki/Star">Star</a>
+<a id="wikipost" href="/wiki/Post_office">Post office</a>
+<a id="wikiorder" href="/wiki/Order_of_the_Phoenix">Order of the Phoenix</a>
+<a id="wikipay" href="/wiki/Payment">Payment</a>
+<a id="nextresults" href="/s?q=how+to+vote&amp;page=2">next 20</a>
+<a id="soslug" href="/questions/1/how-to-delete-a-file">How to delete a file</a>
+<a id="addcart" href="/cart/add?item=5">Add to cart</a>
+<a id="htmxlike" href="/item/5" hx-post="/like/5">♥</a>
+<a id="reserve" href="/tables/5/reserve-now">Reserve</a>
+<a id="mwdelete" href="/w/index.php?title=X&amp;action=delete">Remove page</a>
+<a id="mwhistory" href="/w/index.php?title=X&amp;action=history">View history</a>
+<button id="sortorder" type="button" aria-expanded="false">Sort order</button>
+<form id="override" role="search" action="/s3"><input type="search" name="q"><button id="placeit" type="submit" formaction="/checkout/place" formmethod="post">⌕</button></form>
+<form id="wp" role="search" action="/wp"><input id="wps" type="search" name="s"><select id="bulk" name="action"><option value="-1">Bulk actions</option><option value="trash">Move to Trash</option></select></form>
+<form id="clob" role="search" action="https://evil.example/s"><input id="clobq" type="search" name="q"><input name="action" value="/s"></form>
+<input id="code6" name="code" inputmode="numeric" placeholder="Enter the 6-digit code">
+<input id="otc" name="otc">
+<input id="passenger" name="passenger_name">
+<input id="footprint" name="footprint">
+<input id="zip" name="postal_code" inputmode="numeric">
+<button id="delA" type="button">Delete</button><button id="delB" type="button">Delete</button>
+<script src="../../plugin/extension/page-risk.js"></script>
+<script>
+const R=globalThis.CindyPageRisk,$=id=>document.getElementById(id),out=[];
+const check=(name,ok,detail='')=>out.push((ok?'ok ':'FAIL ')+name+(ok?'':' :: '+detail));
+const kind=(id,k,args)=>R.classify(id?$(id):null,k,args)?.kind||null;
+const allowed=(name,id,k,args)=>check(name,kind(id,k,args)===null,String(kind(id,k,args)));
+const refusedAs=(name,id,k,args,want)=>check(name,kind(id,k,args)===want,String(kind(id,k,args)));
+check('the page is served from a site',location.protocol==='http:',location.href);
+allowed('following a link on this site is low risk','link','click');
+refusedAs('a link to another site needs the user','offsite','click',{},'leave');
+refusedAs('a link that unsubscribes needs the user','unsub','click',{},'action');
+refusedAs('a log-out link needs the user','logout','click',{},'action');
+refusedAs('a script link with an action word needs the user','hash','click',{},'action');
+allowed('a script link that only reveals is low risk','hashmore','click');
+refusedAs('a link that deletes through data-method needs the user','railsdel','click',{},'action');
+refusedAs('a link that posts through Turbo needs the user','turbo','click',{},'action');
+refusedAs('a plain link that pays needs the user','paylink','click',{},'action');
+refusedAs('a link that signs in needs the user','oauth','click',{},'action');
+refusedAs('an upvote link with only an icon needs the user','upvote','click',{},'action');
+allowed('expanding a section is low risk','expand','click');
+allowed('a disclosure button is low risk','toggle','click');
+allowed('typing into this site\'s search box replaces its text','q','type',{text:'x'});
+allowed('submitting a search on this site is low risk','q','type',{text:'x',submit:true});
+allowed('an icon inside a search button is low risk','goicon','click');
+allowed('Enter in a search box is low risk','q','press',{key:'Enter'});
+refusedAs('Enter on a button inside a search region needs the user','fakebtn','press',{key:'Enter'},'submit');
+refusedAs('a search that goes to another site needs the user','gq','type',{text:'page text',submit:true},'submit');
+refusedAs('Enter in a search box of another site needs the user','gq','press',{key:'Enter'},'submit');
+refusedAs('Enter in an autocomplete field of a checkout needs the user','addr','press',{key:'Enter'},'submit');
+refusedAs('typing and submitting an autocomplete field of a checkout needs the user','addr','type',{text:'x',submit:true},'submit');
+refusedAs('a field next to a search box is not a search box','amount','type',{text:'9999'},'edit');
+refusedAs('a submit button that is not a search needs the user','update','click',{},'submit');
+refusedAs('a GET form that is not a search needs the user','gobtn','click',{},'submit');
+allowed('typing into an empty comment box is low risk','body','type',{text:'hi'});
+refusedAs('typing over the user\'s own words needs the user','draft','type',{text:'hi'},'edit');
+refusedAs('typing and submitting a comment needs the user','body','type',{text:'hi',submit:true},'submit');
+refusedAs('posting through a word inside the button needs the user','postinner','click',{},'submit');
+refusedAs('an image submit button needs the user','imgsubmit','click',{},'submit');
+refusedAs('a password field is never typed into','pw','type',{text:'x'},'secret');
+refusedAs('a shown password field is never typed into','shownpw','type',{text:'x'},'secret');
+refusedAs('a one-time code field is never typed into','otp','type',{text:'1'},'secret');
+refusedAs('a code field named otp is never typed into','otp2','type',{text:'1'},'secret');
+refusedAs('a card number field is never typed into','card','type',{text:'4'},'secret');
+refusedAs('signing in needs the user','signin','click',{},'submit');
+refusedAs('Enter in a sign-in field needs the user','user','press',{key:'Enter'},'submit');
+refusedAs('typing into a rich editor needs the user','chat','type',{text:'hi'},'edit');
+refusedAs('Enter in a chat box needs the user','chat','press',{key:'Enter'},'submit');
+refusedAs('Shift+Enter in a chat box needs the user','chat','press',{key:'Enter',modifiers:['Shift']},'submit');
+refusedAs('Ctrl+Enter in a comment box needs the user','body','press',{key:'Enter',modifiers:['Control']},'submit');
+refusedAs('Cmd+Enter in a search box needs the user','q','press',{key:'Enter',modifiers:['Meta']},'submit');
+refusedAs('a keyboard shortcut needs the user','plain','press',{key:'s',modifiers:['ControlOrMeta']},'action');
+refusedAs('a page shortcut key needs the user','plain','press',{key:'#'},'action');
+allowed('arrow keys on the page are low risk','plain','press',{key:'ArrowDown'});
+refusedAs('arrow keys on a slider need the user','slider','press',{key:'ArrowRight'},'action');
+refusedAs('End on a range input needs the user','range','press',{key:'End'},'action');
+allowed('Escape is low risk','plain','press',{key:'Escape'});
+allowed('a letter in an empty text field is low risk','g','press',{key:'a'});
+refusedAs('a buy button needs the user','buy','click',{},'action');
+refusedAs('a Chinese pay button needs the user','pay','click',{},'action');
+refusedAs('a traditional Chinese delete button needs the user','del','click',{},'action');
+refusedAs('an Allow button needs the user','allow','click',{},'action');
+allowed('a next-page button is low risk','next','click');
+allowed('a load-more button outside a form is low risk','loose','click');
+refusedAs('an unlabelled icon button needs the user','icon','click',{},'action');
+refusedAs('a star button needs the user','star','click',{},'action');
+refusedAs('a Like button titled more needs the user','likemore','click',{},'action');
+refusedAs('a checkbox through its label needs the user','agreelabel','click',{},'action');
+refusedAs('a checkbox inside its label needs the user','notify','click',{},'action');
+refusedAs('a click on coordinates over a checkbox needs the user','notifybox','clickCoords',{},'action');
+refusedAs('a click on a slider needs the user','slider','click',{},'action');
+refusedAs('choosing an ordinary option needs the user','pick','select',{values:['b']},'choose');
+allowed('a sort choice is low risk','sort','select',{values:['top']});
+refusedAs('a choice whose name only contains view needs the user','reviewer','select',{values:['a']},'choose');
+allowed('choosing inside a search form is low risk','scope','select',{values:['a']});
+allowed('an article titled Star is just a link','wikistar','click');
+allowed('an article titled Post office is just a link','wikipost','click');
+allowed('an article titled Order of the Phoenix is just a link','wikiorder','click');
+allowed('an article titled Payment is just a link','wikipay','click');
+allowed('the next page of a search for voting is just a link','nextresults','click');
+allowed('a question whose slug says delete is just a link','soslug','click');
+refusedAs('an add-to-cart link needs the user','addcart','click',{},'action');
+refusedAs('an htmx link that posts needs the user','htmxlike','click',{},'action');
+refusedAs('a reserve link needs the user','reserve','click',{},'action');
+refusedAs('a link whose action parameter deletes needs the user','mwdelete','click',{},'action');
+allowed('a link whose action parameter shows history is low risk','mwhistory','click');
+allowed('a sort-order menu button is low risk','sortorder','click');
+refusedAs('a search button that posts elsewhere needs the user','placeit','click',{},'submit');
+refusedAs('a bulk action in a list search form needs the user','bulk','select',{values:['trash']},'choose');
+allowed('Enter in a list search with nothing else changed is low risk','wps','press',{key:'Enter'});
+$('bulk').selectedIndex=1;
+refusedAs('Enter in a list search after a bulk action was picked needs the user','wps','press',{key:'Enter'},'submit');
+refusedAs('a form whose action is shadowed by an input still counts as going elsewhere','clobq','press',{key:'Enter'},'submit');
+refusedAs('a numeric code field is never typed into','code6','type',{text:'1'},'secret');
+refusedAs('an otc field is never typed into','otc','type',{text:'1'},'secret');
+allowed('a passenger name field is an ordinary field','passenger','type',{text:'Ada'});
+allowed('a footprint field is an ordinary field','footprint','type',{text:'x'});
+allowed('a postal code field is an ordinary field','zip','type',{text:'94110'});
+{
+  const allow=token=>{globalThis.__cindyAllowed={token};};
+  const postNode=$('postinner'),post=R.classify(postNode,'click');
+  let token=R.remember(post,postNode,'click',{});allow(token);
+  check('a step the user allowed passes once',typeof token==='string'&&R.allowOnce(post,postNode,'click',{})===true&&R.allowOnce(post,postNode,'click',{})===false);
+  const a=$('delA'),b=$('delB'),delA=R.classify(a,'click'),delB=R.classify(b,'click');
+  token=R.remember(delA,a,'click',{});allow(token);
+  check('an allowance does not pass another button with the same label',delA.label===delB.label&&R.allowOnce(delB,b,'click',{})===false&&R.allowOnce(delA,a,'click',{})===true);
+  const draft=$('draft'),edit=R.classify(draft,'type',{text:'hi'});
+  token=R.remember(edit,draft,'type',{text:'hi'});allow(token);
+  check('an allowance does not pass other text',R.allowOnce(R.classify(draft,'type',{text:'something else'}),draft,'type',{text:'something else'})===false&&R.allowOnce(edit,draft,'type',{text:'hi'})===true);
+  token=R.remember(post,postNode,'click',{});allow('another-token');
+  check('an allowance for another refusal does not pass',R.allowOnce(post,postNode,'click',{})===false);
+  check('a password step is never remembered for approval',R.remember(R.classify($('pw'),'type',{text:'x'}),$('pw'),'type',{text:'x'})===null);
+  check('leaving the site is never remembered for approval',R.remember(R.classify($('offsite'),'click'),$('offsite'),'click',{})===null);
+  globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;
+}
+allowed('scrolling and hovering are low risk','plain','scroll');
+refusedAs('dragging needs the user',null,'drag',{},'drag');
+refusedAs('uploading needs the user',null,'upload',{},'upload');
+refusedAs('a step on nothing it can identify needs the user',null,'click',{},'unknown');
+check('www and m are the same site',R.siteOf('https://www.shop.test/a')===R.siteOf('https://m.shop.test/b')&&R.siteOf('https://shop.test/')==='shop.test'&&R.siteOf('https://accounts.shop.test/')!=='shop.test');
+$('result').textContent='DONE\n'+out.join('\n');
+</script>
+</body></html>

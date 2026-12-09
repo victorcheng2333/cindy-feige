@@ -1,0 +1,96 @@
+# Side panel agent acts on the current page
+
+Status: built and verified in real Chrome. Low-risk steps run at once; a refused step with
+consequences can be allowed once from the side panel. Decision from the user: no confirmation for
+simple, low-risk page actions; only actions with real consequences need an OK.
+
+## Goal
+
+Like Claude for Chrome: the side panel's agent can click, type, scroll and navigate in the tab the
+user is looking at. Low-risk actions run at once. Consequential ones (submitting forms that send, buy,
+post, delete or change settings; payments; sending messages; uploads; deleting; credentials) wait for
+the user's OK.
+
+## Path
+
+Reuse Cindy's `cindy_browser` tool on the user-browser backend (the extension already runs page
+operations by tab id and glows the operated page per task), scoped by a per-task tab lease.
+
+- The plugin's own browser tools are not usable: once the plugin provides page control Cindy hides
+  them, and a plugin tool call does not carry the calling task's id.
+- `cindy_browser` stamps calls with the session id, which reaches the extension as `job.taskId`;
+  plugin-created tasks are ordinary sessions.
+- Gaps: the backend is one global setting; the tab list tells the agent never to touch the user's
+  own tabs; tab ids exist only after `tabs`/`open`.
+
+## Binding the tab
+
+1. The panel already has the checked tab id and document id for a question; put
+   `{tab:{id,documentId}}` into the existing `context` string (Cindy passes it through; the plugin
+   parses it in `learning-service.js`). No relay change.
+2. The plugin sends `leaseTab {taskId, tabId}` / `releaseTab` over its host channel (`main.js`).
+3. The desktop (`browserExtensionSlot.ts`) checks the plugin owns the task, records the lease, and
+   routes that task's `cindy_browser` calls to the user-browser backend (`controller.ts`) limited to
+   the leased tab plus tabs the task opened itself (`user-browser-backend.ts`).
+
+## Risk split (both layers)
+
+- Extension, before dispatching a guarded act (`background.js` page operation, `page-risk.js`):
+  an allow-list, after a security review showed a block-list was easy to get around (method-less
+  forms, an icon or a span inside a submit button, image submits, Ctrl/Cmd+Enter, checkboxes,
+  untranslated words). Allowed: real http(s) links that do not log out, unsubscribe, delete or
+  confirm; summary, disclosure and tab controls; search forms (`role=search` or a search input);
+  buttons and script links whose label only reveals or pages (next, more, show, filter, sort);
+  typing into an empty ordinary field, or any search field; navigation keys; sort/filter selects that
+  no POST form saves; scroll and hover. Everything else, including steps on elements it cannot
+  identify, returns `{ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',message,kind,
+  label,site}` without acting.
+- Allowing a refused step: the extension tells the tab's side panel chat, which shows a card (the
+  step, the site, Allow this step / Not now). Allow keeps a single-use allowance in the extension for
+  that tab, step and site for two minutes and sends "I allow this step" into the same chat; the agent
+  retries the step, the extension hands the allowance to the page's isolated world for that job only,
+  and `page-risk.js` spends it on the first step that matches exactly. Only a click allows (Enter
+  does not); passwords, codes, uploads, leaving the site and unknown steps can never be allowed. The
+  page and the agent cannot grant it: the allowance never passes through job arguments or the page's
+  own world.
+
+## Guards
+
+- A leased task stays on the leased page's site: no navigating or opening tabs elsewhere, so page
+  content cannot be carried to another site.
+- Refuse script evaluation, network bodies and request logs, console reads, debugger commands and
+  auto-accepting native dialogs on the leased tab.
+- Before each step, check the leased tab is still on the lease's site; if the user moved it
+  elsewhere, end the lease (`PAGE_LEASE_ENDED`).
+- Never type into password / one-time-code / card security fields; use the existing sign-in handoff.
+- If the extension lacks the risk check, refuse to act.
+
+## Side panel
+
+- Steps show the action and the site, never typed text.
+- The confirmation shows as an Allow / Deny waiting card (Allow still confirms in Cindy's window).
+- Keep the chat on its tab and relax "page changed" while the agent itself navigates.
+- The working badge sits at the bottom centre, clear of sites' headers and search bars. While the
+  tab's side panel chat waits for its answer, the badge offers Stop (same as Stop in the panel)
+  instead of View task.
+- Page reads say whether each field is empty or filled, whether a box is ticked and which option is
+  chosen, never the text itself; typing reports whether the field holds exactly what was typed; a
+  followed link says it is still loading. Without these, the agent in real Chrome asked the user to
+  confirm its own typing and took a working link click for a failed one.
+
+## Work plan
+
+1. Extension: tab in `context`; relaxed page-changed check during agent navigation; `page-risk.js`;
+   validate new job fields in `policy.js`; Stop on the glow.
+2. Plugin: prompt allows acting on the bound tab (it currently says not to act unless asked);
+   `leaseTab` before send, `releaseTab` after; action labels in steps.
+3. Desktop: `leaseTab` in `browserExtensionSlot.ts`; lease, scope, guard and confirmation in
+   `user-browser-backend.ts`; routing in `controller.ts`; confirmation wiring; card mapping in
+   `pluginCompanionHost.ts`; job fields in `browser-extension/policy.ts`.
+4. Cross-end: plugin -> desktop `leaseTab` / `releaseTab` (older Cindy rejects them and the plugin
+   stays read-only); desktop -> extension job fields `guard`, `confirmed` and the
+   `CONFIRMATION_REQUIRED` result.
+
+Tests: engine (lease order, bound tab in prompt, step labels); harness (confirmation card, chat
+survives agent navigation, Stop); risk fixtures (search form, checkout, password, Enter in an editable
+box); desktop vitest (scope, guard, confirm-then-resend, old extension, lease ownership).

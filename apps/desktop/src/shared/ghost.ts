@@ -6395,13 +6395,15 @@ export type GhostPipeBrowserExtensionRequest =
   | { type: 'browser-extension-request'; kind: 'setTrustedClients'; clients: unknown[] }
   | { type: 'browser-extension-request'; kind: 'relayActive'; id: string }
   | { type: 'browser-extension-request'; kind: 'relayProgress'; id: string; progress: unknown }
-  | { type: 'browser-extension-request'; kind: 'relayResult'; id: string; result: unknown };
+  | { type: 'browser-extension-request'; kind: 'relayResult'; id: string; result: unknown }
+  | { type: 'browser-extension-request'; kind: 'leaseTab'; taskId: string; tabId: number; browser?: string; url?: string }
+  | { type: 'browser-extension-request'; kind: 'releaseTab'; taskId: string };
 
 export type GhostPipeBrowserExtensionResult =
   | { ok: true; [key: string]: unknown }
   | {
       ok: false;
-      errorCode?: 'PERMISSION_DENIED' | 'INVALID_REQUEST' | 'HOST_NOT_READY' | 'INTERNAL';
+      errorCode?: 'PERMISSION_DENIED' | 'INVALID_REQUEST' | 'HOST_NOT_READY' | 'EXTENSION_UNAVAILABLE' | 'INTERNAL';
       error?: string;
       message: string;
       execution?: 'not_executed' | 'executed' | 'unknown';

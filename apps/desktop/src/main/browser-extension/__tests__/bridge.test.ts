@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BrowserExtensionBridge, type BrowserExtensionRelayNotice } from '../bridge';
 import {
+  browserExtensionSite,
   checkBrowserExtensionTarget,
   normalizeBrowserExtensionHost,
   redactBrowserUrl,
@@ -63,6 +64,7 @@ interface ClientOptions {
   origin?: string;
   paired?: boolean;
   native?: boolean;
+  capabilities?: string;
 }
 
 async function fixture(
@@ -103,6 +105,7 @@ async function fixture(
       'X-My-Browser-Version': WIRE,
       'X-My-Browser-Family': browser,
       'X-My-Browser-Key': key.publicKey,
+      ...(opts.capabilities ? { 'X-My-Browser-Capabilities': opts.capabilities } : {}),
       ...(session ? { 'X-My-Browser-Session': session } : {}),
       ...extra,
     });
@@ -193,6 +196,31 @@ it('retains connection history and logs expiry/reconnection without credentials'
 });
 
 describe('policy · 地址校验与 URL 脱敏', () => {
+  it('treats only www/m/mobile prefixes as the same site without a public suffix list', () => {
+    for (const url of ['https://shop.test/a', 'http://www.shop.test/b', 'https://m.shop.test/', 'https://SHOP.test./c'])
+      expect(browserExtensionSite(url), url).toBe('shop.test');
+    expect(browserExtensionSite('https://www.example.co.uk/x')).toBe('example.co.uk');
+    expect(browserExtensionSite('https://evil.co.uk/')).toBe('evil.co.uk');
+    expect(browserExtensionSite('https://accounts.shop.test/')).toBe('accounts.shop.test');
+    expect(browserExtensionSite('https://www.test/')).toBe('www.test');
+    expect(browserExtensionSite('http://10.0.0.1:8080/')).toBe('10.0.0.1');
+    for (const bad of ['chrome://settings', 'file:///etc/passwd', 'not a url', 42])
+      expect(browserExtensionSite(bad)).toBeNull();
+  });
+
+  it('accepts guard:true only on page actions', () => {
+    const base = { url: 'https://example.test', tabId: 1 };
+    for (const [action, extra] of [
+      ['click', { selector: 'button' }],
+      ['press', { key: 'Enter' }],
+      ['navigate', {}],
+      ['open', {}],
+    ] as const) expect(() => validateBrowserExtensionJob(action, { ...base, ...extra, guard: true })).not.toThrow();
+    expect(() => validateBrowserExtensionJob('snapshot', { ...base, guard: true })).toThrow(/guard/);
+    expect(() => validateBrowserExtensionJob('evaluate', { ...base, fn: '() => 1', guard: true })).toThrow(/guard/);
+    expect(() => validateBrowserExtensionJob('click', { ...base, selector: 'button', guard: false })).toThrow(/guard/);
+  });
+
   it('validates the pieces of a large upload before they are queued', () => {
     const base = { url: 'https://example.test', tabId: 1, selector: 'input' };
     for (const payload of [
@@ -440,6 +468,62 @@ describe('bridge · 连接与身份', () => {
 });
 
 describe('bridge · 作业生命周期', () => {
+  it('sends guarded page actions only to extensions that advertise page-guard-v1', async () => {
+    const { bridge, client } = await fixture();
+    const old = await client({ paired: true });
+    await old.health();
+    expect(bridge.connectedClients()[0].capabilities).toEqual([]);
+    expect(await bridge.act('click', { url: 'https://example.test', selector: 'button', tabId: 7, guard: true }, { taskId: 'side-1' }))
+      .toMatchObject({ ok: false, error: 'PAGE_GUARD_UNSUPPORTED', execution: 'not_executed' });
+    expect((await old.request('/poll')).job).toBeNull();
+
+    const current = await client({ paired: true, capabilities: 'learning-v1, page-guard-v1,Bad Cap' });
+    await current.health();
+    expect(bridge.connectedClients().find((c) => c.id === current.id)?.capabilities).toEqual(['learning-v1', 'page-guard-v1']);
+    const pending = bridge.act(
+      'click',
+      { url: 'https://example.test', selector: 'button', tabId: 7, guard: true, browser: current.id },
+      { taskId: 'side-1' },
+    );
+    const { job } = await current.request('/poll');
+    expect(job).toMatchObject({ action: 'click', taskId: 'side-1', payload: { guard: true, tabId: 7 } });
+    await current.request('/ack', { id: job.id });
+    await current.request('/result', {
+      id: job.id,
+      result: { ok: false, error: 'CONFIRMATION_REQUIRED', message: 'Needs the user.', execution: 'not_executed',
+        kind: 'purchase', label: 'Place order', site: 'example.test' },
+    });
+    expect(await pending).toMatchObject({
+      ok: false, error: 'CONFIRMATION_REQUIRED', execution: 'not_executed', kind: 'purchase', label: 'Place order', site: 'example.test',
+    });
+  });
+
+  it('refuses a leased job at authorize time once its tab has left the lease site', async () => {
+    const { bridge, client } = await fixture();
+    const c = await client({ paired: true, capabilities: 'page-guard-v1' });
+    await c.health();
+    const run = async (pageUrl: string) => {
+      const pending = bridge.act(
+        'click',
+        { url: 'https://shop.test/cart', selector: 'button', tabId: 7, guard: true },
+        { taskId: 'side-1', site: 'shop.test' },
+      );
+      const { job } = await c.request('/poll');
+      await c.request('/ack', { id: job.id });
+      const authorized = await c.request('/authorize', { id: job.id, url: pageUrl });
+      if (authorized.ok) await c.request('/result', { id: job.id, result: { ok: true, execution: 'executed' } });
+      return { authorized, result: await pending };
+    };
+
+    const moved = await run('https://bank.test/transfer');
+    expect(moved.authorized).toMatchObject({ status: 403, error: 'PAGE_LEASE_ENDED' });
+    expect(moved.result).toMatchObject({ ok: false, error: 'PAGE_LEASE_ENDED', execution: 'not_executed' });
+
+    const stayed = await run('https://www.shop.test/cart?step=2');
+    expect(stayed.authorized).toMatchObject({ ok: true });
+    expect(stayed.result).toMatchObject({ ok: true, execution: 'executed' });
+  });
+
   it('drains an accepted action before update without replaying or accepting another click', async () => {
     const { bridge, ready } = await fixture();
     const c = await ready();

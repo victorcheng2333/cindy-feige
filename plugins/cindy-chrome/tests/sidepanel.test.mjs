@@ -1,4 +1,4 @@
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir, homedir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -24,7 +24,25 @@ if (!chrome) {
   console.error('No Chrome found. Set CHROME_BIN to a Chrome or chrome-headless-shell binary.');
   process.exit(1);
 }
-const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html']];
+// The page risk check compares sites, which a file:// page does not have: it is served over http.
+const pluginRoot = join(here, '..');
+const server = spawn(process.execPath, ['-e', `
+  const http = require('http'), fs = require('fs'), path = require('path'), root = process.argv[1];
+  http.createServer((req, res) => {
+    const file = path.join(root, decodeURIComponent(new URL(req.url, 'http://local').pathname));
+    if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+    fs.readFile(file, (error, body) => {
+      if (error) { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, {'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript'});
+      res.end(body);
+    });
+  }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });
+`, pluginRoot], {stdio: ['ignore', 'pipe', 'inherit']});
+const port = await new Promise(resolve => server.stdout.once('data', data => resolve(Number(String(data).trim()))));
+const address = page => page.startsWith('http:')
+  ? `http://127.0.0.1:${port}/tests/sidepanel/${page.slice(5)}`
+  : pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : '');
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html']];
 let n = 0, failed = false;
 for (const [name, page] of pages) {
   const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));
@@ -32,7 +50,7 @@ for (const [name, page] of pages) {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
       `--user-data-dir=${profile}`, '--virtual-time-budget=150000', '--dump-dom',
-      pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : ''),
+      address(page),
     ], {encoding: 'utf8', timeout: 60000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');
     const report = (match?.[1] || '').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
@@ -51,4 +69,5 @@ for (const [name, page] of pages) {
     rmSync(profile, {recursive: true, force: true});
   }
 }
+server.kill();
 process.exit(failed ? 1 : 0);

@@ -12,7 +12,7 @@ const fail = (error,message,execution = 'not_executed') => ({ok:false,error,mess
 // still, answers with nothing). Any other failure (HOST_NOT_READY while the bridge starts,
 // PERMISSION_DENIED while the plugin is being enabled, a pipe timeout) is not remembered, so the next
 // call asks again instead of starting the worker bridge and competing with the host for its ports.
-const HOST_KINDS={status:'status',act:'act',setTrustedClients:'setTrustedClients',learningActive:'relayActive',learningProgress:'relayProgress',learningResult:'relayResult'};
+const HOST_KINDS={status:'status',act:'act',setTrustedClients:'setTrustedClients',learningActive:'relayActive',learningProgress:'relayProgress',learningResult:'relayResult',leaseTab:'leaseTab',releaseTab:'releaseTab'};
 let hostBridge=null;
 async function hostRequest(kind,params = {},reach = 'not_executed') {
   let r;
@@ -272,7 +272,7 @@ async function sidePanelFavorite(mutation) {
 }
 async function getLearningService() {
   if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
-    const binding=(field,kind)=>adapter.createTranslationTask({tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
+    const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
       // An agent at work (searching, running commands) needs longer than a translation; this still ends
       // well inside the time Cindy keeps a side panel request open.
       ...(kind==='chat'?{timeout:2*globalThis.CindyLearning.learningTiming.model}:{}),
@@ -281,7 +281,7 @@ async function getLearningService() {
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat');
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url)=>hostRequest('leaseTab',{taskId,tabId,...(url?{url}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);

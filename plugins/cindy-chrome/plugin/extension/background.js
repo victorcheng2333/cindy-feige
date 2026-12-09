@@ -278,7 +278,7 @@ function normalizeJobTaskId(value) {
 }
 function agentMarkMessage(tabId,until) {
   const ms = until - Date.now();
-  return agentMarkUntil.get(tabId) === until && !agentMarkHidden.has(tabId) && ms > 0 && {type:'cindy-agent-mark',ms,...(agentMarkTasks.has(tabId) ? {task:true} : {})};
+  return agentMarkUntil.get(tabId) === until && !agentMarkHidden.has(tabId) && ms > 0 && {type:'cindy-agent-mark',ms,...(agentMarkTasks.has(tabId) ? {task:true} : {}),...(chatService.busyOn(tabId) ? {panel:true} : {})};
 }
 // mode: undefined shows (or extends) the mark, 'hidden' hides it for a capture, 'clear' ends it now.
 // taskId: string sets the owning task, null clears any previous task, undefined keeps the existing task (e.g. screenshot restore).
@@ -373,6 +373,12 @@ async function runPageOperation(job,tabId,documentId,url,tabUrl,target) {
   const key = job.id+'|'+documentId;
   targets.set(key,{url,authorizeUrl:url.startsWith('about:') ? tabUrl : url,target,tabId,documentId});
   try {
+    if (job.payload?.guard === true) {
+      await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},world:'ISOLATED',files:['page-risk.js']});
+      // A step the user allowed from the side panel, or none: a stale allowance never stays in the page.
+      const granted = chatService.allowanceFor(tabId,siteOfUrl(tabUrl));
+      await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},world:'ISOLATED',func:allowed => { globalThis.__cindyAllowed = allowed; },args:[granted]});
+    }
     const out = await chrome.scripting.executeScript({target:{tabId,documentIds:[documentId]},world:'ISOLATED',func:pageOperation,args:[job]});
     return out?.[0]?.documentId === documentId ? out[0].result : null;
   } finally { targets.delete(key); }
@@ -410,6 +416,16 @@ async function childFrames(tabId,documentId) {
 // The document an action belongs to: the one whose ref table holds its ref(s), or whose upload transfer or
 // selector match it. A drag has two ends; both must live in the same document, because one synthetic gesture
 // cannot span two documents. A selector end belongs to the top document, as selectors always do.
+// Two addresses are on one site when their hosts match after a leading www, m or mobile, as on the desktop.
+function siteOfUrl(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/,''), labels = host.split('.');
+    return labels.length > 2 && ['www','m','mobile'].includes(labels[0]) ? labels.slice(1).join('.') : host;
+  } catch { return null; }
+}
+function guardedRefusal(url,kind,label) {
+  return {ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind,label,site:siteOfUrl(url) || '',message:'This step has consequences ('+kind+': '+label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.'};
+}
 async function frameForAction(job,tabId,documentId) {
   const a = job.payload;
   const upload = job.action === 'upload';
@@ -728,7 +744,7 @@ async function fetchJSON(base,path,session,body,timeout = 5000,version = wireVer
   try { return await withDeadline((async () => {
     const boot = await bootId();
     const response = await fetch(base+path,{method:body === undefined ? 'GET' : 'POST',
-      headers:{...(boot ? {'X-My-Browser-Boot':boot} : {}),'X-My-Browser-Extension':chrome.runtime.id,'X-My-Browser-Origin':chrome.runtime.getURL('').replace(/\/$/,''),'X-My-Browser-Client':clientId,'X-My-Browser-Family':family,'X-My-Browser-Version':version,'X-My-Browser-Installed-Version':VERSION,...(auth.publicKey ? {'X-My-Browser-Key':auth.publicKey} : {}),...(auth.learningChallenge ? {'X-My-Browser-Learning-Challenge':auth.learningChallenge} : {}),...(auth.proof ? {'X-My-Browser-Proof':auth.proof} : {}),...(session ? {'X-My-Browser-Session':session} : {}),...(body === undefined ? {} : {'Content-Type':'application/json'})},
+      headers:{...(boot ? {'X-My-Browser-Boot':boot} : {}),'X-My-Browser-Extension':chrome.runtime.id,'X-My-Browser-Origin':chrome.runtime.getURL('').replace(/\/$/,''),'X-My-Browser-Client':clientId,'X-My-Browser-Capabilities':'page-guard-v1','X-My-Browser-Family':family,'X-My-Browser-Version':version,'X-My-Browser-Installed-Version':VERSION,...(auth.publicKey ? {'X-My-Browser-Key':auth.publicKey} : {}),...(auth.learningChallenge ? {'X-My-Browser-Learning-Challenge':auth.learningChallenge} : {}),...(auth.proof ? {'X-My-Browser-Proof':auth.proof} : {}),...(session ? {'X-My-Browser-Session':session} : {}),...(body === undefined ? {} : {'Content-Type':'application/json'})},
       ...(body === undefined ? {} : {body:JSON.stringify(body)}),signal:controller.signal}).catch(()=>{throw Error('BRIDGE_REQUEST_FAILED');});
     const data = await response.json().catch(()=>{throw Error('BRIDGE_REQUEST_FAILED');});
     if (!response.ok) throw new Error(data.error || 'BRIDGE_REQUEST_FAILED');
@@ -912,6 +928,22 @@ async function pageOperation(job) {
   // (2026-10-30: no capability limits of our own; safety is the task's permission mode and review).
   // Only hidden inputs stay out of refs, extract and text: they are not part of the page a user sees.
   const sensitive = el => el.matches('input[type=hidden]');
+  // What a control currently holds, so the agent can check its own steps: whether a text field is
+  // empty, whether a box is ticked, which option is chosen. A field's or editor's own text is not
+  // listed here or used as its name (the page text read still shows what is on screen).
+  const controlState = el => {
+    const aria = el.getAttribute('aria-checked');
+    if (el instanceof HTMLInputElement && ['checkbox','radio'].includes(el.type)) return el.checked ? ' (checked)' : ' (not checked)';
+    if (aria === 'true' || aria === 'false') return aria === 'true' ? ' (checked)' : ' (not checked)';
+    if (el instanceof HTMLSelectElement) {
+      const chosen = [...el.selectedOptions].map(o => (o.label || o.textContent || '').replace(/\s+/g,' ').trim().slice(0,60)).filter(Boolean);
+      return chosen.length ? ' (selected: '+chosen.join(', ')+')' : ' (nothing selected)';
+    }
+    const typed = el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !['button','submit','reset','image','file','checkbox','radio','range','color','hidden'].includes(el.type));
+    if (typed) return (el.type === 'password' ? ' [password]' : '')+(el.value ? ' (filled)' : ' (empty)');
+    if (el.isContentEditable) return el.textContent.trim() ? ' (filled)' : ' (empty)';
+    return '';
+  };
   // Rendered-text extraction that never touches the live DOM: removing and re-inserting nodes fires
   // custom element lifecycle callbacks and MutationObserver, which would make a plain read mutate the
   // page. Rendering is approximated by skipping non-rendered and sensitive subtrees.
@@ -981,6 +1013,23 @@ async function pageOperation(job) {
     return parts.join('').replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
   }
   let started = false;
+  // A guarded job (the side panel's agent on the user's own tab) takes low-risk steps only. A step with
+  // consequences, such as sending, buying, deleting, signing in or typing a secret, is not taken: the
+  // result says what it was, and the user does that step.
+  const guarded = job.payload?.guard === true;
+  // page-risk.js is injected before a guarded job; without it, nothing is taken.
+  let allowedByUser = false, approval = null;
+  const riskOf = (node,kind) => {
+    if (!guarded) return null;
+    const R = globalThis.CindyPageRisk;
+    if (!R) return {kind:'unchecked',label:'the safety check is missing'};
+    const risk = R.classify(node,kind,a);
+    if (!risk) return null;
+    if (R.allowOnce?.(risk,node,kind,a)) { allowedByUser = true; return null; }
+    approval = R.remember?.(risk,node,kind,a) || null;
+    return risk;
+  };
+  const refused = risk => ({ok:false,error:'CONFIRMATION_REQUIRED',execution:'not_executed',kind:risk.kind,label:risk.label,site:location.hostname,...(approval ? {approval} : {}),message:'This step has consequences ('+risk.kind+': '+risk.label+') and was not taken. '+(approval ? 'The side panel now asks the user whether to allow it. Do not retry it or work around it: say in one sentence what it would do. If the user allows it, you will get a message saying so, and may then take this same step once.' : 'Ask the user to do it themselves; do not retry it or work around it.')});
   try {
     if (['snapshot','text','extract','content'].includes(action)) {
       const begin = performance.now();
@@ -1128,8 +1177,9 @@ async function pageOperation(job) {
       for (const el of nodes) {
         if (!visible(el) || sensitive(el)) continue;
         const ref = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2,'0')).join(''); refs.set(ref,el);
-        const name = String(el.getAttribute('aria-label') || el.getAttribute('placeholder') || readableText(el,120) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
-        const line = '['+ref+'] '+(el.getAttribute('role') || el.tagName.toLowerCase())+' '+name;
+        const editable = el.isContentEditable || el instanceof HTMLTextAreaElement;
+        const name = String(el.getAttribute('aria-label') || el.getAttribute('placeholder') || (editable ? '' : readableText(el,120)) || el.getAttribute('title') || '').replace(/\s+/g,' ').slice(0,120);
+        const line = '['+ref+'] '+(el.getAttribute('role') || el.tagName.toLowerCase())+' '+name+controlState(el);
         if (length+line.length > lengthMax || elements.length >= elementMax) { truncated = true; refs.delete(ref); break; }
         elements.push(line); length += line.length;
       }
@@ -1161,8 +1211,10 @@ async function pageOperation(job) {
     }
     const snapshot = globalThis.__myBrowserSnapshot;
     let el = a.ref ? (snapshot?.url === location.href ? snapshot.refs.get(a.ref) : null) : a.selector ? document.querySelector(a.selector) : null;
+    let readback = {};
     if (a.ref && (!el || !el.isConnected)) return fail('STALE_REF','This ref is stale. Take a new snapshot; do not reuse old refs.');
     if (action === 'upload') {
+      if (guarded) return refused({kind:'upload',label:'file upload'});
       // File inputs are often hidden behind a styled button: accept the input, a control containing it,
       // or the page's only file input.
       const only = document.querySelectorAll('input[type=file]');
@@ -1180,6 +1232,7 @@ async function pageOperation(job) {
       return {ok:true,execution:'executed',url:location.href,kind:'upload',files:[...input.files].map(f => ({name:f.name,size:f.size}))};
     }
     if (action === 'clickCoords' || action === 'drag') {
+      if (action === 'drag') { const risk = riskOf(null,'drag'); if (risk) return refused(risk); }
       const button = a.button === 'right' ? 2 : a.button === 'middle' ? 1 : 0;
       const mods = new Set(a.modifiers || []), mac = /Mac/.test(navigator.platform);
       const keys = {altKey:mods.has('Alt'),shiftKey:mods.has('Shift'),ctrlKey:mods.has('Control') || (!mac && mods.has('ControlOrMeta')),metaKey:mods.has('Meta') || (mac && mods.has('ControlOrMeta'))};
@@ -1210,12 +1263,15 @@ async function pageOperation(job) {
         // A ref or selector clicks the element's centre (double, right and modified clicks on elements).
         const p = el ? point(a.ref,a.selector) : {x:a.x,y:a.y}, target = hit(p);
         if (!target) return fail('ELEMENT_NOT_FOUND','Nothing is at those coordinates in the visible viewport.');
+        if (guarded && (a.doubleClick || button !== 0 || mods.size)) return refused({kind:'action',label:'a double, right, middle or modified click'});
+        const risk = riskOf(target,'clickCoords');
+        if (risk) return refused(risk);
         started = true;
         for (const type of ['pointerdown','mousedown','pointerup','mouseup']) fire(type,p,target);
         if (button === 2) fire('contextmenu',p,target);
         else { fire('click',p,target); if (a.doubleClick) { fire('click',p,target); fire('dblclick',p,target); } }
         target.focus?.();
-        return {ok:true,execution:'executed',url:location.href,kind:'clickCoords',target:(target.tagName || '').toLowerCase(),note:'Synthetic pointer events; sites that require trusted input may ignore them.'};
+        return {ok:true,execution:'executed',url:location.href,kind:'clickCoords',target:(target.tagName || '').toLowerCase(),note:'Synthetic pointer events; sites that require trusted input may ignore them.',...(allowedByUser ? {allowedByUser:true} : {})};
       }
       const from = point(a.startRef,a.startSelector,a.startX,a.startY), to = point(a.endRef,a.endSelector,a.endX,a.endY);
       if (!from || !to) return fail('STALE_REF','A drag endpoint is stale. Take a new snapshot.');
@@ -1237,6 +1293,8 @@ async function pageOperation(job) {
       if (action === 'press' && !el) el = document.activeElement;
       if (!el || !el.isConnected || !visible(el)) return fail('ELEMENT_NOT_FOUND','Read the page again and choose a visible element.');
       if (el.disabled) return fail('ELEMENT_DISABLED','This element is disabled.');
+      const risk = riskOf(el,action);
+      if (risk) return refused(risk);
       // A user's click is a sequence, not one event: menus and other widgets often open on pointerdown or
       // mousedown and ignore a lone click() (2026-11-03: ChatGPT's profile menu stayed shut). The order
       // follows Chrome's, so widgets that handle both pointer and click events see what a user sends.
@@ -1257,6 +1315,11 @@ async function pageOperation(job) {
         // No automatic Enter afterwards: a page may update its state later than we can tell, and a second
         // toggle would close what the click just opened. The caller reads the page and chooses the keyboard.
         if (el.isConnected) el.click();
+        // A followed link loads after this reply, which still carries the old address: say so, or the agent
+        // reads the unchanged URL as a click that did nothing and works around it.
+        const link = el.closest?.('a[href]');
+        if (link && /^https?:$/.test(link.protocol) && !link.hasAttribute('download') && !['_blank','_new'].includes((link.target || '').toLowerCase()) && link.href.split('#')[0] !== location.href.split('#')[0])
+          readback = {followsLink:link.href.slice(0,2048),note:'The link is loading in this tab; this reply was sent before it arrived. Read the page again to see it.'};
       }
       else if (action === 'hover') { started = true; approach(); }
       else if (action === 'select') {
@@ -1271,6 +1334,8 @@ async function pageOperation(job) {
         if (el.isContentEditable) el.textContent = a.text;
         else Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,'value').set.call(el,a.text);
         el.dispatchEvent(new Event('input',{bubbles:true})); el.dispatchEvent(new Event('change',{bubbles:true}));
+        const now = el.isContentEditable ? el.textContent : el.value;
+        readback = now === a.text ? {fieldHolds:'exactly the typed text'} : {fieldHolds:'different text',fieldLength:String(now || '').length,note:'The page changed what was typed (formatting, a length limit or a script). Read the page again before relying on it.'};
         if (a.submit) {
           // One submission mechanism, never both synthetic Enter and requestSubmit (double-send).
           if (el.form) el.form.requestSubmit();
@@ -1297,7 +1362,7 @@ async function pageOperation(job) {
         else for (const type of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(type,{key,code,keyCode,which:keyCode,bubbles:true,cancelable:true,composed:true,...modKeys}));
       } else return fail('INVALID_ACTION','Unsupported page action.');
     }
-    return {ok:true,execution:'executed',url:location.href,kind:action,note:'DOM action dispatched, not proof of business success. Read the page to verify. Synthetic keyboard/hover events may be ignored by sites requiring trusted input.'};
+    return {ok:true,execution:'executed',url:location.href,kind:action,note:'DOM action dispatched, not proof of business success. Read the page to verify. Synthetic keyboard/hover events may be ignored by sites requiring trusted input.',...readback,...(allowedByUser ? {allowedByUser:true} : {})};
   } catch {
     return fail('PAGE_OPERATION_FAILED',started ? 'The page operation was interrupted. Check the actual page before repeating it.' : 'Check the CSS selector and page state, then read again.',started ? 'unknown' : 'not_executed');
   }
@@ -1389,10 +1454,16 @@ async function tabAction(job,tab,policy) {
     await markAgentTab(tab.id,'hidden');
     let dataUrl;
     try {
+      // Chrome captures whichever tab its window shows: if the user switched tabs meanwhile (a retry waits),
+      // the picture would be of another page, so it is checked before and after.
+      const stillShown = async () => { const now = await chrome.tabs.get(tab.id).catch(() => null); return !!now?.active && now.windowId === tab.windowId; };
+      const switched = () => fail('TAB_NOT_VISIBLE','The user switched to another tab before the capture finished. Nothing was captured; ask again or read the page as text.');
       for (let attempt = 0; ; attempt++) {
+        if (!await stillShown()) return switched();
         try { dataUrl = await withDeadline(chrome.tabs.captureVisibleTab(tab.windowId,{format,...(format === 'jpeg' ? {quality:85} : {})}),12000,Error('SCREENSHOT_TIMEOUT')); break; }
         catch (e) { if (attempt >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(e.message)) throw e; await sleep(550); }
       }
+      if (!await stillShown()) return switched();
     } finally {
       if (reminimize) await chrome.windows.update(tab.windowId,{state:'minimized'}).catch(() => {});
       markAgentTab(tab.id,undefined,jobTaskId);
@@ -1628,6 +1699,8 @@ async function handle(job,policy,target) {
     // Tab-level actions need no page script: answer them before injecting anything.
     const direct = await tabAction(job,actual,policy);
     if (direct) return direct;
+    // The side panel's agent never uploads, whichever way the files would arrive.
+    if (job.payload?.guard === true && job.action === 'upload') return guardedRefusal(actual.url,'upload','file upload');
     // Paths need the debugger; files that do not fit one job arrive in pieces (see chunkedUpload).
     if (job.action === 'upload' && job.payload.paths?.length) {
       if (await debuggerAllowed()) { injecting = true; return await debuggerUpload(actual,job.payload); }
@@ -1657,10 +1730,20 @@ async function handle(job,policy,target) {
     const frame = await frameForAction(job,tab.id,documentId);
     if (frame?.conflict) return fail('CROSS_FRAME_DRAG','The two drag endpoints are in different frames. A drag has to start and end in one frame; use coordinates in that frame, or another way to do it.');
     if (frame && !P.check(policy,job.action,frame.url.startsWith('about:') ? actual.url : frame.url).ok) return fail('REDIRECT_BLOCKED','This frame is on a blocked site. No action was taken.');
+    // The side panel's agent works on this site only, not inside a frame from elsewhere.
+    if (job.payload?.guard === true && frame && !frame.url.startsWith('about:') && siteOfUrl(frame.url) !== siteOfUrl(actual.url))
+      return guardedRefusal(actual.url,'frame','a part of the page from another site');
     const inFrame = done => frame && done?.url ? {...done,url:actual.url,frameUrl:frame.url} : done;
     if (job.action === 'upload' && job.payload.op) return inFrame(await chunkedUpload(tab.id,frame?.documentId || documentId,job.payload,() => fetchJSON(target.base,'/authorize',target.session,{id:job.id,url:(frame && !frame.url.startsWith('about:') ? frame.url : actual.url).slice(0,PAGE_URL_MAX),dispatch:true})));
     const raw = inFrame(await runPageOperation(job,tab.id,frame?.documentId || documentId,frame?.url || actual.url,actual.url,target));
     const result = sanitizeResult(raw);
+    // A refused step goes to the side panel for the user's OK; an allowed one has been spent.
+    if (job.payload?.guard === true && result?.error === 'CONFIRMATION_REQUIRED') {
+      const asked = !!result.approval && chatService.needsApproval(tab.id,{kind:result.kind,label:result.label,site:siteOfUrl(actual.url),token:result.approval});
+      delete result.approval;
+      if (!asked) result.message = 'This step has consequences ('+result.kind+': '+result.label+') and was not taken. Ask the user to do it themselves; do not retry it or work around it.';
+    }
+    if (job.payload?.guard === true && result?.allowedByUser === true) chatService.allowanceUsed(tab.id);
     if (!result) return fail('NO_PAGE_RESULT','Chrome returned no result. Check the page before repeating an interaction.',failureState());
     if (result.url && !P.check(policy,job.action,result.url).ok) return fail('REDIRECT_BLOCKED','The page moved to a blocked site. No content is returned; verify the action manually.',failureState());
     return result?.error && navigating ? {...result,execution:'unknown'} : result;
@@ -2040,6 +2123,8 @@ async function learningRequest(message,sender) {
     await checkCurrent();
     const deadline=Date.now()+globalThis.CindyLearning.learningRequestTimeout(request);let lastProgress;
     await learningFetch(target,'/learning/start',{id,request},()=>checkCurrent(),deadline);
+    // A side panel answer is about the page as it was sent; the agent may then move the tab on.
+    if(request.op==='conversation'&&request.scenario==='webpage-chat')page=null;
     while(Date.now()<deadline) {
       await checkCurrent();
       const result=await learningFetch(target,'/learning/result',{id},()=>checkCurrent(),deadline);
@@ -2144,6 +2229,10 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   }
   if(message?.type==='cindy-open-agent-task'&&sender.frameId===0&&sender.tab?.id!=null) {
     openAgentTask(sender.tab.id).then(reply,()=>reply({ok:false,error:'OPEN_TASK_FAILED'}));return true;
+  }
+  if(message?.type==='cindy-stop-panel-agent'&&sender.frameId===0&&sender.tab?.id!=null) {
+    const tabId=sender.tab.id;
+    chatService.stopOn(tabId).then(stopped=>{if(stopped)markAgentTab(tabId,'clear',null);reply({ok:stopped});},()=>reply({ok:false}));return true;
   }
   if(message?.type==='cindy-ui-locale'&&typeof message.locale==='string') {
     // Cindy's interface language, reported by a content script: names the agent's tab group.
