@@ -3143,6 +3143,59 @@ describe('GoalController', () => {
     expect(local.session.sends).toHaveLength(0);
   });
 
+  it('shows a manual Resume as active while the running turn finishes, then starts the goal turn', async () => {
+    let sessionInTurn = true;
+    const local = makeController({ isSessionInTurn: () => sessionInTurn });
+    await local.storage.set(seededGoal({ status: 'blocked', lastReason: 'needs the browser switched' }));
+
+    await local.controller.resumeGoal('s1');
+
+    expect((await local.storage.get('s1'))?.status).toBe('blocked');
+    expect(local.updates[local.updates.length - 1]?.goal).toMatchObject({
+      status: 'active',
+      lastReason: null,
+    });
+    const stored = await local.controller.getStatus('s1');
+    expect(stored).toMatchObject({ status: 'blocked' });
+    expect(local.controller.presentStatus(stored)).toMatchObject({ status: 'active', lastReason: null });
+    expect(local.session.sends).toHaveLength(0);
+
+    sessionInTurn = false;
+    await local.controller.maybeContinueActiveGoal('s1');
+    await tick();
+
+    expect((await local.storage.get('s1'))?.status).toBe('active');
+    expect(local.updates[local.updates.length - 1]?.goal?.status).toBe('active');
+    expect(local.session.sends).toHaveLength(1);
+  });
+
+  it('restores the waiting status when Stop cancels a manual Resume shown as active', async () => {
+    const local = makeController({ isSessionInTurn: () => true });
+    await local.storage.set(seededGoal({ status: 'blocked', lastReason: 'needs the browser switched' }));
+
+    await local.controller.resumeGoal('s1');
+    await local.controller.pauseGoal('s1');
+
+    expect(local.updates[local.updates.length - 1]?.goal).toMatchObject({
+      status: 'blocked',
+      lastReason: 'needs the browser switched',
+    });
+    expect(local.controller.presentStatus(await local.controller.getStatus('s1'))).toMatchObject({
+      status: 'blocked',
+    });
+  });
+
+  it('clears a Goal with a pending manual Resume without flashing its old waiting status', async () => {
+    const local = makeController({ isSessionInTurn: () => true });
+    await local.storage.set(seededGoal({ status: 'blocked', lastReason: 'needs the browser switched' }));
+
+    await local.controller.resumeGoal('s1');
+    const updatesBeforeClear = local.updates.length;
+    await local.controller.clearGoal('s1');
+
+    expect(local.updates.slice(updatesBeforeClear)).toEqual([{ sessionId: 's1', goal: null }]);
+  });
+
   it('lets session teardown cancel a deferred Resume timer before a reused id goes idle', async () => {
     let sessionInTurn = true;
     const local = makeController({ isSessionInTurn: () => sessionInTurn });

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   awaitReady: vi.fn(),
   setGoal: vi.fn(),
   getStatus: vi.fn(),
+  presentStatus: vi.fn((goal: unknown) => goal),
   resumeOnOpen: vi.fn(),
   resumeGoal: vi.fn(),
   updateGoal: vi.fn(),
@@ -38,7 +39,8 @@ vi.mock('electron', () => ({
 
 vi.mock('../../goal-host/index.js', () => {
   const read = () => mocks.controllerAvailable ? {
-    setGoal: mocks.setGoal, getStatus: mocks.getStatus, resumeOnOpen: mocks.resumeOnOpen,
+    setGoal: mocks.setGoal, getStatus: mocks.getStatus, presentStatus: mocks.presentStatus,
+    resumeOnOpen: mocks.resumeOnOpen,
     resumeGoal: mocks.resumeGoal, updateGoal: mocks.updateGoal,
   } : null;
   return {
@@ -216,6 +218,19 @@ describe('goal update IPC errors', () => {
     expect(result).toEqual(active);
     expect(mocks.resumeOnOpen).toHaveBeenCalledWith('s1', { waitForDispatch: false });
     expect(mocks.getStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns the status as presented while a manual resume waits for the running turn', async () => {
+    const blocked = { sessionId: 's1', status: 'blocked', lastReason: 'needs input' };
+    const presented = { sessionId: 's1', status: 'active', lastReason: null };
+    mocks.getStatus.mockResolvedValueOnce(blocked);
+    mocks.presentStatus.mockReturnValueOnce(presented);
+
+    const result = await handlerFor(MAKER_INVOKE.GOAL_GET_STATUS)({}, 's1');
+
+    expect(result).toEqual(presented);
+    expect(mocks.presentStatus).toHaveBeenCalledWith(blocked);
+    expect(mocks.resumeOnOpen).not.toHaveBeenCalled();
   });
 
   it('maps an internal dormant recovery read failure to sanitized INTERNAL', async () => {

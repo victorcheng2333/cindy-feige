@@ -136,7 +136,7 @@ export function registerGoalHandlers(): void {
       }
       status = await readGoalStatusForIpc(controller, id);
     }
-    return status;
+    return controller.presentStatus(status);
   });
 
   ipcMain.handle(MAKER_INVOKE.GOAL_PAUSE, async (_e, sessionId: unknown) => {

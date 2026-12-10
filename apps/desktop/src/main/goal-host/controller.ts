@@ -331,6 +331,16 @@ function freshTurn(
   };
 }
 
+interface DeferredManualResume {
+  boundary: TurnAccumulator;
+  usageResetAt: number | null;
+  presented: GoalState;
+}
+
+function isManuallyResumableStatus(status: GoalState['status']): boolean {
+  return status === 'paused' || status === 'blocked' || status === 'usageLimited';
+}
+
 export class GoalController {
   private readonly unsubscribers = new Map<string, () => void>();
   private readonly dormantGoals = new Set<string>();
@@ -361,10 +371,7 @@ export class GoalController {
     string,
     ReturnType<typeof setTimeout>
   >();
-  private readonly deferredManualResumeContexts = new Map<
-    string,
-    { boundary: TurnAccumulator; usageResetAt: number | null }
-  >();
+  private readonly deferredManualResumeContexts = new Map<string, DeferredManualResume>();
   private readonly consecutiveOverloadTurns = new Map<string, number>();
   private readonly networkOutageState = new Map<
     string,
@@ -999,7 +1006,7 @@ export class GoalController {
     this.clarificationApplied.delete(sessionId);
     this.consecutiveOverloadTurns.delete(sessionId);
     this.networkOutageState.delete(sessionId);
-    this.cancelDeferredManualResume(sessionId);
+    this.dropDeferredManualResume(sessionId);
     this.cancelUsageResume(sessionId);
     const hasActiveGoalTurn = this.goalTurnsInFlight.has(sessionId);
     const previousBoundary = this.turns.get(sessionId);
@@ -1159,7 +1166,7 @@ export class GoalController {
           if (this.turns.get(sessionId) === lookupBoundary) this.turns.delete(sessionId);
           return;
         }
-        this.completeDeferredManualResume(sessionId);
+        this.cancelDeferredManualResume(sessionId);
         this.cancelUsageResume(sessionId);
         await this.blockDispatchFailure(
           sessionId,
@@ -1206,7 +1213,7 @@ export class GoalController {
       }
       return;
     }
-    if (!opts?.auto) this.completeDeferredManualResume(sessionId);
+    if (!opts?.auto) this.dropDeferredManualResume(sessionId);
     this.cancelUsageResume(sessionId);
     const resumedBoundary = freshTurn(
       false,
@@ -1245,9 +1252,7 @@ export class GoalController {
     sessionId: string,
     opts?: { restoreUsageResume?: boolean },
   ): void {
-    this.clearDeferredManualResumeRetry(sessionId);
-    const context = this.deferredManualResumeContexts.get(sessionId);
-    this.deferredManualResumeContexts.delete(sessionId);
+    const context = this.dropDeferredManualResume(sessionId);
     if (!context) return;
     if (
       opts?.restoreUsageResume &&
@@ -1262,6 +1267,7 @@ export class GoalController {
     ) {
       this.scheduleUsageResume(sessionId, context.usageResetAt);
     }
+    this.emit(context.presented);
   }
 
   async getStatus(sessionId: string): Promise<GoalStatusPayload | null> {
@@ -1269,6 +1275,12 @@ export class GoalController {
     const state = await this.deps.storage.get(sessionId);
     if (this.disposed) return null;
     return state ? toPayload(state) : null;
+  }
+
+  presentStatus(goal: GoalStatusPayload | null): GoalStatusPayload | null {
+    if (!goal || !isManuallyResumableStatus(goal.status)) return goal;
+    if (!this.awaitsDeferredManualResume(goal.sessionId)) return goal;
+    return { ...goal, status: 'active', lastReason: null, usageResetAt: null };
   }
 
   async resumeOnOpen(
@@ -1721,7 +1733,9 @@ export class GoalController {
 
   private emit(state: GoalState, previousStatus?: GoalState['status']): void {
     if (this.disposed || this.disposing) return;
-    this.deps.emitStatus({ sessionId: state.sessionId, goal: toPayload(state) });
+    const deferredResume = this.deferredManualResumeContexts.get(state.sessionId);
+    if (deferredResume) deferredResume.presented = state;
+    this.deps.emitStatus({ sessionId: state.sessionId, goal: this.presentStatus(toPayload(state)) });
     if (previousStatus === 'active' && state.status !== 'active') {
       this.deps.onGoalStopped?.(state.sessionId, state.updatedAt);
     }
@@ -2249,7 +2263,7 @@ export class GoalController {
   private deferManualResumeUntilIdle(
     sessionId: string,
     boundary: TurnAccumulator,
-    state: Pick<GoalState, 'status' | 'usageResetAt'>,
+    state: GoalState,
   ): void {
     if (this.turns.get(sessionId) !== boundary) return;
     let deferredBoundary = boundary;
@@ -2266,8 +2280,15 @@ export class GoalController {
     this.deferredManualResumeContexts.set(sessionId, {
       boundary: deferredBoundary,
       usageResetAt: state.status === 'usageLimited' ? state.usageResetAt : null,
+      presented: state,
     });
+    this.emit(state);
     if (!this.isBusy(sessionId)) this.scheduleDeferredManualResume(sessionId);
+  }
+
+  private awaitsDeferredManualResume(sessionId: string): boolean {
+    const context = this.deferredManualResumeContexts.get(sessionId);
+    return context !== undefined && this.turns.get(sessionId) === context.boundary;
   }
 
   private rebindDeferredManualResumeBoundary(
@@ -2285,9 +2306,11 @@ export class GoalController {
     this.rebindDeferredManualResumeBoundary(sessionId, boundary);
   }
 
-  private completeDeferredManualResume(sessionId: string): void {
+  private dropDeferredManualResume(sessionId: string): DeferredManualResume | undefined {
     this.clearDeferredManualResumeRetry(sessionId);
+    const context = this.deferredManualResumeContexts.get(sessionId);
     this.deferredManualResumeContexts.delete(sessionId);
+    return context;
   }
 
   private clearDeferredManualResumeRetry(sessionId: string): void {
