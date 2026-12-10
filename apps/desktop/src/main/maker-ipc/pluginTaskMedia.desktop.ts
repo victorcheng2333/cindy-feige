@@ -1,0 +1,83 @@
+import fs from 'node:fs/promises';
+import { constants } from 'node:fs';
+import type { NativeImage } from 'electron';
+
+import { resolveSafe } from '../cindy-media/blobStore.desktop.js';
+import { sniffMediaMime } from '../cindy-media/sniffMediaMime.js';
+import { taskImageRoots } from '../cindy-media/taskImageDeliveryCore.js';
+import { isPathWithin } from '../cindy-media/taskImageMarkdown.js';
+import { getMessagesForHistory } from '../localDb/chatHistoryReader.js';
+import { getSessionRowSnapshotStrict } from '../localDb/sessionDispatchSnapshot.js';
+import type { PluginTaskMediaDeps } from './pluginTaskMedia.js';
+
+const IMAGE_WIDTHS = [1600, 1200, 900, 600];
+const SNIFF_BYTES = 64 * 1024;
+
+export async function pluginTaskAnswers(taskId: string): Promise<unknown[]> {
+  const page = await getMessagesForHistory({ sessionIds: [taskId], workdir: null, fromMs: null, toMs: null,
+    agentKind: null, roles: ['assistant'], includeRewound: false, limit: 200, cursor: null, order: 'desc' });
+  return page.items.map((item) => item.content);
+}
+
+async function withTaskFile<T>(
+  source: string,
+  roots: readonly string[] | null,
+  use: (handle: fs.FileHandle, size: number) => Promise<T>,
+): Promise<T> {
+  if (/^[\\/]{2}|^[\\/]\?\?[\\/]/.test(source)) throw new Error('task-media: network or device path');
+  const real = await fs.realpath(source);
+  if (roots && !roots.some((root) => isPathWithin(root, real))) throw new Error('task-media: outside task');
+  const handle = await fs.open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error('task-media: not a file');
+    const named = await fs.stat(await fs.realpath(source));
+    if (named.ino !== stat.ino || named.dev !== stat.dev) throw new Error('task-media: changed source');
+    return await use(handle, stat.size);
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readSlice(handle: fs.FileHandle, offset: number, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let filled = 0;
+  while (filled < length) {
+    const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
+    if (!bytesRead) break;
+    filled += bytesRead;
+  }
+  return buffer.subarray(0, filled);
+}
+
+export function createPluginTaskMediaDeps(images: { createFromBuffer(buffer: Buffer): NativeImage }): PluginTaskMediaDeps {
+  return {
+    answers: pluginTaskAnswers,
+    mediaPath: (url) => {
+      try {
+        return resolveSafe(url).absPath;
+      } catch {
+        return null;
+      }
+    },
+    roots: async (taskId) => {
+      const row = await getSessionRowSnapshotStrict(taskId);
+      return row ? taskImageRoots({ ...row, id: taskId } as Parameters<typeof taskImageRoots>[0]) : [];
+    },
+    inspect: (path, roots) => withTaskFile(path, roots, async (handle, size) => ({
+      size,
+      mimeType: sniffMediaMime(await readSlice(handle, 0, Math.min(size, SNIFF_BYTES)), /\.mov$/i.test(path) ? 'video/quicktime' : ''),
+    })),
+    read: (path, roots, offset, length) => withTaskFile(path, roots, (handle) => readSlice(handle, offset, length)),
+    shrink: (buffer, maxBytes) => {
+      const source = images.createFromBuffer(buffer);
+      if (source.isEmpty()) return null;
+      for (const width of IMAGE_WIDTHS) {
+        const resized = source.getSize().width > width ? source.resize({ width, quality: 'good' }) : source;
+        const jpeg = resized.toJPEG(85);
+        if (jpeg.length <= maxBytes) return { buffer: jpeg, mimeType: 'image/jpeg' };
+      }
+      return null;
+    },
+  };
+}

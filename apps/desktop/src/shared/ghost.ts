@@ -6514,6 +6514,7 @@ export interface GhostAppContextResult {
     locale: ReturnType<typeof ghostAppContextLocale>;
     uiLocale?: SupportedLocale;
     organization?: GhostAppContextOrganization;
+    userBubble?: string;
   };
 }
 

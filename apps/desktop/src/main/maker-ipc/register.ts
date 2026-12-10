@@ -138,8 +138,9 @@ import { createPluginTargetReviewLoader } from '../cindy-brain/pluginTargetRevie
 import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
 import { createPluginTaskInteractions } from './pluginTaskInteractions.js';
-import { readPluginTaskImage, type PluginTaskImageDeps } from './pluginTaskImage.js';
-import { createPluginTaskImageDeps } from './pluginTaskImage.desktop.js';
+import { readPluginTaskMedia, type PluginTaskMediaDeps } from './pluginTaskMedia.js';
+import { createPluginTaskMediaDeps } from './pluginTaskMedia.desktop.js';
+import { runPluginTaskCall } from './pluginTaskCall.js';
 import { fillMessage } from './messageFill.js';
 import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -17689,7 +17690,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const completedAt = pluginWorkerCompletedAt({status, working:flow.isWorking, queued:flow.queuedCount, paused:flow.queuePaused, startedAt:row?.activeTurnStartedAt ?? null, endedAt:row?.lastTurnEndedAt ?? null, clearedAt:row?.clearedAt, anchor, taskInput});
     return {row, completedAt, status: completedAt !== null ? 'done' : status === 'done' ? 'idle' : status};
   };
-  const pluginTaskImageDeps: PluginTaskImageDeps = createPluginTaskImageDeps(nativeImage);
+  const pluginTaskMediaDeps: PluginTaskMediaDeps = createPluginTaskMediaDeps(nativeImage);
   const pluginTaskInteractions = createPluginTaskInteractions({
     run: (pluginId, runId) => pluginTaskServiceForCurrentOwner!().getRun(pluginId, runId),
     title: async (pluginId, taskId) => (await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId)).title,
@@ -18053,12 +18054,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             id: clientId ?? id, role, content, ...(toolUseId ? { toolUseId } : {}), createdAt })),
           nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
       }
-      case 'readImage': {
+      case 'readMedia': {
         await service.get(pluginId, request.taskId);
         await drainPersistQueue();
-        const image = await readPluginTaskImage(pluginTaskImageDeps, request.taskId, request.source);
+        const media = await readPluginTaskMedia(pluginTaskMediaDeps, request.taskId, request.source, request.offset);
         await service.get(pluginId, request.taskId);
-        return image;
+        return media;
+      }
+      case 'callPlugin': {
+        await service.get(pluginId, request.taskId);
+        await drainPersistQueue();
+        return runPluginTaskCall(pluginTaskMediaDeps.answers, pluginId, request.taskId, request.call);
       }
       case 'getRun': return service.getRun(pluginId, request.runId);
       case 'interaction': return pluginTaskInteractions.interaction(pluginId, request.runId);

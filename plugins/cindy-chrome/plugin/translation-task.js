@@ -886,16 +886,29 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       return {applied:await settleLease(entry.taskId,lease)};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'RESCOPE_FAILED'));}
   };
-  run.image=async args=>{
+  const chatEntry=async(args,operation)=>{
+    const caps=await capabilities();
+    if(!caps?.operations?.includes(operation))throw Error('UPDATE_CINDY');
+    const key=keyFor(args,caps),saved=await state(),entry=key&&saved.entries[key];
+    if(!entry)throw Error('MEDIA_UNAVAILABLE');
+    return entry;
+  };
+  const coded=(error,fallback)=>Error(error.code||(/^[A-Z][A-Z_]+$/.test(error.message||'')?error.message:fallback));
+  run.media=async args=>{
     try{
-      const caps=await capabilities();
-      if(!caps?.operations?.includes('readImage'))throw Error('UPDATE_CINDY');
-      const key=keyFor(args,caps),s=await state(),entry=key&&s.entries[key];
-      if(!entry)throw Error('IMAGE_UNAVAILABLE');
-      const image=await tasks.readImage({taskId:entry.taskId,source:args.url});
-      if(typeof image?.data!=='string'||!/^image\/(png|jpeg|gif|webp)$/.test(image.mimeType))throw Error('IMAGE_UNAVAILABLE');
-      return {mimeType:image.mimeType,data:image.data};
-    }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'IMAGE_UNAVAILABLE'));}
+      const entry=await chatEntry(args,'readMedia');
+      const media=await tasks.readMedia({taskId:entry.taskId,source:args.url,...(args.offset?{offset:args.offset}:{})});
+      if(typeof media?.data!=='string'||!/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(media.mimeType))throw Error('MEDIA_UNAVAILABLE');
+      return {mimeType:media.mimeType,data:media.data,size:media.size,...(Number.isSafeInteger(media.nextOffset)?{nextOffset:media.nextOffset}:{})};
+    }catch(e){throw coded(e,'MEDIA_UNAVAILABLE');}
+  };
+  // A button in an answer that runs a plugin tool: Cindy runs it the way its own button does.
+  run.call=async args=>{
+    try{
+      const entry=await chatEntry(args,'callPlugin');
+      const outcome=await tasks.callPlugin({taskId:entry.taskId,call:args.call});
+      return outcome?.ok===true?{outcome:{ok:true,result:outcome.result??{}}}:{outcome:{ok:false,message:typeof outcome?.message==='string'?outcome.message.slice(0,2000):''}};
+    }catch(e){throw coded(e,'CALL_FAILED');}
   };
   // A chat the user opened in Cindy can go on there. The side panel reads back each question asked in
   // Cindy and the agent's last words on it, from a point the panel keeps; its own turns are left out.

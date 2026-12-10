@@ -40,7 +40,8 @@ export const PLUGIN_TASK_OPERATIONS = [
   'listRuns',
   'cancel',
   'readMessages',
-  'readImage',
+  'readMedia',
+  'callPlugin',
   'setHidden',
   'setNotificationsMuted',
   'archive',
@@ -56,6 +57,11 @@ const hasControlChar = (v: string) => Array.from(v).some(ch => {
   const code = ch.charCodeAt(0);
   return code < 0x20 || code === 0x7f || code === 0x2028 || code === 0x2029;
 });
+function validPluginTaskCall(v: unknown): boolean {
+  if (!object(v) || Object.keys(v).some(k => !['plugin', 'namespace', 'tool', 'args'].includes(k))) return false;
+  if (!text(v.plugin, 128) || !text(v.tool, 64) || (v.namespace !== undefined && !text(v.namespace, 128))) return false;
+  return v.args === undefined || (object(v.args) && JSON.stringify(v.args).length <= 65_536);
+}
 function validPluginTaskRelay(v: unknown): boolean {
   const limits = MESSAGE_SOURCE_RELAY_LIMITS;
   if (!object(v) || Object.keys(v).some(k => !['platform', 'chatType', 'chatName', 'sender'].includes(k))) return false;
@@ -93,7 +99,8 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     answer: ['runId', 'ref', 'answer'],
     listRuns: ['taskId', 'after', 'limit'],
     readMessages: ['taskId', 'after', 'limit', 'progressForRun'],
-    readImage: ['taskId', 'source'],
+    readMedia: ['taskId', 'source', 'offset'],
+    callPlugin: ['taskId', 'call'],
     cancel: ['runId', 'requestKey'],
     setHidden: ['taskId', 'hidden'],
     setNotificationsMuted: ['taskId', 'muted'],
@@ -130,7 +137,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
       !text(c.label, PLUGIN_IM_CONVERSATION_LABEL_MAX_CHARS) || hasControlChar(c.label as string)) return false;
   }
   if (['create', 'send', 'cancel'].includes(value.kind) && !requires('requestKey')) return false;
-  if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'readImage', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden', 'setNotificationsMuted', 'archive'].includes(value.kind) && !requires('taskId'))
+  if (['get', 'setModel', 'send', 'listRuns', 'readMessages', 'readMedia', 'callPlugin', 'requestWriteAccess', 'startTeam', 'getTeam', 'setTeamPlan', 'releaseWorker', 'setHidden', 'setNotificationsMuted', 'archive'].includes(value.kind) && !requires('taskId'))
     return false;
   if (kind === 'createPage' && (!requires('requestKey') || !text(value.title, 100) ||
       typeof value.viewId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.viewId))) return false;
@@ -142,7 +149,9 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
       (value.unread !== undefined && value.unread !== true))) return false;
   if (kind === 'setHidden' && typeof value.hidden !== 'boolean') return false;
   if (kind === 'setNotificationsMuted' && typeof value.muted !== 'boolean') return false;
-  if (kind === 'readImage' && (!text(value.source, 4096) || (value.source as string).includes('\0'))) return false;
+  if (kind === 'readMedia' && (!text(value.source, 4096) || (value.source as string).includes('\0') ||
+    (value.offset !== undefined && (!Number.isSafeInteger(value.offset) || (value.offset as number) < 0)))) return false;
+  if (kind === 'callPlugin' && !validPluginTaskCall(value.call)) return false;
   if (value.hidden !== undefined && typeof value.hidden !== 'boolean') return false;
   if (value.permissionMode !== undefined && !isPluginTaskPermissionMode(value.permissionMode)) return false;
   if (['getRun', 'cancel'].includes(value.kind) && !requires('runId')) return false;

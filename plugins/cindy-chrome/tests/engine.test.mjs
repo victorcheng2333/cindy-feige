@@ -1156,12 +1156,13 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
 
 // 42. a turn Cindy holds for the user says so, and pictures of the chat's task are read through Cindy
 {
-  const h=fakeHost({runMs:20}),st=mkStore(),read=[];
+  const h=fakeHost({runMs:20}),st=mkStore(),read=[],called=[];
   let held=false;
   const tasks={...h.tasks,
     get:async a=>({...(await h.tasks.get(a)),running:held,waitingForUser:held}),
-    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'readImage']}),
-    readImage:async a=>{read.push(a);return {mimeType:'image/png',data:'aGk='};}};
+    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'readMedia','callPlugin']}),
+    callPlugin:async a=>{called.push(a);return {ok:true,result:{id:7}};},
+    readMedia:async a=>{read.push(a);return a.offset?{mimeType:'video/mp4',data:'aGk=',size:4}:{mimeType:'video/mp4',data:'aGk=',size:4,nextOffset:2};}};
   const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
   assert.ok((await chat({scope:'held',source:{url:'https://h.com/'},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
   await chat.reveal({scope:'held',purpose:'webpage-chat'}).catch(()=>{});
@@ -1175,10 +1176,16 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   held=false;
   const done=(await chat.sync({purpose:'webpage-chat',scope:'held',cursor:null})).turns.at(-1);
   assert.equal('waiting' in done,false);
-  assert.deepEqual(await chat.image({purpose:'webpage-chat',scope:'held',url:'/work/a.png'}),{mimeType:'image/png',data:'aGk='});
-  assert.deepEqual(read,[{taskId,source:'/work/a.png'}]);
-  await assert.rejects(chat.image({purpose:'webpage-chat',scope:'other',url:'/work/a.png'}),/IMAGE_UNAVAILABLE/,'only the chat\'s own task');
+  assert.deepEqual(await chat.media({purpose:'webpage-chat',scope:'held',url:'/work/a.mp4'}),{mimeType:'video/mp4',data:'aGk=',size:4,nextOffset:2});
+  await chat.media({purpose:'webpage-chat',scope:'held',url:'/work/a.mp4',offset:2});
+  assert.deepEqual(read,[{taskId,source:'/work/a.mp4'},{taskId,source:'/work/a.mp4',offset:2}]);
+  const call={plugin:'mail',tool:'send',args:{to:'x'}};
+  assert.deepEqual(await chat.call({purpose:'webpage-chat',scope:'held',call}),{outcome:{ok:true,result:{id:7}}});
+  assert.deepEqual(called,[{taskId,call}]);
+  await assert.rejects(chat.media({purpose:'webpage-chat',scope:'other',url:'/work/a.png'}),/MEDIA_UNAVAILABLE/,'only the chat\'s own task');
+  await assert.rejects(chat.call({purpose:'webpage-chat',scope:'other',call}),/MEDIA_UNAVAILABLE/);
   const old=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
-  await assert.rejects(old.image({purpose:'webpage-chat',scope:'held',url:'/work/a.png'}),/UPDATE_CINDY/,'an older Cindy cannot read pictures');
-  console.log('42 ok held turns and task pictures');
+  await assert.rejects(old.media({purpose:'webpage-chat',scope:'held',url:'/work/a.png'}),/UPDATE_CINDY/,'an older Cindy cannot read files');
+  await assert.rejects(old.call({purpose:'webpage-chat',scope:'held',call}),/UPDATE_CINDY/);
+  console.log('42 ok held turns, task files and plugin buttons');
 }

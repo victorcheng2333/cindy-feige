@@ -32,6 +32,7 @@ import { hasActivePluginAppInstance, revokePluginAppServers, stopPluginAppInstan
 import { nativePluginUi, publishPluginUiControl } from '../mcp-apps/nativeRuntime.js';
 import { releasePluginUiRegions } from '../mcp-apps/visibility.js';
 import { releasePluginAppearance } from '../mcp-apps/appearance.js';
+import { withUserBubble, watchUserBubble } from './userBubbleMirror.js';
 import { checkGhostSecret } from './runtime/ghostSecretCheck.js';
 import { PluginDeviceSync } from './deviceSyncSlot.js';
 import { executePluginSettings, type AgentPluginOperation } from './agentPluginManagement.js';
@@ -9615,7 +9616,8 @@ export function registerGhostIpc(
   ipcMain.handle(LEGACY_GHOST_RECOVERY_STATUS_CHANNEL, legacyRecoveryIpc.status);
   ipcMain.handle(LEGACY_GHOST_RECOVERY_RETRY_CHANNEL, legacyRecoveryIpc.retry);
   setGhostSandboxDevToolsDisabled(app.isPackaged);
-  setGhostAppContextProvider(currentGhostAppContext);
+  setGhostAppContextProvider(() => withUserBubble(currentGhostAppContext()));
+  watchUserBubble();
   setGhostModelPickerProvider((id, options, current, signal) => getGhostModelPicker().request(id, options, current, signal));
   setGhostMediaModelsProvider(getGhostConfigurableMediaModels);
   const describeGhostModel = (model: { id: string; group?: string }): string | undefined => {
@@ -10243,7 +10245,7 @@ export function registerGhostIpc(
     }
     if (type === 'host-request') {
       const kind = (payload as { kind?: unknown } | null)?.kind;
-      if (kind === 'app-context') return currentGhostAppContext();
+      if (kind === 'app-context') return withUserBubble(currentGhostAppContext());
       if (kind === 'capabilities') {
         const ghost = findGhostForInstanceId(id);
         return buildGhostHostCapabilities({

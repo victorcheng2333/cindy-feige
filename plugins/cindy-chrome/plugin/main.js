@@ -314,7 +314,8 @@ async function getLearningService() {
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),
-    answerChat:args=>chat.answer(args),imageChat:args=>chat.image(args)
+    answerChat:args=>chat.answer(args),mediaChat:args=>chat.media(args),callChat:args=>chat.call(args),
+    userBubble:()=>fetch('/app-context').then(r=>r.json()).then(r=>typeof r.context?.userBubble==='string'?r.context.userBubble:'default')
   });});
   return learningService;
 }

@@ -1,4 +1,5 @@
 export * from '../../../packages/maker-shared/src/richAnswer';
+export { parseUserBubblePreference, resolveUserBubbleColors, userBubbleSeed, USER_BUBBLE_PRESETS } from '../../../packages/maker-shared/src/userBubbleAppearance';
 export { normalizeMathDelimiters } from '../../../packages/maker-shared/src/mathMarkdown';
 export { stripInternalWebCitations } from '../../../packages/maker-shared/src/internalCitation';
 export { classifyDiffLines } from '../../../apps/desktop/src/renderer/components/markdown/diffLineClassification';

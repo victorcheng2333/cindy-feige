@@ -7,13 +7,13 @@
     write:async value=>{try{localStorage.setItem(STATE_KEY,value);}catch{}},
     writeSync:value=>{try{localStorage.setItem(STATE_KEY,value);}catch{}},
   };
-  const memory=new core.RichInteractionMemory(store),submissions=new core.RichSubmissionController(memory);
+  const memory=new core.RichInteractionMemory(store),submissions=new core.RichSubmissionController(memory),calls=new core.RichCallController(memory);
   memory.load();
   addEventListener('pagehide',()=>memory.flushSync());
 
   const TEXT={
-    zh:{incomplete:'部分内容未能显示。',calculationUnavailable:'此项暂时无法计算。',invalidImageReference:'图片引用无效，无法显示。',send:'发送消息',sending:'正在发送…',sent:'已提交',sendFailed:'消息未提交，已保留填写内容',sendTooManyArguments:'这条消息一次处理的内容超过 {{limit}} 项。请让助手分组处理后重新生成。',sendValueUnavailable:'这条消息需要的值无法读取。请让助手检查表单字段。',sendTextUnavailable:'无法生成要发送的消息。',inCindy:'这个操作要在 Cindy 里进行',annotateInCindy:'在图片上标注要在 Cindy 里进行',video:'打开视频',videoInCindy:'在 Cindy 中播放',addRow:'添加一行',removeRow:'删除这一行',expand:'全屏查看',close:'关闭',step:{done:'已完成',current:'进行中',pending:'未开始',failed:'未通过'}},
-    en:{incomplete:'Some content could not be displayed.',calculationUnavailable:'Unable to calculate this value.',invalidImageReference:'This image reference is invalid.',send:'Send Message',sending:'Sending…',sent:'Submitted',sendFailed:'The message was not submitted. Your entries are still here.',sendTooManyArguments:'This message uses more than {{limit}} items in one step. Ask the assistant to split them into smaller groups.',sendValueUnavailable:'A value this message uses is unavailable. Ask the assistant to check the form fields.',sendTextUnavailable:'Could not prepare the message to send.',inCindy:'This action runs in Cindy',annotateInCindy:'Annotate this picture in Cindy',video:'Open video',videoInCindy:'Play in Cindy',addRow:'Add row',removeRow:'Remove row',expand:'Open full view',close:'Close',step:{done:'done',current:'in progress',pending:'not started',failed:'failed'}},
+    zh:{incomplete:'部分内容未能显示。',calculationUnavailable:'此项暂时无法计算。',invalidImageReference:'图片引用无效，无法显示。',send:'发送消息',sending:'正在发送…',sent:'已提交',sendFailed:'消息未提交，已保留填写内容',sendTooManyArguments:'这条消息一次处理的内容超过 {{limit}} 项。请让助手分组处理后重新生成。',sendValueUnavailable:'这条消息需要的值无法读取。请让助手检查表单字段。',sendTextUnavailable:'无法生成要发送的消息。',run:'执行',callDone:'已提交',calling:'正在执行…如果 Cindy 弹出确认，请在 Cindy 里处理',callFailed:'没有成功，填写内容已保留，可以重试。',callUnavailable:'这个按钮的操作无法使用，请让助手检查。',resultTooLarge:'已执行，但结果太大，这里显示不下。',video:'视频',audio:'音频',addRow:'添加一行',removeRow:'删除这一行',expand:'全屏查看',close:'关闭',step:{done:'已完成',current:'进行中',pending:'未开始',failed:'未通过'}},
+    en:{incomplete:'Some content could not be displayed.',calculationUnavailable:'Unable to calculate this value.',invalidImageReference:'This image reference is invalid.',send:'Send Message',sending:'Sending…',sent:'Submitted',sendFailed:'The message was not submitted. Your entries are still here.',sendTooManyArguments:'This message uses more than {{limit}} items in one step. Ask the assistant to split them into smaller groups.',sendValueUnavailable:'A value this message uses is unavailable. Ask the assistant to check the form fields.',sendTextUnavailable:'Could not prepare the message to send.',run:'Run',callDone:'Submitted',calling:'Running… If Cindy asks you to confirm, answer there',callFailed:"Didn't go through. Your entries are kept; try again.",callUnavailable:"This button's action is unavailable. Ask the assistant to check it.",resultTooLarge:'Done, but the result is too large to show here.',video:'Video',audio:'Audio',addRow:'Add row',removeRow:'Remove row',expand:'Open full view',close:'Close',step:{done:'done',current:'in progress',pending:'not started',failed:'failed'}},
   };
   const palette={primary:'var(--sp-text)',secondary:'var(--sp-secondary)',tertiary:'var(--sp-tertiary)',success:'var(--sp-success)',warning:'var(--sp-warning)',danger:'var(--sp-danger)',border:'var(--sp-border)'};
   const SHOWN_LAYOUT=new Set(['stack','row','grid','group','tabs']);
@@ -89,14 +89,16 @@
   const repaintAll=()=>{for(const view of mounted){if(view.seen&&!view.host.isConnected){view.dispose();continue;}view.paint();}};
   memory.subscribe(()=>schedule());
   submissions.subscribe(()=>schedule());
+  calls.subscribe(()=>schedule());
   let scheduled=false;
   function schedule(){if(scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;repaintAll();});}
 
   function mount(host,options){
+    const annotate=globalThis.CindyAnnotate;
     for(const view of mounted)if(view.seen&&!view.host.isConnected)view.dispose();
     const stream=new core.RichAnswerStream(),doc=stream.update(options.source,options.complete);
     const t=TEXT[options.locale==='zh-CN'?'zh':'en'],stateKey=options.stateKey;
-    const actions=new Map(),chartWidths=new Map(),openDetails=new Set();
+    const actions=new Map(),chartWidths=new Map(),annotations=new Map();
     let width=host.clientWidth||undefined,observer=null;
 
     function build(){
@@ -125,7 +127,15 @@
         const button=`<button type="button" class="rich-answer-button" data-a="send" data-k="${escape(key)}"${disabled?' disabled':''}><span>${escape(choice?label:feedback||label)}</span>${choice?icon(status==='sent'?'check':'enter',14):''}</button>`;
         return `<div class="rich-answer-layout rich-answer-stack rich-answer-send"${choice?' data-choice':''}>${choice?'':shown}${button}${choice?`<div class="rich-answer-choice-details">${shown}${messages}</div>`:messages}</div>`;
       };
-      const inCindy=label=>`<div class="rich-answer-layout rich-answer-stack"><button type="button" class="rich-answer-button" data-a="cindy"><span>${escape(label)}</span>${icon('external',14)}</button><p class="rich-answer-caption">${t.inCindy}</p></div>`;
+      const callAction=(node,values,key,ready)=>{
+        const {request,issue}=core.richCallPreview(node,values),{once}=core.richCallOptions(node),status=calls.state(`${stateKey}:call:${key}`,request);
+        const busy=status.status==='calling',spent=once&&status.status==='done',disabled=!ready||!options.call||!request||busy||spent;
+        const label=core.richString(node,'label',core.richString(node,'text'))||t.run;
+        const notes=(busy?`<p class="rich-answer-caption" role="status">${t.calling}</p>`:'')+
+          (ready&&issue?`<p class="rich-answer-caption" role="status">${escape(String(t[issue]||t.callUnavailable).replace('{{limit}}',core.RICH_EXPRESSION_ARGUMENT_LIMIT))}</p>`:'')+
+          (status.status==='failed'||status.errorCode?`<p class="rich-answer-caption" role="alert">${escape(status.error??t[status.errorCode]??t.callFailed)}</p>`:'');
+        return `<div class="rich-answer-layout rich-answer-stack rich-answer-send"><button type="button" class="rich-answer-button" data-a="call" data-k="${escape(key)}"${disabled?' disabled':''}${busy?' aria-busy="true"':''}>${busy?'<span class="rich-answer-spinner" aria-hidden="true"></span>':''}<span>${escape(spent?t.callDone:label)}</span></button>${notes}</div>`;
+      };
       const content=(id,values,path,choice,seen)=>{
         const found=nodeAt(id,values);
         const node=SHOWN_LAYOUT.has(found.kind)?core.richShownLayout(found,child=>{const shown=nodeAt(child,values);return !!shown&&core.richHidden(shown);}):found;
@@ -139,8 +149,9 @@
         if(['image','video','audio'].includes(node.kind)){
           const src=dynamic?core.richMediaSource(node,values):str('src').trim();if(!src)return '';
           if(node.kind==='image')return `<div class="rich-answer-content rich-answer-media md">${options.markdown(`![${str('alt').replace(/[\[\]\\\n\r]/g,'')}](<${src.replace(/[\n\r<>]/g,'')}>)`)}${caption}</div>`;
-          const youtube=core.youtubeVideo(src),url=youtube?.watch||core.richSafeUrl(src),name=str('alt')||label||t.video;
-          return `<div class="rich-answer-layout rich-answer-stack">${url?`<a class="rich-answer-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer"><span>${escape(name)}</span>${icon('external',14)}</a>`:`<button type="button" class="rich-answer-button" data-a="cindy"><span>${escape(str('alt')||t.videoInCindy)}</span>${icon('external',14)}</button>`}${caption}</div>`;
+          const youtube=core.youtubeVideo(src),name=str('alt')||label||(node.kind==='audio'?t.audio:t.video);
+          if(youtube)return `<div class="rich-answer-layout rich-answer-stack"><a class="rich-answer-poster" href="${escape(youtube.watch)}" target="_blank" rel="noopener noreferrer" title="${escape(name)}"><img src="${escape(youtube.poster)}" alt="${escape(name)}" referrerpolicy="no-referrer"><span aria-hidden="true">▶</span></a>${caption}</div>`;
+          return `<div class="rich-answer-layout rich-answer-stack">${options.player?.(src,name,node.kind)??''}${caption}</div>`;
         }
         if(MARKDOWN_KINDS.has(node.kind))return `<div class="rich-answer-content md">${options.markdown(core.richMarkdown(node)||'')}${caption}</div>`;
         switch(node.kind){
@@ -169,14 +180,14 @@
           }
           case 'button':
             if(own(node.props,'open')){const url=core.richOpenTarget(node,values),text=escape(label||str('text'));return url?`<a class="rich-answer-button" href="${escape(url)}" title="${escape(url)}" target="_blank" rel="noopener noreferrer"><span>${text}</span>${icon('external',14)}</a>`:`<button type="button" class="rich-answer-button" disabled><span>${text}</span></button>`;}
-            if(own(node.props,'call'))return inCindy(label||str('text'));
+            if(own(node.props,'call'))return callAction(node,values,remember(id,path,node,values),ready);
             if(own(node.props,'send'))return sendAction(node,core.richSendPreview(node,values),remember(id,path,node,values),ready,choice);
             return `<button type="button" class="rich-answer-button" data-a="set" data-k="${remember(id,path,node,values)}"><span>${escape(label||str('text'))}</span></button>`;
           case 'form':
-            if(own(node.props,'call'))return `<div class="rich-answer-layout rich-answer-stack">${kids()}${inCindy(label||str('text'))}</div>`;
+            if(own(node.props,'call'))return `<div class="rich-answer-layout rich-answer-stack">${kids()}${callAction(node,values,remember(id,path,node,values),ready)}</div>`;
             if(own(node.props,'send'))return `<div class="rich-answer-layout rich-answer-stack">${kids()}${sendAction(node,core.richSendPreview(node,values),remember(id,path,node,values),ready,false)}</div>`;
             return `<form class="rich-answer-layout rich-answer-stack" data-k="${remember(id,path,node,values)}">${kids()}${label?`<button type="submit" class="rich-answer-button">${escape(label)}</button>`:''}</form>`;
-          case 'details':return `<details class="rich-answer-details" data-a="details" data-b="${escape(bind)}"${values[bind]||openDetails.has(key)?' open':''}><summary>${escape(label)}</summary><div class="rich-answer-layout rich-answer-stack">${kids()}</div></details>`;
+          case 'details':return `<details class="rich-answer-details" data-a="details" data-b="${escape(bind)}"${values[bind]?' open':''}><summary>${escape(label)}</summary><div class="rich-answer-layout rich-answer-stack">${kids()}</div></details>`;
           case 'tabs':{
             const selected=node.children.includes(String(values[bind]))?String(values[bind]):node.children[0];
             return `<div class="rich-answer-tabbed"><div class="rich-answer-tabs" role="tablist" aria-label="${escape(label)}">${node.children.map(child=>`<button type="button" role="tab" class="rich-answer-tab" aria-selected="${selected===child}" data-a="tab" data-b="${escape(bind)}" data-v="${escape(child)}">${escape(core.richString(doc.nodes.get(child),'label',child))}</button>`).join('')}</div>${node.children.map(child=>`<div role="tabpanel"${selected!==child?' hidden':''}>${render(child,values,path,false,seen)}</div>`).join('')}</div>`;
@@ -186,7 +197,11 @@
             if(!items.length)return label?`<p class="rich-answer-caption">${escape(str('empty')||label)}</p>`:'';
             return `<div class="rich-answer-layout rich-answer-stack rich-answer-repeat">${label?`<div class="rich-answer-caption">${escape(label)}</div>`:''}${items.map((item,index)=>`<div class="rich-answer-layout rich-answer-stack rich-answer-repeat-item">${kids(false,core.richRepeatScope(values,as,item,index,items.length),`${path}#${index}`)}</div>`).join('')}</div>`;
           }
-          case 'annotate':{const src=core.richMediaSource(node,values);return `<div class="rich-answer-layout rich-answer-stack">${label?`<div class="rich-answer-caption">${escape(label)}</div>`:''}${src?`<div class="rich-answer-content md">${options.markdown(`![${str('alt').replace(/[\[\]\\\n\r]/g,'')}](<${src.replace(/[\n\r<>]/g,'')}>)`)}</div>`:''}<button type="button" class="rich-answer-button" data-a="cindy"><span>${t.annotateInCindy}</span>${icon('external',14)}</button></div>`;}
+          case 'annotate':{
+            const src=core.richMediaSource(node,values),at=remember(id,path,node,values);
+            if(!annotations.has(key))annotations.set(key,annotate.create(node));
+            return `<div class="rich-answer-layout rich-answer-stack">${label?`<div class="rich-answer-caption">${escape(label)}</div>`:''}${annotate.html({node,view:annotations.get(key),marks:core.richMarks(values[bind]),key:at,image:src?options.image?.(src):null,locale:options.locale})}</div>`;
+          }
           case 'badge':return `<span class="rich-answer-badge">${escape(core.richLabel(node,values))}</span>`;
           case 'steps':{
             const steps=core.richSteps(node,values),mark={done:icon('check',12,2.25),current:'<span class="rich-answer-step-dot"></span>',pending:'',failed:icon('x',12,2.25)};
@@ -260,13 +275,15 @@
     function onClick(event){
       const el=event.target.closest?.('[data-a]');if(!el||!host.contains(el)||el.disabled)return;
       const a=el.dataset.a,key=el.dataset.k;
-      if(a==='cindy'){options.openTask?.();return;}
+      if(a==='canvas')return;
       if(a==='tab'){patch({[el.dataset.b]:el.dataset.v});return;}
       const action=key!==undefined&&fresh(key);if(!action)return;
       if(a==='set')patch(core.richAction(action.node,action.values));
       else if(a==='remove')patch({[action.node.props.bind]:tableRows(action).filter((_,i)=>i!==Number(el.dataset.row))});
       else if(a==='add')patch({[action.node.props.bind]:[...tableRows(action),{}]});
       else if(a==='send'){const text=core.richSendPreview(action.node,action.values).text;if(text)void submissions.submit(`${stateKey}:sent:${key}`,text,async value=>!!await options.send(value));}
+      else if(a==='call'){const {request}=core.richCallPreview(action.node,action.values),{result,once}=core.richCallOptions(action.node);if(request&&options.call)void calls.call(`${stateKey}:call:${key}`,{stateKey,result,once},request,options.call);}
+      else if(a==='annotate')annotate.act(el.dataset.t,annotations.get(key),marksOf(action),(marks,fresh)=>commitMarks(key,marks,fresh)),paint();
       else if(a==='expand')expand(action,key);
     }
     function expand(action,key){
@@ -278,6 +295,30 @@
       dialog.showModal();
       mount(dialog.querySelector('.rich-answer'),{...options,only:{id,values:action.values,path:key.slice(id.length)}});
     }
+    const marksOf=action=>core.richMarks(core.richResolvedValues(doc,memory.get(stateKey))[core.richString(action.node,'bind',action.node.id)]);
+    function commitMarks(key,marks,fresh){
+      const action=actions.get(key),view=annotations.get(key);if(!action||!view)return;
+      if(fresh){view.past.push(marksOf(action));if(view.past.length>50)view.past.shift();view.future=[];}
+      patch({[core.richString(action.node,'bind',action.node.id)]:core.richMarksValue(marks)});
+    }
+    function onPointer(event){
+      const canvas=event.target.closest?.('[data-a=canvas]');if(!canvas||!host.contains(canvas))return;
+      const key=canvas.dataset.k,action=actions.get(key),view=annotations.get(key);if(!action||!view||!view.natural)return;
+      view.shownWidth=canvas.clientWidth;
+      annotate.pointer(event,canvas,view,marksOf(action),(marks,fresh)=>commitMarks(key,marks,fresh),()=>paint());
+    }
+    function onKey(event){
+      const group=event.target.closest?.('[data-annotate]');if(!group||!host.contains(group))return;
+      const key=group.dataset.annotate,action=actions.get(key),view=annotations.get(key);if(!action||!view)return;
+      const name=annotate.keyAction(event,action.node);if(!name)return;
+      event.preventDefault();annotate.act(name,view,marksOf(action),(marks,fresh)=>commitMarks(key,marks,fresh));paint();
+    }
+    function onLoad(event){
+      const image=event.target,key=image.dataset?.annotateImage;if(key===undefined||!host.contains(image))return;
+      const view=annotations.get(key);if(!view||(view.natural&&view.loaded===image.src))return;
+      view.natural={w:image.naturalWidth||1,h:image.naturalHeight||1};view.loaded=image.src;view.shownWidth=image.clientWidth;paint();
+    }
+    host.addEventListener('pointerdown',onPointer);host.addEventListener('keydown',onKey);host.addEventListener('load',onLoad,true);
     function onSubmit(event){
       const form=event.target.closest('form[data-k]');if(!form||!host.contains(form))return;
       event.preventDefault();const action=fresh(form.dataset.k);if(action)patch(core.richAction(action.node,action.values));
@@ -311,5 +352,5 @@
     return {raw:m[0]+consumed+(end+1<lines.length?'\n':''),body:lines.slice(0,end).join('\n'),complete:true};
   }
   const text=source=>core.richAnswerText(core.stripInternalWebCitations(String(source||'')));
-  globalThis.CindyRichAnswer={mount,fence,text};
+  globalThis.CindyRichAnswer={mount,fence,text,repaint:()=>schedule()};
 })();

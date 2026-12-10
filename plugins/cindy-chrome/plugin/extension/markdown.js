@@ -9,35 +9,57 @@
   const escape=text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const safeHref=href=>{try{const u=new URL(href);return ['http:','https:','mailto:'].includes(u.protocol)?u.href:null;}catch{return null;}};
   const TEXT={
-    zh:{imageLoading:'正在读取图片…',imageInCindy:'图片在 Cindy 中查看',openFile:'在 Cindy 中打开：{{path}}',picture:'图片',diagram:'流程图',close:'关闭'},
-    en:{imageLoading:'Loading picture…',imageInCindy:'View the picture in Cindy',openFile:'Open in Cindy: {{path}}',picture:'Picture',diagram:'Diagram',close:'Close'},
+    zh:{imageLoading:'正在读取图片…',imageInCindy:'图片在 Cindy 中查看',openFile:'在 Cindy 中打开：{{path}}',picture:'图片',diagram:'流程图',close:'关闭',playVideo:'播放视频',playAudio:'播放音频',mediaLoading:'正在读取… {{percent}}%',mediaFailed:'读取失败，在 Cindy 中查看'},
+    en:{imageLoading:'Loading picture…',imageInCindy:'View the picture in Cindy',openFile:'Open in Cindy: {{path}}',picture:'Picture',diagram:'Diagram',close:'Close',playVideo:'Play video',playAudio:'Play audio',mediaLoading:'Loading… {{percent}}%',mediaFailed:"Couldn't load. View in Cindy"},
   };
-  const config={openTask:null,loadImage:null,changed:null,locale:'en'};
+  const config={openTask:null,loadMedia:null,changed:null,locale:'en'};
   const words=()=>TEXT[config.locale==='zh-CN'?'zh':'en'];
   let current={blocks:[]};
 
-  const isLocalTarget=href=>/^(xdt-file:|xdt-image:|file:|cindy-media:|cindy:)/i.test(href)||/^(\/(?!\/)|~\/|\.\.?\/|[A-Za-z]:[\\/])/.test(href);
-  const isHostImage=href=>/^(xdt-image:|xdt-file:|file:|cindy-media:\/\/)/i.test(href)||/^(\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(href);
+  const isLocalTarget=href=>/^(xdt-file:|xdt-image:|xdt-video:|xdt-audio:|file:|cindy-media:|cindy:)/i.test(href)||/^(\/(?!\/)|~\/|\.\.?\/|[A-Za-z]:[\\/])/.test(href);
+  const isHostImage=href=>/^(xdt-image:|xdt-video:|xdt-audio:|xdt-file:|file:|cindy-media:\/\/)/i.test(href)||/^(\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(href);
   const isInlineImage=href=>/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(href);
 
-  const media=new Map(),requested=new Set();
+  const AUDIO=/\.(mp3|wav|ogg|m4a|aac|flac)(?:$|[?#])/i,VIDEO=/\.(mp4|webm|mov|m4v)(?:$|[?#])/i;
+  const playableKind=(href,hint)=>hint==='audio'||/^xdt-audio:/i.test(href)||AUDIO.test(href)?'audio':hint==='video'||/^xdt-video:/i.test(href)||VIDEO.test(href)?'video':null;
+  const media=new Map(),requested=new Set(),progress=new Map();
   const imageHtml=(src,alt)=>`<img class="md-image" src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
   function mediaBody(kind,src,alt){
     const t=words(),state=media.get(src);
     if(kind==='remote')return imageHtml(src,alt);
-    if(typeof state==='string')return imageHtml(state,alt);
-    if(state===null||!config.loadImage)return `<button type="button" class="md-media-load" data-open-cindy><strong>${t.imageInCindy}</strong>${alt?`<span>${escape(alt)}</span>`:''}</button>`;
+    if(kind==='video'||kind==='audio'){
+      const direct=/^https?:\/\//i.test(src)?src:state?.url;
+      if(direct){
+        const autoplay=state?.autoplay===true;if(autoplay)state.autoplay=false;
+        return `<${kind} class="md-${kind}" src="${escape(direct)}" controls preload="metadata"${autoplay?' autoplay':''}></${kind}>`;
+      }
+      if(state===null||!config.loadMedia)return `<button type="button" class="md-media-load" data-open-cindy><strong>${t.mediaFailed}</strong>${alt?`<span>${escape(alt)}</span>`:''}</button>`;
+      const busy=requested.has(src),name=alt||src.split(/[\\/]/).pop();
+      return `<button type="button" class="md-media-load md-play" data-play${busy?' disabled':''}><strong>▶ ${busy?t.mediaLoading.replace('{{percent}}',progress.get(src)||0):kind==='audio'?t.playAudio:t.playVideo}</strong><span>${escape(name)}</span></button>`;
+    }
+    if(typeof state?.url==='string')return imageHtml(state.url,alt);
+    if(state===null||!config.loadMedia)return `<button type="button" class="md-media-load" data-open-cindy><strong>${t.imageInCindy}</strong>${alt?`<span>${escape(alt)}</span>`:''}</button>`;
     return `<span class="md-media-wait">${t.imageLoading}</span>`;
   }
   const mediaHtml=(kind,src,alt)=>`<span class="md-media" data-kind="${kind}" data-src="${escape(src)}" data-alt="${escape(alt)}">${mediaBody(kind,src,alt)}</span>`;
   function repaintMedia(src){
     for(const node of document.querySelectorAll('.md-media'))if(node.dataset.src===src)node.innerHTML=mediaBody(node.dataset.kind,src,node.dataset.alt);
+    rich?.repaint();
     config.changed?.();
   }
-  function requestMedia(src){
-    if(requested.has(src)||media.has(src)||!config.loadImage)return;requested.add(src);
-    Promise.resolve(config.loadImage(src)).then(data=>{if(data===undefined)return;media.set(src,typeof data==='string'&&isInlineImage(data)?data:null);},()=>media.set(src,null)).finally(()=>{requested.delete(src);repaintMedia(src);});
+  function requestMedia(src,play=false){
+    if(requested.has(src)||media.has(src)||!config.loadMedia)return;requested.add(src);if(play)repaintMedia(src);
+    Promise.resolve(config.loadMedia(src,percent=>{progress.set(src,percent);if(play)repaintMedia(src);}))
+      .then(found=>{if(found===undefined)return;media.set(src,found&&typeof found.url==='string'?{url:found.url,autoplay:play}:null);},()=>media.set(src,null))
+      .finally(()=>{requested.delete(src);progress.delete(src);repaintMedia(src);});
   }
+  const pictureFor=src=>{
+    if(/^https?:\/\//i.test(src)||isInlineImage(src))return src;
+    if(!isHostImage(src))return null;
+    const found=media.get(src);if(found)return found.url;if(found===null)return null;
+    queueMicrotask(()=>requestMedia(src));return undefined;
+  };
+  const playerFor=(src,name,hint)=>/^https?:\/\//i.test(src)||isHostImage(src)?mediaHtml(playableKind(src,hint)||'video',src,name):escape(name);
 
   let mermaidReady=null,mermaidId=0;
   const diagrams=new Map(),drawing=new Set();
@@ -106,7 +128,8 @@
   const parser=new lib.Marked({gfm:true,breaks:false,renderer:{
     html:()=> '',
     image({href,text}){
-      const alt=text||'';
+      const alt=text||'',playable=playableKind(href);
+      if(playable&&(/^https?:\/\//i.test(href)||isHostImage(href)))return mediaHtml(playable,href,alt);
       if(isInlineImage(href))return imageHtml(href,alt);
       if(/^https?:\/\//i.test(href))return mediaHtml('remote',href,alt);
       if(isHostImage(href))return mediaHtml('host',href,alt);
@@ -116,6 +139,7 @@
       const inner=this.parser.parseInline(tokens),url=safeHref(href);
       if(url)return `<a href="${escape(url)}"${title?` title="${escape(title)}"`:''} target="_blank" rel="noopener noreferrer">${inner}</a>`;
       if(!isLocalTarget(href))return inner;
+      const playable=isHostImage(href)&&playableKind(href);if(playable)return mediaHtml(playable,href,this.parser.parseInline(tokens,this.parser.textRenderer));
       let path=href.replace(/^(xdt-file|file):\/\//i,'');try{path=decodeURIComponent(path);}catch{}
       return `<button type="button" class="md-file" data-open-cindy title="${escape(words().openFile.replace('{{path}}',path))}">${inner}</button>`;
     },
@@ -186,14 +210,14 @@
   function hydrate(root,options){
     decorate(root,options);
     for(const node of root.querySelectorAll('.md-mermaid'))paintDiagram(node);
-    for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))requestMedia(node.dataset.src);
+    for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))queueMicrotask(()=>requestMedia(node.dataset.src));
   }
   function mountRich(box,options,blocks,offset){
     if(!rich)return;
     for(const host of box.querySelectorAll('.rich-answer[data-rich-index]')){
       const at=Number(host.dataset.richIndex),block=blocks[at];if(!block||host.dataset.mounted)continue;host.dataset.mounted='1';
       rich.mount(host,{source:block.body,complete:block.complete,stateKey:`${options.stateKey||'answer'}:${offset+at}`,locale:config.locale,
-        markdown:text=>inner(text,options),hydrate:root=>hydrate(root,options),send:options.send,openTask:()=>config.openTask?.(),painted:()=>config.changed?.()});
+        markdown:text=>inner(text,options),hydrate:root=>hydrate(root,options),send:options.send,call:options.call,image:pictureFor,player:playerFor,openTask:()=>config.openTask?.(),painted:()=>config.changed?.()});
     }
   }
   function render(text,options={}){
@@ -233,6 +257,8 @@
   document.addEventListener('click',event=>{
     const target=event.target;if(!(target instanceof Element))return;
     if(target.closest('[data-open-cindy]')){config.openTask?.();return;}
+    const play=target.closest('[data-play]');
+    if(play){const node=play.closest('.md-media');if(node)requestMedia(node.dataset.src,true);return;}
     const image=target.closest('img.md-image');
     if(image){const copy=document.createElement('img');copy.src=image.src;copy.alt=image.alt;zoom(copy);return;}
     const diagram=target.closest('[data-zoom-diagram]');

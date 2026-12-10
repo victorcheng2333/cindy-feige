@@ -50,6 +50,7 @@ import { handleMcpAppOperation, handleMcpAppFrameOperation } from './operations.
 import { openMcpAppCindyLink, parseMcpAppCindyLink } from './cindyLinks.js';
 import { RemoteMcpAppViews } from './remoteViews.js';
 import { createAnswerPluginCall } from './answerPluginCall.js';
+import { setPluginTaskCallRunner } from '../maker-ipc/pluginTaskCall.js';
 import { runPluginSurfaceTool } from '../mcp-integrations/plugin-app-registry.js';
 import {
   supplyMcpAppDocument,
@@ -227,6 +228,10 @@ export function registerMcpAppsIpc(
     log: (message, fields) => answerLog.debug(message, fields),
   });
   let resolveAgentPluginTool: typeof import('../mcp-integrations/ghost.desktop.js').resolveAgentPluginTool | undefined;
+  setPluginTaskCallRunner(async (caller, sessionId, call) => {
+    resolveAgentPluginTool ??= (await import('../mcp-integrations/ghost.desktop.js')).resolveAgentPluginTool;
+    return answerCalls.call(caller, sessionId, call);
+  });
   ipcMain.removeHandler(answerCalls.channel);
   ipcMain.handle(answerCalls.channel, async (event, sessionId: unknown, raw: unknown) => {
     const remote = getDeviceLinkInvokeContext();

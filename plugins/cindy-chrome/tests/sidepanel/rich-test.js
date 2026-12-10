@@ -3,10 +3,10 @@ const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const until=async(test,tries=600)=>{for(let i=0;i<tries&&!test();i++)await wait(20);return test();};
 const violations=[];document.addEventListener('securitypolicyviolation',event=>violations.push(event.violatedDirective+' '+event.blockedURI));
-const asked=[],opened=[],sent=[];
+const asked=[],opened=[],sent=[],invoked=[];
 const PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR4nGNk+M/wnwEPYMInOWwUAAAdxwIOu3GVvwAAAABJRU5ErkJggg==';
-CindyMarkdown.configure({openTask:()=>opened.push(true),loadImage:async url=>{asked.push(url);return url.includes('gone')?null:PNG;},locale:'zh-CN'});
-const options=stateKey=>({locale:'zh-CN',stateKey,copyLabel:'复制',copiedLabel:'已复制',send:async text=>{sent.push(text);return true;}});
+CindyMarkdown.configure({openTask:()=>opened.push(true),loadMedia:async(url,progress)=>{asked.push(url);if(url.includes('gone'))return null;if(/\.(mp4|mp3)$/.test(url)){progress?.(50);return {url:URL.createObjectURL(new Blob(['x'],{type:url.endsWith('mp4')?'video/mp4':'audio/mpeg'})),mimeType:'video/mp4'};}return {url:PNG,mimeType:'image/png'};},locale:'zh-CN'});
+const options=stateKey=>({locale:'zh-CN',stateKey,copyLabel:'复制',copiedLabel:'已复制',send:async text=>{sent.push(text);return true;},call:async request=>{invoked.push(request);return {ok:true,result:{ticket:'T-9'}};}});
 const ops=list=>'```cindy-ui\n'+list.map((op,i)=>JSON.stringify({...(i?{}:{version:1}),seq:i+1,...op})).join('\n')+'\n```';
 const make=(id,kind,parent,props)=>({op:'create',id,kind,...(parent?{parent}:{}),...(props?{props}:{})});
 const show=(text,key)=>{const box=CindyMarkdown.render(text,options(key));const row=document.createElement('div');row.className='message assistant';row.append(box);document.getElementById('messages').append(row);return box;};
@@ -91,8 +91,8 @@ const form=ops([
     const cells=qa('.rich-answer-grid')[0]?.children;
     check('a weighted grid stacks in a narrow panel, as in the app',cells&&cells[1].getBoundingClientRect().top>cells[0].getBoundingClientRect().top);
     check('an open button is a plain link',q('a.rich-answer-button')?.href==='https://example.com/x');
-    qa('[data-a=cindy]')[0].click();
-    check('a plugin button hands over to Cindy',opened.length===2);
+    q('[data-a=call]').click();await wait(80);
+    check('a plugin button runs with the computed arguments and shows it ran',invoked.length===1&&invoked[0].plugin==='p'&&invoked[0].tool==='t'&&q('[data-a=call]')?.disabled===false,JSON.stringify(invoked)+q('[data-a=call]')?.textContent);
     q('[data-a=expand]').click();await wait(40);
     check('a chart opens in full view',!!document.querySelector('dialog.rich-answer-dialog[open] .rich-answer-chart'));
     document.querySelector('dialog.rich-answer-dialog').close();
@@ -100,6 +100,28 @@ const form=ops([
     check('a set button changes the values',q('input[data-number]').value==='5'&&q('.rich-answer-stat output').textContent==='15');
     q('[data-a=send]').click();await wait(80);
     check('a send button sends the computed text once',sent.length===1&&sent[0]==='买 5 个'&&q('[data-a=send]').disabled,sent.join()+q('[data-a=send]')?.textContent);
+
+    const media=show(['![片段](/work/clip.mp4)','','[录音](/work/note.mp3)','',ops([make('main','stack'),make('v','video','main',{src:'/work/other.mp4',alt:'演示'}),make('y','video','main',{src:'https://youtu.be/dQw4w9WgXcQ',alt:'外链'}),make('r','call','main')]).replace(/\n.*"id":"r".*(?=\n)/,''),'',ops([make('main','stack'),make('mark','annotate','main',{label:'圈出问题',src:'/work/ui.png',tools:['box','point','arrow','brush']}),make('send','button','main',{label:'提交标注',send:{op:'concat',args:['标注：',{op:'count',args:[{ref:'mark'}]}]}})])].join('\n'),'a:3');
+    await wait(100);
+    check('videos and sounds wait for play',media.querySelectorAll('[data-play]').length===3&&!media.querySelector('video,audio'),media.querySelectorAll('[data-play]').length);
+    media.querySelector('.md-media[data-src="/work/clip.mp4"] [data-play]').click();
+    check('a video plays in the panel',await until(()=>media.querySelector('.md-media[data-src="/work/clip.mp4"] video[src^="blob:"]')));
+    media.querySelector('.md-media[data-src="/work/note.mp3"] [data-play]').click();
+    check('a sound plays in the panel',await until(()=>media.querySelector('audio[src^="blob:"]')));
+    check('a video site shows its poster',!!media.querySelector('a.rich-answer-poster img[src*="ytimg"]'));
+    check('a picture to annotate is read through Cindy',await until(()=>media.querySelector('.rich-annotate svg')),media.querySelector('.rich-annotate')?.outerHTML);
+    const canvas=()=>media.querySelector('[data-a=canvas]');
+    const drag=(from,to)=>{const rect=canvas().querySelector('img').getBoundingClientRect();const at=(type,[x,y])=>canvas().dispatchEvent(new PointerEvent(type,{bubbles:true,button:0,pointerId:1,clientX:rect.left+rect.width*x,clientY:rect.top+rect.height*y}));at('pointerdown',from);at('pointermove',to);at('pointerup',to);};
+    drag([.2,.2],[.6,.7]);await wait(40);
+    check('a box can be drawn on the picture',media.querySelectorAll('rect.rich-annotate-mark').length===1&&media.querySelector('.rich-annotate-label')?.textContent==='A1');
+    media.querySelector('[data-t=arrow]').click();await wait(20);drag([.1,.9],[.5,.5]);await wait(40);
+    check('an arrow can be added',media.querySelectorAll('g.rich-annotate-mark').length===1);
+    media.querySelector('[data-t=undo]').click();await wait(40);
+    check('a mark can be undone',media.querySelectorAll('g.rich-annotate-mark').length===0&&media.querySelectorAll('rect.rich-annotate-mark').length===1);
+    media.querySelector('[data-t=redo]').click();await wait(40);
+    check('and redone',media.querySelectorAll('g.rich-annotate-mark').length===1);
+    media.querySelector('[data-t=zoomIn]').click();await wait(40);
+    check('the picture zooms',media.querySelector('.rich-annotate-toolbar output').textContent==='150%');
 
     const live=document.createElement('div');document.getElementById('messages').append(live);
     CindyMarkdown.update(live,'开头\n\n```cindy-ui\n{"version":1,"seq":1,"op":"create","id":"s","kind":"stat","props":{"label":"进行中","value":"1"}}\n{"seq":2,"op":"cre',options('a:live'));

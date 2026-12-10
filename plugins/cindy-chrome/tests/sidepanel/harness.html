@@ -8,7 +8,7 @@
 let projectsOn=false;
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
-const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[];
+const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[],callsAsked=[];
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
 let answerDelay=1500,oneImage=false,cancelFails=false;
@@ -21,7 +21,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
+  config:async()=>({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -31,7 +31,8 @@ const service=CindyChatService.create({
   request:(message,id)=>{
     const r=message.request;
     // Reading a chat back from Cindy happens on its own while the panel is open; it is kept apart.
-    if(r.op==='task'&&r.text==='image'){mediaAsked.push(message);return Promise.resolve({ok:true,mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='});}
+    if(r.op==='task'&&r.text==='call'){callsAsked.push(message);return Promise.resolve({ok:true,outcome:{ok:true,result:{id:'m1'}}});}
+    if(r.op==='task'&&r.text==='media'){mediaAsked.push(message);return Promise.resolve({ok:true,mimeType:'image/png',size:70,data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='});}
     if(r.op==='task'&&r.text==='sync'){syncs.push({...message,id});return Promise.resolve(syncReply);}
     // Whether a stopped run has really ended, and a site taken back while the chat answers.
     if(r.op==='task'&&r.text==='state'){states.push({...message,id});return stateHangs?new Promise(()=>{}):Promise.resolve({ok:true,ended:stateEnded});}
@@ -171,6 +172,14 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'What is page A about?');
     {const opening=JSON.parse(requests.at(-1)?.request.context||'{}');check('the first question of a chat carries no earlier beginning or requests',!('first' in opening)&&!('asked' in opening)&&!('earlier' in opening),JSON.stringify(opening).slice(0,300));}
     await wait(300);
+    {const bubble=()=>{const n=d().querySelector('.message.user');return n&&f.contentWindow.getComputedStyle(n).backgroundColor;},plain='rgb(255, 255, 255)',sage=bubble();
+    check('your bubble takes the colour chosen in Cindy',!!sage&&sage!==plain,sage);
+    $('settings').click();await wait(120);const swatch=v=>d().querySelector(`#settings-view .bubble-swatch[data-value="${v}"]`);
+    check('settings offer to follow Cindy or pick a colour',swatch('follow')?.getAttribute('aria-checked')==='true'&&!!swatch('blue')&&!!swatch('custom'),d().querySelector('#settings-view')?.innerHTML.slice(0,200));
+    swatch('default')?.click();$('settings').click();await wait(120);
+    check('a colour picked here replaces Cindy\'s and is kept',localStore.cindyUserBubble==='default'&&bubble()===plain,[localStore.cindyUserBubble,bubble()].join());
+    $('settings').click();await wait(120);swatch('follow')?.click();$('settings').click();await wait(120);
+    check('following Cindy brings its colour back',bubble()===sage,bubble());}
     check('live answer streams as Markdown',!!d().querySelector('.assistant-live strong'),d().querySelector('.assistant-live')?.innerHTML.slice(0,120));
     check('box stays usable while answering',!$('question').disabled&&!$('stop').hidden,'disabled');
     activate(2);await wait(300);
@@ -541,11 +550,13 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'',at:askedAt,running:true,waiting:true,timeline:[{type:'step',kind:'run',detail:'date',status:'running'}]}],cursor:'k1'};
     await wait(5300);
     check('a turn Cindy holds for the user says so, with its steps',lastAnswer()?.querySelector('.in-cindy-running.needs-user')?.firstChild?.textContent==='Cindy 里在等你确认，确认后才能继续。'&&lastAnswer()?.querySelector('.in-cindy-running .turn-resume')?.textContent==='去 Cindy 处理'&&!!lastAnswer()?.querySelector('.work.live'),lastAnswer()?.innerHTML?.slice(0,300));
-    syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'Answered in **Cindy**\n\n![shot](/work/shot.png)',at:askedAt,answeredAt:askedAt+1}],cursor:'k2'};
+    syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'Answered in **Cindy**\n\n![shot](/work/shot.png)\n\n```cindy-ui\n{"version":1,"seq":1,"op":"create","id":"go","kind":"button","props":{"label":"Send mail","call":{"plugin":"mail","tool":"send","args":{"to":"team"}}}}\n```',at:askedAt,answeredAt:askedAt+1}],cursor:'k2'};
     await wait(5300);
     check('its answer takes the note\'s place once written, read on from where the last read ended',lastAnswer()?.textContent.includes('Answered in Cindy')&&!d().querySelector('.in-cindy-running')&&lastAnswer()?.querySelector('.meta .tag')?.textContent==='在 Cindy 中'&&!lastAnswer()?.querySelector('[aria-label="重新生成"]')&&syncs.some(x=>JSON.parse(x.request.context).cursor==='k1')&&[...d().querySelectorAll('.turn.user .user-text')].filter(x=>x.textContent==='Asked in Cindy').length===1,[JSON.stringify(syncs.at(-1)?.request.context),lastAnswer()?.innerHTML?.slice(0,300)].join(' | '));
     await until(()=>d().querySelector('.assistant img.md-image'),600);
     check('a picture in an answer is read through Cindy for this chat',!!d().querySelector('.assistant img.md-image[src^="data:image/png;base64,"]')&&mediaAsked.length===1&&mediaAsked[0].media===true&&JSON.parse(mediaAsked[0].request.context).url==='/work/shot.png',JSON.stringify(mediaAsked[0]?.request));
+    d().querySelector('.assistant [data-a=call]')?.click();await wait(900);
+    check('a plugin button runs through Cindy for this chat and says so',callsAsked.length===1&&callsAsked[0].media===true&&JSON.parse(callsAsked[0].request.translation).tool==='send'&&JSON.parse(callsAsked[0].request.translation).args.to==='team'&&!d().querySelector('.assistant [data-a=call]')?.hasAttribute('aria-busy'),JSON.stringify([callsAsked[0]?.request,d().querySelector('.assistant [data-a=call]')?.outerHTML]));
     syncReply={ok:true,turns:[],cursor:'k2'};
     // What is typed while an answer runs is kept, and comes back when the panel opens again.
     await submit(f,'Long draft answer');await wait(100);

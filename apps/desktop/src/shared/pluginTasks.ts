@@ -176,7 +176,8 @@ export type PluginTaskRequest = (
       relay?: PluginTaskMessageRelay;
       followUps?: true;
     }
-  | { type: 'tasks-request'; kind: 'readImage'; taskId: string; source: string }
+  | { type: 'tasks-request'; kind: 'readMedia'; taskId: string; source: string; offset?: number }
+  | { type: 'tasks-request'; kind: 'callPlugin'; taskId: string; call: { plugin: string; namespace?: string; tool: string; args?: Record<string, unknown> } }
   | { type: 'tasks-request'; kind: 'getRun'; runId: string }
   | { type: 'tasks-request'; kind: 'interaction'; runId: string }
   | { type: 'tasks-request'; kind: 'answer'; runId: string; ref: string; answer: PluginCompanionAnswer }

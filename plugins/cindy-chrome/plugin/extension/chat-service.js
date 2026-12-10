@@ -619,7 +619,7 @@
           const c=chatFor(m.tab);client.chatId=c.id;post(client,{type:'chat',chat:view(c)});if(c.inCindy)syncFromCindy(c);return;
         }
         case 'config':{
-          try{const r=await config();post(client,{type:'config',ok:true,locale:r?.locale||'en',features:r?.features||[]});}
+          try{const r=await config();post(client,{type:'config',ok:true,locale:r?.locale||'en',features:r?.features||[],...(typeof r?.userBubble==='string'?{userBubble:r.userBubble.slice(0,16)}:{})});}
           catch(error){post(client,{type:'config',ok:false,error:error?.message||'CINDY_DISCONNECTED'});}
           return;
         }
@@ -649,8 +649,23 @@
         case 'sync':if(chat)await syncFromCindy(chat);return;
         case 'media':{
           if(!chat||typeof m.url!=='string'||!m.url||m.url.length>2048)return;
-          const r=await request({request:{op:'task',id:uuid(),text:'image',context:JSON.stringify({url:m.url}),source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
-          post(client,{type:'media',url:m.url,data:r?.ok&&typeof r.data==='string'&&/^image\/(png|jpeg|gif|webp)$/.test(r.mimeType)?`data:${r.mimeType};base64,${r.data}`:null});
+          const offset=Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0;
+          const r=await request({request:{op:'task',id:uuid(),text:'media',context:JSON.stringify({url:m.url,...(offset?{offset}:{})}),source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
+          const valid=r?.ok&&typeof r.data==='string'&&/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(r.mimeType);
+          post(client,{type:'media',url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null})});
+          return;
+        }
+        case 'call':{
+          const call=m.call;
+          if(!chat||typeof m.id!=='string'||!call||typeof call.plugin!=='string'||typeof call.tool!=='string')return;
+          const text=JSON.stringify(call);
+          const r=text.length>20000?null:await request({request:{op:'task',id:uuid(),text:'call',translation:text,source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
+          post(client,{type:'call',id:m.id,outcome:r?.ok&&r.outcome?r.outcome:{ok:false,message:''},...(r?.ok?{}:{error:str(r?.error,80)})});
+          return;
+        }
+        case 'bubble':{
+          const cfg=await config().catch(()=>null);
+          if(typeof cfg?.userBubble==='string')post(client,{type:'bubble',userBubble:cfg.userBubble.slice(0,16)});
           return;
         }
         case 'unwiden':{
