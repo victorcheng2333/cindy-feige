@@ -450,7 +450,7 @@
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
         const limited=limitedOf(full,result.permission),unasked=unaskedOf(limited,result.unasked);
         chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
-        chat.notice=page?.truncated?{key:'partial'}:result.freshTask===true?{key:'freshTask'}:limited?{key:limitedNotice(limited,unasked)}:notice;
+        chat.notice=page?.truncated?{key:'partial'}:limited?{key:limitedNotice(limited,unasked)}:notice;
         adoptCindy(chat,result);
       }catch(error){
         if(!live())return;

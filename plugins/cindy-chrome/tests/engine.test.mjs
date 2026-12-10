@@ -596,7 +596,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   console.log('27 ok the review\'s first round');
 }
 
-// 28. a long chat that moves to a new task keeps how it began, and says it moved
+// 28. a long chat that moves to a new task keeps how it began, without telling the user it moved
 {
   await import(P+'/extension/learning-core.js');
   const {createLearningService}=await import(P+'/learning-service.js');
@@ -606,11 +606,11 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.match(calls.at(-1).prompt,/firstRequest is how this conversation began/);
   assert.match(calls.at(-1).prompt,/"firstRequest":"Always answer in a table\."/);
   assert.equal(calls.at(-1).hasEarlier,true);
-  assert.equal(r.freshTask,true,'the side panel hears that the chat moved to a new task');
+  assert.equal(r.freshTask,undefined,'the side panel is not told the chat moved to a new task');
   const h=fakeHost({runMs:30}),st=mkStore();
   const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
   const first=await chat({scope:'long',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q',followUp:'f',hasEarlier:true});
-  assert.equal(first.freshTask,true,'a chat with earlier turns on a new task says so');
+  assert.equal(first.freshTask,undefined,'a chat with earlier turns on a new task does not announce it');
   const next=await chat({scope:'long',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2',followUp:'f2',hasEarlier:true});
   assert.equal(next.freshTask,undefined,'the next turn on the same task does not');
   console.log('28 ok a long chat keeps how it began');

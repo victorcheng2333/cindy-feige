@@ -675,8 +675,6 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     // only the question, since the page and earlier turns are already in this task.
     const pageDigest=pageChat&&args.page?(await digestOf(args.page)).slice(0,32):null,routeKey=pageChat?JSON.stringify(args.route||null):null;
     const followUp=pageChat&&typeof args.followUp==='string'&&(entry.turns||0)>0&&entry.routeKey===routeKey&&(!pageDigest||pageDigest===entry.page);
-    // A chat with earlier turns that starts a new Cindy task carries only a summary of them: said so.
-    const freshTask=pageChat&&args.hasEarlier===true&&(entry.turns||0)===0;
     // The agent may act on the page the user is looking at once Cindy has lent this task that tab.
     let leased=false;
     if(pageChat&&Number.isInteger(args.tabId)&&args.tabId>0&&leaseTab){
@@ -762,7 +760,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       await clearPending(entry);
       release();
       const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items():[];
-      return {ok:true,text:result,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(freshTask?{freshTask:true}:{})};
+      return {ok:true,text:result,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{})};
     }catch(e){
       release();
       const code=e.code||e.message;
