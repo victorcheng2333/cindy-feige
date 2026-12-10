@@ -259,6 +259,7 @@ export interface HookDispatcherDeps {
   telegramCommandMenus?: () => TelegramCommandMenu[];
   resolveOwnerDisplayName?: (connectionId: string, externalKey: string) => string | null;
   getLocale?: () => string;
+  feishuShareBaseUrl?: () => string | null;
   log: { info(msg: string): void; warn(msg: string): void };
 }
 
@@ -503,6 +504,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     telegramCommandMenus,
     resolveOwnerDisplayName,
     getLocale,
+    feishuShareBaseUrl,
     log,
   } = deps;
 
@@ -944,7 +946,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         };
         carrier =
           channel === 'feishu'
-            ? createOfficialFeishuTurnCarrier(common)
+            ? createOfficialFeishuTurnCarrier({ ...common, ...(feishuShareBaseUrl ? { shareBaseUrl: feishuShareBaseUrl } : {}) })
             : createOfficialTelegramTurnCarrier(common);
         activeTurnCarriers.add(carrier);
       }

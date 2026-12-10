@@ -151,6 +151,7 @@ export function telegramGroupMessageOwner(
 }
 
 export interface HookControlManagerDeps {
+  feishuShareBaseUrl?: () => string | null;
   onSlackBindUpdate?(payload: BindUpdatePayload): void;
   store: SlackHookStore;
   isAvailable?: () => boolean;
@@ -494,8 +495,10 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     openXUrl,
     openFeishuUrl,
     openDiscordUrl,
+    feishuShareBaseUrl,
     log,
   } = deps;
+  const feishuCardLinks = feishuShareBaseUrl ? { shareBaseUrl: feishuShareBaseUrl } : {};
   const id = SLACK_HOOK_CONNECTION_ID;
 
   let transport: HookTransport | null = null;
@@ -2221,7 +2224,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
             if (live?.key !== key || live.generation !== bound.generation) throw new Error('CARD_ROUTE_CHANGED');
           };
           const transmit = (frame: HookMessage) => { assertCurrent(); return lane.transport?.send(frame) ?? false; };
-          return { route, assertCurrent, botName: binding.scopeName ?? undefined, bindingGeneration: bound.generation, caller: requestId => ({ route, requestId, assertCurrent, apply: (_row, req) => {
+          return { route, assertCurrent, botName: binding.scopeName ?? undefined, bindingGeneration: bound.generation, caller: requestId => ({ route, requestId, assertCurrent, ...feishuCardLinks, apply: (_row, req) => {
             assertCurrent();
             if (!lane.serverFeatures.includes(HOOK_FEATURE_FEISHU_CARDS) ||
                 (req.op === 'create' && !lane.serverFeatures.includes(HOOK_FEATURE_FEISHU_BOUND_CARD))) throw new Error('CARD_SCHEDULE_UNSUPPORTED');
@@ -2234,7 +2237,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
             if (!lane.serverFeatures.includes(HOOK_FEATURE_FEISHU_CARDS)) throw new Error('CARD_UNSUPPORTED');
           };
           const assertCurrent = () => { outbound.assertCurrent(); checkCards(); };
-          return { requestId: row.requestId, route: row.route, assertCurrent, sendReply(text, key) {
+          return { requestId: row.requestId, route: row.route, assertCurrent, ...feishuCardLinks, sendReply(text, key) {
             return outbound.sendReply(text, key, checkCards);
           }, apply: (_state, req) => {
             assertCurrent(); return cardRequests.send(req, frame => lane.transport?.send(frame) ?? false);
@@ -2729,7 +2732,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
             const outbound = feishuOutbound(lane, route);
             if (lane.serverFeatures.includes(FEISHU_CARD_REPLY_FEATURE)) sendQuestionReply = outbound.sendReply;
             const assertCurrent = () => { outbound.assertCurrent(); if (!cardsReady()) throw new Error('CARD_UNSUPPORTED'); };
-            if (cardsReady()) cardCaller = { requestId: msg.payload.requestId, route, assertCurrent,
+            if (cardsReady()) cardCaller = { requestId: msg.payload.requestId, route, assertCurrent, ...feishuCardLinks,
               apply: (_row, req) => { assertCurrent(); return cardRequests.send(req, send); },
             };
           }

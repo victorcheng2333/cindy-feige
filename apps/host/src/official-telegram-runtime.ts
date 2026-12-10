@@ -106,6 +106,7 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
         syncProjectWorkspaces: workspaceSync.run,
         listRecentSessions: () => { assertCurrent(); return listRecentHookSessions(store.get().workspaces); },
         dispatcher: createHookDispatcher({
+          ...(ports.feishuShareBaseUrl ? { feishuShareBaseUrl: ports.feishuShareBaseUrl } : {}),
           resolveCompanionTarget: ports.resolveCompanionTarget,
           getConnection: id => {
             if (!ports.isCurrent()) return null;

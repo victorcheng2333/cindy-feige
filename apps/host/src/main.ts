@@ -1230,6 +1230,14 @@ let account: { authenticated: boolean; realm: string | null; error?: string } = 
 
 const migrationProgress = createMigrationProgress();
 
+function buildFeishuShareBaseUrl(): string | null {
+  try {
+    return readAuthEndpoints(resolveHostRegion()).shareBaseUrl ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function ensureRuntime(ownerId: string): Promise<void> {
   if (activeOwner !== null) {
     if (activeOwner === ownerId) return;
@@ -2076,13 +2084,7 @@ async function ensureRuntime(ownerId: string): Promise<void> {
       ownerRoot: ownerScopedPath(dataDir, ownerId), maker: telegramGraph.maker, input: inputQueue,
       selection: runtimeSelection, autoReview: telegramGraph.autoReview, interactions,
       feishuCompanions: hostFeishuCompanionPorts(() => companionAssembly),
-      shareBaseUrl: () => {
-        try {
-          return readAuthEndpoints((account.realm ?? resolveHostRegion()) as 'cn' | 'global').shareBaseUrl;
-        } catch {
-          return null;
-        }
-      },
+      shareBaseUrl: buildFeishuShareBaseUrl,
       isCurrent: telegramCurrent,
       taskDefaults: { owner: getActiveDataOwnerPushStamp, read: (signal, register) => platformClient?.readImTaskDefaults(signal, register) },
       onStatusInvalidated: provider => {
@@ -2106,6 +2108,7 @@ async function ensureRuntime(ownerId: string): Promise<void> {
         isCurrent: officialCurrent,
         getTelegramUrl: () => readOfficialEndpoints().telegramHookWsUrl ?? '',
         getFeishuUrl: () => readOfficialEndpoints().feishuHookWsUrl ?? '',
+        feishuShareBaseUrl: buildFeishuShareBaseUrl,
         getDiscordUrl: () => readOfficialEndpoints().discordHookWsUrl ?? '',
         getAuthToken: async () => officialCurrent() ? currentSessionToken : null,
         refreshAuthToken: async () => officialCurrent() && await refreshAuthSession({ serverRejectedToken: true }) && officialCurrent(),

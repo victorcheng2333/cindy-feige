@@ -17,7 +17,7 @@ const log = { info: vi.fn(), warn: vi.fn() };
 
 type CardElement = { tag: string; content?: string; expanded?: boolean; header?: { title: { content: string } } };
 
-function harness(opts: { directMessage?: boolean; ownerName?: string | null; locale?: string } = {}) {
+function harness(opts: { directMessage?: boolean; ownerName?: string | null; locale?: string; shareBaseUrl?: () => string | null } = {}) {
   const router = createMsgOpResultRouter();
   const sent: HookMessageOpMessage[] = [];
   const carrier = createOfficialFeishuTurnCarrier({
@@ -27,6 +27,7 @@ function harness(opts: { directMessage?: boolean; ownerName?: string | null; loc
     ...(opts.directMessage !== undefined ? { directMessage: opts.directMessage } : {}),
     ...(opts.ownerName !== undefined ? { ownerName: opts.ownerName } : {}),
     ...(opts.locale !== undefined ? { locale: opts.locale } : {}),
+    ...(opts.shareBaseUrl ? { shareBaseUrl: opts.shareBaseUrl } : {}),
     getSend: () => (m: HookMessage): boolean => {
       sent.push(m as HookMessageOpMessage);
       return true;
@@ -69,6 +70,19 @@ afterEach(() => {
 });
 
 describe('官方飞书 / Lark 轮次载体(msg.op)', () => {
+  it.each([
+    ['cindy', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/open#session/task-1?device=mac-1'],
+    ['cindycn', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/open#session/task-1?device=mac-1'],
+    ['cindy', null, 'cindy://session/task-1?device=mac-1'],
+  ])('终稿里的 %s:// 任务链接按中转页地址 %s 改写', async (scheme, base, expected) => {
+    const h = harness({ shareBaseUrl: () => base });
+    const published = h.carrier.publishFinal({ status: 'ok', finalText: `打开 [任务](${scheme}://session/task-1?device=mac-1)` });
+    await flushMicrotasks();
+    expect(h.elements(0)).toEqual([{ tag: 'markdown', content: `打开 [任务](${expected})` }]);
+    h.reply({ ok: true, messageId: 'om_card' });
+    await expect(published).resolves.toBe(true);
+  });
+
   it('第一帧建卡、之后原地更新, 终稿带折叠的过程记录落在同一轮', async () => {
     const h = harness();
     h.carrier.update('⚙️ 工作中 · 1 项 · 3s');

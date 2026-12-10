@@ -26,7 +26,7 @@ import { createHostOfficialDiscordControl } from './official-discord-control.js'
 
 interface OfficialTelegramConnectionPorts extends Pick<HookControlManagerDeps,
   'agents' | 'deviceInfo' | 'getAuthToken' | 'getTelegramUrl' |
-  'listAgentModels' | 'refreshAuthToken'> {
+  'listAgentModels' | 'refreshAuthToken' | 'feishuShareBaseUrl'> {
   ownerRoot: string;
   getFeishuUrl?(): string;
   getDiscordUrl?(): string;

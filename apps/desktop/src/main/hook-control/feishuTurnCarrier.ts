@@ -46,6 +46,7 @@ export interface OfficialFeishuTurnCarrierDeps {
   router: MsgOpResultRouter;
   log: { info(msg: string): void; warn(msg: string): void };
   resultTimeoutMs?: number;
+  shareBaseUrl?: () => string | null;
 }
 
 export function createOfficialFeishuTurnCarrier(
@@ -186,6 +187,7 @@ export function createOfficialFeishuTurnCarrier(
 
   const streamingDeps: FeishuStreamingDeps = {
     isCurrent: isLive,
+    ...(deps.shareBaseUrl ? { shareBaseUrl: deps.shareBaseUrl } : {}),
     ...(footerNote ? { footerNote } : {}),
     async createCard(card) {
       const text = JSON.stringify(card);

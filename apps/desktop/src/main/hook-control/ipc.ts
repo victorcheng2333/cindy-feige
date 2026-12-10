@@ -92,6 +92,7 @@ import {
 } from '../localDb/dialogueWorkspace.js';
 import * as authManager from '../authManager.js';
 import { getClientEndpoint } from '../clientEndpointsService.js';
+import { buildFeishuShareBaseUrl } from '../im/feishu/feishuShareBaseUrl.js';
 import { CURRENT_CINDY_REGION } from '../../shared/brandRegion.js';
 import { getAppCapabilities } from '../appCapabilities.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
@@ -624,6 +625,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       log,
     });
     const dispatcher = createHookDispatcher({
+      feishuShareBaseUrl: buildFeishuShareBaseUrl,
       getConnection: (connectionId) => {
         const config = store!.get();
         const provider = connectionId.split(':').pop() ?? '';
@@ -788,6 +790,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       getXUrl: () => getClientEndpoint('xHookWsUrl'),
       getFeishuUrl: () => getClientEndpoint('feishuHookWsUrl'),
       getDiscordUrl: () => getClientEndpoint('discordHookWsUrl'),
+      feishuShareBaseUrl: buildFeishuShareBaseUrl,
       getAuthToken: async () => {
         if (!hookControlAvailable()) return null;
         const token = authManager.getAccessToken();

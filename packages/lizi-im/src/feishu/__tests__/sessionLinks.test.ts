@@ -18,6 +18,21 @@ const SAMPLE_SESSION = '907ecc33-bd84-403e-a33c-fdfd3ee5122f';
 const SAMPLE_DEVICE = 'a686c74eef3b651ce42789a043161d2ae91283c1494ed3613ab9bfe807a0ae51';
 
 describe('feishu session link rewriting', () => {
+  it('rewrites cindycn:// session links from the China mobile app like cindy:// ones', () => {
+    expect(
+      rewriteCindySessionUrl(`cindycn://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`, CN_SHARE),
+    ).toBe(`${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
+    expect(rewriteCindySessionUrl('cindycn://settings/im-bot', CN_SHARE)).toBeNull();
+    expect(
+      rewriteFeishuSessionLinks(
+        `[任务](cindycn://session/${SAMPLE_SESSION}) <a href="cindycn://session/${SAMPLE_SESSION}">打开</a>`,
+        CN_SHARE,
+      ),
+    ).toBe(
+      `[任务](${CN_SHARE}/open#session/${SAMPLE_SESSION}) <a href="${CN_SHARE}/open#session/${SAMPLE_SESSION}">打开</a>`,
+    );
+  });
+
   it('rewrites whitelisted cindy:// and xdt-maker:// session links and rejects invalid targets', () => {
     expect(
       rewriteCindySessionUrl(`cindy://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`, CN_SHARE),

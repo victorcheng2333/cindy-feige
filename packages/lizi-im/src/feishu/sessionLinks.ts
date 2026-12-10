@@ -1,8 +1,8 @@
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const DEVICE_ID_RE = /^[A-Za-z0-9._:@-]{1,256}$/;
 const MESSAGE_ID_RE = /^[^\x00-\x20\x7f]{1,256}$/;
-const DEEP_LINK_PREFIX_RE = /^(?:cindy|xdt-maker):\/\//i;
-const QUICK_CHECK_RE = /(?:cindy|xdt-maker):\/\//i;
+const DEEP_LINK_PREFIX_RE = /^(?:cindy|cindycn|xdt-maker):\/\//i;
+const QUICK_CHECK_RE = /(?:cindy|cindycn|xdt-maker):\/\//i;
 const LINK_LABEL_SCAN_LIMIT = 1024;
 const LINK_TARGET_SCAN_LIMIT = 2048;
 
@@ -169,7 +169,7 @@ function rewriteLinkTarget(inner: string, base: string): string | null {
 function rewriteAnchorLinks(segment: string, base: string): string {
   if (!QUICK_CHECK_RE.test(segment)) return segment;
   return segment.replace(
-    /(<a\b[^<>]*?\shref=)(["'])((?:cindy|xdt-maker):\/\/[^"'\s<>]+)\2/gi,
+    /(<a\b[^<>]*?\shref=)(["'])((?:cindy|cindycn|xdt-maker):\/\/[^"'\s<>]+)\2/gi,
     (full, prefix: string, quote: string, url: string) => {
       const hasAmpEntity = /&amp;/i.test(url);
       const decodedUrl = hasAmpEntity ? url.replace(/&amp;/gi, '&') : url;
