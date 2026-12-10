@@ -2696,10 +2696,14 @@ chrome.runtime.onMessage.addListener((m,sender)=>{
   const scheme=m.dark?'dark':'light';if(scheme===actionScheme)return;actionScheme=scheme;
   chrome.action.setIcon?.({path:{16:`icons/action-${scheme}-16.png`,24:`icons/action-${scheme}-24.png`,32:`icons/action-${scheme}-32.png`}})?.catch?.(()=>{});
 });
+// One shortcut opens Cindy on the tab and closes it again (2026-12-10: ⌘D on a Mac, decision from the user,
+// taking it over from Chrome's bookmark shortcut while Chrome is in front). The command has a new name so
+// an existing install gets the new suggested key; the old name is still understood.
+const PANEL_COMMANDS=new Set(['toggle-cindy','open-cindy']);
 chrome.commands?.onCommand.addListener(async (command,given)=>{
-  if(command==='open-cindy'&&chrome.sidePanel&&given?.id!=null){togglePanel(given);return;}
+  if(PANEL_COMMANDS.has(command)&&chrome.sidePanel&&given?.id!=null){togglePanel(given);return;}
   const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-  if(command==='open-cindy'&&chrome.sidePanel&&tab?.id!=null)togglePanel(tab);
+  if(PANEL_COMMANDS.has(command)&&chrome.sidePanel&&tab?.id!=null)togglePanel(tab);
   else if(tab?.id)openOnTab(tab.id,command==='translate-page'?'translate-page':'open');
 });
 

@@ -1086,7 +1086,7 @@
     const picked=pickedAnswer();if(!picked||!chat)return;
     send({type:'quote',chatId:chat.id,quote:picked.text});document.getSelection()?.removeAllRanges();quoteButton.hidden=true;$('question').focus();
   };
-  chrome.commands?.getAll?.().then(list=>{const keys=(Array.isArray(list)&&list.find(c=>c?.name==='open-cindy')?.shortcut)||'';if(keys!==openShortcut){openShortcut=keys;if(!chat?.messages.length&&!chat?.pending)render();}}).catch(()=>{});
+  chrome.commands?.getAll?.().then(list=>{const keys=(Array.isArray(list)&&list.find(c=>c?.name==='toggle-cindy'||c?.name==='open-cindy')?.shortcut)||'';if(keys!==openShortcut){openShortcut=keys;if(!chat?.messages.length&&!chat?.pending)render();}}).catch(()=>{});
   try{await configure();}catch(error){setStatus(U.error(error.message,locale),true);ready=true;controls();render();}
   if(features.includes('webpage-chat-models-v1'))loadModels();
   $('question').focus();
