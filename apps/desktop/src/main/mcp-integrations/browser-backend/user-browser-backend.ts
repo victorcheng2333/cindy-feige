@@ -435,7 +435,7 @@ export class UserBrowserBackend implements BrowserBackend {
   ): Promise<BrowserExtensionJobResult> {
     payload = this.leases.payload(kind, payload, taskId);
     return taskId
-      ? control.bridge.act(kind, payload, { taskId, ...this.leases.actOptions(taskId) })
+      ? control.bridge.act(kind, payload, { taskId, ...this.leases.actOptions(taskId, payload) })
       : control.bridge.act(kind, payload);
   }
 

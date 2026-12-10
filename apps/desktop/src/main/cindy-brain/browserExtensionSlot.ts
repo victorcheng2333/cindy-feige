@@ -570,8 +570,8 @@ export class GhostBrowserExtensionSlot {
   ): Promise<GhostPipeBrowserExtensionResult> {
     const taskId = leaseTaskId(req.taskId);
     if (!taskId) return fail('INVALID_REQUEST', 'leaseTab 需要 taskId');
-    if (!Number.isSafeInteger(req.tabId) || (req.tabId as number) <= 0)
-      return fail('INVALID_REQUEST', 'leaseTab 需要正整数 tabId');
+    if (req.tabId !== undefined && (!Number.isSafeInteger(req.tabId) || (req.tabId as number) <= 0))
+      return fail('INVALID_REQUEST', 'leaseTab 的 tabId 必须是正整数');
     if (req.browser !== undefined && (typeof req.browser !== 'string' || !req.browser || req.browser.length > 128))
       return fail('INVALID_REQUEST', 'leaseTab 的 browser 必须是浏览器连接 id');
     if (req.url !== undefined && (typeof req.url !== 'string' || req.url.length > LEASE_URL_MAX ||
@@ -596,7 +596,7 @@ export class GhostBrowserExtensionSlot {
     const browser = typeof req.browser === 'string' ? req.browser : clients.length === 1 ? clients[0].id : undefined;
     this.leases.grant({
       taskId,
-      tabId: req.tabId as number,
+      ...(req.tabId !== undefined ? { tabId: req.tabId as number } : {}),
       instanceId: entry.instanceId,
       ...(browser ? { browser } : {}),
       ...(typeof req.url === 'string' ? { url: req.url } : {}),

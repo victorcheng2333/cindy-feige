@@ -53,17 +53,39 @@ export interface LeaseScope {
   site?: string;
   sites: ReadonlySet<string>;
   clientId?: string;
+  full(): boolean;
+}
+
+function tabless(scope: LeaseScope): boolean {
+  return scope.lease.tabId === undefined;
 }
 
 function inScope(scope: LeaseScope, site: string | null | undefined): boolean {
-  return !!site && (site === scope.site || scope.sites.has(site));
+  return !!site && (site === scope.site || scope.sites.has(site) || scope.full());
 }
 
 function scopeSites(scope: LeaseScope): string[] {
   return [...new Set([...(scope.site ? [scope.site] : []), ...scope.sites])];
 }
 
+const FULL_ACCESS_SITES_NOTE =
+  '这个对话是完全访问:要去别的网站,用 open 在新标签页打开,任何网站都可以,都在用户自己的 Chrome 里。';
+const FULL_ACCESS_STEPS_NOTE = '付款、下单这类涉及金钱的步骤仍会先问用户;密码、验证码和上传要用户自己完成。';
+
+function tablessNote(scope: LeaseScope): string {
+  const extra = [...scope.sites];
+  const reach = scope.full()
+    ? FULL_ACCESS_SITES_NOTE
+    : extra.length
+      ? `用户允许这个对话在 ${extra.join('、')} 上操作,用 open 在新标签页打开;其他网站会返回 PAGE_OUT_OF_SCOPE,侧边栏会请用户允许。`
+      : '要用网页时用 open 在新标签页打开;用户还没有允许这个对话用任何网站,open 会返回 PAGE_OUT_OF_SCOPE,侧边栏会请用户允许。';
+  return `这个对话没有绑定用户正在看的页面,浏览器操作都在用户自己的 Chrome 里进行;列出的是你在这次对话里自己 open 的页面。${reach}不能操作用户的其他标签页。${scope.full() ? FULL_ACCESS_STEPS_NOTE : '提交、发送、购买、删除、修改设置这类有实际后果的操作会被拦下,需要用户自己完成。'}`;
+}
+
 function leasedTabsNote(scope: LeaseScope): string {
+  if (tabless(scope)) return tablessNote(scope);
+  if (scope.full())
+    return `第一个是用户正在看的页面:可以在上面阅读、点击、输入、滚动和跳转,但它要留在 ${scope.site ?? '这个网站'} 上;其余是你在这次对话里自己 open 的页面。${FULL_ACCESS_SITES_NOTE}不能操作用户的其他标签页。${FULL_ACCESS_STEPS_NOTE}`;
   const extra = [...scope.sites].filter((s) => s !== scope.site);
   return extra.length
     ? `第一个是用户正在看的页面:可以在上面阅读、点击、输入、滚动和跳转,但它要留在 ${scope.site ?? '这个网站'} 上;其余是你在这次对话里自己 open 的页面。用户还允许这个对话在 ${extra.join('、')} 上操作:要去这些网站,用 open 在新标签页打开。不能操作用户的其他标签页;要去别的网站就把链接发给用户。提交、发送、购买、删除、修改设置这类有实际后果的操作会被拦下,需要用户自己完成。`
@@ -71,6 +93,9 @@ function leasedTabsNote(scope: LeaseScope): string {
 }
 
 function leasedStatusNote(scope: LeaseScope | undefined): string {
+  if (scope && tabless(scope)) return tablessNote(scope);
+  if (scope?.full())
+    return `这个对话已绑定用户正在看的页面:用 tabs 查看(排在第一个),不传 targetId 时操作默认作用于它,它要留在 ${scope.site ?? '这个网站'} 上。${FULL_ACCESS_SITES_NOTE}${FULL_ACCESS_STEPS_NOTE}`;
   const extra = scope ? [...scope.sites].filter((s) => s !== scope.site) : [];
   return extra.length
     ? `这个对话已绑定用户正在看的页面:用 tabs 查看(排在第一个),不传 targetId 时操作默认作用于它,它要留在 ${scope?.site ?? '这个网站'} 上;用户还允许在 ${extra.join('、')} 上操作,用 open 在新标签页打开。其他网站要把链接发给用户。有实际后果的操作会被拦下,需要用户自己完成。`
@@ -89,6 +114,10 @@ const LEASED_TAB_GONE_MESSAGE =
   'PAGE_LEASE_TAB_GONE:找不到用户正在看的页面(可能已关闭),这一步没有执行;请让用户回到要操作的页面后重新提问。';
 const LEASED_TAB_UNREADABLE_MESSAGE =
   'PAGE_LEASE_TAB_UNREADABLE:用户正在看的页面不是普通网页或当前无法访问,不能在上面操作。';
+const LEASE_NO_TAB_MESSAGE =
+  'PAGE_LEASE_NO_TAB:这个对话没有绑定用户正在看的页面,这一步没有执行;先用 open 打开要用的网页,再用它返回的 targetId 操作。';
+const LEASE_BROWSER_AMBIGUOUS_MESSAGE =
+  'PAGE_LEASE_AMBIGUOUS:连着多个浏览器,无法确定用户在用哪一个,这一步没有执行;请让用户只保留一个已连接的浏览器后再试。';
 const LEASED_TAB_AMBIGUOUS_MESSAGE =
   'PAGE_LEASE_AMBIGUOUS:多个浏览器连接里都有这个页面编号,无法确定用户正在看的是哪一个,这一步没有执行;请让用户只保留一个已连接的浏览器后再试。';
 const LEASED_TAB_NOTE = '用户正在看的页面(the page the user is looking at)';
@@ -165,7 +194,7 @@ function offSite(action: BackendRequest['action'], scope: LeaseScope, url: strin
   } catch {
     host = url.slice(0, 200);
   }
-  const where = scopeSites(scope).join('、') || '用户正在看的网站';
+  const where = scopeSites(scope).join('、') || (tabless(scope) ? '用户允许的网站' : '用户正在看的网站');
   const target = browserExtensionSite(url);
   const failed = actionFailed(
     action,
@@ -324,10 +353,12 @@ export class UserBrowserLeases<T extends LeaseTarget> {
       : payload;
   }
 
-  actOptions(taskId: string): { sites?: () => string[] } {
+  actOptions(taskId: string, payload?: Record<string, unknown>): { sites?: () => string[] } {
     const getLease = this.host.options().getTabLease;
     const scope = getLease ? this.scopes.get(taskId) : undefined;
     if (!scope || !getLease) return {};
+    const onUserTab = !tabless(scope) && payload?.tabId === scope.lease.tabId;
+    if (!onUserTab && scope.full()) return {};
     return {
       sites: (): string[] => {
         const lease = getLease(taskId);
@@ -363,8 +394,8 @@ export class UserBrowserLeases<T extends LeaseTarget> {
   ): Promise<{ ok: true; existing: T | null; clientId: string } | { ok: false; result: BackendResult } | undefined> {
     const scope = this.requests.get(req);
     if (!scope) return undefined;
-    if (scope.site && !inScope(scope, browserExtensionSite(url))) return { ok: false, result: offSite(req.action, scope, url) };
-    if (carriesAddress(url))
+    if ((scope.site || tabless(scope)) && !inScope(scope, browserExtensionSite(url))) return { ok: false, result: offSite(req.action, scope, url) };
+    if (!scope.full() && carriesAddress(url))
       return {
         ok: false,
         result: actionFailed(
@@ -375,18 +406,21 @@ export class UserBrowserLeases<T extends LeaseTarget> {
       };
     const target = req.action === 'navigate'
       ? await this.scopedRecord(req.action, control, scope, req.targetId)
-      : await this.currentLeasedTab(req.action, control, scope);
+      : tabless(scope)
+        ? this.leaseClient(req.action, control, scope)
+        : await this.currentLeasedTab(req.action, control, scope);
     if (!target.ok) return target;
     if (!inScope(scope, browserExtensionSite(url))) return { ok: false, result: offSite(req.action, scope, url) };
-    if (req.action === 'navigate' && target.record.targetId === scope.leasedTargetId && browserExtensionSite(url) !== scope.site)
+    const record = 'record' in target ? target.record : null;
+    if (req.action === 'navigate' && record && record.targetId === scope.leasedTargetId && browserExtensionSite(url) !== scope.site)
       return { ok: false, result: userTabStays(req.action, scope, url) };
-    return { ok: true, existing: req.action === 'navigate' ? target.record : null, clientId: target.record.clientId };
+    return { ok: true, existing: req.action === 'navigate' ? record : null, clientId: record ? record.clientId : (target as { clientId: string }).clientId };
   }
 
   opened(req: BackendRequest, existing: T | null, record: T): BackendResult | undefined {
     const scope = this.requests.get(req);
     if (!scope) return undefined;
-    if (existing?.targetId === scope.leasedTargetId ? browserExtensionSite(record.url) !== scope.site : !inScope(scope, browserExtensionSite(record.url))) {
+    if (existing && existing.targetId === scope.leasedTargetId ? browserExtensionSite(record.url) !== scope.site : !inScope(scope, browserExtensionSite(record.url))) {
       scope.ownTargets.delete(record.targetId);
       return offSite(req.action, scope, record.url, true);
     }
@@ -414,6 +448,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     const taskId = this.host.taskId(req);
     const lease = taskId ? getLease(taskId) : undefined;
     if (!taskId || !lease) return undefined;
+    const getPermission = this.host.options().getTaskPermission;
     let scope = this.scopes.get(taskId);
     let before: LeaseScope | undefined;
     if (scope && scope.lease !== lease) {
@@ -430,6 +465,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
         ...(before?.leasedTargetId ? { leasedTargetId: before.leasedTargetId } : {}),
         ...(site ? { site } : {}),
         ...(lease.browser ?? before?.clientId ? { clientId: lease.browser ?? before?.clientId } : {}),
+        full: () => getPermission?.(taskId) === 'bypassPermissions',
       };
       this.scopes.set(taskId, scope);
     }
@@ -453,11 +489,28 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     return { ok: true, tabs: (Array.isArray(listed.tabs) ? listed.tabs : []) as Array<Record<string, unknown>> };
   }
 
+  private leaseClient(
+    action: BackendRequest['action'],
+    control: UserBrowserPageControl,
+    scope: LeaseScope,
+  ): { ok: true; clientId: string } | { ok: false; result: BackendResult } {
+    const clients = this.host.connectedClients(control).filter((c) => !scope.clientId || c.id === scope.clientId);
+    if (!clients.length)
+      return { ok: false, result: actionFailed(action, this.host.disconnectedMessage, 'BROWSER_RUNTIME_UNAVAILABLE') };
+    if (clients.length > 1)
+      return { ok: false, result: actionFailed(action, LEASE_BROWSER_AMBIGUOUS_MESSAGE, 'BROWSER_RUNTIME_UNAVAILABLE') };
+    scope.clientId = clients[0].id;
+    return { ok: true, clientId: clients[0].id };
+  }
+
   private async currentLeasedTab(
     action: BackendRequest['action'],
     control: UserBrowserPageControl,
     scope: LeaseScope,
   ): Promise<{ ok: true; record: T; tabs: Array<Record<string, unknown>> } | { ok: false; result: BackendResult }> {
+    const leasedTab = scope.lease.tabId;
+    if (leasedTab === undefined)
+      return { ok: false, result: actionFailed(action, LEASE_NO_TAB_MESSAGE, 'BROWSER_RUNTIME_INVALID_REQUEST') };
     const clients = this.host.connectedClients(control).filter((c) => !scope.clientId || c.id === scope.clientId);
     if (!clients.length)
       return { ok: false, result: actionFailed(action, this.host.disconnectedMessage, 'BROWSER_RUNTIME_UNAVAILABLE') };
@@ -485,7 +538,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     scope.clientId = hit.clientId;
     scope.site ??= browserExtensionSite(url) ?? undefined;
     const record = this.host.register(hit.clientId, {
-      id: scope.lease.tabId,
+      id: leasedTab,
       url,
       title: typeof hit.tab.title === 'string' ? hit.tab.title : undefined,
     });
@@ -503,7 +556,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     const listed = await this.siteTabs(action, control, record.clientId, inScope(scope, recorded) && recorded ? recorded : scope.site);
     if (!listed.ok) return listed;
     const tab = listed.tabs.find((t) => t.id === record.tabId);
-    if (!tab || !scope.site || !inScope(scope, browserExtensionSite(tab.url))) {
+    if (!tab || (!scope.site && !tabless(scope)) || !inScope(scope, browserExtensionSite(tab.url))) {
       scope.ownTargets.delete(record.targetId);
       return {
         ok: false,
@@ -536,6 +589,10 @@ export class UserBrowserLeases<T extends LeaseTarget> {
         'BROWSER_RUNTIME_INVALID_REQUEST',
       ),
     });
+    if (tabless(scope)) {
+      if (named && scope.ownTargets.has(named.targetId)) return this.currentOwnTab(action, control, scope, named);
+      return id ? outOfScope() : { ok: false, result: actionFailed(action, LEASE_NO_TAB_MESSAGE, 'BROWSER_RUNTIME_INVALID_REQUEST') };
+    }
     const leasedTabId = !named && id !== undefined && /^\d{1,12}$/.test(id) && Number(id) === scope.lease.tabId;
     if (id && !named && !leasedTabId) return outOfScope();
     if (named && scope.ownTargets.has(named.targetId)) return this.currentOwnTab(action, control, scope, named);
@@ -550,11 +607,16 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     control: UserBrowserPageControl,
     scope: LeaseScope,
   ): Promise<BackendResult> {
+    if (tabless(scope)) return this.handleTablessTabs(req, control, scope);
     const found = await this.currentLeasedTab(req.action, control, scope);
     if (!found.ok) return found.result;
     const own: Array<Record<string, unknown>> = [];
     const tabs = [...found.tabs];
-    for (const site of scope.sites) {
+    if (scope.full() && scope.ownTargets.size) {
+      const listed = await this.siteTabs(req.action, control, found.record.clientId, undefined);
+      if (!listed.ok) return listed.result;
+      tabs.push(...listed.tabs.filter((t) => !tabs.some((known) => known.id === t.id)));
+    } else for (const site of scope.sites) {
       if (site === scope.site || ![...scope.ownTargets].some((id) => this.host.target(id)?.clientId === found.record.clientId)) continue;
       const listed = await this.siteTabs(req.action, control, found.record.clientId, site);
       if (!listed.ok) return listed.result;
@@ -581,5 +643,31 @@ export class UserBrowserLeases<T extends LeaseTarget> {
       ],
       note: leasedTabsNote(scope),
     });
+  }
+
+  private async handleTablessTabs(
+    req: BackendRequest,
+    control: UserBrowserPageControl,
+    scope: LeaseScope,
+  ): Promise<BackendResult> {
+    const client = this.leaseClient(req.action, control, scope);
+    if (!client.ok) return client.result;
+    const own: Array<Record<string, unknown>> = [];
+    if (scope.ownTargets.size) {
+      const listed = await this.siteTabs(req.action, control, client.clientId, undefined);
+      if (!listed.ok) return listed.result;
+      for (const targetId of [...scope.ownTargets]) {
+        const record = this.host.target(targetId);
+        const tab = record?.clientId === client.clientId ? listed.tabs.find((t) => t.id === record.tabId) : undefined;
+        if (!record || !tab || !inScope(scope, browserExtensionSite(tab.url))) {
+          scope.ownTargets.delete(targetId);
+          continue;
+        }
+        record.url = tab.url as string;
+        if (typeof tab.title === 'string') record.title = tab.title;
+        own.push({ ...this.host.describe(record), owner: 'cindy' });
+      }
+    }
+    return actionOk(req.action, { backend: this.host.kind, tabs: own, note: leasedTabsNote(scope) });
   }
 }

@@ -270,6 +270,18 @@ async function sidePanelFavorite(mutation) {
   if(!r.ok||!body?.ok)throw Error(body?.errorCode||'FAVORITE_FAILED');
   return {favorites:Array.isArray(body.favorites)?body.favorites:[]};
 }
+// The user's local projects in Cindy, offered by the side panel: a chat in one runs in that folder.
+// Cindy's "Chats" entry is left out, since no project already means a chat there.
+async function sidePanelProjects(){
+  const caps=await cindy.tasks?.capabilities?.().catch(()=>null);
+  if(caps?.imProjects!==true||caps?.imProjectOverrides!==true||typeof cindy.tasks?.imProjects!=='function')throw Error('UPDATE_CINDY');
+  let r;
+  try{r=await cindy.tasks.imProjects();}
+  catch(e){throw Error(e?.code==='PERMISSION_DENIED'?'PROJECTS_NOT_ALLOWED':e?.code||'PROJECTS_UNAVAILABLE');}
+  const text=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max?v:null;
+  return (Array.isArray(r?.projects)?r.projects:[]).filter(p=>text(p?.directory,4096)&&text(p?.id,4096)&&p.id===p.directory)
+    .map(p=>({id:p.id,label:text(p.label,200)||p.id.split('/').filter(Boolean).at(-1)||p.id})).slice(0,200);
+}
 async function getLearningService() {
   if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
     const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
@@ -281,7 +293,7 @@ async function getLearningService() {
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,tabId,...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);
@@ -290,6 +302,7 @@ async function getLearningService() {
     model,
     library:args=>cindy.send({type:'library-request',...args}),
     models:sidePanelModels,
+    projects:sidePanelProjects,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),

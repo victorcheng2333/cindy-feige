@@ -2032,4 +2032,59 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     expect(released.fake.jobs).toEqual([]);
     expect(elsewhere.fake.jobs).toEqual([]);
   });
+
+  it('lets a full access chat open and work on any site in new tabs while the user page stays on its site', async () => {
+    let permission = 'bypassPermissions';
+    const { side, sent, optionsOf } = leased({ lease: { url: 'https://shop.test/cart' }, permission: () => permission });
+
+    const opened = await side({ action: 'open', url: 'https://www.apple.test/iphone' });
+    expect(opened).toMatchObject({ ok: true });
+    const ownId = (opened.data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: ownId, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+    expect(optionsOf('click').at(-1)).toEqual({ taskId: 'side-1' });
+    expect(sent('click').at(-1)).toMatchObject({ guard: true, access: 'full' });
+    expect(await side({ action: 'navigate', targetId: ownId, url: 'https://redirect.test/go?to=https://mail.test/' })).toMatchObject({ ok: true });
+
+    const listed = await side({ action: 'tabs' });
+    expect(tabsOf(listed).map((tab) => tab.owner)).toEqual(['user', 'cindy']);
+    expect((listed.data as { note: string }).note).toContain('完全访问');
+
+    expect(await side({ action: 'act', request: { kind: 'click', ref: 'r2' } })).toMatchObject({ ok: true });
+    expect((optionsOf('click').at(-1) as { sites: () => string[] }).sites()).toEqual(['shop.test']);
+    expect(await side({ action: 'navigate', url: 'https://apple.test/' })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('用 open 在新标签页打开'),
+    });
+
+    permission = 'auto';
+    expect(await side({ action: 'open', url: 'https://news.test/' })).toMatchObject({
+      ok: false,
+      data: { error: 'PAGE_OUT_OF_SCOPE', site: 'news.test' },
+    });
+  });
+
+  it('serves a chat without a bound page in the user browser, on the sites its permission reaches', async () => {
+    let permission = 'auto';
+    const { side, sent } = leased({ lease: { tabId: undefined, sites: ['docs.test'] }, permission: () => permission });
+
+    expect(tabsOf(await side({ action: 'tabs' }))).toEqual([]);
+    expect(await side({ action: 'snapshot' })).toMatchObject({ ok: false, message: expect.stringContaining('PAGE_LEASE_NO_TAB') });
+    expect(await side({ action: 'act', targetId: '8', request: { kind: 'click', ref: 'r0' } })).toMatchObject({ ok: false });
+    expect(await side({ action: 'open', url: 'https://mail.test/inbox' })).toMatchObject({
+      ok: false,
+      data: { error: 'PAGE_OUT_OF_SCOPE', site: 'mail.test' },
+    });
+
+    const docs = await side({ action: 'open', url: 'https://docs.test/guide' });
+    expect(docs).toMatchObject({ ok: true });
+    const docsId = (docs.data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: docsId, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+    expect(tabsOf(await side({ action: 'tabs' })).map((tab) => [tab.url, tab.owner])).toEqual([['https://docs.test/guide', 'cindy']]);
+
+    permission = 'bypassPermissions';
+    expect(await side({ action: 'open', url: 'https://mail.test/inbox' })).toMatchObject({ ok: true });
+    expect(tabsOf(await side({ action: 'tabs' })).map((tab) => tab.url)).toEqual(['https://docs.test/guide', 'https://mail.test/inbox']);
+    expect(sent('click').map((payload) => payload.tabId)).toEqual([42]);
+    expect(JSON.stringify(await side({ action: 'status' }))).toContain('没有绑定用户正在看的页面');
+  });
 });

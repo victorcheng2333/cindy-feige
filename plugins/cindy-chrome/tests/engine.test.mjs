@@ -414,9 +414,20 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.doesNotMatch(sent.at(-1).text,/auto-review/,'with full access ordinary steps are not held back');
   assert.match(sent.at(-1).text,/Money steps .* still come back as CONFIRMATION_REQUIRED: the side panel asks the user/,'money still asks the user');
   assert.match(sent.at(-1).text,/Passwords, one-time codes and uploads .* the user does on the page themselves/,'passwords, codes and uploads are the user\'s own');
-  assert.match(sent.at(-1).text,/PAGE_OUT_OF_SCOPE, and the side panel then offers the user to allow that site for this chat/,'the agent hears how another site is reached');
+  assert.match(sent.at(-1).text,/with full access every site is open to you there, in the user's own Chrome/,'with full access other sites open without asking');
+  assert.doesNotMatch(sent.at(-1).text,/PAGE_OUT_OF_SCOPE/,'with full access no site needs the user\'s OK');
   await new Promise(r=>setTimeout(r,10));
   assert.equal(log.at(-1),'release:string','the tab is given back afterwards');
+  await chat({scope:'act-review',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'go on',prompt:'q',tabId:7});
+  assert.match(sent.at(-1).text,/PAGE_OUT_OF_SCOPE, and the side panel then offers the user to allow that site for this chat/,'with auto-review another site needs the user\'s OK');
+  await new Promise(r=>setTimeout(r,10));
+  log.length=0;
+  await chat({scope:'no-page',source:{url:'',title:''},purpose:'webpage-chat',question:'search the docs',prompt:'q',fullAccess:true});
+  assert.deepEqual(log.slice(0,2),['lease:undefined:string','send'],'a chat without a page borrows the user browser before it asks');
+  assert.match(sent.at(-1).text,/cindy_browser tool works in the user's own Chrome for this chat; no page of theirs is lent/,'a chat without a page browses in the user\'s Chrome');
+  assert.match(sent.at(-1).text,/every site is open to you/);
+  await new Promise(r=>setTimeout(r,10));
+  assert.equal(log.at(-1),'release:string','the browser is given back afterwards');
   const refused=createTranslationTask({tasks,load:mkStore().load,save:mkStore().save,kind:'chat',...opts,leaseTab:async()=>({ok:false,errorCode:'PERMISSION_DENIED'}),releaseTab:async()=>({ok:true})});
   await refused({scope:'act2',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q',tabId:7});
   assert.match(sent.at(-1).text,/Do not change files or act on websites unless the user asks/,'without a lease the agent is told not to act');
@@ -654,7 +665,9 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.deepEqual(calls.at(-1).sites,['docs.test'],'only plain site names reach the task, once each');
   assert.match(calls.at(-1).prompt,/the user allowed this chat to work on docs\.test: open those in new tabs/);
   await service.handle('00000000-0000-4000-8000-000000000003',{op:'conversation',scenario:'webpage-chat',instruction:'go on',text:'page',source:{url:'https://shop.test/cart',title:'Cart'},context:JSON.stringify({v:2,page:false,sites:['docs.test']})});
-  assert.equal(calls.at(-1).sites,undefined,'a question without the page acts on no site');
+  assert.deepEqual(calls.at(-1).sites,['docs.test'],'a question without the page keeps the sites the user allowed, for tabs it opens');
+  assert.equal(calls.at(-1).tabId,undefined,'a question without the page lends no tab');
+  assert.match(calls.at(-1).prompt,/The user allowed this chat to work on docs\.test: open those in new tabs/);
   console.log('29 ok work on another site the user allowed');
 }
 
@@ -1044,4 +1057,71 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   await oldVisible.ask();
   assert.ok(oldVisible.state.hidden&&oldVisible.log.includes('send')&&!oldVisible.entry().quiet,'an older visible chat the user never opened goes back to the background when it cannot be muted');
   console.log('37 ok side panel chats go to Cindy quietly');
+}
+
+// 38. a chat in a local project is a task of that project; no project is a chat in Chats
+{
+  const h=fakeHost({runMs:20}),st=mkStore(),created=[],confirms=[];let grant=true,projectGone=false;
+  const tasks={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),imProjects:true,imProjectOverrides:true}),
+    confirmImPermission:async a=>{confirms.push(a);return grant?{granted:true,grant:'grant-1'}:{granted:false};},
+    create:async a=>{
+      created.push(a);
+      if(a.imProject){
+        if(projectGone)throw Object.assign(Error('The selected project is no longer available'),{code:'PROJECT_UNAVAILABLE'});
+        const mode=a.imOverride?.permissionMode;
+        if(mode==='bypassPermissions'&&!a.imOverride.permissionGrant)throw Object.assign(Error('Confirm this looser permission in Cindy first'),{code:'CONFIRMATION_REQUIRED'});
+        const t=await h.tasks.create({...a,permissionMode:mode||'auto'});return {...t,workingDir:a.imProject,workspaceKind:'project'};
+      }
+      return h.tasks.create(a);
+    }};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const ask=(extra={})=>chat({scope:'proj',source:{url:'',title:''},purpose:'webpage-chat',question:'q',prompt:'q',...extra});
+
+  assert.ok((await ask({project:'/Users/u/app'})).ok);
+  let made=created.at(-1);
+  assert.equal(made.imProject,'/Users/u/app','the task is made in the chosen project');
+  assert.deepEqual(made.imOverride,{permissionMode:'auto'},'with the chosen permission');
+  assert.equal('isolatedWorkspace' in made,false,'a project task works in the project folder');
+  const projectTask=Object.values(st.s.value.entries).find(e=>e.project==='/Users/u/app');
+  assert.ok(projectTask,'the chat remembers its project');
+
+  assert.ok((await ask({project:'/Users/u/app'})).ok);
+  assert.equal(created.length,1,'a follow-up in the same project stays in the same task');
+
+  assert.ok((await ask()).ok);
+  made=created.at(-1);
+  assert.equal(created.length,2,'choosing no project goes on in a new task');
+  assert.equal(made.imProject,undefined);
+  assert.equal(made.isolatedWorkspace,true,'no project is a chat in Chats');
+
+  assert.ok((await ask({project:'/Users/u/app',fullAccess:true})).ok);
+  assert.equal(confirms.length,1,'a looser permission than the project allows asks the user in Cindy');
+  assert.deepEqual(confirms[0],{imProject:'/Users/u/app',permissionMode:'bypassPermissions',conversation:{label:'Cindy Chrome',kind:'direct'}});
+  assert.deepEqual(created.at(-1).imOverride,{permissionMode:'bypassPermissions',permissionGrant:'grant-1'},'the yes is used for the task');
+
+  grant=false;
+  assert.ok((await ask({scope:'proj2',project:'/Users/u/app',fullAccess:true})).ok);
+  assert.deepEqual(created.at(-1).imOverride,{permissionMode:'ask'},'without the yes the task starts with Cindy\'s default permission');
+
+  projectGone=true;
+  await assert.rejects(ask({scope:'proj3',project:'/Users/u/gone'}),e=>e.message==='PROJECT_UNAVAILABLE','a project removed in Cindy says so');
+  console.log('38 ok a chat runs in the local project chosen in the side panel');
+}
+
+// 39. the agent in a project chat is told it works in that folder
+{
+  const h=fakeHost({runMs:20}),st=mkStore(),texts=[];
+  const tasks={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),imProjects:true,imProjectOverrides:true}),
+    confirmImPermission:async()=>({granted:false}),
+    create:async a=>{const t=await h.tasks.create({...a,permissionMode:a.imOverride?.permissionMode||a.permissionMode});return a.imProject?{...t,workingDir:a.imProject}:t;},
+    get:async a=>{const t=await h.tasks.get(a);return {...t,workingDir:'/Users/u/app'};},
+    send:async a=>{texts.push(a.text);return h.tasks.send(a);}};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  assert.ok((await chat({scope:'p',source:{url:'',title:''},purpose:'webpage-chat',question:'q',prompt:'q',project:'/Users/u/app'})).ok);
+  assert.match(texts.at(-1),/local project at "\/Users\/u\/app", which is your working directory/);
+  assert.ok((await chat({scope:'q',source:{url:'',title:''},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
+  assert.doesNotMatch(texts.at(-1),/local project/,'a chat without a project hears nothing about one');
+  console.log('39 ok the agent knows its project folder');
 }

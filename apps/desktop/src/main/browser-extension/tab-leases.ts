@@ -1,6 +1,6 @@
 export interface BrowserTabLease {
   readonly taskId: string;
-  readonly tabId: number;
+  readonly tabId?: number;
   readonly instanceId: string;
   readonly browser?: string;
   readonly url?: string;

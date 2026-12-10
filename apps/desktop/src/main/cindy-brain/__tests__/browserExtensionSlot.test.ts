@@ -1267,7 +1267,7 @@ describe('browserExtensionSlot · tab leases for side panel tasks', () => {
   it('rejects bad tab ids and leases nothing while no extension is connected', async () => {
     const h = await leasing();
 
-    for (const tabId of [0, -3, 1.5, '7', undefined])
+    for (const tabId of [0, -3, 1.5, '7', null])
       expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId })).toMatchObject({ ok: false, errorCode: 'INVALID_REQUEST' });
     h.connect();
     expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toMatchObject({ ok: false, errorCode: 'EXTENSION_UNAVAILABLE' });
@@ -1277,6 +1277,16 @@ describe('browserExtensionSlot · tab leases for side panel tasks', () => {
 
     expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', tabId: 7 })).toEqual({ ok: true });
     expect(h.tabLeases.get('own-1')?.browser).toBeUndefined();
+    await h.slot.dispose();
+  });
+
+  it('lends the user browser without a tab to a chat that has no page', async () => {
+    const h = await leasing();
+    h.connect('client-a');
+    expect(await h.send({ kind: 'leaseTab', taskId: 'own-1', sites: ['docs.test'] })).toEqual({ ok: true });
+    const lease = h.tabLeases.get('own-1');
+    expect(lease).toMatchObject({ taskId: 'own-1', instanceId: INSTANCE, browser: 'client-a', sites: ['docs.test'] });
+    expect(lease && 'tabId' in lease).toBe(false);
     await h.slot.dispose();
   });
 

@@ -30,7 +30,7 @@
 | 类字段 | `leases = new UserBrowserLeases({...})`，用闭包把后端内部方法交给租约层 |
 | `call()` | 开头调用 `this.leases.enter(request)`：判断租约，拒绝禁用的读取方式 |
 | `dispose()` | `this.leases.clear()` |
-| `actWithTask()` | `this.leases.payload(...)`，以及调用 `bridge.act` 时展开 `this.leases.actOptions(taskId)` |
+| `actWithTask()` | `this.leases.payload(...)`，以及调用 `bridge.act` 时展开 `this.leases.actOptions(taskId, payload)` |
 | `failureResult()` | `CONFIRMATION_REQUIRED` 交给 `confirmationRequired`；提示文案改用 `leaseFailureMessage(error) ??` |
 | `locate()` | 多一个参数 `scope?: LeaseScope`，函数开头先走 `this.leases.locate` |
 | snapshot / act / tab 操作 / upload 调用 `locate` 的地方 | 第 5 个参数传 `this.leases.of(req)` |
@@ -60,7 +60,7 @@
 | `browser-extension/relay-protocol.ts` | 等用户的时长 `waitForUser`、`answer` 操作、图片、步骤/时间线/等待项的解析，以及 `unknown` + `STEP_HALTED`（上游很少改这个文件） |
 | `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite` |
 | `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它 |
-| `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab` / `releaseTab`；插件停用时释放租约 |
+| `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab`（可以不带 `tabId`：没有网页的对话只借用户的浏览器）/ `releaseTab`；插件停用时释放租约 |
 | `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线 |
 | `maker-ipc/pluginTaskService.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `setNotificationsMuted`、`interaction`、`answer` 三个任务操作的定义和校验 |
 | `maker-ipc/pluginWriteAccessGate.ts` | 拒绝时带上 `reason`（`declined` / `pending` / `failed`）和 `remembered` |

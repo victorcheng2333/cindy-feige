@@ -5,6 +5,7 @@
 <script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
+let projectsOn=false;
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
 const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[];
@@ -20,7 +21,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1'])]}),
+  config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -118,6 +119,7 @@ window.fakeChrome={
   commands:{getAll:async()=>[{name:'translate-page',shortcut:'⌥⇧T'},{name:'open-cindy',shortcut:'⌥⇧C'}]},
   tabs:{
     query:async q=>Object.values(tabs).filter(t=>q?.active?t.active:true).map(t=>({...t})),
+    get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};},
     sendMessage:async()=>({ok:true,translated:false}),
     create:async()=>({}),
     onActivated:{addListener:f=>listeners.activated.push(f)},
@@ -132,6 +134,7 @@ window.fakeChrome={
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{
       const op=m.request?.op;
+      if(op==='models'&&JSON.parse(m.request.context||'{}').projects===true)return {ok:true,projects:[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'}]};
       if(op==='models')return {ok:true,preferences:'ok',favorites:[],recents:[{providerId:'anthropic',modelId:'claude-sonnet-5-5',agent:'cc'}],
         models:[...['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}})),
           {name:'Pi model',provider:'Pi',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'pi',providerId:'pi-x',model:'pi-1',effort:'',fastMode:false}}]};
@@ -141,9 +144,9 @@ window.fakeChrome={
 };
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function activate(id){for(const t of Object.values(tabs))t.active=t.id===id;listeners.activated.forEach(f=>f({tabId:id,windowId:1}));}
-function mount(){
+function mount(src='frame.html'){
   listeners.activated.length=0;listeners.updated.length=0;listeners.message.length=0;panelPorts=[];
-  const f=document.createElement('iframe');f.src='frame.html';f.style.cssText='width:400px;height:600px';document.body.append(f);
+  const f=document.createElement('iframe');f.src=src;f.style.cssText='width:400px;height:600px';document.body.append(f);
   // Endless CSS animations (the live ring) keep a virtual-time page from ever going idle; nothing checked
   // here depends on them.
   return new Promise(r=>f.onload=()=>{const still=f.contentDocument.createElement('style');still.textContent='*,*::before,*::after{animation:none!important;transition:none!important}';f.contentDocument.head.append(still);r(f);});
@@ -461,7 +464,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const two=new DataTransfer();two.items.add(await png(20,20,'#f0f'));two.items.add(await png(20,20,'#0ff'));
     two.items.add(await png(20,20,'#abc'));two.items.add(await png(20,20,'#cba'));
     d().body.dispatchEvent(new DragEvent('drop',{dataTransfer:two,bubbles:true,cancelable:true}));await until(()=>$('status').textContent.includes('最多带 3 张'));
-    await service.selection(1,'picked while answering');await wait(80);
+    await until(()=>d().querySelectorAll('.chip.shot').length===3);await service.selection(1,'picked while answering');await wait(80);
     check('a note about the added pictures survives updates while an answer runs',!!d().querySelector('.assistant-live')&&d().querySelectorAll('.chip.shot').length===3&&$('status').textContent.includes('最多带 3 张'),$('status').textContent+' live='+!!d().querySelector('.assistant-live')+' '+JSON.stringify(texts(f).slice(-2)));
     d().querySelector('.chip.shot .chip-close').click();await service.selection(1,'');await wait(80);
     check('removing a picture takes the note away',!$('status').textContent.includes('最多带 3 张')&&d().querySelectorAll('.chip.shot').length===2,$('status').textContent);
@@ -941,6 +944,34 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     M.update(box,'First para.\n\nSecond');const first=box.firstElementChild;
     M.update(box,'First para.\n\nSecond para grows');
     check('finished blocks keep their nodes while streaming',box.firstElementChild===first&&box.children.length===2&&box.textContent.includes('grows'),box.innerHTML);
+    // A panel Chrome opened for one tab stays on that tab, whichever tab is active in its window.
+    unmount(f);activate(1);answerDelay=100;
+    f=await mount('frame.html?tab=2');await wait(500);
+    await submit(f,'Which tab is this?');await until(()=>requests.at(-1)?.request.instruction==='Which tab is this?');
+    const ownAsk=requests.at(-1)?.request;
+    check('a panel opened for a tab asks about that tab, not the active one',ownAsk?.source?.url==='https://b.example/page'&&JSON.parse(ownAsk.context||'{}').tab?.id===2,JSON.stringify({url:ownAsk?.source?.url,ctx:ownAsk?.context?.slice(0,120)}));
+    await wait(400);activate(3);await wait(300);
+    await submit(f,'Still this tab?');await until(()=>requests.at(-1)?.request.instruction==='Still this tab?');
+    check('switching the active tab elsewhere does not move a panel opened for a tab',requests.at(-1)?.request.source?.url==='https://b.example/page',requests.at(-1)?.request.source?.url);
+    await wait(400);activate(1);
+    // Projects: none means a chat in Chats; a chosen project is kept for the next questions and panels.
+    unmount(f);projectsOn=true;delete localStore.cindyProject;
+    f=await mount();await wait(500);
+    check('the project button starts on Chats',!$('project').hidden&&$('project').textContent.includes('对话'),$('project').hidden+' '+$('project').textContent);
+    $('project').click();await wait(200);
+    const projectRows=[...d().querySelectorAll('#menu .menu-item')];
+    check('the project menu offers Chats and the user\'s projects',projectRows.map(r=>r.querySelector('.menu-label')?.textContent).join(',')==='对话,app,site',projectRows.map(r=>r.textContent).join('|'));
+    projectRows.find(r=>r.textContent.includes('app'))?.click();await wait(100);
+    check('a chosen project is kept',localStore.cindyProject?.id==='/Users/u/app'&&$('project').textContent.includes('app'),JSON.stringify(localStore.cindyProject));
+    await submit(f,'In the project');await until(()=>requests.at(-1)?.request.instruction==='In the project');
+    check('a question carries the chosen project',JSON.parse(requests.at(-1)?.request.context||'{}').project==='/Users/u/app',requests.at(-1)?.request.context?.slice(0,200));
+    await wait(400);unmount(f);
+    f=await mount();await wait(500);
+    check('a new panel starts on the project chosen last',$('project').textContent.includes('app'),$('project').textContent);
+    $('project').click();await wait(200);
+    [...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(100);
+    await submit(f,'Back to chats');await until(()=>requests.at(-1)?.request.instruction==='Back to chats');
+    check('choosing Chats sends no project',localStore.cindyProject===null&&!('project' in JSON.parse(requests.at(-1)?.request.context||'{}')),requests.at(-1)?.request.context?.slice(0,200));
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 })();

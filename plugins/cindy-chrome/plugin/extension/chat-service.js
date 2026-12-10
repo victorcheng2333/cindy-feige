@@ -253,8 +253,8 @@
       if(!chat.goal&&!chat.messages.some(m=>m.role==='user'))chat.goal=question.slice(0,GOAL_MAX);
       chat.asks=[...asksOf(chat.asks),{text:question.slice(0,ASK_MAX),at:now()}].slice(-ASKS_MAX);
     }
-    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId,full=false,cut=false,unseen=0,resumeOf='',sites=[]}){
-      const ctx={v:2,...(Number.isInteger(tabId)&&sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(full?{full:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
+    function contextFor(chat,quote,{page,regenerate,revised,tabs,mark,pictures=[],tabId,full=false,project='',cut=false,unseen=0,resumeOf='',sites=[]}){
+      const ctx={v:2,...(project?{project}:{}),...(sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(full?{full:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...(quote?{quote:quote.slice(0,QUOTE_MAX)}:{})};
       // How the conversation began (where lasting instructions usually are) goes along whenever the
       // recent turns below no longer reach back to it.
       const earlierTurns=chat.messages.slice(0,-1),opening=(chat.goal||(earlierTurns[0]?.role==='user'?earlierTurns[0].text:'')).slice(0,GOAL_MAX);
@@ -395,7 +395,10 @@
         }
         const route=m.route&&typeof m.route==='object'?m.route:undefined;
         // The chat runs in the mode chosen in the side panel: auto-review, or full access.
-        const full=(await chrome.storage.local.get('cindyAgentMode').catch(()=>({}))).cindyAgentMode==='full';
+        // and in the local project chosen there (last chosen, kept for every chat), or none.
+        const kept=await chrome.storage.local.get(['cindyAgentMode','cindyProject']).catch(()=>({}));
+        const full=kept.cindyAgentMode==='full';
+        const project=cfg?.features?.includes('webpage-chat-projects-v1')&&typeof kept.cindyProject?.id==='string'?kept.cindyProject.id.slice(0,4096):'';
         if(!live())return;
         chat.pending.full=full;
         // A screenshot goes only with a question about the page it shows; a picture the user added goes
@@ -410,7 +413,7 @@
         const images=pictures.map(s=>s.base64);
         // Cindy takes no empty text: a page with none goes as "-", which the plugin reads as no text.
         const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:page?.text.trim()?page.text:'-',
-          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined,full,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,sites:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
+          context:contextFor(chat,quote,{page:!!page,regenerate,revised,tabs:others.length,mark,pictures,tabId:page?.documentId?tab?.id:undefined,full,project,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,sites:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
           ...(images.length===1?{image:images[0]}:images.length>1?{images}:{})});
         // Cindy takes at most REQUEST_MAX bytes per question. Several pictures are made smaller to fit
         // beside the page text; a single one keeps its size and the page text gives way.

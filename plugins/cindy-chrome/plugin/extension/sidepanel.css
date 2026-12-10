@@ -237,6 +237,9 @@ textarea::placeholder{color:var(--sp-placeholder)}
 .act-trigger.auto svg:first-child{color:var(--sp-warning)}
 .act-trigger *{pointer-events:none}
 .act-trigger[hidden]{display:none}
+.project-trigger{min-width:0;flex:0 1 auto}
+.project-trigger .act-label{overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.project-trigger.chosen{color:var(--sp-text)}
 .auto-sites-empty{display:block;padding:4px 12px 8px;color:var(--sp-tertiary);font-size:12px;line-height:17px}
 .act-trigger:focus-visible{outline:2px solid var(--sp-focus);outline-offset:2px}
 .model-trigger{display:flex;align-items:center;gap:4px;min-width:0;max-width:calc(100% - 112px);height:30px;padding:0 10px;margin-left:auto;border:1px solid transparent;border-radius:999px;color:var(--sp-secondary);font-size:13px;line-height:20px;overflow:hidden;transition:background-color .15s,border-color .15s}

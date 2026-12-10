@@ -2348,9 +2348,9 @@ async function learningRequest(message,sender) {
     if(Number.isInteger(sender.tab?.id))request.view='tab:'+sender.tab.id+(Number.isSafeInteger(request.lane)?':lane'+request.lane:'');else delete request.view;
     delete request.lane;
     // The app's model favorites and recents are for the side panel's model menu only.
-    if(['models','model-favorite'].includes(request.op)&&sender.url!==chrome.runtime.getURL('sidepanel.html'))throw Error('INVALID_SOURCE');
+    if(['models','model-favorite'].includes(request.op)&&!fromSidePanel(sender.url))throw Error('INVALID_SOURCE');
     if(internal && request.op==='conversation' && request.scenario==='webpage-chat') {
-      if(sender.url!==chrome.runtime.getURL('sidepanel.html') || !/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
+      if(!fromSidePanel(sender.url) || !/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       // A chat without the page (the user took it off, or the tab has no webpage) is bound to nothing.
       if(message.pageless===true){request.source={url:'',title:''};}
       else{
@@ -2370,7 +2370,7 @@ async function learningRequest(message,sender) {
     }
     // An answer from the side panel goes to that chat's own task, and only from the side panel.
     if(request.op==='answer'){
-      if(!internal||sender.url!==chrome.runtime.getURL('sidepanel.html')||!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
+      if(!internal||!fromSidePanel(sender.url)||!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       request.view='page-chat:'+message.chatId;
     }
     if(!internal) {
@@ -2435,6 +2435,7 @@ async function learningRequest(message,sender) {
   } finally {learningCalls.delete(id);learningWakes.delete(id);learningWoken.delete(id);}
 }
 // Side panel chats: run here so they outlive the panel. Requests carry the panel's identity.
+const fromSidePanel=url=>typeof url==='string'&&url.replace(/\?tab=\d{1,12}$/,'')===chrome.runtime.getURL('sidepanel.html');
 const chatSender=id=>({url:chrome.runtime.getURL('sidepanel.html'),documentId:'chat-'+id});
 // The visible part of the tab a side panel chat is on, only when the user asks for it: a JPEG
 // scaled down until it fits what Cindy accepts with a question.
@@ -2504,7 +2505,7 @@ const chatService=globalThis.CindyChatService.create({chrome,capture:captureForC
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
   cancel:cancelLearning,config:chatConfig,
   openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
-chrome.runtime.onConnect?.addListener(port=>{if(port.sender?.id===chrome.runtime.id&&port.sender.url?.startsWith(chrome.runtime.getURL('sidepanel.html')))chatService.connect(port);});
+chrome.runtime.onConnect?.addListener(port=>{if(port.sender?.id===chrome.runtime.id&&fromSidePanel(port.sender.url))chatService.connect(port);});
 chrome.tabs.onRemoved?.addListener(id=>{chatService.tabClosed(id).catch(()=>{});});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
@@ -2636,7 +2637,7 @@ if(chrome.sidePanel){
 chrome.tabs.onRemoved?.addListener(id=>{if(panelTabs.delete(id))savePanelTabs();});
 // Both calls start in the same turn, so the click still counts as the user gesture Chrome requires.
 function openPanel(tabId){
-  chrome.sidePanel.setOptions({tabId,path:'sidepanel.html',enabled:true}).catch(()=>{});
+  chrome.sidePanel.setOptions({tabId,path:'sidepanel.html?tab='+tabId,enabled:true}).catch(()=>{});
   return chrome.sidePanel.open({tabId}).then(()=>{panelTabs.add(tabId);savePanelTabs();});
 }
 function togglePanel(tab){

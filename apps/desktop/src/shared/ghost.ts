@@ -6429,7 +6429,7 @@ export type GhostPipeBrowserExtensionRequest =
   | { type: 'browser-extension-request'; kind: 'relayActive'; id: string }
   | { type: 'browser-extension-request'; kind: 'relayProgress'; id: string; progress: unknown }
   | { type: 'browser-extension-request'; kind: 'relayResult'; id: string; result: unknown }
-  | { type: 'browser-extension-request'; kind: 'leaseTab'; taskId: string; tabId: number; browser?: string; url?: string }
+  | { type: 'browser-extension-request'; kind: 'leaseTab'; taskId: string; tabId?: number; browser?: string; url?: string; sites?: string[] }
   | { type: 'browser-extension-request'; kind: 'releaseTab'; taskId: string };
 
 export type GhostPipeBrowserExtensionResult =

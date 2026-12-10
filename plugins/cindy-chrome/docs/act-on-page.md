@@ -16,7 +16,10 @@ a site (the agent works on whichever sites the chat was allowed):
   policy sends any call carrying it to review (`prompt`), so Cindy's review model checks it against
   the user's request and asks the user when it wants to. The page runs it only for that same element,
   arguments and document, once; the readable part grants nothing.
-- Full access (`permissionMode: 'bypassPermissions'`): ordinary steps run without asking.
+- Full access (`permissionMode: 'bypassPermissions'`): ordinary steps run without asking, and tabs the agent
+  opens itself may go to any site without the user allowing it first (2026-12-10, decision from the user). The
+  user's own page still stays on its site, and a page step there is still refused once the user takes that
+  tab elsewhere.
 - In both modes money steps and closing an account ask the user from the side panel card (allow once);
   passwords, one-time codes, uploads and links to other sites are refused for the user to do on the
   page themselves. None of them pass on a confirmation.
@@ -166,3 +169,27 @@ each step before it happens and ripples where it clicks; a quiet dark label at t
 Tests: engine (lease order, bound tab in prompt, step labels); harness (confirmation card, chat
 survives agent navigation, Stop); risk fixtures (search form, checkout, password, Enter in an editable
 box); desktop vitest (scope, guard, confirm-then-resend, old extension, lease ownership).
+
+## The user's own Chrome, with or without a page (2026-12-10, decision from the user)
+
+Browsing for a side panel chat always happens in the user's own Chrome, never in Cindy's separate browser.
+A chat asked without a page (a new tab, a Chrome page, or a question sent without the page) still gets a
+lease, only without a tab (`leaseTab` without `tabId`): the agent then works only in tabs it opens, on the
+sites the user allowed for the chat, or on any site with full access. Asking it to act with no tab named
+says to open a page first (`PAGE_LEASE_NO_TAB`).
+
+## The panel's own tab (2026-12-10)
+
+Chrome opens the panel for one tab with that tab in its address (`sidepanel.html?tab=<id>`). The panel shows
+and asks about that tab only, wherever it goes, instead of the active tab of the window it started in: a
+panel that took another tab for its own had sent that tab's page with the user's question.
+
+## Local projects (2026-12-10, decision from the user)
+
+The composer has a project choice next to the mode: none (the chat goes to Chats in Cindy, as before) or one of
+the user's projects in Cindy. The last choice is kept for every chat (`cindyProject` in `chrome.storage.local`),
+like the mode, and read again when a question is sent. A chat in a project is made through Cindy's shared
+project API (`imProject` with `imOverride` for the chosen model and permission; the plugin declares
+`agent.targets`): its task shows in that project and works in its folder, and the agent is told so. A project
+whose own setting allows less than the chosen mode asks the user once in Cindy's window; without that yes the
+task starts with Cindy's default permission. Choosing another project, or none, goes on in a new task.
