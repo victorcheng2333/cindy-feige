@@ -70,12 +70,15 @@ export function refreshQuotaPanelsControlState(): void {
   for (const panel of running) panel.refreshControlState();
 }
 
+export const STARTUP_LOW_ALERT_QUIET_MS = 3 * 60_000;
+
 export class QuotaPanelController {
   private readonly overview: QuotaOverviewService;
   private started = false;
   private lastView: MenubarView | null = null;
   private deviceDirectory: QuotaOverviewBuild['devices'] = null;
   private wasLow: boolean | null = null;
+  private lowAlertQuietUntilMs = 0;
   private lowNotification: Notification | null = null;
   private disposers: (() => void)[] = [];
   private panelOpen = false;
@@ -116,6 +119,7 @@ export class QuotaPanelController {
     if (this.started) return;
     this.started = true;
     this.wasLow = null;
+    this.lowAlertQuietUntilMs = Date.now() + STARTUP_LOW_ALERT_QUIET_MS;
     running.add(this);
     this.disposers.push(this.overview.subscribe((build) => this.publish(build)));
     const island = getAgentIslandService();
@@ -313,7 +317,7 @@ export class QuotaPanelController {
       if (this.lowNotification) dismissLocalDesktopNotification(this.lowNotification);
       return;
     }
-    if (previous !== false || !this.overview.settings.lowAlert || !getDesktopNotificationsEnabled() || isLocalPrivacyScreenActive()) return;
+    if (previous !== false || Date.now() < this.lowAlertQuietUntilMs || !this.overview.settings.lowAlert || !getDesktopNotificationsEnabled() || isLocalPrivacyScreenActive()) return;
     if (!Notification.isSupported()) return;
     const notification = new Notification({
       title: input.t('notify.lowTitle'),
