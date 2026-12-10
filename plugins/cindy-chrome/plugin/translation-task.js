@@ -292,9 +292,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   // Some sites hide a watermark of invisible characters in the page title (2026-12-10: a Feishu document's
   // title came out as a row of format characters in Cindy's task list); only the visible words are kept.
   const visibleTitle=text=>String(text||'').replace(/[\p{Cf}\u2028\u2029\u3164\uFFA0]/gu,'').replace(/\s+/g,' ').trim();
+  // A chat is named like any task in Cindy, from what is asked (2026-12-10, decision from the user: no
+  // "Webpage chat" prefix). Without Cindy's naming, the page's title stands in, or a plain fallback.
   function chatTitle(source){
-    const base=zh()?'网页问答':'Webpage chat',title=visibleTitle(source?.title);
-    return title?`${base} · ${title}`.slice(0,100):base;
+    return visibleTitle(source?.title).slice(0,100)||(zh()?'网页问答':'Webpage chat');
   }
   function videoTitle(source,lane){
     const base=lane!==undefined?(zh()?'网页翻译':'Page translation'):(zh()?'字幕翻译':'Subtitles');
@@ -533,7 +534,8 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       // quietly, or stay in the background where Cindy cannot mute them.
       const requestKey=s.creating[key],visible=key==='legacy'||shown||(pageChatKey(key)&&quietly(caps));
       const title=pageChatKey(key)?chatTitle(args?.source):key==='legacy'?(kind==='chat'?(zh()?'网页问答':'Webpage chat'):(zh()?'浏览器翻译':'Browser translation')):videoTitle(args?.source,args?.lane);
-      const plain={requestKey,title,isolatedWorkspace:true,...(visible?{}:{hidden:true})};
+      const named=pageChatKey(key)&&caps.autoTitle===true;
+      const plain={requestKey,...(named?{autoTitle:true}:{title}),isolatedWorkspace:true,...(visible?{}:{hidden:true})};
       let asking=null;
       if(pageChatKey(key)){
         // A plugin whose AI settings in Cindy allow less gets its default permission first, then asks for

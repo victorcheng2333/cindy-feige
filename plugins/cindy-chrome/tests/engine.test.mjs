@@ -1134,7 +1134,13 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const h=fakeHost({runMs:20}),st=mkStore();
   const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
   assert.ok((await chat({scope:'title',source:{url:'https://xd.feishu.cn/wiki/x',title:'\u200d\u2062\u2063\ufeff\u2061 \u2064 游戏详情页 - 飞书云文档'},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
-  assert.match(h.log.filter(x=>x[0]==='create').at(-1)[2],/ · 游戏详情页 - 飞书云文档$/,'only the visible words of the title name the task');
+  assert.equal(h.log.filter(x=>x[0]==='create').at(-1)[2],'游戏详情页 - 飞书云文档','without Cindy\'s naming the page title alone names the task, without a prefix');
+  const named=[],h2=fakeHost({runMs:20}),st2=mkStore();
+  const tasks2={...h2.tasks,capabilities:async()=>({...(await h2.tasks.capabilities()),autoTitle:true}),create:async a=>{named.push(a);return h2.tasks.create({...a,title:a.title??'New task'});}};
+  const chat2=createTranslationTask({tasks:tasks2,load:st2.load,save:st2.save,kind:'chat',...opts});
+  assert.ok((await chat2({scope:'named',source:{url:'https://a.com/',title:'Page'},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
+  assert.equal(named.at(-1).autoTitle,true,'Cindy names the chat from what is asked, like any task');
+  assert.equal('title' in named.at(-1),false,'no title of its own is given then');
   console.log('40 ok a title watermark is left out');
 }
 
