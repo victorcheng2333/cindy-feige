@@ -32,7 +32,7 @@ export async function scanAtResourceCatalog(kind: unknown, input: unknown, regis
   let result: ScanAtResourcesResult;
   let prepareReply: AtResourceRoot['prepareReply'];
   try {
-    if (kind !== 'claude-code' && kind !== 'pi' && kind !== 'codex') throw new Error('agentKind required');
+    if (kind !== 'claude-code' && kind !== 'pi' && kind !== 'codex' && kind !== 'antigravity') throw new Error('agentKind required');
     const { workingDir, cap = 2000, query } = (input ?? {}) as ScanAtResourcesOptions;
     if (typeof workingDir !== 'string' || !path.isAbsolute(workingDir) || workingDir.split(/[\\/]/).includes('..')
       || !Number.isSafeInteger(cap) || (query !== undefined && typeof query !== 'string')) throw new Error('Invalid resource scan');

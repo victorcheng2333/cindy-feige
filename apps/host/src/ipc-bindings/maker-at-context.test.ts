@@ -397,6 +397,18 @@ test('searches continuation and folded YAML descriptions from the same project a
   }
 });
 
+test('lists project files for Agy tasks and rejects unknown engines', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-at-agy-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.writeFile(path.join(root, 'readme.md'), 'hello');
+  const identity = await captureProjectRoot(root);
+  const agy = await scanAtResourceCatalog('antigravity', { workingDir: root, query: 'readme' }, async () => [identity], check);
+  assert.equal(agy.success, true);
+  assert.deepEqual(agy.items.map(item => item.relPath), ['readme.md']);
+  const unknown = await scanAtResourceCatalog('other', { workingDir: root }, async () => [identity], check);
+  assert.equal(unknown.success, false);
+});
+
 test('guards the skill parent at publication and rolls back its own link after revocation', async t => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-at-write-')));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

@@ -3,9 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { FeishuApiError, rewriteCindySessionUrl } from '@cindy/im';
+import { FeishuApiError, rewriteCindySessionUrl, rewriteFeishuSessionLinks } from '@cindy/im';
 import {
-  validateFeishuCardFrame, validateFeishuCardAnswers, type FeishuCard, type FeishuCardAudience,
+  validateFeishuCardFrame, validateFeishuCardAnswers, type CardText, type FeishuCard, type FeishuCardAudience,
   type FeishuCardFields, type FeishuCardReceipt, type FeishuCardRequest, type FeishuCardSubmission,
 } from '@cindy/slack-hook-protocol';
 import { isAppSessionBoundaryPending, ownerScopedUserDataPath } from '../../appSessionState.js';
@@ -103,29 +103,34 @@ export async function readOwnedTaskCard(sessionId: string, id: string) {
   if (!row || row.sessionId !== sessionId) throw new Error('CARD_NOT_FOUND');
   return row;
 }
-function normalizeCardSessionLinks(
-  card: FeishuCard | undefined,
-  shareBaseUrl?: () => string | null,
-): FeishuCard | undefined {
-  if (!card || typeof card !== 'object' || Array.isArray(card) || !Array.isArray(card.links) || card.links.length === 0 || !shareBaseUrl) {
-    return card;
-  }
-  let base: string | null = null;
+function readShareBase(shareBaseUrl?: () => string | null): string | null {
+  if (!shareBaseUrl) return null;
   try {
-    base = shareBaseUrl();
+    return shareBaseUrl();
   } catch {
-    return card;
+    return null;
   }
-  if (!base) return card;
-  let changed = false;
-  const links = card.links.map((item) => {
+}
+function rewriteCardText(value: CardText, base: string): CardText {
+  if (typeof value === 'string') return rewriteFeishuSessionLinks(value, base);
+  if (!value || typeof value !== 'object' || typeof value.text !== 'string' || !value.i18n || typeof value.i18n !== 'object') return value;
+  return {
+    ...value,
+    text: rewriteFeishuSessionLinks(value.text, base),
+    i18n: Object.fromEntries(Object.entries(value.i18n).map(([locale, text]) =>
+      [locale, typeof text === 'string' ? rewriteFeishuSessionLinks(text, base) : text])),
+  };
+}
+function normalizeCardSessionLinks(card: FeishuCard | undefined, base: string | null): FeishuCard | undefined {
+  if (!base || !card || typeof card !== 'object' || Array.isArray(card)) return card;
+  const links = Array.isArray(card.links) ? card.links.map((item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.url !== 'string') return item;
     const rewritten = rewriteCindySessionUrl(item.url, base);
-    if (!rewritten) return item;
-    changed = true;
-    return { ...item, url: rewritten };
-  });
-  return changed ? { ...card, links } : card;
+    return rewritten ? { ...item, url: rewritten } : item;
+  }) : card.links;
+  const markdown = card.markdown === undefined ? undefined : rewriteCardText(card.markdown, base);
+  const next = { ...card, ...(links !== undefined ? { links } : {}), ...(markdown !== undefined ? { markdown } : {}) };
+  return JSON.stringify(next) === JSON.stringify(card) ? card : next;
 }
 export async function operateTaskCard(sessionId: string, caller: CardCaller, input: CardInput) {
   const owner = cardOwner();
@@ -142,8 +147,11 @@ export async function operateTaskCard(sessionId: string, caller: CardCaller, inp
     }
     if (state && state.expiresAt <= Date.now()) throw new Error('CARD_EXPIRED');
     const revision = input.op === 'create' ? 1 : input.revision!;
-    const normalizedCard = normalizeCardSessionLinks(input.card, caller.shareBaseUrl);
-    const req = { ...input, ...(normalizedCard !== undefined ? { card: normalizedCard } : {}), cardId, revision, requestId: state?.requestId ?? caller.requestId, operationId,
+    const shareBase = readShareBase(caller.shareBaseUrl);
+    const normalizedCard = normalizeCardSessionLinks(input.card, shareBase);
+    const normalizedText = shareBase && typeof input.text === 'string' ? rewriteFeishuSessionLinks(input.text, shareBase) : input.text;
+    const req = { ...input, ...(normalizedCard !== undefined ? { card: normalizedCard } : {}),
+      ...(normalizedText !== undefined ? { text: normalizedText } : {}), cardId, revision, requestId: state?.requestId ?? caller.requestId, operationId,
       ...(input.op === 'create' ? { expiresAt: input.expiresAt ?? state?.expiresAt ?? Date.now() + 86400000 } : {}) } as FeishuCardRequest;
     if (validateFeishuCardFrame('feishu.card.request', { ...req })) throw new Error('INVALID_CARD');
     const digest = hash(JSON.stringify(req));

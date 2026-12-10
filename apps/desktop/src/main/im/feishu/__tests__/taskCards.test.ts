@@ -1,3 +1,4 @@
+import type { FeishuCardRequest } from '@cindy/slack-hook-protocol';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -318,6 +319,26 @@ it.each(['personal', 'official'] as const)('keeps the previous revision usable a
     rejectUpdate = false;
     await expect(operateTaskCard('task', run, { ...update, operationId: 'corrected' })).resolves.toEqual({ cardId, revision: 2 });
   } finally { unbind(); }
+});
+
+it('rewrites task links in official card markdown, translations, buttons and streamed text', async () => {
+  const sent: FeishuCardRequest[] = [];
+  const run: CardCaller = { ...caller, route: { ...route, channel: 'official' }, shareBaseUrl: () => 'https://share.cindy.com.cn',
+    async apply(_row, req) { sent.push(req); } };
+  const { cardId } = await operateTaskCard('task', run, { op: 'create', operationId: 'official-links', streaming: true, card: {
+    markdown: { text: '[任务](cindycn://session/abc)', i18n: { en_us: '[Task](cindy://session/abc?device=mac-1)' } },
+  } });
+  await operateTaskCard('task', run, { op: 'stream', operationId: 'official-stream', cardId, revision: 2, text: '见 [任务](cindy://session/abc)' });
+  await operateTaskCard('task', run, { op: 'close', operationId: 'official-close', cardId, revision: 3, text: '完成' });
+  await operateTaskCard('task', run, { op: 'update', operationId: 'official-button', cardId, revision: 4, card: {
+    links: [{ label: '打开', url: 'cindycn://session/abc' }],
+  } });
+  expect(sent[0]).toMatchObject({ card: { markdown: {
+    text: '[任务](https://share.cindy.com.cn/open#session/abc)',
+    i18n: { en_us: '[Task](https://share.cindy.com.cn/open#session/abc?device=mac-1)' },
+  } } });
+  expect(sent[1]).toMatchObject({ text: '见 [任务](https://share.cindy.com.cn/open#session/abc)' });
+  expect(sent[3]).toMatchObject({ card: { links: [{ label: '打开', url: 'https://share.cindy.com.cn/open#session/abc' }] } });
 });
 
 it('retains the exact update for replay after an ambiguous official response', async () => {

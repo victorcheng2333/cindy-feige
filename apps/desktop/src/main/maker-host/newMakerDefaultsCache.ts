@@ -28,7 +28,7 @@ const REMOTE_VENDOR_PERMISSION_MODES: Record<VendorKey, readonly string[]> = {
   cc: ['ask', 'default', 'acceptEdits', 'auto', 'bypassPermissions'],
   codex: ['ask', 'default', 'auto', 'bypassPermissions'],
   pi: ['ask', 'default', 'auto', 'bypassPermissions'],
-  antigravity: ['default', 'auto', 'bypassPermissions'],
+  antigravity: ['default', 'acceptEdits', 'auto', 'bypassPermissions'],
 };
 
 function isPersistablePluginPermissionMode(
