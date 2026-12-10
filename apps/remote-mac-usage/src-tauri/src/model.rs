@@ -28,6 +28,7 @@ pub enum ServiceKind {
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub id: String,
+    pub provider_id: String,
     pub name: String,
     pub service: ServiceKind,
     pub plan: String,
@@ -36,6 +37,8 @@ pub struct Account {
     pub failed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -47,8 +50,53 @@ pub struct Device {
     pub remote_control_enabled: bool,
     pub platform: String,
     pub accounts: Vec<Account>,
+    pub providers: Vec<ProviderEntry>,
     pub error: Option<String>,
     pub checked_at: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderEntry {
+    pub id: String,
+    pub name: String,
+    pub service: ServiceKind,
+    pub accounts: Vec<String>,
+}
+
+impl ProviderEntry {
+    pub fn of(base: &Account) -> Self {
+        Self { id: base.provider_id.clone(), name: base.name.clone(), service: base.service, accounts: Vec::new() }
+    }
+
+    pub fn account_label(&self, account: &Account) -> Option<String> {
+        let prefix = format!("{} · ", self.name);
+        let who = account.name.strip_prefix(&prefix).filter(|who| !who.trim().is_empty())
+            .or_else(|| (account.name != self.name).then_some(account.name.as_str()));
+        let plan = Some(account.plan.trim()).filter(|plan| !plan.is_empty());
+        let identity = account.identity.as_deref().map(str::trim).filter(|id| !id.is_empty() && Some(*id) != who);
+        let parts: Vec<&str> = [who, identity, plan].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+}
+
+pub fn attach_account_labels(entries: &mut [ProviderEntry], accounts: &[Account], previous: &[ProviderEntry]) {
+    for entry in entries.iter_mut() {
+        let mut labels: Vec<String> = Vec::new();
+        let mut read_any = false;
+        for account in accounts.iter().filter(|a| a.provider_id == entry.id) {
+            read_any = true;
+            if let Some(label) = entry.account_label(account) {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+            }
+        }
+        entry.accounts = if read_any {
+            labels
+        } else {
+            previous.iter().find(|p| p.id == entry.id).map(|p| p.accounts.clone()).unwrap_or_default()
+        };
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +127,7 @@ pub struct Snapshot {
     pub demo: bool,
     pub selected_device_ids: Vec<String>,
     pub device_order: Vec<String>,
+    pub disabled_providers: Vec<String>,
 }
 
 impl Snapshot {
@@ -93,6 +142,7 @@ impl Snapshot {
             demo: false,
             selected_device_ids: Vec::new(),
             device_order: Vec::new(),
+            disabled_providers: Vec::new(),
         }
     }
 }
@@ -114,6 +164,7 @@ pub enum Command {
     SsoVerify { code: String },
     SelectDevices { device_ids: Vec<String> },
     ReorderDevices { device_ids: Vec<String> },
+    SetProviderEnabled { provider_id: String, enabled: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +228,7 @@ pub fn parse_devices(raw: &Value, self_id: &str) -> Result<Vec<Device>, String> 
             online,
             remote_control_enabled,
             accounts: Vec::new(),
+            providers: Vec::new(),
             error: None,
             checked_at: None,
         });
@@ -237,6 +289,7 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
         .to_string();
     if id == "antigravity" {
         return Account {
+            provider_id: id.clone(),
             id,
             name: "Agy".to_string(),
             service: ServiceKind::Antigravity,
@@ -245,10 +298,12 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
             updated_at: None,
             failed: false,
             error: None,
+            identity: None,
         };
     }
     let openai = native == Some("codex") || id == "openai";
     Account {
+        provider_id: id.clone(),
         id,
         name: bounded_text(p.get("name"), if openai { "ChatGPT" } else { "Claude" }),
         service: if openai {
@@ -261,6 +316,7 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
         updated_at: None,
         failed: false,
         error: None,
+        identity: None,
     }
 }
 
@@ -420,7 +476,11 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
 
     match a.service {
         ServiceKind::Claude => {
-            a.plan = bounded_text(raw.get("subscriptionType"), "");
+            a.plan = format_claude_plan(
+                raw.get("subscriptionType").and_then(Value::as_str),
+                raw.get("planTier").and_then(Value::as_str),
+                raw.get("planDisplayName").and_then(Value::as_str),
+            ).unwrap_or_default();
             a.updated_at = positive_timestamp(raw.get("updatedAt"));
             for (key, minutes) in [("fiveHour", 300_i64), ("sevenDay", 10080_i64)] {
                 if let Some(w) = raw.get(key).and_then(Value::as_object) {
@@ -447,7 +507,7 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
             a.plan = raw
                 .get("account")
                 .and_then(Value::as_object)
-                .map(|acc| bounded_text(acc.get("planType"), ""))
+                .and_then(|acc| format_codex_plan(acc.get("planType").and_then(Value::as_str)))
                 .unwrap_or_default();
             if let Some(bucket) = selected {
                 a.updated_at = positive_timestamp(bucket.get("updatedAt"));
@@ -466,6 +526,68 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
     Ok(a)
 }
 
+pub fn format_claude_plan(subscription_type: Option<&str>, plan_tier: Option<&str>, display_name: Option<&str>) -> Option<String> {
+    let display = display_name.map(str::trim).unwrap_or("");
+    let subscription = subscription_type.map(str::trim).unwrap_or("");
+    let generic_max = display.eq_ignore_ascii_case("max") && subscription.eq_ignore_ascii_case("max");
+    if !display.is_empty() && !generic_max {
+        return Some(display.chars().take(80).collect());
+    }
+    if subscription.is_empty() {
+        return None;
+    }
+    if subscription.eq_ignore_ascii_case("max") {
+        match plan_tier {
+            Some("max_5x") => return Some("Max 5×".to_string()),
+            Some("max_20x") => return Some("Max 20×".to_string()),
+            _ => {}
+        }
+    }
+    if !display.is_empty() {
+        return Some(display.to_string());
+    }
+    let known = match subscription.to_ascii_lowercase().as_str() {
+        "max" => Some("Max"),
+        "pro" => Some("Pro"),
+        "team" => Some("Team"),
+        "enterprise" => Some("Enterprise"),
+        _ => None,
+    };
+    Some(known.map(str::to_string).unwrap_or_else(|| capitalize(&subscription.chars().take(80).collect::<String>())))
+}
+
+pub fn format_codex_plan(plan_type: Option<&str>) -> Option<String> {
+    let plan = plan_type.map(str::trim).filter(|plan| !plan.is_empty())?;
+    let known = match plan.to_ascii_lowercase().as_str() {
+        "free" => Some("Free"),
+        "go" => Some("Go"),
+        "plus" => Some("Plus"),
+        "pro" => Some("Pro"),
+        "prolite" => Some("Pro Lite"),
+        "team" => Some("Team"),
+        "self_serve_business_usage_based" => Some("Self Serve Business Usage Based"),
+        "business" => Some("Business"),
+        "enterprise_cbp_usage_based" => Some("Enterprise CBP Usage Based"),
+        "enterprise" => Some("Enterprise"),
+        "edu" => Some("Edu"),
+        "unknown" => Some("Unknown"),
+        _ => None,
+    };
+    if let Some(known) = known {
+        return Some(known.to_string());
+    }
+    let spaced: String = plan.chars().take(80).map(|c| if c == '_' || c == '-' { ' ' } else { c }).collect();
+    Some(spaced.split(' ').filter(|w| !w.is_empty()).map(capitalize).collect::<Vec<_>>().join(" "))
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 const MAX_POOL_ACCOUNTS: usize = 64;
 
 pub fn subscription_pool_kind(p: &Map<String, Value>) -> Option<&str> {
@@ -474,10 +596,27 @@ pub fn subscription_pool_kind(p: &Map<String, Value>) -> Option<&str> {
         .filter(|kind| matches!(*kind, "anthropic" | "openai"))
 }
 
-pub fn parse_pool_accounts(p: &Map<String, Value>, pool: &Value, current_ms: f64) -> Option<Vec<Account>> {
+pub fn provider_identity(p: &Map<String, Value>) -> Option<String> {
+    ["subscriptionAccount", "openAiAccount"].iter().find_map(|key| {
+        p.get(*key)?.get("identity")?.as_str().map(str::trim)
+            .filter(|id| !id.is_empty()).map(|id| id.chars().take(200).collect())
+    })
+}
+
+pub fn reads_subscription_pool(p: &Map<String, Value>) -> bool {
+    let id = p.get("id").and_then(Value::as_str).unwrap_or("");
+    matches!(id, "anthropic" | "openai")
+        || subscription_pool_kind(p).is_some()
+        || p.get("subscriptionPool").is_some_and(|v| matches!(v, Value::String(s) if !s.is_empty()) || v == &Value::Bool(true))
+}
+
+pub fn parse_pool_members(p: &Map<String, Value>, pool: &Value, current_ms: f64) -> Option<Vec<Account>> {
     let base = empty_account(p);
     let pool = pool.as_object()?;
     if base.id.is_empty() || pool.get("providerId").and_then(Value::as_str) != Some(base.id.as_str()) {
+        return None;
+    }
+    if pool.get("configured").and_then(Value::as_bool) == Some(false) {
         return None;
     }
     let members = pool.get("accounts")?.as_array()?;
@@ -494,7 +633,7 @@ pub fn parse_pool_accounts(p: &Map<String, Value>, pool: &Value, current_ms: f64
         }
         out.push(pool_member_account(p, &base, account_id, member, current_ms));
     }
-    (out.len() >= 2).then_some(out)
+    (!out.is_empty()).then_some(out)
 }
 
 fn pool_member_account(
@@ -530,9 +669,20 @@ fn pool_member_account(
         Some(who) => format!("{} · {}", base.name, who),
         None => base.name.clone(),
     };
-    if let Some(plan) = text("planDisplayName").or_else(|| text("plan")) {
+    if let Some(plan) = match base.service {
+        ServiceKind::Claude => format_claude_plan(
+            member.get("plan").and_then(Value::as_str),
+            member.get("planTier").and_then(Value::as_str),
+            member.get("planDisplayName").and_then(Value::as_str),
+        ),
+        ServiceKind::ChatGPT => format_codex_plan(
+            member.get("planType").and_then(Value::as_str).or_else(|| member.get("plan").and_then(Value::as_str)),
+        ),
+        ServiceKind::Antigravity => text("planDisplayName").or_else(|| text("plan")),
+    } {
         account.plan = plan;
     }
+    account.identity = text("identity");
     if account.windows.is_empty() {
         account.failed = true;
         account.error = Some(if member.get("status").and_then(Value::as_str) == Some("signed-out") {
@@ -705,6 +855,17 @@ pub fn validate_command(value: &Value) -> Result<Command, String> {
                 device_ids: require_valid_device_ids(obj)?,
             })
         }
+        "set-provider-enabled" => {
+            ensure_only_keys(obj, &["providerId", "enabled"])?;
+            let enabled = obj
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "操作格式不正确".to_string())?;
+            Ok(Command::SetProviderEnabled {
+                provider_id: require_valid_string(obj, "providerId")?,
+                enabled,
+            })
+        }
         _ => Err("不支持的操作".to_string()),
     }
 }
@@ -727,8 +888,8 @@ pub fn demo_snapshot() -> Snapshot {
     let now = now_ms();
     let reset = |hours: f64| now / 1000.0 + hours * 3600.0;
     let agy = Account {
-        id: "antigravity".into(), name: "Agy".into(), service: ServiceKind::Antigravity,
-        plan: String::new(), updated_at: Some(now), failed: false, error: None,
+        id: "antigravity".into(), provider_id: "antigravity".into(), name: "Agy".into(), service: ServiceKind::Antigravity,
+        plan: String::new(), updated_at: Some(now), failed: false, error: None, identity: None,
         windows: [
             ("Gemini Models", 300, 92.0, 3.0),
             ("Gemini Models", 10080, 72.0, 112.0),
@@ -738,7 +899,7 @@ pub fn demo_snapshot() -> Snapshot {
             minutes: Some(minutes), remaining, resets_at: Some(reset(hours)), label: Some(group.into()),
         }).collect(),
     };
-    Snapshot {
+    let mut snapshot = Snapshot {
         signed_in: true,
         busy: false,
         error: None,
@@ -747,6 +908,7 @@ pub fn demo_snapshot() -> Snapshot {
         updated_at: Some(now),
         selected_device_ids: Vec::new(),
         device_order: Vec::new(),
+        disabled_providers: Vec::new(),
         devices: vec![
             Device {
                 device_id: "demo-mbp".to_string(),
@@ -756,15 +918,18 @@ pub fn demo_snapshot() -> Snapshot {
                 remote_control_enabled: true,
                 error: None,
                 checked_at: Some(now),
+                providers: Vec::new(),
                 accounts: vec![
                     Account {
                         id: "anthropic".to_string(),
+                        provider_id: "anthropic".to_string(),
                         name: "Claude 工作账号".to_string(),
                         service: ServiceKind::Claude,
-                        plan: "Max".to_string(),
+                        plan: "Max 20×".to_string(),
                         updated_at: Some(now),
                         failed: false,
                         error: None,
+                        identity: Some("work@example.com".to_string()),
                         windows: vec![
                             Quota {
                                 minutes: Some(300),
@@ -788,12 +953,14 @@ pub fn demo_snapshot() -> Snapshot {
                     },
                     Account {
                         id: "openai".to_string(),
+                        provider_id: "openai".to_string(),
                         name: "ChatGPT 个人账号".to_string(),
                         service: ServiceKind::ChatGPT,
                         plan: "Pro".to_string(),
                         updated_at: Some(now),
                         failed: false,
                         error: None,
+                        identity: None,
                         windows: vec![
                             Quota {
                                 minutes: Some(300),
@@ -821,7 +988,14 @@ pub fn demo_snapshot() -> Snapshot {
                 error: None,
                 checked_at: None,
                 accounts: Vec::new(),
+                providers: Vec::new(),
             },
         ],
+    };
+    for device in &mut snapshot.devices {
+        let mut entries: Vec<ProviderEntry> = device.accounts.iter().map(ProviderEntry::of).collect();
+        attach_account_labels(&mut entries, &device.accounts, &[]);
+        device.providers = entries;
     }
+    snapshot
 }

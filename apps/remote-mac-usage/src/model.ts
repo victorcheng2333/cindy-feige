@@ -1,13 +1,15 @@
 import { selectCodexUsageForModel } from '../../../packages/maker-shared/src/codexUsageBuckets';
+import { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from '../../../packages/maker-shared/src/subscriptionPlanLabel';
 
 export interface Quota { minutes: number | null; remaining: number; resetsAt: number | null; label?: string }
 export interface Account {
-  id: string; name: string; service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
-  windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string;
+  id: string; providerId: string; name: string; service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
+  windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string; identity?: string;
 }
+export interface ProviderEntry { id: string; name: string; service: Account['service']; accounts?: string[] }
 export interface Device {
   deviceId: string; name: string; online: boolean; remoteControlEnabled: boolean;
-  platform: string; accounts: Account[]; error: string | null; checkedAt: number | null;
+  platform: string; accounts: Account[]; providers: ProviderEntry[]; error: string | null; checkedAt: number | null;
 }
 export type LoginView =
   | { kind: 'idle' | 'browser' }
@@ -17,11 +19,13 @@ export type LoginView =
 export interface Snapshot {
   signedIn: boolean; busy: boolean; error: string | null; login: LoginView;
   devices: Device[]; updatedAt: number | null; demo: boolean; selectedDeviceIds: string[]; deviceOrder: string[];
+  disabledProviders: string[];
 }
 export type Command =
   | { kind: 'state' | 'refresh' | 'cancel' | 'logout' | 'hide' | 'quit' }
   | { kind: 'sso'; org: string }
   | { kind: 'select-devices' | 'reorder-devices'; deviceIds: string[] }
+  | { kind: 'set-provider-enabled'; providerId: string; enabled: boolean }
   | { kind: 'connection' | 'account'; id: string }
   | { kind: 'send-code'; identifier: string }
   | { kind: 'verify-code'; identifier: string; code: string }
@@ -57,7 +61,7 @@ export function parseDevices(raw: unknown, selfId: string): Device[] {
     if (typeof d.deviceId !== 'string' || d.deviceId === selfId || d.deviceId.startsWith('quota-cat-') || ['ios', 'android'].includes(String(d.platform))) return [];
     return [{ deviceId: d.deviceId, name: text(d.name, '未命名电脑'), platform: text(d.platform),
       online: d.online === true, remoteControlEnabled: d.remoteControlEnabled === true && d.controlEnabled !== false,
-      accounts: [], error: null, checkedAt: null }];
+      accounts: [], providers: [], error: null, checkedAt: null }];
   });
 }
 export function subscriptionProviders(raw: unknown): Record<string, unknown>[] {
@@ -69,9 +73,9 @@ export function subscriptionProviders(raw: unknown): Record<string, unknown>[] {
     (['claude', 'codex'].includes(String(record(p.auth).native)) || ['anthropic', 'openai'].includes(String(p.id))));
 }
 export function emptyAccount(p: Record<string, unknown>): Account {
-  if (p.id === 'antigravity') return { id: 'antigravity', name: 'Agy', service: 'Antigravity', plan: '', windows: [], updatedAt: null, failed: false };
+  if (p.id === 'antigravity') return { id: 'antigravity', providerId: 'antigravity', name: 'Agy', service: 'Antigravity', plan: '', windows: [], updatedAt: null, failed: false };
   const openai = record(p.auth).native === 'codex' || p.id === 'openai';
-  return { id: String(p.id), name: text(p.name, openai ? 'ChatGPT' : 'Claude'), service: openai ? 'ChatGPT' : 'Claude',
+  return { id: String(p.id), providerId: String(p.id), name: text(p.name, openai ? 'ChatGPT' : 'Claude'), service: openai ? 'ChatGPT' : 'Claude',
     plan: '', windows: [], updatedAt: null, failed: false };
 }
 export function parseAccount(p: Record<string, unknown>, payload: unknown): Account {
@@ -103,7 +107,7 @@ export function parseAccount(p: Record<string, unknown>, payload: unknown): Acco
     a.windows.push({ minutes, remaining: Math.max(0, Math.min(100, 100 - used)), resetsAt: timestamp(reset), label });
   };
   if (a.service === 'Claude') {
-    a.plan = text(raw.subscriptionType);
+    a.plan = formatClaudeSubscriptionPlanLabel(raw.subscriptionType, raw.planTier, raw.planDisplayName) ?? '';
     a.updatedAt = timestamp(raw.updatedAt);
     for (const [key, minutes] of [['fiveHour', 300], ['sevenDay', 10080]] as const) {
       const w = record(raw[key]); add(w.utilization, minutes, w.resetsAt);
@@ -115,7 +119,7 @@ export function parseAccount(p: Record<string, unknown>, payload: unknown): Acco
     const selected = selectCodexUsageForModel({ fallback: record(raw.rateLimits),
       byLimitId: raw.rateLimitsByLimitId && typeof raw.rateLimitsByLimitId === 'object' ? raw.rateLimitsByLimitId as Record<string, object> : undefined });
     const bucket = record(selected);
-    a.plan = text(record(raw.account).planType);
+    a.plan = formatCodexPlanLabel(record(raw.account).planType) ?? '';
     a.updatedAt = timestamp(bucket.updatedAt);
     for (const key of ['primary', 'secondary']) {
       const w = record(bucket[key]);
@@ -139,10 +143,15 @@ export function validateCommand(value: unknown): Command {
   if (typeof kind !== 'string') throw Error('操作格式不正确');
   const fields: Record<string, string[]> = { state: [], refresh: [], cancel: [], logout: [], hide: [], quit: [], sso: ['org'],
     connection: ['id'], account: ['id'], 'send-code': ['identifier'], 'verify-code': ['identifier', 'code'],
-    'sso-send-code': [], 'sso-verify': ['code'], 'select-devices': ['deviceIds'], 'reorder-devices': ['deviceIds'] };
+    'sso-send-code': [], 'sso-verify': ['code'], 'select-devices': ['deviceIds'], 'reorder-devices': ['deviceIds'],
+    'set-provider-enabled': ['providerId', 'enabled'] };
   if (!Object.hasOwn(fields, kind)) throw Error('不支持的操作');
   if (Object.keys(c).some(k => k !== 'kind' && !fields[kind].includes(k))) throw Error('操作格式不正确');
   for (const key of fields[kind]) {
+    if (key === 'enabled') {
+      if (typeof c[key] !== 'boolean') throw Error('操作格式不正确');
+      continue;
+    }
     if ((kind === 'select-devices' || kind === 'reorder-devices') && key === 'deviceIds') {
       if (!Array.isArray(c[key]) || !c[key].every(id => typeof id === 'string' && id.trim() && id.length <= 254)) throw Error('请选择有效的电脑');
       continue;
@@ -150,6 +159,52 @@ export function validateCommand(value: unknown): Command {
     if (typeof c[key] !== 'string' || !c[key].trim() || c[key].length > 254) throw Error('请填写有效的登录信息');
   }
   return c as unknown as Command;
+}
+
+export const SERVICE_LABEL: Record<Account['service'], string> = { Claude: 'Claude', ChatGPT: 'ChatGPT', Antigravity: 'Agy' };
+const BUILTIN_PROVIDERS: Record<string, ProviderEntry> = {
+  anthropic: { id: 'anthropic', name: 'Claude', service: 'Claude' },
+  openai: { id: 'openai', name: 'ChatGPT', service: 'ChatGPT' },
+  antigravity: { id: 'antigravity', name: 'Agy', service: 'Antigravity' },
+};
+export interface ProviderRow extends ProviderEntry { accounts: string[]; deviceNames: string[]; enabled: boolean; locked: boolean }
+export function accountLabel(provider: Pick<ProviderEntry, 'name'>, account: Pick<Account, 'name' | 'plan' | 'identity'>): string | null {
+  const prefix = `${provider.name} · `;
+  const stripped = account.name.startsWith(prefix) ? account.name.slice(prefix.length).trim() : '';
+  const who = stripped || (account.name !== provider.name ? account.name : '');
+  const identity = account.identity?.trim() && account.identity.trim() !== who ? account.identity.trim() : '';
+  const parts = [who, identity, account.plan.trim()].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
+}
+export function withAccountLabels(entries: ProviderEntry[], accounts: Account[], previous: ProviderEntry[]): ProviderEntry[] {
+  return entries.map(entry => {
+    const own = accounts.filter(a => a.providerId === entry.id);
+    const labels = own.length ? [...new Set(own.map(a => accountLabel(entry, a)).filter((l): l is string => !!l))]
+      : previous.find(p => p.id === entry.id)?.accounts ?? [];
+    return { ...entry, accounts: labels };
+  });
+}
+export function providerRows(snapshot: Pick<Snapshot, 'devices' | 'disabledProviders'>): ProviderRow[] {
+  const disabled = new Set(snapshot.disabledProviders ?? []);
+  const rows = new Map<string, ProviderRow>();
+  for (const device of snapshot.devices) for (const p of device.providers ?? []) {
+    const row = rows.get(p.id) ?? { ...p, accounts: [], deviceNames: [], enabled: !disabled.has(p.id), locked: false };
+    if (!row.deviceNames.includes(device.name)) row.deviceNames.push(device.name);
+    for (const label of p.accounts ?? []) if (!row.accounts.includes(label)) row.accounts.push(label);
+    rows.set(p.id, row);
+  }
+  for (const id of disabled) {
+    if (!rows.has(id) && Object.hasOwn(BUILTIN_PROVIDERS, id)) rows.set(id, { ...BUILTIN_PROVIDERS[id], accounts: [], deviceNames: [], enabled: false, locked: false });
+  }
+  const rank = { Claude: 0, ChatGPT: 1, Antigravity: 2 };
+  const list = [...rows.values()].sort((a, b) => rank[a.service] - rank[b.service]);
+  const enabled = list.filter(row => row.enabled);
+  if (enabled.length === 1) enabled[0].locked = true;
+  return list;
+}
+export function visibleAccounts(device: Device, disabledProviders: readonly string[] | undefined): Account[] {
+  const disabled = new Set(disabledProviders ?? []);
+  return device.accounts.filter(account => !disabled.has(account.providerId ?? account.id));
 }
 
 export function poolPercent(value: number): string {

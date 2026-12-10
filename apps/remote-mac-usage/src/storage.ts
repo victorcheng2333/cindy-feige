@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { tokenPairSchema, type AuthTokenPair } from '../../../packages/auth-client/src/index';
 
-export interface SavedView { ownerId: string; deviceIds: string[]; deviceOrder: string[] }
+export interface SavedView { ownerId: string; deviceIds: string[]; deviceOrder: string[]; disabledProviders?: string[] }
 export interface SessionStore {
   load(): Promise<AuthTokenPair | null>; save(value: AuthTokenPair | null): Promise<void>;
   loadView(): Promise<SavedView | null>; saveView(value: SavedView): Promise<void>;
@@ -20,8 +20,10 @@ export class EncryptedSessionStore implements SessionStore {
       const ids = value.deviceIds ?? (typeof value.deviceId === 'string' ? [value.deviceId] : value.deviceId === null ? [] : null);
       const order = value.deviceOrder ?? [];
       const validIds = (list: unknown): list is string[] => Array.isArray(list) && list.every(id => typeof id === 'string' && id.trim() && id.length <= 254);
+      const savedDisabled: unknown = value.disabledProviders;
+      const disabled = validIds(savedDisabled) ? [...new Set(savedDisabled)] : [];
       return validIds(ids) && validIds(order)
-        ? { ownerId: value.ownerId, deviceIds: [...new Set(ids)], deviceOrder: [...new Set(order)] } : null;
+        ? { ownerId: value.ownerId, deviceIds: [...new Set(ids)], deviceOrder: [...new Set(order)], disabledProviders: disabled } : null;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT' || e instanceof SyntaxError) return null;
       throw Error('无法读取上次选择的电脑');

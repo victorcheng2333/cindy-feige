@@ -135,6 +135,7 @@ async fn storage_preserves_corrupt_file_and_restores_legacy_view() {
             owner_id: "fake-member".to_string(),
             device_ids: vec!["fake-mac".to_string()],
             device_order: Vec::new(),
+            disabled_providers: Vec::new(),
         })
     );
 }
@@ -859,7 +860,7 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
     let ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids.len(), accounts.len(), "each card needs its own key");
     assert_eq!(accounts[0].windows[0].remaining, 70.0);
-    assert_eq!(accounts[0].plan, "max");
+    assert_eq!(accounts[0].plan, "Max");
     assert_eq!(accounts[1].windows[0].remaining, 10.0);
     assert!(accounts[2].failed);
     assert_eq!(accounts[2].error.as_deref(), Some("这个账号需要在远端 Cindy 重新登录。"));
@@ -874,6 +875,19 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
     assert!(!calls.iter().any(|(channel, _)| channel == "maker:usage:antigravity-subscription"
         || channel == "maker:usage:claude-subscription"));
     assert!(!calls.iter().any(|(_, args)| args.iter().any(|arg| arg.to_string().contains("anthropic-merged1"))));
+    let providers = svc.snapshot().await.devices[0].providers.clone();
+    let accounts_of = |id: &str| providers.iter().find(|p| p.id == id).map(|p| p.accounts.clone()).unwrap();
+    assert_eq!(accounts_of("anthropic"), vec!["a@example.com · Max", "工作号 · b@example.com", "c@example.com"]);
+    assert_eq!(accounts_of("antigravity"), vec!["g1@gmail.com", "g2@gmail.com"]);
+
+    svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: false }).await;
+    svc.refresh().await;
+    let snap = svc.snapshot().await;
+    assert!(snap.devices[0].accounts.iter().all(|a| a.service != ServiceKind::Antigravity));
+    let agy = snap.devices[0].providers.iter().find(|p| p.id == "antigravity").expect("switched-off Agy stays listed");
+    assert_eq!(agy.accounts, vec!["g1@gmail.com", "g2@gmail.com"], "accounts read earlier stay visible while switched off");
+    svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: true }).await;
+    svc.refresh().await;
 
     link.old_host.store(true, Ordering::SeqCst);
     link.calls.lock().unwrap().clear();
@@ -887,4 +901,213 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
         "maker:usage:claude-subscription".to_string(),
         vec![json!("anthropic"), json!(false), json!("default-subscription-account")]
     )));
+}
+
+#[test]
+fn provider_switch_command_requires_an_id_and_an_explicit_state() {
+    assert_eq!(
+        validate_command(&json!({ "kind": "set-provider-enabled", "providerId": "openai", "enabled": false })).unwrap(),
+        Command::SetProviderEnabled { provider_id: "openai".to_string(), enabled: false }
+    );
+    assert!(validate_command(&json!({ "kind": "set-provider-enabled", "providerId": "openai" })).is_err());
+    assert!(validate_command(&json!({ "kind": "set-provider-enabled", "providerId": " ", "enabled": true })).is_err());
+    assert!(validate_command(&json!({ "kind": "set-provider-enabled", "providerId": "openai", "enabled": "no" })).is_err());
+    assert!(validate_command(&json!({ "kind": "set-provider-enabled", "providerId": "openai", "enabled": true, "extra": 1 })).is_err());
+}
+
+#[tokio::test]
+async fn storage_keeps_device_view_when_provider_switches_are_missing_or_invalid() {
+    let dir = TempDirGuard::new("qcat-rust-provider-view");
+    let store = EncryptedSessionStore::new(&dir.0, FakeCipher::new(true));
+    std::fs::write(
+        dir.0.join("view.json"),
+        r#"{"ownerId":"fake-member","deviceIds":["a"],"deviceOrder":["a"],"disabledProviders":["openai","openai","antigravity"]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        store.load_view().await.unwrap().unwrap().disabled_providers,
+        vec!["openai".to_string(), "antigravity".to_string()]
+    );
+    std::fs::write(
+        dir.0.join("view.json"),
+        r#"{"ownerId":"fake-member","deviceIds":["a"],"deviceOrder":[],"disabledProviders":[42]}"#,
+    )
+    .unwrap();
+    let view = store.load_view().await.unwrap().unwrap();
+    assert_eq!(view.device_ids, vec!["a".to_string()]);
+    assert!(view.disabled_providers.is_empty());
+}
+
+#[tokio::test]
+async fn switched_off_providers_are_hidden_not_read_and_remembered() {
+    let store = Arc::new(MockStore {
+        tokens: StdMutex::new(Some(fake_tokens("fake-member"))),
+        view: StdMutex::new(Some(SavedView {
+            owner_id: "fake-member".to_string(),
+            device_ids: vec!["a".to_string()],
+            device_order: Vec::new(),
+            disabled_providers: vec!["openai".to_string()],
+        })),
+    });
+    let auth = Arc::new(MockAuth {
+        devices: StdMutex::new(json!({
+            "devices": [
+                { "deviceId": "a", "name": "Mac A", "online": true, "remoteControlEnabled": true, "platform": "darwin" }
+            ]
+        })),
+        offline_once: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+    });
+    let link = Arc::new(AntigravityMockLink {
+        transport_error: AtomicBool::new(false),
+        calls: StdMutex::new(Vec::new()),
+    });
+    let link_for_factory = link.clone();
+    let svc = UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store: store.clone(),
+        auth,
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(move |_| link_for_factory.clone())),
+    });
+    let services = |snap: &crate::model::Snapshot| -> Vec<ServiceKind> {
+        snap.devices[0].accounts.iter().map(|a| a.service).collect()
+    };
+    let provider_ids = |snap: &crate::model::Snapshot| -> Vec<String> {
+        snap.devices[0].providers.iter().map(|p| p.id.clone()).collect()
+    };
+    let read_channels = |link: &AntigravityMockLink| -> Vec<String> {
+        std::mem::take(&mut *link.calls.lock().unwrap()).into_iter().map(|(channel, _)| channel).collect()
+    };
+
+    svc.restore().await;
+    assert_eq!(svc.snapshot().await.disabled_providers, vec!["openai".to_string()]);
+    svc.refresh().await;
+    let snap = svc.snapshot().await;
+    assert_eq!(services(&snap), vec![ServiceKind::Claude, ServiceKind::Antigravity]);
+    assert_eq!(provider_ids(&snap), vec!["openai", "anthropic", "antigravity"]);
+    assert!(!read_channels(&link).contains(&"maker:usage:codex-rate-limits".to_string()));
+
+    let snap = svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: false }).await;
+    assert_eq!(services(&snap), vec![ServiceKind::Claude]);
+    let saved = store.load_view().await.unwrap().unwrap();
+    assert_eq!(saved.disabled_providers, vec!["openai".to_string(), "antigravity".to_string()]);
+    assert_eq!(saved.device_ids, vec!["a".to_string()]);
+
+    svc.refresh().await;
+    let snap = svc.snapshot().await;
+    assert_eq!(services(&snap), vec![ServiceKind::Claude]);
+    assert_eq!(provider_ids(&snap), vec!["openai", "anthropic", "antigravity"]);
+    let calls = std::mem::take(&mut *link.calls.lock().unwrap());
+    assert!(!calls.iter().any(|(channel, args)| channel == "maker:usage:antigravity-subscription"
+        || args.iter().any(|arg| arg["providerId"] == "antigravity")));
+
+    let snap = svc.command(Command::SetProviderEnabled { provider_id: "anthropic".to_string(), enabled: false }).await;
+    assert_eq!(services(&snap), vec![ServiceKind::Claude], "the last provider that is on stays on");
+    let snap = svc.command(Command::SetProviderEnabled { provider_id: "unknown".to_string(), enabled: false }).await;
+    assert_eq!(snap.disabled_providers, vec!["openai".to_string(), "antigravity".to_string()]);
+
+    svc.command(Command::SetProviderEnabled { provider_id: "openai".to_string(), enabled: true }).await;
+    svc.refresh().await;
+    let snap = svc.snapshot().await;
+    assert_eq!(snap.disabled_providers, vec!["antigravity".to_string()]);
+    assert_eq!(services(&snap), vec![ServiceKind::Claude, ServiceKind::ChatGPT]);
+    assert_eq!(store.load_view().await.unwrap().unwrap().disabled_providers, vec!["antigravity".to_string()]);
+}
+
+#[test]
+fn plan_names_follow_cindy() {
+    use crate::model::{format_claude_plan, format_codex_plan};
+    assert_eq!(format_claude_plan(Some("max"), Some("max_20x"), Some("Max")).as_deref(), Some("Max 20×"));
+    assert_eq!(format_claude_plan(Some("max"), Some("max_5x"), None).as_deref(), Some("Max 5×"));
+    assert_eq!(format_claude_plan(Some("max"), None, Some("Ultra")).as_deref(), Some("Ultra"));
+    assert_eq!(format_claude_plan(Some("max"), None, None).as_deref(), Some("Max"));
+    assert_eq!(format_claude_plan(Some("pro"), None, Some("")).as_deref(), Some("Pro"));
+    assert_eq!(format_claude_plan(None, None, None), None);
+    assert_eq!(format_codex_plan(Some("pro")).as_deref(), Some("Pro"));
+    assert_eq!(format_codex_plan(Some("prolite")).as_deref(), Some("Pro Lite"));
+    assert_eq!(format_codex_plan(Some("new_plan-x")).as_deref(), Some("New Plan X"));
+}
+
+struct SinglePoolMockLink;
+
+#[async_trait]
+impl DeviceLinkSession for SinglePoolMockLink {
+    async fn wait_until_online(&self, _timeout: Duration) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_link(&self, _dst: &str, _timeout: Duration) -> Result<LinkAccept, String> {
+        Ok(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        })
+    }
+    async fn invoke(&self, _dst: &str, channel: &str, args: Vec<Value>, _timeout: Duration) -> Result<InvokeOutcome, String> {
+        let provider = args.first().and_then(|a| a["providerId"].as_str()).unwrap_or_default().to_string();
+        Ok(InvokeOutcome::Ok(match channel {
+            "maker:provider:list" => json!({ "providers": [
+                { "id": "anthropic", "name": "Claude-UG", "connected": true, "auth": { "native": "claude", "method": "oauth" } },
+                { "id": "openai", "name": "ChatGPT", "connected": true, "auth": { "native": "codex", "method": "oauth" } },
+                { "id": "claude-solo", "name": "Claude-Solo", "connected": true, "auth": { "native": "claude", "method": "oauth" },
+                  "subscriptionAccount": { "identity": "solo@example.com" } }
+            ]}),
+            "maker:subscription-accounts" if provider == "anthropic" => json!({ "providerId": "anthropic", "configured": true, "accounts": [
+                { "id": "default", "identity": "ug@example.com", "status": "ready", "plan": "max", "planTier": "max_20x", "planDisplayName": "Ultra" }
+            ]}),
+            "maker:subscription-accounts" if provider == "openai" => json!({ "providerId": "openai", "configured": false, "accounts": [
+                { "id": "default", "identity": "ignored@example.com", "status": "ready" }
+            ]}),
+            "maker:subscription-accounts" => json!({ "providerId": provider, "configured": false, "accounts": [] }),
+            "maker:usage:claude-subscription" => json!({
+                "providerId": args.first().and_then(Value::as_str).unwrap_or("anthropic"), "subscriptionType": "max", "planTier": "max_20x",
+                "fiveHour": { "utilization": 1, "resetsAt": 4_000_000_000_i64 }
+            }),
+            "maker:usage:codex-rate-limits" => json!({
+                "providerId": "openai", "account": { "planType": "pro" },
+                "rateLimits": { "primary": { "usedPercent": 20, "windowMinutes": 300 } }
+            }),
+            _ => json!({ "providerId": "antigravity", "connected": false }),
+        }))
+    }
+    fn close_link(&self, _dst: &str, _reason: &str) {}
+    fn stop(&self) {}
+}
+
+#[tokio::test]
+async fn single_account_cards_show_the_email_and_the_plan_name_cindy_shows() {
+    let store = Arc::new(MockStore { tokens: StdMutex::new(Some(fake_tokens("fake-member"))), view: StdMutex::new(None) });
+    let auth = Arc::new(MockAuth {
+        devices: StdMutex::new(json!({ "devices": [
+            { "deviceId": "a", "name": "Mac A", "online": true, "remoteControlEnabled": true, "platform": "darwin" }
+        ]})),
+        offline_once: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+    });
+    let svc = UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store,
+        auth,
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(|_| Arc::new(SinglePoolMockLink))),
+    });
+    svc.restore().await;
+    svc.refresh().await;
+    let device = svc.snapshot().await.devices[0].clone();
+    let claude = &device.accounts[0];
+    assert_eq!(claude.name, "Claude-UG");
+    assert_eq!(claude.identity.as_deref(), Some("ug@example.com"));
+    assert_eq!(claude.plan, "Ultra");
+    assert_eq!(claude.windows[0].remaining, 99.0);
+    let chatgpt = device.accounts.iter().find(|a| a.id == "openai").expect("chatgpt");
+    assert_eq!(chatgpt.identity, None, "an unconfigured pool does not lend its identity");
+    assert_eq!(chatgpt.plan, "Pro");
+    assert_eq!(device.providers[0].accounts, vec!["ug@example.com · Ultra"]);
+    let solo = device.accounts.iter().find(|a| a.id == "claude-solo").expect("independent account");
+    assert_eq!(solo.identity.as_deref(), Some("solo@example.com"), "an independent account without a pool still shows its email");
+    assert_eq!(solo.plan, "Max 20×");
 }

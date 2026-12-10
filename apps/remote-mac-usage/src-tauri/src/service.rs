@@ -3,8 +3,8 @@ use crate::device_link::{
     DeviceLinkSession, InvokeOutcome, TokenProvider, WsDeviceLinkClient, CAPABILITY_BACKGROUND_LINK_V1,
 };
 use crate::model::{
-    empty_account, now_ms, parse_account, parse_devices, parse_pool_accounts, subscription_pool_kind,
-    subscription_providers, Account, Command, LoginChoice, LoginView, ServiceKind, Snapshot,
+    attach_account_labels, empty_account, now_ms, parse_account, parse_devices, parse_pool_members, provider_identity, reads_subscription_pool,
+    subscription_providers, Account, Command, LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot,
 };
 use crate::storage::{AuthTokenPair, SavedView, SessionStore};
 use serde_json::{json, Map, Value};
@@ -17,6 +17,7 @@ use tokio::sync::{watch, Mutex};
 
 const DEFAULT_ACCOUNT_USAGE_SCOPE: &str = "default-subscription-account";
 const SUBSCRIPTION_ACCOUNTS_CHANNEL: &str = "maker:subscription-accounts";
+const ANTIGRAVITY_PROVIDER_ID: &str = "antigravity";
 const TOKEN_FRESH_MS: f64 = 5.0 * 60.0 * 1000.0;
 
 pub type LinkFactory = Box<dyn Fn(TokenProvider) -> Arc<dyn DeviceLinkSession> + Send + Sync>;
@@ -103,6 +104,7 @@ impl UsageService {
                         if v.owner_id == owner_id {
                             guard.snapshot.selected_device_ids = v.device_ids;
                             guard.snapshot.device_order = v.device_order;
+                            guard.snapshot.disabled_providers = v.disabled_providers;
                         }
                     }
                     guard.snapshot.clone()
@@ -326,11 +328,11 @@ impl UsageService {
             if guard.epoch != epoch {
                 return Err("操作已取消".to_string());
             }
-            let old: HashMap<String, (Vec<Account>, Option<f64>)> = guard
+            let old: HashMap<String, (Vec<Account>, Vec<ProviderEntry>, Option<f64>)> = guard
                 .snapshot
                 .devices
                 .iter()
-                .map(|d| (d.device_id.clone(), (d.accounts.clone(), d.checked_at)))
+                .map(|d| (d.device_id.clone(), (d.accounts.clone(), d.providers.clone(), d.checked_at)))
                 .collect();
             let valid_ids: HashSet<&str> = parsed.iter().map(|d| d.device_id.as_str()).collect();
             guard
@@ -340,8 +342,9 @@ impl UsageService {
             guard.snapshot.devices = parsed
                 .into_iter()
                 .map(|mut d| {
-                    if let Some((accounts, checked_at)) = old.get(&d.device_id) {
+                    if let Some((accounts, providers, checked_at)) = old.get(&d.device_id) {
                         d.accounts = accounts.clone();
+                        d.providers = providers.clone();
                         d.checked_at = *checked_at;
                     }
                     d
@@ -399,8 +402,11 @@ impl UsageService {
             message: String,
         }
 
-        let outcome: Result<(Vec<Account>, bool), String> = async {
+        let outcome: Result<(Vec<Account>, bool, Vec<ProviderEntry>, bool), String> = async {
             self.check_epoch(epoch).await?;
+            let disabled: HashSet<String> =
+                self.inner.lock().await.snapshot.disabled_providers.iter().cloned().collect();
+            let agy_enabled = !disabled.contains(ANTIGRAVITY_PROVIDER_ID);
             link.close_link(device_id, "user");
             let accepted = link.open_link(device_id, Duration::from_secs(15)).await?;
             self.check_epoch(epoch).await?;
@@ -447,16 +453,27 @@ impl UsageService {
                 .await
                 .map_err(|e| e.message)?;
             let providers = subscription_providers(&raw_providers)?;
+            let entries: Vec<ProviderEntry> =
+                providers.iter().map(|p| ProviderEntry::of(&empty_account(p))).collect();
+            let providers: Vec<_> = providers
+                .into_iter()
+                .filter(|p| !disabled.contains(&empty_account(p).provider_id))
+                .collect();
 
-            let agy = Map::from_iter([("id".to_string(), json!("antigravity"))]);
-            let agy_pool = match invoke_read(
-                SUBSCRIPTION_ACCOUNTS_CHANNEL,
-                vec![json!({ "action": "read", "providerId": "antigravity" })],
-            ).await {
-                Ok(pool) => parse_pool_accounts(&agy, &pool, now_ms()),
-                Err(_) => None,
+            let agy = Map::from_iter([("id".to_string(), json!(ANTIGRAVITY_PROVIDER_ID))]);
+            let agy_members = if !agy_enabled {
+                None
+            } else {
+                match invoke_read(
+                    SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                    vec![json!({ "action": "read", "providerId": ANTIGRAVITY_PROVIDER_ID })],
+                ).await {
+                    Ok(pool) => parse_pool_members(&agy, &pool, now_ms()),
+                    Err(_) => None,
+                }
             };
-            let antigravity_read = if agy_pool.is_none() {
+            let (agy_pool, agy_single) = split_pool(agy_members);
+            let antigravity_read = if agy_enabled && agy_pool.is_none() {
                 Some(invoke_read("maker:usage:antigravity-subscription", Vec::new()).await)
             } else {
                 None
@@ -468,7 +485,7 @@ impl UsageService {
 
             for p in providers {
                 let base = empty_account(&p);
-                let pool_read = subscription_pool_kind(&p).map(|_| invoke_read(
+                let pool_read = reads_subscription_pool(&p).then(|| invoke_read(
                     SUBSCRIPTION_ACCOUNTS_CHANNEL,
                     vec![json!({ "action": "read", "providerId": base.id })],
                 ));
@@ -491,13 +508,16 @@ impl UsageService {
                 };
                 let fut = invoke_read(channel, args);
                 tasks.push(Box::pin(async move {
+                    let mut single = None;
                     if let Some(pool_read) = pool_read {
-                        if let Some(members) = pool_read.await.ok()
-                            .and_then(|pool| parse_pool_accounts(&p, &pool, now_ms())) {
+                        let (members, one) = split_pool(pool_read.await.ok()
+                            .and_then(|pool| parse_pool_members(&p, &pool, now_ms())));
+                        if let Some(members) = members {
                             return members;
                         }
+                        single = one;
                     }
-                    vec![match fut.await {
+                    let account = match fut.await {
                         Ok(payload) => parse_account(&p, &payload, now_ms()).unwrap_or(Account {
                             failed: true,
                             ..base
@@ -506,7 +526,12 @@ impl UsageService {
                             failed: true,
                             ..base
                         },
-                    }]
+                    };
+                    let mut account = with_pool_details(account, single);
+                    if account.identity.is_none() {
+                        account.identity = provider_identity(&p);
+                    }
+                    vec![account]
                 }));
             }
 
@@ -525,7 +550,7 @@ impl UsageService {
                         payload.get("connected").and_then(Value::as_bool) == Some(true) {
                         if let Ok(account) = parse_account(&agy, &payload, now_ms()) {
                             agy_refresh_failed = account.failed;
-                            accounts.push(account);
+                            accounts.push(with_pool_details(account, agy_single));
                         }
                     }
                 }
@@ -536,7 +561,7 @@ impl UsageService {
                 ServiceKind::ChatGPT => 1,
                 ServiceKind::Antigravity => 2,
             });
-            Ok((accounts, agy_refresh_failed))
+            Ok((accounts, agy_refresh_failed, entries, agy_enabled))
         }
         .await;
 
@@ -545,6 +570,7 @@ impl UsageService {
             if guard.epoch != epoch {
                 return;
             }
+            let disabled_now: HashSet<String> = guard.snapshot.disabled_providers.iter().cloned().collect();
             if let Some(dev) = guard
                 .snapshot
                 .devices
@@ -552,7 +578,7 @@ impl UsageService {
                 .find(|d| d.device_id == device_id)
             {
                 match outcome {
-                    Ok((mut accounts, agy_refresh_failed)) => {
+                    Ok((mut accounts, agy_refresh_failed, mut entries, agy_enabled)) => {
                         if agy_refresh_failed {
                             let previous: Vec<Account> = dev.accounts.iter().filter(|a| {
                                 a.service == ServiceKind::Antigravity && !a.failed && !a.windows.is_empty()
@@ -565,7 +591,20 @@ impl UsageService {
                                 }
                             }
                         }
+                        let had_agy = dev.providers.iter().any(|p| p.id == ANTIGRAVITY_PROVIDER_ID);
+                        let has_agy = accounts.iter().any(|a| a.service == ServiceKind::Antigravity);
+                        if has_agy || (!agy_enabled && had_agy) {
+                            entries.push(ProviderEntry {
+                                id: ANTIGRAVITY_PROVIDER_ID.to_string(),
+                                name: "Agy".to_string(),
+                                service: ServiceKind::Antigravity,
+                                accounts: Vec::new(),
+                            });
+                        }
+                        accounts.retain(|a| !disabled_now.contains(&a.provider_id));
+                        attach_account_labels(&mut entries, &accounts, &dev.providers);
                         dev.accounts = accounts;
+                        dev.providers = entries;
                         dev.checked_at = Some(now_ms());
                         dev.error = None;
                     }
@@ -753,6 +792,7 @@ impl UsageService {
                         owner_id,
                         device_ids: next_selected,
                         device_order: next_order,
+                        disabled_providers: guard.snapshot.disabled_providers.clone(),
                     },
                 )
             };
@@ -796,6 +836,9 @@ impl UsageService {
                 self.emit_snapshot(snap);
             }
             return self.snapshot().await;
+        }
+        if let Command::SetProviderEnabled { provider_id, enabled } = cmd {
+            return self.set_provider_enabled(provider_id, enabled).await;
         }
 
         let epoch = {
@@ -997,6 +1040,100 @@ impl UsageService {
         }
         self.snapshot().await
     }
+
+    async fn set_provider_enabled(self: &Arc<Self>, provider_id: String, enabled: bool) -> Snapshot {
+        let _view_lock = self.view_queue.lock().await;
+        let (epoch, next_view) = {
+            let guard = self.inner.lock().await;
+            let Some(tokens) = guard.tokens.as_ref() else {
+                return guard.snapshot.clone();
+            };
+            let mut disabled = guard.snapshot.disabled_providers.clone();
+            let currently_disabled = disabled.contains(&provider_id);
+            if enabled != currently_disabled {
+                return guard.snapshot.clone();
+            }
+            if enabled {
+                disabled.retain(|id| id != &provider_id);
+            } else {
+                let known: HashSet<&str> = guard
+                    .snapshot
+                    .devices
+                    .iter()
+                    .flat_map(|d| d.providers.iter().map(|p| p.id.as_str()))
+                    .collect();
+                if !known.contains(provider_id.as_str()) {
+                    return guard.snapshot.clone();
+                }
+                let still_enabled = known
+                    .iter()
+                    .any(|id| *id != provider_id && !disabled.iter().any(|d| d == id));
+                if !still_enabled {
+                    return guard.snapshot.clone();
+                }
+                disabled.push(provider_id.clone());
+            }
+            (
+                guard.epoch,
+                SavedView {
+                    owner_id: tokens.membership.id.clone(),
+                    device_ids: guard.snapshot.selected_device_ids.clone(),
+                    device_order: guard.snapshot.device_order.clone(),
+                    disabled_providers: disabled,
+                },
+            )
+        };
+        let save_res = self.deps.store.save_view(next_view.clone()).await;
+        let maybe_snap = {
+            let mut guard = self.inner.lock().await;
+            if guard.epoch != epoch {
+                None
+            } else if save_res.is_err() {
+                guard.snapshot.error = Some("无法保存供应商开关，请重试".to_string());
+                Some(guard.snapshot.clone())
+            } else {
+                guard.snapshot.disabled_providers = next_view.disabled_providers;
+                if !enabled {
+                    for device in guard.snapshot.devices.iter_mut() {
+                        device.accounts.retain(|a| a.provider_id != provider_id);
+                    }
+                }
+                guard.snapshot.error = None;
+                Some(guard.snapshot.clone())
+            }
+        };
+        let saved = maybe_snap.is_some() && save_res.is_ok();
+        if let Some(snap) = maybe_snap {
+            self.emit_snapshot(snap);
+        }
+        if saved && enabled {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                svc.refresh().await;
+            });
+        }
+        self.snapshot().await
+    }
+}
+
+fn split_pool(members: Option<Vec<Account>>) -> (Option<Vec<Account>>, Option<Account>) {
+    match members {
+        Some(members) if members.len() >= 2 => (Some(members), None),
+        Some(members) => (None, members.into_iter().next()),
+        None => (None, None),
+    }
+}
+
+fn with_pool_details(mut account: Account, member: Option<Account>) -> Account {
+    if let Some(member) = member {
+        if account.identity.is_none() {
+            account.identity = member.identity;
+        }
+        if !member.plan.is_empty() {
+            account.plan = member.plan;
+        }
+    }
+    account
 }
 
 fn dedup_preserve_order(ids: &[String]) -> Vec<String> {

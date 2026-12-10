@@ -5,7 +5,7 @@ import endpoints from '../../../config/endpoint.json';
 import manifest from '../package.json';
 import { execFileSync } from 'node:child_process';
 import { hostname } from 'node:os';
-import { composeViewerName, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, type Command, type Snapshot } from './model';
+import { composeViewerName, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, withAccountLabels, type Command, type ProviderEntry, type Snapshot } from './model';
 import { loginSso } from './sso';
 import type { SessionStore } from './storage';
 
@@ -15,7 +15,7 @@ interface Dependencies {
   publish: (snapshot: Snapshot) => void; auth?: CindyAuthClient;
   fetch?: typeof fetch; createLink?: (getToken: () => Promise<string | null>) => Link;
 }
-const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, login: { kind: 'idle' }, devices: [], updatedAt: null, demo: false, selectedDeviceIds: [], deviceOrder: [] });
+const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, login: { kind: 'idle' }, devices: [], updatedAt: null, demo: false, selectedDeviceIds: [], deviceOrder: [], disabledProviders: [] });
 const DEFAULT_ACCOUNT_USAGE_SCOPE = 'default-subscription-account';
 let viewerNameCache: string | null = null;
 function viewerName(): string {
@@ -58,6 +58,7 @@ export class UsageService {
         if (view?.ownerId === this.tokens.membership.id) {
           this.state.selectedDeviceIds = view.deviceIds;
           this.state.deviceOrder = view.deviceOrder;
+          this.state.disabledProviders = view.disabledProviders ?? [];
         }
       }
     }
@@ -119,7 +120,7 @@ export class UsageService {
       if (!response.ok) throw Error(response.status === 401 ? '登录验证失败，请重新登录' : '电脑列表读取失败，请检查网络');
       const devices = parseDevices(await response.json(), this.deps.deviceId); this.check(epoch);
       const old = new Map(this.state.devices.map(d => [d.deviceId, d]));
-      this.state.devices = devices.map(d => ({ ...d, accounts: old.get(d.deviceId)?.accounts ?? [], checkedAt: old.get(d.deviceId)?.checkedAt ?? null }));
+      this.state.devices = devices.map(d => ({ ...d, accounts: old.get(d.deviceId)?.accounts ?? [], providers: old.get(d.deviceId)?.providers ?? [], checkedAt: old.get(d.deviceId)?.checkedAt ?? null }));
       this.state.selectedDeviceIds = this.state.selectedDeviceIds.filter(id => devices.some(d => d.deviceId === id));
       this.emit();
       const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled);
@@ -142,8 +143,11 @@ export class UsageService {
                 if (!result.ok) throw Object.assign(Error('电脑未返回额度，请检查远程权限和版本'), { code: result.error.code });
                 return result.result;
               };
-              const providers = subscriptionProviders(await read('maker:provider:list'));
-              const antigravityRead = read('maker:usage:antigravity-subscription').catch(() => null);
+              const disabled = new Set(this.state.disabledProviders), agyEnabled = !disabled.has('antigravity');
+              const listed = subscriptionProviders(await read('maker:provider:list'));
+              const entries: ProviderEntry[] = listed.map(p => { const a = emptyAccount(p); return { id: a.providerId, name: a.name, service: a.service }; });
+              const providers = listed.filter(p => !disabled.has(emptyAccount(p).providerId));
+              const antigravityRead = agyEnabled ? read('maker:usage:antigravity-subscription').catch(() => null) : Promise.resolve(null);
               const accounts = await Promise.all(providers.map(async p => {
                 const a = emptyAccount(p), builtin = a.service === 'Claude' ? 'anthropic' : 'openai';
                 const args = a.id !== builtin ? [a.id] : a.service === 'Claude'
@@ -159,8 +163,12 @@ export class UsageService {
                 accounts.push(parseAccount({ id: 'antigravity' }, antigravity));
               }
               this.check(epoch);
+              const hadAgy = device.providers.some(p => p.id === 'antigravity');
+              if (accounts.some(a => a.service === 'Antigravity') || (!agyEnabled && hadAgy)) entries.push({ id: 'antigravity', name: 'Agy', service: 'Antigravity' });
               const serviceOrder = { Claude: 0, ChatGPT: 1, Antigravity: 2 };
-              device.accounts = accounts.sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
+              const disabledNow = new Set(this.state.disabledProviders);
+              device.accounts = accounts.filter(a => !disabledNow.has(a.providerId)).sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
+              device.providers = withAccountLabels(entries, device.accounts, device.providers);
               device.checkedAt = Date.now(); device.error = null;
             } catch (e) {
               if (epoch !== this.epoch) return;
@@ -216,6 +224,28 @@ export class UsageService {
     await this.deps.store.save(null);
     this.tokens = null; this.freshAt = 0; this.state = initial(); this.emit();
   }
+  private async setProviderEnabled(providerId: string, enabled: boolean) {
+    const ownerId = this.tokens?.membership.id, epoch = this.epoch;
+    if (!ownerId) return;
+    let saved = false;
+    const job = this.viewJob.catch(() => {}).then(async () => {
+      const current = this.state.disabledProviders;
+      if (epoch !== this.epoch || enabled !== current.includes(providerId)) return;
+      const known = new Set(this.state.devices.flatMap(d => d.providers.map(p => p.id)));
+      if (!enabled && (!known.has(providerId) || ![...known].some(id => id !== providerId && !current.includes(id)))) return;
+      const disabledProviders = enabled ? current.filter(id => id !== providerId) : [...current, providerId];
+      try {
+        await this.deps.store.saveView({ ownerId, deviceIds: this.state.selectedDeviceIds, deviceOrder: this.state.deviceOrder, disabledProviders });
+        if (epoch !== this.epoch) return;
+        this.state.disabledProviders = disabledProviders;
+        if (!enabled) for (const device of this.state.devices) device.accounts = device.accounts.filter(a => a.providerId !== providerId);
+        this.state.error = null; saved = true; this.emit();
+      } catch { if (epoch === this.epoch) { this.state.error = '无法保存供应商开关，请重试'; this.emit(); } }
+    });
+    this.viewJob = job;
+    await job;
+    if (saved && enabled) void this.refresh();
+  }
   async command(c: Command): Promise<Snapshot> {
     if (c.kind === 'state') return this.snapshot();
     if (this.logoutJob && c.kind !== 'logout') return this.snapshot();
@@ -235,7 +265,7 @@ export class UsageService {
         const deviceIds = c.kind === 'select-devices' ? ids : this.state.selectedDeviceIds;
         const deviceOrder = c.kind === 'reorder-devices' ? ids : this.state.deviceOrder;
         try {
-          await this.deps.store.saveView({ ownerId, deviceIds, deviceOrder });
+          await this.deps.store.saveView({ ownerId, deviceIds, deviceOrder, disabledProviders: this.state.disabledProviders });
           if (epoch === this.epoch) {
             const selected = c.kind === 'select-devices' ? deviceIds : this.state.selectedDeviceIds;
             this.state.selectedDeviceIds = selected.filter(id => this.state.devices.some(d => d.deviceId === id));
@@ -248,6 +278,7 @@ export class UsageService {
       await job;
       return this.snapshot();
     }
+    if (c.kind === 'set-provider-enabled') { await this.setProviderEnabled(c.providerId, c.enabled); return this.snapshot(); }
     if (this.actionJob || this.state.signedIn) return this.snapshot();
     const epoch = this.epoch;
     this.state.busy = true; this.state.error = null; this.emit();

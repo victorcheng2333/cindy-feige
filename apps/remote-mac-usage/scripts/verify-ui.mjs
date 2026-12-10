@@ -119,6 +119,34 @@ try {
   await page.waitForFunction(() => document.getElementById('app').getAttribute('aria-busy') === 'true');
   assert.equal(await page.locator('[data-drag-device="demo-mbp"]').evaluate(el => el === document.activeElement), true);
   reports.push({ name:'drag-and-keyboard-device-order', passed:true });
+  await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(468,728));
+  const providers = page.locator('#providers');
+  assert.equal(await providers.textContent(), '供应商 2/2');
+  await providers.click();
+  await page.getByRole('switch', { name: '显示 ChatGPT 个人账号' }).uncheck();
+  await page.getByRole('heading', { name: 'Claude 工作账号', exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'ChatGPT 个人账号', exact: true }).count(), 0);
+  assert.equal(await providers.textContent(), '供应商 1/2');
+  assert.equal(await page.locator('.provider-picker').getAttribute('open'), '');
+  for (const theme of ['light','dark']) { await page.emulateMedia({colorScheme:theme}); await check(`${theme}-provider-switches`); }
+  assert.equal(await page.getByRole('switch', { name: '显示 Claude 工作账号' }).isDisabled(), true, 'the last provider that is on stays on');
+  await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(390,728));
+  await check('dark-provider-switches-390');
+  const panel = await page.locator('.provider-options').boundingBox();
+  assert.ok(panel && panel.x >= 0 && panel.x + panel.width <= 390, 'provider panel stays inside a narrow window');
+  await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(468,728));
+  await page.getByRole('switch', { name: '显示 ChatGPT 个人账号' }).check();
+  await page.getByRole('heading', { name: 'ChatGPT 个人账号', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.provider-picker').getAttribute('open'), null);
+  reports.push({ name:'provider-switches', passed:true });
+  const pooled = await page.evaluate(() => window.cat.command({ kind:'state' }));
+  pooled.devices[0].providers[0].accounts = ['a@example.com · max', '工作号 · max', 'c@example.com'];
+  await electron.evaluate(({BrowserWindow},state)=>BrowserWindow.getAllWindows()[0].webContents.send('cat:state',state),pooled);
+  await providers.click();
+  assert.deepEqual(await page.locator('.provider-option').first().locator('.provider-account').allTextContents(), ['a@example.com · max', '工作号 · max', 'c@example.com']);
+  for (const theme of ['light','dark']) { await page.emulateMedia({colorScheme:theme}); await check(`${theme}-provider-accounts`); }
+  await page.keyboard.press('Escape');
   await electron.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setSize(390,728));
   const id=await electron.evaluate(({BrowserWindow})=>{const w=BrowserWindow.getAllWindows()[0];const id=w.id;w.close();return id;});
   assert.equal(await electron.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isVisible()),false);

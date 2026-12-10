@@ -15,7 +15,7 @@ async function fixture(run: (path: string) => Promise<void>) {
 it.each(['fake-mac', null])('restores legacy single-device selection %s', async deviceId => fixture(async path => {
   await writeFile(join(path, 'view.json'), JSON.stringify({ ownerId: 'fake-member', deviceId }));
   expect(await new EncryptedSessionStore(path, cipher()).loadView()).toEqual({
-    ownerId: 'fake-member', deviceIds: deviceId ? [deviceId] : [], deviceOrder: [],
+    ownerId: 'fake-member', deviceIds: deviceId ? [deviceId] : [], deviceOrder: [], disabledProviders: [],
   });
 }));
 const cipher = () => ({ isEncryptionAvailable: () => true, encryptString: vi.fn(() => Buffer.from('fake-encrypted-bytes')),
@@ -43,9 +43,9 @@ it('serializes clear after an in-flight save so logout survives restart', async 
 it('persists device selection separately from credentials and clears it with logout', async () => fixture(async path => {
   const store = new EncryptedSessionStore(path, cipher());
   await store.save(token);
-  await store.saveView({ ownerId: 'fake-member', deviceIds: ['fake-mac', 'fake-air'], deviceOrder: ['fake-air', 'fake-mac'] });
+  await store.saveView({ ownerId: 'fake-member', deviceIds: ['fake-mac', 'fake-air'], deviceOrder: ['fake-air', 'fake-mac'], disabledProviders: ['openai'] });
   const restarted = new EncryptedSessionStore(path, cipher());
-  expect(await restarted.loadView()).toEqual({ ownerId: 'fake-member', deviceIds: ['fake-mac', 'fake-air'], deviceOrder: ['fake-air', 'fake-mac'] });
+  expect(await restarted.loadView()).toEqual({ ownerId: 'fake-member', deviceIds: ['fake-mac', 'fake-air'], deviceOrder: ['fake-air', 'fake-mac'], disabledProviders: ['openai'] });
   expect(await restarted.load()).toEqual(token);
   await Promise.all([store.saveView({ ownerId: 'fake-member', deviceIds: [], deviceOrder: [] }), store.save(null)]);
   expect(await restarted.loadView()).toBeNull();

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { UsageService } from './service';
-import { composeViewerName, poolPercent, parseAccount, parseDevices, currentQuota, missingResetText, validateCommand } from './model';
+import { composeViewerName, poolPercent, parseAccount, parseDevices, currentQuota, missingResetText, providerRows, withAccountLabels, accountLabel, validateCommand, visibleAccounts, type Device } from './model';
 import { createProof, loginSso } from './sso';
 import { trayWindowPosition } from './windowPosition';
 import { CindyAuthClient, AuthApiError, type AuthTokenPair } from '../../../packages/auth-client/src/index';
@@ -260,4 +260,65 @@ it('reports the viewer with its computer name within the device name cap', () =>
   const emoji = composeViewerName('😺'.repeat(40));
   expect(emoji.length).toBeLessThanOrEqual(64);
   expect(emoji.endsWith('😺')).toBe(true);
+});
+
+describe('provider switches', () => {
+  const openai = { id: 'openai', name: 'ChatGPT', connected: true, auth: { native: 'codex', method: 'oauth' } };
+  it('stops reading a switched-off provider, remembers it, and reads it again when switched back on', async () => {
+    const h = harness();
+    h.link.invoke.mockImplementation(async (_id, request) => ({ ok: true as const,
+      result: request.channel === 'maker:provider:list' ? { providers: [provider(), openai] }
+        : request.channel === 'maker:usage:codex-rate-limits' ? { providerId: 'openai', rateLimits: { primary: { usedPercent: 20, windowMinutes: 300 } } } : quota }));
+    await h.service.restore(); await h.service.refresh();
+    await h.service.command({ kind: 'set-provider-enabled', providerId: 'openai', enabled: false });
+    expect(h.service.snapshot().devices[0].accounts.map(a => a.service)).toEqual(['Claude']);
+    expect(await h.store.loadView()).toMatchObject({ disabledProviders: ['openai'] });
+    h.link.invoke.mockClear(); await h.service.refresh();
+    const channels = h.link.invoke.mock.calls.map(c => c[1].channel);
+    expect(channels).not.toContain('maker:usage:codex-rate-limits');
+    expect(h.service.snapshot().devices[0].providers.map(p => p.id)).toEqual(['anthropic', 'openai']);
+    await h.service.command({ kind: 'set-provider-enabled', providerId: 'anthropic', enabled: false });
+    expect(h.service.snapshot().disabledProviders).toEqual(['openai']);
+    const next = harness(); next.store.loadView.mockResolvedValueOnce(await h.store.loadView());
+    await next.service.restore(); expect(next.service.snapshot().disabledProviders).toEqual(['openai']);
+    await h.service.command({ kind: 'set-provider-enabled', providerId: 'openai', enabled: true }); await h.service.refresh();
+    expect(h.service.snapshot().devices[0].accounts.map(a => a.service)).toEqual(['Claude', 'ChatGPT']);
+    h.service.dispose(); next.service.dispose();
+  });
+  it('lists each provider once across computers and keeps at least one switched on', () => {
+    const base = { online: true, remoteControlEnabled: true, platform: 'darwin', accounts: [], error: null, checkedAt: null };
+    const devices: Device[] = [
+      { ...base, deviceId: 'a', name: 'M5', providers: [{ id: 'openai', name: 'ChatGPT', service: 'ChatGPT' }, { id: 'anthropic', name: 'Claude', service: 'Claude', accounts: ['a@x.com · max'] }] },
+      { ...base, deviceId: 'b', name: 'Studio', providers: [{ id: 'anthropic', name: 'Claude', service: 'Claude', accounts: ['a@x.com · max', 'b@x.com'] }] },
+    ];
+    expect(providerRows({ devices, disabledProviders: ['openai', 'antigravity', 'gone-custom'] })).toEqual([
+      { id: 'anthropic', name: 'Claude', service: 'Claude', accounts: ['a@x.com · max', 'b@x.com'], deviceNames: ['M5', 'Studio'], enabled: true, locked: true },
+      { id: 'openai', name: 'ChatGPT', service: 'ChatGPT', accounts: [], deviceNames: ['M5'], enabled: false, locked: false },
+      { id: 'antigravity', name: 'Agy', service: 'Antigravity', accounts: [], deviceNames: [], enabled: false, locked: false },
+    ]);
+    expect(providerRows({ devices, disabledProviders: [] }).every(row => !row.locked)).toBe(true);
+    const pool = { id: 'anthropic:acct-2', providerId: 'anthropic', name: 'Claude · b', service: 'Claude' as const, plan: '', windows: [], updatedAt: null, failed: false };
+    expect(visibleAccounts({ ...devices[0], accounts: [pool] }, ['anthropic'])).toEqual([]);
+  });
+  it('names each account of a provider, keeping the last known accounts while it is switched off', () => {
+    const account = (providerId: string, name: string, plan = '') => ({ id: `${providerId}:${name}`, providerId, name, service: 'Claude' as const, plan, windows: [], updatedAt: null, failed: false });
+    const entries = [{ id: 'anthropic', name: 'Claude', service: 'Claude' as const }, { id: 'work', name: '工作账号', service: 'Claude' as const }, { id: 'openai', name: 'ChatGPT', service: 'ChatGPT' as const }];
+    const previous = [{ id: 'openai', name: 'ChatGPT', service: 'ChatGPT' as const, accounts: ['me@x.com · pro'] }];
+    expect(withAccountLabels(entries, [
+      account('anthropic', 'Claude · a@x.com', 'max'), account('anthropic', 'Claude · 工作号'), account('anthropic', 'Claude · a@x.com', 'max'),
+      account('work', '工作账号', 'Pro'),
+    ], previous).map(entry => entry.accounts)).toEqual([['a@x.com · max', '工作号'], ['Pro'], ['me@x.com · pro']]);
+  });
+  it('shows the email of a single account and the plan name Cindy shows', () => {
+    expect(accountLabel({ name: 'Claude-UG' }, { name: 'Claude-UG', plan: 'Ultra', identity: 'ug@example.com' })).toBe('ug@example.com · Ultra');
+    expect(accountLabel({ name: 'Claude' }, { name: 'Claude · ug@example.com', plan: '', identity: 'ug@example.com' })).toBe('ug@example.com');
+    expect(parseAccount(provider('anthropic'), { ...quota, subscriptionType: 'max', planTier: 'max_20x' }).plan).toBe('Max 20×');
+    expect(parseAccount(provider('anthropic'), { ...quota, subscriptionType: 'max', planDisplayName: 'Ultra' }).plan).toBe('Ultra');
+  });
+  it('accepts only a provider id with an explicit on or off state', () => {
+    expect(validateCommand({ kind: 'set-provider-enabled', providerId: 'openai', enabled: false })).toEqual({ kind: 'set-provider-enabled', providerId: 'openai', enabled: false });
+    expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: 'openai' })).toThrow();
+    expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: 'openai', enabled: 'false' })).toThrow();
+    expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: ' ', enabled: true })).toThrow();
+  });
 });

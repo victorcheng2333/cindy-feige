@@ -1,10 +1,11 @@
-import { poolPercent, currentQuota, missingResetText, quotaLabel, type Account, type Command, type Device, type Quota, type Snapshot } from './model';
+import { poolPercent, currentQuota, missingResetText, providerRows, quotaLabel, SERVICE_LABEL, visibleAccounts, type Account, type Command, type Device, type ProviderRow, type Quota, type Snapshot } from './model';
 import { demoSnapshot } from './demo';
 
 const root = document.getElementById('app')!;
 let snapshot: Snapshot, latest: Snapshot, preview = false;
 let pendingSelection: string[] | null = null, selectionRevision = 0;
 let pendingOrder: string[] | null = null, orderRevision = 0, draggedDevice: string | null = null;
+let pendingDisabled: string[] | null = null, providerRevision = 0;
 function orderedDevices() {
   const rank = new Map(snapshot.deviceOrder.map((id, i) => [id, i]));
   return [...snapshot.devices].sort((a, b) => (rank.get(a.deviceId) ?? rank.size) - (rank.get(b.deviceId) ?? rank.size));
@@ -33,6 +34,10 @@ function quota(q: Quota | undefined, label: string, available: boolean, precise 
       ? `<div class="reset">${escape(date(q.resetsAt * 1000))} 重置</div>` : ''}
     ${precise && valid ? `<div class="pool-used">已用 ${escape(poolPercent(100 - q.remaining))}%</div>` : ''}</div>`;
 }
+function identity(a: Account) {
+  const email = a.identity?.trim();
+  return email && !a.name.includes(email) ? `<p class="identity">${escape(email)}</p>` : '';
+}
 function account(a: Account, d: Device) {
   const available = d.online && d.remoteControlEnabled && !d.error && !a.failed;
   if (a.service === 'Antigravity') {
@@ -43,7 +48,7 @@ function account(a: Account, d: Device) {
       windows.push(q);
       groups.set(q.label, windows);
     }
-    return `<article class="account"><div class="account-heading"><h3>${escape(a.name || 'Agy')}</h3><span class="brand">${a.updatedAt
+    return `<article class="account"><div class="account-heading"><div class="account-title"><h3>${escape(a.name || 'Agy')}</h3>${identity(a)}</div><span class="brand">${a.updatedAt
       ? `更新于 ${escape(date(a.updatedAt))}` : '等待有效读数'}</span></div>
       ${a.error ? `<p class="pool-error" role="status">${escape(a.error)}</p>` : ''}
       ${[...groups].map(([name, windows]) => `<section class="agy-quota-group"><h4>${escape(name === 'Gemini Models'
@@ -53,7 +58,7 @@ function account(a: Account, d: Device) {
   }
   const windows = a.windows.filter(q => !q.label).sort((a, b) => (a.minutes ?? Infinity) - (b.minutes ?? Infinity));
   const title = a.failed ? '暂未获取额度' : a.updatedAt ? `数据更新于 ${date(a.updatedAt)}` : d.checkedAt ? `读取于 ${date(d.checkedAt)} · 数据更新时间未知` : '等待首次读取';
-  return `<article class="account"><div class="account-heading"><h3>${escape(a.name)}</h3><span class="brand">${escape(a.service)}${a.plan ? `<br>${escape(a.plan)}` : ''}</span></div>
+  return `<article class="account"><div class="account-heading"><div class="account-title"><h3>${escape(a.name)}</h3>${identity(a)}</div><span class="brand">${escape(a.service)}${a.plan ? `<br>${escape(a.plan)}` : ''}</span></div>
     <div class="quotas">${windows.length ? windows.map(q => quota(q, quotaLabel(q), !!available)).join('') : quota(undefined, '订阅额度', !!available)}</div>
     <details data-key="${escape(d.deviceId + ':' + a.id)}"><summary>${escape(title)} · 详情</summary>
       ${a.windows.length ? a.windows.map(q => `<div class="detail-row"><span>${escape(quotaLabel(q))}</span><span>${available && currentQuota(q) ? `剩余 ${Math.round(q.remaining)}%` : '等待有效额度'}<br>${q.resetsAt ? escape(date(q.resetsAt * 1000) + ' 重置') : escape(missingResetText(q))}</span></div>`).join('') : '<p>远端暂未返回有效额度，请确认账号登录状态和 Cindy 版本。</p>'}
@@ -61,10 +66,27 @@ function account(a: Account, d: Device) {
 }
 function device(d: Device) {
   const status = !d.online ? '离线' : !d.remoteControlEnabled ? '未开放远程连接' : d.error ? '读取失败' : '在线';
+  const accounts = visibleAccounts(d, snapshot.disabledProviders);
+  const allOff = !accounts.length && !!d.providers?.length && d.providers.every(p => snapshot.disabledProviders?.includes(p.id));
   return `<section data-device-section="${escape(d.deviceId)}" class="device ${!d.online || !d.remoteControlEnabled ? 'offline' : ''}"><div class="device-title"><div class="device-name"><button type="button" class="drag-handle" draggable="true" data-drag-device="${escape(d.deviceId)}" aria-label="调整 ${escape(d.name)} 的排序" title="拖动排序，也可聚焦后按上下方向键">⠿</button><h2>${escape(d.name)}</h2></div><span class="status">${status}</span></div>
     ${d.error ? `<p class="empty">${escape(d.error)}</p>` : ''}
-    ${d.accounts.map(a => account(a, d)).join('')}
-    ${d.accounts.length ? '' : `<p class="empty">${!d.online ? '电脑上线后会自动读取额度。' : !d.remoteControlEnabled ? '请在这台电脑上开启 Cindy 远程连接。' : snapshot.busy ? '正在读取订阅账号…' : d.error ? '可点击刷新重新读取。' : '未找到可读取的 Claude / ChatGPT / Agy 订阅账号。'}</p>`}</section>`;
+    ${accounts.map(a => account(a, d)).join('')}
+    ${accounts.length ? '' : `<p class="empty">${!d.online ? '电脑上线后会自动读取额度。' : !d.remoteControlEnabled ? '请在这台电脑上开启 Cindy 远程连接。' : allOff ? '这台电脑上的供应商都已关闭，可在「供应商」里重新打开。' : snapshot.busy ? '正在读取订阅账号…' : d.error ? '可点击刷新重新读取。' : '未找到可读取的 Claude / ChatGPT / Agy 订阅账号。'}</p>`}</section>`;
+}
+function providerOption(row: ProviderRow, i: number) {
+  const service = SERVICE_LABEL[row.service];
+  const where = row.deviceNames.join('、');
+  const sub = !row.deviceNames.length ? `${service} · 已关闭，不读取额度` : row.name === service ? where : `${service} · ${where}`;
+  return `<label class="provider-option ${row.enabled ? '' : 'off'}" title="${row.locked ? '至少保留一个供应商' : ''}"><span class="provider-text"><span class="provider-name">${escape(row.name)}</span><span class="provider-sub">${escape(sub)}</span>${row.accounts.length ? `<span class="provider-accounts" aria-label="${escape(row.name)} 的账户">${row.accounts.map(label => `<span class="provider-account">${escape(label)}</span>`).join('')}</span>` : ''}</span>
+    <input id="provider-option-${i}" type="checkbox" role="switch" data-provider-id="${escape(row.id)}" aria-label="显示 ${escape(row.name)}" ${row.enabled ? 'checked' : ''} ${row.locked ? 'disabled' : ''}></label>`;
+}
+function providerPicker() {
+  const rows = providerRows(snapshot);
+  if (!rows.length) return '';
+  const on = rows.filter(row => row.enabled).length;
+  return `<details class="picker provider-picker" data-key="provider-picker"><summary id="providers" aria-label="供应商开关，已打开 ${on} 个，共 ${rows.length} 个">供应商 ${on}/${rows.length}</summary>
+    <div class="picker-options provider-options" role="group" aria-label="选择要显示的供应商">${rows.map(providerOption).join('')}
+    <p class="provider-note">关闭后不再显示，也不再向远端读取它的额度；对所有电脑生效，至少保留一个。</p></div></details>`;
 }
 function input(name: string, label: string, placeholder = '', type = 'text') {
   return `<label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" required maxlength="254" placeholder="${placeholder}" value="${escape(fields[name])}" autocomplete="${name === 'code' ? 'one-time-code' : 'off'}" ${snapshot.busy ? 'disabled' : ''}>`;
@@ -93,9 +115,9 @@ function dashboard() {
     ? snapshot.devices.find(d => d.deviceId === selected[0])?.name ?? '已选 1 台电脑' : `已选 ${selected.length} 台电脑`;
   return `<div class="top"><div><h1>订阅额度</h1><p class="subhead">远端还有多少，一眼看清。</p></div><img class="cat" src="icon.svg" alt="猫猫"></div>
     ${snapshot.demo ? `<div class="demo">演示模式 · 以下数据均为虚构${preview ? ' ' + button('退出演示', 'leave-demo') : ''}</div>` : ''}${alert()}
-    <div class="filters"><details class="device-picker" data-key="device-picker"><summary id="devices" aria-label="筛选电脑" title="${escape(selectionLabel)}">${escape(selectionLabel)}</summary>
-      <div class="device-options" role="group" aria-label="选择要显示的电脑（可多选）"><label class="device-option"><input id="device-all" type="checkbox" data-device="all" ${!selected.length ? 'checked' : ''}><span>全部电脑</span></label>
-      ${orderedDevices().map((d, i) => `<label class="device-option"><input id="device-option-${i}" type="checkbox" data-device-id="${escape(d.deviceId)}" ${selected.includes(d.deviceId) ? 'checked' : ''}><span>${escape(d.name)}</span></label>`).join('')}</div></details>${button(snapshot.busy ? '刷新中…' : '刷新', 'refresh', snapshot.busy ? 'disabled' : '')}</div>
+    <div class="filters"><details class="picker device-picker" data-key="device-picker"><summary id="devices" aria-label="筛选电脑" title="${escape(selectionLabel)}">${escape(selectionLabel)}</summary>
+      <div class="picker-options device-options" role="group" aria-label="选择要显示的电脑（可多选）"><label class="device-option"><input id="device-all" type="checkbox" data-device="all" ${!selected.length ? 'checked' : ''}><span>全部电脑</span></label>
+      ${orderedDevices().map((d, i) => `<label class="device-option"><input id="device-option-${i}" type="checkbox" data-device-id="${escape(d.deviceId)}" ${selected.includes(d.deviceId) ? 'checked' : ''}><span>${escape(d.name)}</span></label>`).join('')}</div></details>${providerPicker()}${button(snapshot.busy ? '刷新中…' : '刷新', 'refresh', snapshot.busy ? 'disabled' : '')}</div>
     ${filtered.map(device).join('') || `<p class="empty">${snapshot.busy ? '正在查找你的电脑…' : '还没有可显示的电脑。在远端 Cindy 登录同一账号并开启远程连接后，它会出现在这里。'}</p>`}
     <footer class="footer"><div class="row"><span>${snapshot.updatedAt ? `最近检查 ${date(snapshot.updatedAt)}` : '等待刷新'}</span>${!snapshot.demo ? button('退出登录', 'logout') : ''}</div>
       <p>窗口打开时每 30 秒刷新。相同订阅在多台电脑共享额度，不能相加。</p><p>关闭窗口后，点击菜单栏猫猫即可再次打开。</p></footer>`;
@@ -108,6 +130,7 @@ function render(next: Snapshot) {
   snapshot = next.signedIn && !next.demo ? { ...next,
     selectedDeviceIds: pendingSelection ?? next.selectedDeviceIds,
     deviceOrder: pendingOrder ?? next.deviceOrder,
+    disabledProviders: pendingDisabled ?? next.disabledProviders ?? [],
   } : next;
   root.innerHTML = snapshot.signedIn ? dashboard() : login();
   root.setAttribute('aria-busy', String(snapshot.busy));
@@ -144,8 +167,20 @@ root.addEventListener('submit', event => {
   if (form.dataset.form === 'code') void command({ kind: 'verify-code', identifier: value('identifier'), code: value('code') });
   if (form.dataset.form === 'sso-verify') void command({ kind: 'sso-verify', code: value('code') });
 });
+function setProviderEnabled(providerId: string, enabled: boolean) {
+  const current = snapshot.disabledProviders ?? [];
+  const disabledProviders = enabled ? current.filter(id => id !== providerId) : [...new Set([...current, providerId])];
+  if (snapshot.demo) { render({ ...snapshot, disabledProviders }); return; }
+  const revision = ++providerRevision;
+  pendingDisabled = disabledProviders;
+  render(snapshot);
+  void command({ kind: 'set-provider-enabled', providerId, enabled }).finally(() => {
+    if (revision === providerRevision) { pendingDisabled = null; render(latest); }
+  });
+}
 root.addEventListener('change', event => {
   const target = event.target as HTMLInputElement;
+  if (target.matches('.provider-option input')) { setProviderEnabled(target.dataset.providerId!, target.checked); return; }
   if (!target.matches('.device-option input')) return;
   const id = target.dataset.deviceId;
   const deviceIds = id === undefined ? [] : target.checked
@@ -209,12 +244,13 @@ root.addEventListener('keydown', event => {
 });
 root.addEventListener('input', event => { if ((event.target as HTMLInputElement).name === 'identifier') codeSent = false; });
 document.addEventListener('click', event => {
-  if (!(event.target as HTMLElement).closest('.device-picker')) root.querySelector<HTMLDetailsElement>('.device-picker')?.removeAttribute('open');
+  const inside = (event.target as HTMLElement).closest('.picker');
+  root.querySelectorAll<HTMLDetailsElement>('.picker[open]').forEach(picker => { if (picker !== inside) picker.open = false; });
 });
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
-  const picker = root.querySelector<HTMLDetailsElement>('.device-picker[open]');
-  if (picker) { picker.open = false; document.getElementById('devices')?.focus(); }
+  const picker = root.querySelector<HTMLDetailsElement>('.picker[open]');
+  if (picker) { picker.open = false; picker.querySelector<HTMLElement>('summary')?.focus(); }
   else void command({ kind: 'hide' });
 });
 window.cat.subscribe(next => { latest = next; if (!preview) render(next); });

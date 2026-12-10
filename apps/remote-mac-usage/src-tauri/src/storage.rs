@@ -63,6 +63,8 @@ pub struct SavedView {
     pub owner_id: String,
     pub device_ids: Vec<String>,
     pub device_order: Vec<String>,
+    #[serde(default)]
+    pub disabled_providers: Vec<String>,
 }
 
 #[async_trait]
@@ -313,11 +315,13 @@ impl SessionStore for EncryptedSessionStore {
             Some(v) => dedup_valid_ids(Some(v)),
             None => Some(Vec::new()),
         };
+        let disabled_providers = dedup_valid_ids(obj.get("disabledProviders")).unwrap_or_default();
         match (ids, order) {
             (Some(device_ids), Some(device_order)) => Ok(Some(SavedView {
                 owner_id: owner_id.to_string(),
                 device_ids,
                 device_order,
+                disabled_providers,
             })),
             _ => Ok(None),
         }
