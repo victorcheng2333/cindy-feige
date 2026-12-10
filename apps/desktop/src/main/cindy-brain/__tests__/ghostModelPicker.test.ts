@@ -5,14 +5,13 @@ import { installGhostPageModelPicker } from '../ghostPageModelPicker.js';
 import type { ProviderView } from '@cindy/model-providers';
 import type { InstalledGhost } from '../../../shared/ghost.js';
 import type { PluginEngineView } from '../../../shared/pluginEngines.js';
-import type { PluginTaskRoute } from '../../../shared/pluginTasks.js';
-import type { PluginModelPickerRequest } from '../../../shared/pluginModelPicker.js';
+import type { PluginModelPickerRequest, PluginModelPickerRoute } from '../../../shared/pluginModelPicker.js';
 import { GhostModelPicker, chooseModelPickerWindow, readPluginModelRouteCatalog, isGhostCardModelRouteAvailable, isPluginModelPickerRouteAvailable, isPluginRouteHarnessInstalled, setPluginRouteAgentStatusProvider } from '../ghostModelPicker.js';
 
 import { createGhostNewTaskRouter } from '../ghostNewTaskRouteCore.js';
 import type { GhostModelRoute, GhostControlPointResult } from '../../../shared/ghost.js';
 
-const route: PluginTaskRoute = {
+const route: PluginModelPickerRoute = {
   agentKind: 'codex',
   providerId: 'mine',
   model: 'model',
