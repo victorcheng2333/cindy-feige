@@ -148,6 +148,7 @@ export interface DesktopControllerDeps {
   stopWindowActions?(): Promise<void>;
   authorized(peer: string): boolean;
   viewing?(peer: string): boolean;
+  nativeScreenSharingTargets?(): Promise<readonly string[]>;
   viewToken?(): string | null;
   authenticationSession?(peer: string): string | null;
   capabilities(): Promise<RemoteDesktopCapabilities>;
@@ -360,6 +361,11 @@ export class RemoteDesktopController {
     if (this.deps.viewing?.(peer)) return true;
     const self = this.deps.viewToken?.();
     return !!self && !!viewedBy?.includes(self);
+  }
+  private async nativeViewLoop(addresses: readonly string[] | undefined): Promise<boolean> {
+    if (!addresses?.length || !this.deps.nativeScreenSharingTargets) return false;
+    const targets = await this.deps.nativeScreenSharingTargets();
+    return targets.some((target) => addresses.includes(target));
   }
   get changingDisplay(): boolean {
     return this.displayChanging;
@@ -906,6 +912,8 @@ export class RemoteDesktopController {
       if (session !== undefined && !this.deps.authorized(peer)) throw new Error('DESKTOP_DISABLED');
       const viewerDisplay = this.viewerDisplay;
       const caps = await this.deps.capabilities();
+      const nativeLoop = request.nativeViewerAddresses !== undefined && this.deps.authorized(peer) &&
+        (this.viewLoop(peer, undefined) || await this.nativeViewLoop(request.nativeViewerAddresses));
       if (!this.authenticationCurrent(peer, session))
         throw new Error('DESKTOP_AUTHENTICATION_REQUIRED');
       if (session !== undefined && !this.deps.authorized(peer)) throw new Error('DESKTOP_DISABLED');
@@ -916,6 +924,7 @@ export class RemoteDesktopController {
       return {
         ...caps,
         displays: publicDisplays,
+        ...(nativeLoop && this.deps.authorized(peer) ? { viewLoop: true } : {}),
         automaticReconnect: true,
         idleLock: Boolean(this.deps.lockScreen && caps.lockOnExit !== false),
         ...(this.deps.lockScreen && this.deps.hostIdle?.() ? { hostIdle: true } : {}),
@@ -1005,6 +1014,14 @@ export class RemoteDesktopController {
     this.startingPeer = peer;
     const generation = this.controlGeneration;
     try {
+      if (request.handoff === undefined && request.nativeViewerAddresses?.length) {
+        const loop = await this.nativeViewLoop(request.nativeViewerAddresses);
+        if (!this.authenticationCurrent(peer, authenticationSession))
+          throw new Error('DESKTOP_AUTHENTICATION_REQUIRED');
+        if (this.startingPeer !== peer || generation !== this.controlGeneration || !this.deps.authorized(peer))
+          throw new Error('DESKTOP_DISABLED');
+        if (loop) throw new Error('DESKTOP_VIEW_LOOP');
+      }
       if (!this.active && (this.viewerDisplay || this.originalResolution))
         await this.restoreStoppedDisplay();
       if (!this.active && this.deps.prepare) {

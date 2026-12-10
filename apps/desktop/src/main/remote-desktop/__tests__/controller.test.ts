@@ -54,6 +54,22 @@ describe('remote desktop view loops', () => {
     h.deps.viewToken = () => token(self);
     return h;
   }
+  it('detects a reverse native Screen Sharing connection without a Cindy lease', async () => {
+    const h = host('m5');
+    const airAddress = 'a'.repeat(32);
+    h.deps.nativeScreenSharingTargets = async () => [airAddress];
+    const nativeViewerAddresses = [airAddress];
+    await expect(h.controller.request('air', {
+      op: 'capabilities', nativeViewerAddresses,
+    })).resolves.toMatchObject({ viewLoop: true });
+    await expect(h.controller.request('air', {
+      op: 'start', displayId: '1', nativeViewerAddresses,
+    })).rejects.toThrow('DESKTOP_VIEW_LOOP');
+    await expect(h.controller.request('other', {
+      op: 'capabilities', nativeViewerAddresses: ['b'.repeat(32)],
+    })).resolves.not.toHaveProperty('viewLoop');
+    expect(h.controller.state).toBeNull();
+  });
   it.each([
     ['the requester is the computer this host watches', ['b'], undefined],
     ['the requester is watched, through others, by this host', [], [token('a'), token('c')]],

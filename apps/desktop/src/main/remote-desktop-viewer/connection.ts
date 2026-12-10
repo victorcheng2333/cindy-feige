@@ -70,6 +70,7 @@ export class RemoteViewerConnection {
       ): Promise<RemoteViewerPreferences>;
       channel?(generation: number, id: string, request: RemoteDesktopRequest): boolean;
       viewLoop?(deviceId: string): boolean;
+      nativeViewerAddresses?(): string[] | undefined;
       viewedBy?(): string[];
       resolution?(device: string, display: string): RememberedViewerResolution | null;
       saveResolution?(
@@ -259,6 +260,9 @@ export class RemoteViewerConnection {
             target.handoff === undefined;
           if (desktopView && this.deps.viewLoop?.(target.deviceId))
             throw new Error('DESKTOP_VIEW_LOOP');
+          const nativeViewerAddresses = desktopView && request.op === 'start'
+            ? this.deps.nativeViewerAddresses?.()
+            : undefined;
           const outgoing =
             request.op === 'offer' && request.settings
               ? { ...request, settings: remoteDesktopVideoSettingsWire(request.settings) }
@@ -272,6 +276,7 @@ export class RemoteViewerConnection {
                     ...(desktopView && this.deps.viewedBy
                       ? { viewedBy: this.deps.viewedBy() }
                       : {}),
+                    ...(nativeViewerAddresses?.length ? { nativeViewerAddresses } : {}),
                   }
                 : request;
           const result = await this.send(outgoing, check);

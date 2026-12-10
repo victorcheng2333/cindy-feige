@@ -59,6 +59,7 @@ import { resolveDesktopInputBinary } from '../remote-desktop/inputHost.js';
 import { ClipboardCounter } from '../remote-desktop/clipboardCounter.js';
 import { transferDesktopClipboardContent } from '../remote-desktop/clipboard.js';
 import { desktopViewLoop } from '../remote-desktop/viewLoop.js';
+import { nativeScreenSharingAddressTokens } from '../remote-desktop/systemScreenSharing.js';
 import {
   openWithSystemScreenSharing,
   readSystemScreenSharingSettings,
@@ -153,7 +154,9 @@ export class RemoteDesktopViewerWindows {
     private readonly enableSpareReplenish = true,
   ) {
     desktopViewLoop.provideViewers({
-      watching: (deviceId) => [...this.entries].some((e) => e.connection.watchesDesktopOf(deviceId)),
+      watching: (deviceId) =>
+        this.systemSharing.has(deviceId) ||
+        [...this.entries].some((e) => e.connection.watchesDesktopOf(deviceId)),
       selfDeviceId: getSelfDeviceId,
     });
   }
@@ -214,7 +217,10 @@ export class RemoteDesktopViewerWindows {
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
       const caps = await Promise.race([
-        requestRemote<RemoteDesktopCapabilities>(target.deviceId, { op: 'capabilities' }, check),
+        requestRemote<RemoteDesktopCapabilities>(target.deviceId, {
+          op: 'capabilities',
+          nativeViewerAddresses: nativeScreenSharingAddressTokens(),
+        }, check),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => resolve(null), SYSTEM_SHARING_CAPS_MS);
         }),
@@ -379,6 +385,7 @@ export class RemoteDesktopViewerWindows {
       request: requestRemote,
       credentials,
       viewLoop: (deviceId) => desktopViewLoop.loops(deviceId),
+      nativeViewerAddresses: nativeScreenSharingAddressTokens,
       viewedBy: () => desktopViewLoop.watchedBy(),
     });
     const entry: Entry = {

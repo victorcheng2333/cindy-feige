@@ -118,6 +118,19 @@ const mac = (systemScreenSharing: RemoteDesktopCapabilities['systemScreenSharing
     displays: [],
     systemScreenSharing,
   }) as RemoteDesktopCapabilities;
+it('keeps a reachable Mac with a reverse connection out of system Screen Sharing', async () => {
+  const caps = mac({
+    listening: true,
+    hosts: ['m3-air.local'],
+    user: 'victor',
+    highPerformance: true,
+  });
+  await expect(openWithSystemScreenSharing({
+    caps: { ...caps, viewLoop: true },
+    current: () => true,
+  })).resolves.toBe('fallback');
+  expect(shell.openExternal).not.toHaveBeenCalled();
+});
 it('tries only the reported Bonjour name, never bare IP addresses', () => {
   const plan = planSystemScreenSharing(
     mac({

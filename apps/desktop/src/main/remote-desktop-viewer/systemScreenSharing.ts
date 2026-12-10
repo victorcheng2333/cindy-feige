@@ -179,6 +179,7 @@ export async function openWithSystemScreenSharing(options: {
   current: () => boolean;
   requestProbe?: ProbeRequest;
 }): Promise<SystemScreenSharingOutcome> {
+  if (options.caps?.viewLoop === true) return 'fallback';
   const plan = planSystemScreenSharing(options.caps, supportsHighPerformance());
   if (!plan.ok) {
     log.info('system screen sharing unavailable; using Cindy viewer', { reason: plan.reason });

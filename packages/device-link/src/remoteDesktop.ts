@@ -240,6 +240,7 @@ export interface RemoteDesktopCapabilities {
   canControl: boolean;
   platform: string;
   displays: RemoteDesktopDisplay[];
+  viewLoop?: true;
   permissions?: RemoteDesktopPermissions;
   automaticReconnect?: boolean;
   connectionTakeover?: boolean;
@@ -412,7 +413,7 @@ export type RemoteDesktopRequest =
   | { op: "editableClick"; lease: string; sequence: number }
   | RemoteDesktopIceRequest
   | ClipboardContentRequest
-  | { op: "capabilities" }
+  | { op: "capabilities"; nativeViewerAddresses?: string[] }
   | { op: "systemSharingProbe"; action: "begin" | "end"; id: string }
   | { op: "systemSharingNetworkProbe"; action: "begin" | "end"; id: string }
   | { op: "screens" }
@@ -428,6 +429,8 @@ export type RemoteDesktopRequest =
       handoff?: string;
       screen?: { plugin: string; id: string; pluginIdentity?: string };
       viewedBy?: string[];
+      /** Tokens of the requesting Mac's addresses, used to match an existing native connection. */
+      nativeViewerAddresses?: string[];
     }
   | {
       op: "heartbeat";
@@ -505,20 +508,29 @@ export function parseRemoteDesktopRequest(
       throw new Error("INVALID_REQUEST");
     return v.control === true ? { control: true as const } : {};
   };
-  const viewedBy = () => {
-    if (v.viewedBy === undefined) return {};
+  const viewTokens = (tokens: unknown) => {
+    if (tokens === undefined) return undefined;
     if (
-      !Array.isArray(v.viewedBy) ||
-      v.viewedBy.length > REMOTE_DESKTOP_VIEWED_BY_MAX ||
-      !v.viewedBy.every(
+      !Array.isArray(tokens) ||
+      tokens.length > REMOTE_DESKTOP_VIEWED_BY_MAX ||
+      !tokens.every(
         (token) =>
           typeof token === "string" && REMOTE_DESKTOP_VIEW_TOKEN.test(token),
       )
     )
       throw new Error("INVALID_REQUEST");
-    return { viewedBy: [...new Set(v.viewedBy as string[])] };
+    return [...new Set(tokens as string[])];
   };
-  if (v.op === "capabilities" || v.op === "screens") return { op: v.op };
+  const viewedBy = () => {
+    const tokens = viewTokens(v.viewedBy);
+    return tokens ? { viewedBy: tokens } : {};
+  };
+  const nativeViewerAddresses = () => {
+    const tokens = viewTokens(v.nativeViewerAddresses);
+    return tokens ? { nativeViewerAddresses: tokens } : {};
+  };
+  if (v.op === "capabilities") return { op: v.op, ...nativeViewerAddresses() };
+  if (v.op === "screens") return { op: v.op };
   if (v.op === "systemSharingProbe" || v.op === "systemSharingNetworkProbe") {
     if ((v.action !== "begin" && v.action !== "end") || typeof v.id !== "string" || !/^[a-f0-9]{32}$/.test(v.id))
       throw new Error("INVALID_REQUEST");
@@ -579,6 +591,7 @@ export function parseRemoteDesktopRequest(
       ...lockOnExit(),
       ...idleTimeout(),
       ...viewedBy(),
+      ...nativeViewerAddresses(),
     };
   }
   if (typeof v.lease !== "string" || v.lease.length > 128 || !v.lease)

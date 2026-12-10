@@ -84,7 +84,7 @@ import {
   clearX11CaptureDisplayCache,
   resolveX11CaptureDisplay,
 } from './nativeCapture';
-import { readSystemScreenSharing } from './systemScreenSharing';
+import { readNativeScreenSharingTargets, readSystemScreenSharing } from './systemScreenSharing';
 import { SystemSharingNetworkProbeHost } from './systemSharingNetworkProbe';
 import { SystemScreenSharingProbeHost } from './systemScreenSharingProbe';
 import {
@@ -1297,6 +1297,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
     );
   },
   viewing: (peer) => desktopViewLoop.watching(peer),
+  ...(process.platform === 'darwin' ? { nativeScreenSharingTargets: readNativeScreenSharingTargets } : {}),
   viewToken: () => desktopViewLoop.selfToken(),
   capabilities: async () => {
     windowsAvailable = (await readWindowsDesktopSupport()) === 'ready';
