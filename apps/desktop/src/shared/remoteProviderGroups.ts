@@ -27,30 +27,19 @@ export interface CollectRemoteProviderGroupsOptions {
 
 export function collectRemoteProviderGroups(
   catalogs: Iterable<{ deviceId: string; providers: readonly ProviderView[] }>,
-  localGroups: Readonly<Record<string, ProviderGroupConfig>> = {},
+  _localGroups: Readonly<Record<string, ProviderGroupConfig>> = {},
   options: CollectRemoteProviderGroupsOptions = {},
 ): RemoteProviderGroups {
   const groups = new Map<string, ProviderGroupConfig>();
-  const memberOf = new Map<string, RemoteProviderGroupEntry>();
-  const addMembers = (entry: RemoteProviderGroupEntry, config: ProviderGroupConfig) => {
-    for (const member of config.members) {
-      if (member.kind === 'local' || !member.agentDeviceId) continue;
-      const key = remoteProviderEntryKey(member.agentDeviceId, member.providerId);
-      if (!memberOf.has(key)) memberOf.set(key, entry);
-    }
-  };
   for (const { deviceId, providers } of catalogs) {
     for (const provider of providers) {
       const config = remoteProviderGroupOf(provider);
       if (!config) continue;
       if (provider.remoteInvocationEnabled !== true && !options.includeDisabledGroups) continue;
       groups.set(remoteProviderEntryKey(deviceId, provider.id), config);
-      addMembers({ deviceId, providerId: provider.id }, config);
     }
   }
-  for (const [providerId, config] of Object.entries(localGroups)) addMembers({ deviceId: null, providerId }, config);
-  for (const key of groups.keys()) memberOf.delete(key);
-  return { hidden: new Set(memberOf.keys()), groups, memberOf };
+  return { hidden: new Set(), groups, memberOf: new Map() };
 }
 
 export interface ProviderGroupTaskRoute {

@@ -69,8 +69,6 @@ export function collectMobileProviderGroups(input: {
   catalogs: readonly Pick<RemoteAgentCatalog, 'deviceId' | 'providers' | 'offline'>[];
 }): MobileProviderGroups {
   const sizes = new Map<string, number>();
-  const groupKeys = new Set<string>();
-  const memberOf = new Map<string, MobileProviderGroupEntry>();
   const addGroup = (deviceId: string | null, provider: ProviderView) => {
     if (provider.remoteInvocationEnabled !== true) return;
     if (!provider.connected || provider.suspended || provider.removed) return;
@@ -82,20 +80,13 @@ export function collectMobileProviderGroups(input: {
       return;
     }
     sizes.set(key, new Set(members.map((member) => member.computer)).size);
-    groupKeys.add(key);
-    for (const member of members) {
-      if (member.agentDeviceId === null || member.agentDeviceId === input.hostDeviceId) continue;
-      const memberKey = providerGroupEntryKey(member.agentDeviceId, member.providerId);
-      if (!memberOf.has(memberKey)) memberOf.set(memberKey, { deviceId, providerId: provider.id });
-    }
   };
   for (const provider of input.hostProviders) addGroup(null, provider);
   for (const catalog of input.catalogs) {
     if (catalog.offline === true) continue;
     for (const provider of catalog.providers) addGroup(catalog.deviceId, provider);
   }
-  for (const key of groupKeys) memberOf.delete(key);
-  return { hidden: new Set(memberOf.keys()), sizes, memberOf };
+  return { hidden: new Set(), sizes, memberOf: new Map() };
 }
 
 const DEVICE_ID = /^[A-Za-z0-9_.-]{1,128}$/;

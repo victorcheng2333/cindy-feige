@@ -17,7 +17,7 @@ function group(members: Array<Record<string, unknown>>) {
 }
 
 describe('collectRemoteProviderGroups', () => {
-  it('hides the computers and shares in another computer’s group and marks the group entry', () => {
+  it('records another computer’s group and keeps every member listed on its own', () => {
     const result = collectRemoteProviderGroups([
       {
         deviceId: 'mini',
@@ -30,12 +30,9 @@ describe('collectRemoteProviderGroups', () => {
       },
       { deviceId: 'studio', providers: [provider('anthropic-1a2b3c4d'), provider('openai')] },
     ]);
-    expect([...result.hidden].sort()).toEqual([
-      remoteProviderEntryKey('share:s1', 'anthropic'),
-      remoteProviderEntryKey('studio', 'anthropic-1a2b3c4d'),
-    ].sort());
     expect(result.groups.get(remoteProviderEntryKey('mini', 'anthropic'))?.members).toHaveLength(3);
-    expect(result.hidden.has(remoteProviderEntryKey('studio', 'openai'))).toBe(false);
+    expect(result.hidden.size).toBe(0);
+    expect(result.memberOf.size).toBe(0);
   });
 
   it('keeps both groups when two groups contain each other', () => {
@@ -43,25 +40,11 @@ describe('collectRemoteProviderGroups', () => {
       { deviceId: 'mini', providers: [provider('anthropic', { group: group([{ kind: 'device', agentDeviceId: 'studio', providerId: 'anthropic' }]) })] },
       { deviceId: 'studio', providers: [provider('anthropic', { group: group([{ kind: 'device', agentDeviceId: 'mini', providerId: 'anthropic' }, { kind: 'device', agentDeviceId: 'laptop', providerId: 'anthropic' }]) })] },
     ]);
-    expect([...result.hidden]).toEqual([remoteProviderEntryKey('laptop', 'anthropic')]);
     expect(result.groups.size).toBe(2);
+    expect(result.hidden.size).toBe(0);
   });
 
-  it('collapses every member into its group, including the one the task runs on, and says which group it is in', () => {
-    const result = collectRemoteProviderGroups([
-      { deviceId: 'mini', providers: [provider('anthropic', { group: group([
-        { kind: 'device', agentDeviceId: 'vm-1', providerId: 'anthropic' },
-        { kind: 'share', agentDeviceId: 'share:s1', providerId: 'anthropic' },
-      ]) })] },
-      { deviceId: 'vm-1', providers: [provider('anthropic'), provider('fp')] },
-    ]);
-    expect(result.hidden.has(remoteProviderEntryKey('vm-1', 'anthropic'))).toBe(true);
-    expect(result.memberOf.get(remoteProviderEntryKey('vm-1', 'anthropic'))).toEqual({ deviceId: 'mini', providerId: 'anthropic' });
-    expect(result.memberOf.get(remoteProviderEntryKey('share:s1', 'anthropic'))).toEqual({ deviceId: 'mini', providerId: 'anthropic' });
-    expect(result.hidden.has(remoteProviderEntryKey('vm-1', 'fp'))).toBe(false);
-  });
-
-  it('also hides the remote members of groups this computer created', () => {
+  it('keeps the remote members of groups this computer created listed on their own', () => {
     const local = {
       strategy: 'expiring' as const,
       autoSwitch: true,
@@ -71,8 +54,8 @@ describe('collectRemoteProviderGroups', () => {
       ],
     };
     const result = collectRemoteProviderGroups([{ deviceId: 'studio', providers: [provider('anthropic')] }], { anthropic: local });
-    expect([...result.hidden]).toEqual([remoteProviderEntryKey('studio', 'anthropic')]);
-    expect(result.memberOf.get(remoteProviderEntryKey('studio', 'anthropic'))).toEqual({ deviceId: null, providerId: 'anthropic' });
+    expect(result.hidden.size).toBe(0);
+    expect(result.memberOf.size).toBe(0);
     expect(result.groups.size).toBe(0);
   });
 
@@ -94,7 +77,7 @@ describe('collectRemoteProviderGroups', () => {
       ] },
     ], {}, { includeDisabledGroups: true });
     expect(result.groups.has(remoteProviderEntryKey('mini', 'anthropic'))).toBe(true);
-    expect(result.hidden.has(remoteProviderEntryKey('studio', 'anthropic'))).toBe(true);
+    expect(result.hidden.size).toBe(0);
   });
 });
 

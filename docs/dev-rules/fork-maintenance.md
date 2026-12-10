@@ -55,3 +55,19 @@
 ## 五、称呼
 
 - 「猫猫」指 [Mac 猫猫](../../apps/remote-mac-usage/README.md)，「iOS 猫猫」指 [iOS 猫猫](../../apps/remote-ios-usage/README.md)。
+
+## 六、fork 自有界面偏好
+
+同步上游时保留以下偏好；上游改到相关界面时，合并后要确认偏好仍然生效。
+
+- **手机模型选择器保持最简**：只留顶部 Claude / Codex / Pi / Agy 切换和模型列表，不显示搜索框和来源图标栏。
+  开关是 `apps/mobile/src/session/localModelPickerPreference.ts` 的 `LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER`，
+  iOS 与 Android 两个视图（`UnifiedModelPickerView.ios.tsx`、`UnifiedModelPickerView.tsx`）都引用它；上游的搜索与来源栏代码原样保留，减少合并冲突。
+  同一开关下，「全部」列表里已被智能路由完全覆盖的来源不再单独列出（如 Claude-68 只显示智能路由那一项）；
+  当前任务正直接用这个来源、来源还有路由没覆盖的模型、或正在搜索时照常列出。实现在 `UnifiedModelPickerSheet.tsx` 的分组构建处。
+- **电脑组的组员也单独列出**：模型列表、设置页与应用远程模型目录里，组那一项照常显示，组里的电脑与分享也各自单独列出，
+  直接选组员就固定在那台运行、不经组分配。改在 `apps/desktop/src/shared/remoteProviderGroups.ts` 与
+  `apps/mobile/src/session/remoteProviderGroups.ts`，它们返回空的 `hidden` / `memberOf`。
+- **冷启动不弹额度不足通知**：菜单栏面板启动后 3 分钟内只记录额度状态、不发「额度不足」系统通知（刚启动时数据未就绪会被误判成
+  「由够用变不足」）；之后真的变成不足时照常通知。改在 `apps/desktop/src/main/quota-overview/panelController.ts` 的
+  `STARTUP_LOW_ALERT_QUIET_MS`。

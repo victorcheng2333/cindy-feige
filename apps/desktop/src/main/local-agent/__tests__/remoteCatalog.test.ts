@@ -20,7 +20,7 @@ function setup() {
   mock.invoke.mockImplementation(async (_device, channel) => ({ ok: true, result: channel === 'maker:list-available-agents' ? ['pi'] : { providers: [provider, { ...provider, id: 'private', remoteInvocationEnabled: false }] } }));
 }
 describe('application remote catalog', () => {
-  it('collapses online group members and restores them when their group is unavailable', async () => {
+  it('keeps listing group members next to an online group so a task can pick one computer directly', async () => {
     setup();
     mock.devices.push({ deviceId: 'member', name: 'member', online: true, remoteControlEnabled: true });
     const group = { strategy: 'expiring', autoSwitch: true, members: [
@@ -30,28 +30,19 @@ describe('application remote catalog', () => {
     const invoke = mock.invoke.getMockImplementation()!;
     mock.invoke.mockImplementation((device, channel, ...args) => device === 'device' && channel !== 'maker:list-available-agents'
       ? Promise.resolve({ ok: true, result: { providers: [{ ...provider, group }] } }) : invoke(device, channel, ...args));
-    expect((await remoteLocalAgentModels(() => true)).map(m => m[LOCAL_AGENT_ROUTE]?.deviceId)).toEqual(['device']);
-    mock.devices = mock.devices.filter(device => (device as { deviceId: string }).deviceId !== 'device');
-    expect((await remoteLocalAgentModels(() => true)).map(m => m[LOCAL_AGENT_ROUTE]?.deviceId)).toEqual(['member', 'share:active']);
-    const local = normalizeProviderGroupConfig(group, 'openai')!;
+    expect((await remoteLocalAgentModels(() => true)).map(m => m[LOCAL_AGENT_ROUTE]?.deviceId))
+      .toEqual(['device', 'member', 'share:active']);
+  });
+  it('keeps listing the remote members of a group built on this computer', async () => {
+    setup();
+    const group = normalizeProviderGroupConfig({ strategy: 'expiring', autoSwitch: true,
+      members: [{ kind: 'local' }, { kind: 'device', agentDeviceId: 'device', providerId: 'openai' },
+        { kind: 'share', agentDeviceId: 'share:active', providerId: 'openai' }] }, 'openai')!;
     const localModels: LocalAgentModel[] = [{ id: 'local', label: 'Local', provider: 'openai',
       engine: 'pi', model: 'm', efforts: [], images: false, isDefault: true }];
-    expect(await remoteLocalAgentModels(() => true, { openai: local }, localModels)).toEqual([]);
+    const models = await remoteLocalAgentModels(() => true, { openai: group }, localModels);
+    expect(models.map(model => model[LOCAL_AGENT_ROUTE]?.deviceId)).toEqual(['device', 'share:active']);
   });
-  it.each(['disconnected', 'engine-missing', 'model-missing', 'available'] as const)(
-    'only hides members represented by an available local choice (%s)', async state => {
-      setup();
-      const group = normalizeProviderGroupConfig({ strategy: 'expiring', autoSwitch: true,
-        members: [{ kind: 'local' }, { kind: 'device', agentDeviceId: 'device', providerId: 'openai' },
-          { kind: 'share', agentDeviceId: 'share:active', providerId: 'openai' }] }, 'openai')!;
-      const localModels: LocalAgentModel[] = state === 'disconnected' ? [] : [{
-        id: 'local', label: 'Local', provider: 'openai', engine: state === 'engine-missing' ? 'codex' : 'pi',
-        model: state === 'model-missing' ? 'other' : 'm', efforts: [], images: false, isDefault: true,
-      }];
-      const models = await remoteLocalAgentModels(() => true, { openai: group }, localModels);
-      expect(models.map(model => model[LOCAL_AGENT_ROUTE]?.deviceId)).toEqual(
-        state === 'available' ? [] : ['device', 'share:active']);
-    });
   it('uses remote runtime availability and keeps device/share identities and source names', async () => {
     setup();
     const models = await remoteLocalAgentModels(() => true);

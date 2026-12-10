@@ -1,0 +1,1 @@
+export const LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER = true;

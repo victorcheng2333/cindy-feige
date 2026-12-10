@@ -21,7 +21,7 @@ const summary = (owner: string, members: Array<{ kind: string; agentDeviceId: st
 });
 
 describe('collectMobileProviderGroups', () => {
-  it('folds members of another computer’s group into the group entry', () => {
+  it('lists another computer’s group and still lists each of its members', () => {
     const groups = collectMobileProviderGroups({
       hostDeviceId: 'host',
       hostProviders: [provider('account')],
@@ -37,13 +37,9 @@ describe('collectMobileProviderGroups', () => {
         { deviceId: 'vm', providers: [provider('anthropic-9z'), provider('fp')] },
       ],
     });
-    expect([...groups.hidden].sort()).toEqual([
-      providerGroupEntryKey('share:abc', 'claude'),
-      providerGroupEntryKey('vm', 'anthropic-9z'),
-    ].sort());
-    expect(groups.memberOf.get(providerGroupEntryKey('vm', 'anthropic-9z'))).toEqual({ deviceId: 'mini', providerId: 'anthropic' });
+    expect(groups.hidden.size).toBe(0);
+    expect(groups.memberOf.size).toBe(0);
     expect(groups.sizes.get(providerGroupEntryKey('mini', 'anthropic'))).toBe(4);
-    expect(groups.hidden.has(providerGroupEntryKey(null, 'account'))).toBe(false);
   });
 
   it('counts computers, not accounts, when one computer has several accounts in the group', () => {
@@ -66,9 +62,7 @@ describe('collectMobileProviderGroups', () => {
       ],
     });
     expect(groups.sizes.get(providerGroupEntryKey('mini', 'anthropic'))).toBe(5);
-    expect(groups.hidden.has(providerGroupEntryKey('share:s2', 'claude-b'))).toBe(true);
-    expect(['anthropic-a', 'anthropic-b', 'anthropic-c']
-      .every((id) => groups.hidden.has(providerGroupEntryKey('vm', id)))).toBe(true);
+    expect(groups.hidden.size).toBe(0);
   });
 
   it('labels the controlled computer’s own group and shared groups, and keeps entries that carry a group', () => {
@@ -98,7 +92,8 @@ describe('collectMobileProviderGroups', () => {
         ],
       }],
     });
-    expect([...groups.hidden]).toEqual([providerGroupEntryKey('vm', 'b')]);
+    expect(groups.hidden.size).toBe(0);
+    expect(groups.sizes.get(providerGroupEntryKey('mini', 'mixed'))).toBe(1);
     expect(groups.sizes.has(providerGroupEntryKey('mini', 'closed'))).toBe(false);
     expect(groups.sizes.has(providerGroupEntryKey('mini', 'broken'))).toBe(false);
   });

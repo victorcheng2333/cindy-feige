@@ -250,7 +250,7 @@ describe('useOwnRemoteProviders', () => {
     expect(result.current[0].key).toBe(ownRemoteProviderKey('mini-a', 'anthropic'));
   });
 
-  it('shows only the group when another computer put providers and shares in a provider group', () => {
+  it('lists the group and still lists each of its members when another computer put providers and shares in a provider group', () => {
     devices.value = [
       { deviceId: 'mini-a', name: "Magi's Mac Mini", platform: 'darwin' },
       { deviceId: 'mini-b', name: 'Studio', platform: 'darwin' },
@@ -275,12 +275,13 @@ describe('useOwnRemoteProviders', () => {
     const { result } = renderHook(() => useOwnRemoteProviderList());
     expect(result.current.entries.map((entry) => [entry.deviceId, entry.provider.id, entry.group?.members.length ?? 0])).toEqual([
       ['mini-a', 'anthropic', 3],
+      ['mini-b', 'anthropic', 0],
       ['mini-b', 'openai', 0],
     ]);
-    expect([...result.current.hiddenShareIds]).toEqual(['s1']);
+    expect([...result.current.hiddenShareIds]).toEqual([]);
   });
 
-  it('keeps the group listed when the group computer’s provider is logged out, paused, or closed to remote invocation', () => {
+  it('keeps the group and its member listed when the group computer’s provider is logged out, paused, or closed to remote invocation', () => {
     devices.value = [
       { deviceId: 'mini-a', name: "Magi's Mac Mini", platform: 'darwin' },
       { deviceId: 'mini-b', name: 'Studio', platform: 'darwin' },
@@ -297,6 +298,7 @@ describe('useOwnRemoteProviders', () => {
       const { result, unmount } = renderHook(() => useOwnRemoteProviderList());
       expect(result.current.entries.map((entry) => [entry.deviceId, entry.provider.id, entry.group?.members.length ?? 0])).toEqual([
         ['mini-a', 'anthropic', 2],
+        ['mini-b', 'anthropic', 0],
       ]);
       unmount();
     }

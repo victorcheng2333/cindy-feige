@@ -49,7 +49,7 @@ describe('provider tasks in use', () => {
     expect(selectProviderTasks(sessions, providers, 'old', 'self')).toEqual([]);
   });
 
-  it('attributes each local task to the visible route across remote, group, share and plugin rows', () => {
+  it('attributes each local task to the visible route across remote, group member, share and plugin rows', () => {
     const own = provider('openai', { subscriptionAccountKeys: ['same'], runLocation: 'borrow' } as Partial<ProviderView>);
     const equal = provider('other-id', { subscriptionAccountKeys: ['same'], remoteInvocationEnabled: true });
     const direct = provider('direct', { remoteInvocationEnabled: true, subscriptionAccountKeys: ['direct'] });
@@ -92,6 +92,7 @@ describe('provider tasks in use', () => {
       providerTaskKey(null, own.id), providerTaskKey(null, localGroup.id), providerTaskKey(null, sharedLocal.id),
       providerTaskKey('direct-device', direct.id), providerTaskKey('owned-device', sharedRemote.id), providerTaskKey('group-device', remoteGroup.id),
       providerTaskKey('other-a','same-remote'), providerTaskKey('share:plain','shared'), providerTaskKey('share:engine-share','acp-plugin:shared'),
+      providerTaskKey('members','member-local'), providerTaskKey('members','member-remote'), providerTaskKey('share:folded-share','shared'),
       ...engines.map(e => providerTaskKey(e.deviceId,e.engine.providerId)),
     ]);
     const index: ProviderTaskRouteIndex = {
@@ -108,10 +109,10 @@ describe('provider tasks in use', () => {
     check({ agentDeviceId:'owned-device',providerId:sharedRemote.id },'owned-device',sharedRemote.id);
     check({ providerId:sharedLocal.id },null,sharedLocal.id);
     check({ agentDeviceId:'other-b',providerId:'other-remote' },'other-a','same-remote');
-    check({ agentDeviceId:'members',providerId:'member-local' },null,'local-group');
-    check({ agentDeviceId:'members',providerId:'member-remote' },'group-device','remote-group');
+    check({ agentDeviceId:'members',providerId:'member-local' },'members','member-local');
+    check({ agentDeviceId:'members',providerId:'member-remote' },'members','member-remote');
     check({ agentKind: 'acp' as Session['agentKind'], providerId: 'acp-plugin:grok-acp:grok@openai', model: 'gpt-5.5' }, null, own.id);
-    check({ agentDeviceId:'share:folded-share',providerId:'shared' },'group-device','remote-group');
+    check({ agentDeviceId:'share:folded-share',providerId:'shared' },'share:folded-share','shared');
     check({ agentDeviceId:'share:plain',providerId:null },'share:plain','shared');
     check({ agentKind:'acp' as Session['agentKind'],providerId:'acp-plugin:local' },null,'acp-plugin:local');
     check({ agentKind:'acp' as Session['agentKind'],agentDeviceId:'owned-device',providerId:'acp-plugin:remote' },'owned-device','acp-plugin:remote');

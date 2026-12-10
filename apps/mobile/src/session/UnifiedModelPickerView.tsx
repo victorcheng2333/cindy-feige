@@ -67,6 +67,7 @@ import type {
   UnifiedMobileSubTab,
 } from "./UnifiedModelPickerSheet";
 import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
+import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 import { PluginEngineMark } from "./PluginEngineMark";
 import { mobileInteractionStyles } from "@/components/mobileInteractionStyles";
 
@@ -727,7 +728,8 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
       </Pressable>
     );
   };
-  const showSourceRail = p.filter !== "all" || searching || !p.sourceFilterRedundant;
+  const showSourceRail = !LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER
+    && (p.filter !== "all" || searching || !p.sourceFilterRedundant);
   const sourceRail = showSourceRail ? (
     <ScrollView
       accessibilityLabel={t("models.unified.source")}
@@ -829,46 +831,48 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
           ))}
         </View>
       ) : null}
-      <View style={styles.searchField}>
-        <Search
-          color={colors.textSecondary}
-          size={iconSize.md}
-          strokeWidth={iconStroke.regular}
-        />
-        <TextInput
-          accessibilityLabel={t("models.picker.searchAccessibility")}
-          autoCapitalize="none"
-          autoCorrect={false}
-          onChangeText={(value) => { cancelInitialScroll(); p.onQuery?.(value); }}
-          onFocus={() => setSnap("full")}
-          placeholder={t("models.picker.searchPlaceholder")}
-          placeholderTextColor={colors.textPlaceholder}
-          ref={searchRef}
-          returnKeyType="search"
-          style={styles.searchInput}
-          testID={`${p.testID}.search`}
-          value={p.query ?? ""}
-        />
-        {p.query ? (
-          <Pressable
-            accessibilityLabel={t("devices.detail.search.clearA11y")}
-            accessibilityRole="button"
-            hitSlop={4}
-            onPress={() => p.onQuery?.("")}
-            style={({ pressed }) => [
-              styles.iconButton,
-              pressed && styles.pressed,
-            ]}
-            testID={`${p.testID}.search.clear`}
-          >
-            <X
-              color={colors.textTertiary}
-              size={iconSize.md}
-              strokeWidth={iconStroke.regular}
-            />
-          </Pressable>
-        ) : null}
-      </View>
+      {LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER ? null : (
+        <View style={styles.searchField}>
+          <Search
+            color={colors.textSecondary}
+            size={iconSize.md}
+            strokeWidth={iconStroke.regular}
+          />
+          <TextInput
+            accessibilityLabel={t("models.picker.searchAccessibility")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={(value) => { cancelInitialScroll(); p.onQuery?.(value); }}
+            onFocus={() => setSnap("full")}
+            placeholder={t("models.picker.searchPlaceholder")}
+            placeholderTextColor={colors.textPlaceholder}
+            ref={searchRef}
+            returnKeyType="search"
+            style={styles.searchInput}
+            testID={`${p.testID}.search`}
+            value={p.query ?? ""}
+          />
+          {p.query ? (
+            <Pressable
+              accessibilityLabel={t("devices.detail.search.clearA11y")}
+              accessibilityRole="button"
+              hitSlop={4}
+              onPress={() => p.onQuery?.("")}
+              style={({ pressed }) => [
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
+              testID={`${p.testID}.search.clear`}
+            >
+              <X
+                color={colors.textTertiary}
+                size={iconSize.md}
+                strokeWidth={iconStroke.regular}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+      )}
       {sourceRail}
       {subTabs}
     </View>

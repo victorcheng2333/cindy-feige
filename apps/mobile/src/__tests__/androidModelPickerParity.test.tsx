@@ -27,6 +27,7 @@ const flatStyle = (style: unknown): AnyProps => {
   return value && typeof value === "object" ? (value as AnyProps) : {};
 };
 vi.mock('@/hooks/useReduceMotion', () => ({ useReduceMotionEnabled: () => false, getCachedReduceMotionEnabled: () => false }));
+vi.mock('@/session/localModelPickerPreference', () => ({ LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER: false }));
 vi.mock("react-native", async () => {
   const { createElement: el } = await import("react");
   const passthrough = ({ children }: AnyProps) => el("div", null, children);

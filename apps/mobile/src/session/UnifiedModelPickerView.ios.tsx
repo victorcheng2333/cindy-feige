@@ -83,6 +83,7 @@ import type {
   UnifiedMobileSubTab,
 } from "./UnifiedModelPickerSheet";
 import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
+import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 import { PluginEngineMark } from "./PluginEngineMark";
 
 type SourceFilter = UnifiedMobilePickerViewProps["filters"][number];
@@ -788,7 +789,8 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
       </Button>
     );
   };
-  const showSourceRail = p.filter !== "all" || searching || !p.sourceFilterRedundant;
+  const showSourceRail = !LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER
+    && (p.filter !== "all" || searching || !p.sourceFilterRedundant);
   const sourceRail = showSourceRail ? (
     <ScrollView
       axes="horizontal"
@@ -903,48 +905,50 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
           </Picker>
         </HStack>
       ) : null}
-      <HStack
-        spacing={8}
-        modifiers={[
-          padding({ leading: 12, trailing: 4 }),
-          frame({ height: 40 }),
-          background(colors.surfaceChip, shapes.roundedRectangle({ cornerRadius: radius.container, roundedCornerStyle: "continuous" })),
-          padding({ horizontal: 16 }),
-        ]}
-      >
-        <ChromeSymbol systemName="magnifyingglass" size={iconSize.md} color={colors.textTertiary} />
-        <TextField
-          text={search}
-          onTextChange={(value) => {
-            if (value !== queryText) setNavigated(true);
-            p.onQuery?.(value);
-          }}
-          placeholder={t("models.picker.searchPlaceholder")}
+      {LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER ? null : (
+        <HStack
+          spacing={8}
           modifiers={[
-            frame({ maxWidth: Infinity, minHeight: 40 }),
-            autocorrectionDisabled(),
-            textInputAutocapitalization("never"),
-            submitLabel("search"),
+            padding({ leading: 12, trailing: 4 }),
+            frame({ height: 40 }),
+            background(colors.surfaceChip, shapes.roundedRectangle({ cornerRadius: radius.container, roundedCornerStyle: "continuous" })),
+            padding({ horizontal: 16 }),
           ]}
-          testID={`${p.testID}.search`}
-        />
-        {queryText ? (
-          <Button
-            onPress={() => {
-              search.set("");
-              p.onQuery?.("");
+        >
+          <ChromeSymbol systemName="magnifyingglass" size={iconSize.md} color={colors.textTertiary} />
+          <TextField
+            text={search}
+            onTextChange={(value) => {
+              if (value !== queryText) setNavigated(true);
+              p.onQuery?.(value);
             }}
-            testID={`${p.testID}.search.clear`}
-            modifiers={[buttonStyle("plain"), accessibilityLabel(t("devices.detail.search.clearA11y"))]}
-          >
-            <HStack modifiers={[frame({ width: 40, height: 40 }), contentShape(shapes.rectangle())]}>
-              <ChromeSymbol systemName="xmark" size={iconSize.md} color={colors.textTertiary} />
-            </HStack>
-          </Button>
-        ) : (
-          <Spacer modifiers={[frame({ width: 8 })]} />
-        )}
-      </HStack>
+            placeholder={t("models.picker.searchPlaceholder")}
+            modifiers={[
+              frame({ maxWidth: Infinity, minHeight: 40 }),
+              autocorrectionDisabled(),
+              textInputAutocapitalization("never"),
+              submitLabel("search"),
+            ]}
+            testID={`${p.testID}.search`}
+          />
+          {queryText ? (
+            <Button
+              onPress={() => {
+                search.set("");
+                p.onQuery?.("");
+              }}
+              testID={`${p.testID}.search.clear`}
+              modifiers={[buttonStyle("plain"), accessibilityLabel(t("devices.detail.search.clearA11y"))]}
+            >
+              <HStack modifiers={[frame({ width: 40, height: 40 }), contentShape(shapes.rectangle())]}>
+                <ChromeSymbol systemName="xmark" size={iconSize.md} color={colors.textTertiary} />
+              </HStack>
+            </Button>
+          ) : (
+            <Spacer modifiers={[frame({ width: 8 })]} />
+          )}
+        </HStack>
+      )}
       {sourceRail}
       {subTabs}
     </VStack>

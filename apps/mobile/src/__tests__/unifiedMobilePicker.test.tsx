@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 vi.mock('@/i18n', () => ({ i18n: { t: (key: string) => key } }));
+const pickerPreference = vi.hoisted(() => ({ minimal: false }));
+vi.mock('@/session/localModelPickerPreference', () => ({
+  get LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER() { return pickerPreference.minimal; },
+}));
 import { createElement, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -258,6 +262,28 @@ it('keeps a merged member listed as its own source and tells a routed row from a
   expect(onSelect).toHaveBeenLastCalledWith({providerId:'account',modelId:'codex/model',agent:'codex',effort:'high',fast:true},{deviceId:null});
   expect(onAttach).toHaveBeenLastCalledWith('src:model');
   expect(test.prefs.favorites[0].providerId).toBe('account');
+});
+it.each([
+  ['the task uses the smart route', 'src:model', ['sroute:auto:account']],
+  ['the task uses the source directly', undefined, ['sroute:auto:account', 'account']],
+] as const)('lists a source covered by a smart route once under the local minimal picker preference when %s', async (_case, activeRouteId, keys) => {
+  pickerPreference.minimal=true;
+  try{
+    const entry=(providerId:string)=>({providerId,modelId:'codex/model',displayName:'Model',candidates:['codex'],recommended:'codex',nativeAgent:'codex',
+      capabilities:{codex:{wireModelId:'codex/model',efforts:['medium','high'],defaultEffort:'medium',supportsFastMode:true,contextWindow:200000}}});
+    test.entriesFor=(providers)=>providers.map((provider:any)=>entry(provider.id));
+    await mount(undefined,{existingSessionRoute:false,
+      providers:[{id:'account',name:'Provider',agents:['codex'],routing:{codex:{}},connected:true,models:{codex:[{id:'codex/model',name:'Model',efforts:[]}]}}],
+      unified:{scope:'user-device',agents:['codex'],loadCapabilities:async()=>({hasFastMode:true}),onSelect:vi.fn(async()=>true),
+        modelGroups:{rows:[],onSelect:vi.fn(async()=>true),onAttach:vi.fn(),...(activeRouteId?{activeRouteId}:{}),sourceRoutesPayload:{groups:[],
+          sourceRoutes:[{id:'auto:account',name:'Account',sources:[{providerId:'account'}]}],
+          expandedRoutes:[{id:'src:model',name:'Model',parent:{id:'auto:account',name:'Account'},candidates:[{agentKind:'codex',providerId:'account',model:'codex/model'}]}]}}}});
+    expect(test.view.groups.map((g:any)=>g.key)).toEqual(keys);
+    await act(async()=>test.view.onQuery('Model'));
+    expect(test.view.groups.map((g:any)=>g.key)).toContain('account');
+  }finally{
+    pickerPreference.minimal=false;
+  }
 });
 it('edits a favorite only through explicit editing and save, without changing the current task',async()=>{
   test.prefs.favorites=[{uid:'fav',providerId:'account',modelId:'codex/model',agent:'codex',effort:'high',fast:false}];
@@ -1350,17 +1376,14 @@ async function mountGroup(options:{bound?:{deviceId:string|null,providerId:strin
   } as any)));
   return {onSelect};
 }
-it('folds a group member into the group entry and opens there without marking it as in use',async()=>{
-  const {onSelect}=await mountGroup({bound:null});
-  expect(test.view.filters.map((f:any)=>f.id)).not.toContain(vmMemberId);
-  expect(test.view.filters.map((f:any)=>f.id)).toContain('remote:["vm","fp"]');
+it('lists a group member next to the group entry and opens on the member a task uses directly',async()=>{
+  await mountGroup({bound:null});
+  const ids=test.view.filters.map((f:any)=>f.id);
+  expect(ids).toContain(vmMemberId);
+  expect(ids).toContain(miniGroupId);
   expect(test.view.filters.find((f:any)=>f.id===miniGroupId).remote.providerLabel).toBe('models.unified.providerGroup');
-  expect(test.view.filter).toBe(miniGroupId);
-  expect(test.view.groups.map((g:any)=>g.key)).toEqual([miniGroupId]);
-  expect(test.view.groups[0].title).toBe('models.unified.remoteProviderGroup');
-  expect(test.view.groups[0].rows[0].selected).toBe(false);
-  await act(async()=>test.view.onSelect(test.view.groups[0].rows[0]));
-  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({providerId:'anthropic'}),{deviceId:'mini'});
+  expect(test.view.filter).toBe(vmMemberId);
+  expect(test.view.groups.map((g:any)=>g.key)).toEqual([vmMemberId]);
 });
 it('keeps a task that belongs to the group on the computer it runs on',async()=>{
   const {onSelect}=await mountGroup({bound:{deviceId:'mini',providerId:'anthropic'}});
@@ -1369,10 +1392,10 @@ it('keeps a task that belongs to the group on the computer it runs on',async()=>
   await act(async()=>test.view.onSelect(test.view.groups[0].rows[0]));
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({providerId:'anthropic-9z',modelId:'codex/model'}),{deviceId:'vm'});
 });
-it('shows the group entry of the controlled computer itself and stays put inside it',async()=>{
+it('shows the group entry of the controlled computer itself next to its member and stays put inside it',async()=>{
   const host=[groupProvider('account','Provider',groupSummary('account',[{agentDeviceId:'vm',providerId:'anthropic-9z'}]))];
   const {onSelect}=await mountGroup({bound:{deviceId:null,providerId:'account'},host,catalogs:[vmCatalog]});
-  expect(test.view.filters.map((f:any)=>f.id)).not.toContain(vmMemberId);
+  expect(test.view.filters.map((f:any)=>f.id)).toContain(vmMemberId);
   expect(test.view.filter).toBe('account');
   const group=test.view.groups.find((g:any)=>g.key==='account');
   expect(group.title).toBe('models.unified.providerGroup');

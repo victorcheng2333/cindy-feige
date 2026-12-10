@@ -47,6 +47,10 @@ vi.mock('react-native', async () => {
     useWindowDimensions: () => ({ width: 400, height: 800 }),
   };
 });
+const pickerPreference = vi.hoisted(() => ({ minimal: false }));
+vi.mock('@/session/localModelPickerPreference', () => ({
+  get LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER() { return pickerPreference.minimal; },
+}));
 vi.mock('@/hooks/useLoopingAnimation', () => ({ useLoopingAnimation: () => undefined }));
 vi.mock('@/components/QuietSyncIndicator', () => ({ QuietSyncIndicator: () => null }));
 vi.mock('@/components/AppText', async () => {
@@ -1266,6 +1270,38 @@ it('hides the Android source rail when the sheet marks it redundant but keeps it
   await act(async () => render('plugin-engine:antigravity', true));
   expect(host.querySelector('[data-testid="androidAgy.sources"]')).not.toBeNull();
 });
+
+it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as const)(
+  'keeps only the harness switcher and the list under the local minimal picker preference on %s',
+  async (_platform, Component) => {
+    pickerPreference.minimal = true;
+    try {
+      const row = {
+        key: 'agy-neon',
+        entry: { displayName: 'Gemini 4 Neon', capabilities: { antigravity: { efforts: [] } } },
+        config: { agent: 'antigravity' },
+        subtitle: 'Agy',
+        providerMark: {},
+      };
+      const filters = [
+        { id: 'all', label: 'All' },
+        { id: 'plugin-engine:antigravity', label: 'Agy' },
+        { id: 'remote:mac:anthropic', label: 'Anthropic · Mac', remote: { deviceId: 'mac', deviceName: 'Mac', providerLabel: 'Anthropic' } },
+      ];
+      await act(async () => root.render(createElement(Component, {
+        visible: true, testID: 'minimalPicker', title: 'Models', query: '', filter: 'all', filters, sourceFilterRedundant: false,
+        agents: ['claude-code', 'codex'], browsingAgent: 'claude-code', onBrowseAgent: vi.fn(),
+        groups: [{ key: 'antigravity', title: 'Agy', rows: [row] }],
+      } as any)));
+      expect(host.querySelector('[data-testid="minimalPicker.search"]')).toBeNull();
+      expect(host.querySelector('[data-testid="minimalPicker.sources"]')).toBeNull();
+      expect(host.querySelector('[data-testid="minimalPicker.agentSwitcher"]')).not.toBeNull();
+      expect(host.textContent).toContain('Gemini 4 Neon');
+    } finally {
+      pickerPreference.minimal = false;
+    }
+  },
+);
 
 it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as const)(
   'renders fallbackOption, warningNotice, catalogDeviceLabel, custom route favorite toggle, and host-routed harnesses on %s',

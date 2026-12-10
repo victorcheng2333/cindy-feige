@@ -114,6 +114,7 @@ import {
   withMobileSourceRouteProviders,
   type HostModelGroupsPayload,
 } from "./sourceRouteProviders";
+import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 
 const NO_REMOTE_CATALOGS: readonly RemoteAgentCatalog[] = [];
 const BRAND_ALL = "all";
@@ -1731,9 +1732,19 @@ function UnifiedModelPickerSheetBody(
         if (bucket) bucket.push(row);
         else byProvider.set(pid, [row]);
       }
+      const smartRouteModels = new Set<string>();
+      if (LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER && all && !deferredTrimmed)
+        for (const [pid, group] of byProvider)
+          if (isMobileSourceRouteProviderId(pid))
+            for (const row of group) smartRouteModels.add(`${pid}\u0000${row.entry.modelId}`);
+      const coveredBySmartRoute = (group: UnifiedMobileRow[]) => smartRouteModels.size > 0 && group.every((row) => {
+        if (row.selected) return false;
+        const merged = sourceRoutes.mergedOf(row.entry.providerId, row.entry.modelId, null);
+        return !!merged && smartRouteModels.has(`${merged.providerId}\u0000${merged.modelId}`);
+      });
       for (const provider of displayProviders) {
         const group = byProvider.get(provider.id);
-        if (group?.length)
+        if (group?.length && !coveredBySmartRoute(group))
           builtGroups.push({
             key: provider.id,
             title: providerName(provider.id),
@@ -1828,6 +1839,7 @@ function UnifiedModelPickerSheetBody(
     shownFilter,
     smartRouteSubPick,
     displayProviders,
+    sourceRoutes,
     p.existingSessionRoute,
     p.agentKind,
     browsingAgent,
