@@ -250,7 +250,7 @@ function WorkerInformationFixture({ narrow, offline }: { narrow: boolean; offlin
         remoteSessionId: 'actual-regression',
         deviceName: 'Mac mini',
         reachable: !offline,
-        workingDir: null,
+        workingDir: '/projects/model-routing',
       },
     },
   ];
@@ -305,8 +305,11 @@ void mountPage({
     });
     return {
     deviceLink: {
-      invoke: async (_device: string, channel: string) => {
+      invoke: async (_device: string, channel: string, args: unknown[]) => {
         if (channel === 'maker:provider:list') return { providers: [identityProvider] };
+        if (channel === 'local-db:sessions:get' && args[0] === 'actual-regression' && ctx.case !== 'worker-information-offline') {
+          return { id: 'actual-regression', workspaceKind: 'project', projectDir: '/projects/model-routing' };
+        }
         throw new Error('Unsupported fixture catalogue channel');
       },
     },

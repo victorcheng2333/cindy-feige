@@ -65,6 +65,7 @@ export interface QuotaHoverCardProps {
   sections?: React.ReactNode[];
   variant?: 'popover' | 'embedded';
   hideIdentity?: boolean;
+  updatedAtLabel?: string;
   account: UsageCardAccount;
   pool?: WeightedQuotaPoolResult | null;
   routingInfo?: QuotaHoverCardRoutingInfo | null;
@@ -735,6 +736,7 @@ export function QuotaHoverCard({
   sections,
   variant = 'popover',
   hideIdentity = false,
+  updatedAtLabel,
   account,
   pool = null,
   routingInfo = null,
@@ -1106,11 +1108,11 @@ export function QuotaHoverCard({
         </>
       ) : null}
 
-      {staleMinutes !== null ? (
+      {updatedAtLabel || staleMinutes !== null ? (
         <>
           <CardDivider />
           <div className="px-4 py-1.5 text-12 tabular-nums text-[var(--text-secondary)]">
-            {t('quotaCard.staleData', { minutes: staleMinutes })}
+            {updatedAtLabel ?? t('quotaCard.staleData', { minutes: staleMinutes })}
           </div>
         </>
       ) : null}

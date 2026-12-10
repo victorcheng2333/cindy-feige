@@ -2,6 +2,7 @@ import type { DbEngineKind } from '../../shared/agentKindConversion.js';
 import { createId } from '@paralleldrive/cuid2';
 import { and, eq } from 'drizzle-orm';
 import type { DbClient } from './client/DbClient.js';
+import type { MessageInsertArgs, MessagePublicationGuard } from './client/tx/types.js';
 import { messages, sessions } from './schema.js';
 import { messageCreateToRow } from './mapper.js';
 import type { MessageRole, AgentMeta } from '../../renderer/lib/ccAgent.types.js';
@@ -19,6 +20,8 @@ export interface MessageWriteBody {
 export interface MessageWriteOptions {
   expectedClearBoundaryMs?: number | null;
   beforePublish?: () => Promise<void>;
+  onPublished?: () => void;
+  publicationGuard?: MessagePublicationGuard;
   requireNoUserMessage?: boolean;
   assertCommit?: () => void;
 }
@@ -52,6 +55,9 @@ export async function writeMessageRow(
 
   if (guarded && opts?.beforePublish)
     throw new Error('Publication guard cannot be combined with optimistic input');
+  const publicationGuard = opts?.publicationGuard;
+  if (publicationGuard && !opts?.beforePublish)
+    throw new Error('Session publication guard requires a staged message');
   const id = createId();
   const now = Date.now();
   const visibleCreatedAt =
@@ -74,7 +80,7 @@ export async function writeMessageRow(
     ...(opts?.requireNoUserMessage ? { requireNoUserMessage: true } : {}),
   };
   try {
-    const insert = {
+    const insert: MessageInsertArgs = {
       ...insertArgs,
       ...(opts?.beforePublish ? { publication: 'stage' as const } : {}),
     };
@@ -87,6 +93,7 @@ export async function writeMessageRow(
         const published = await dbClient.tx('message.insert', {
           ...insertArgs,
           publication: 'publish',
+          ...(publicationGuard ? { publicationGuard } : {}),
         });
         if (published.changes !== 1) throw new Error('Message publication lost its pending row');
       } catch (error) {
@@ -114,11 +121,24 @@ export async function writeMessageRow(
           throw error;
       }
       try {
-        await opts.beforePublish();
+        if (publicationGuard) {
+          const [current] = await db
+            .select({ status: sessions.status, sdkSessionId: sessions.sdkSessionId, clearedAt: sessions.clearedAt })
+            .from(sessions)
+            .where(eq(sessions.id, sessionId))
+            .limit(1);
+          if (!current || current.status === 'deleted' || current.status === 'archived'
+            || current.sdkSessionId !== publicationGuard.sdkSessionId
+            || current.clearedAt !== publicationGuard.clearedAt) {
+            throw new Error('Session changed during message publication');
+          }
+        }
+        if (!opts.onPublished) await opts.beforePublish();
       } catch (error) {
         await dbClient.tx('message.insert', { ...insertArgs, publication: 'rollback' });
         throw error;
       }
+      opts.onPublished?.();
     }
     if (guarded && inserted.changes === 0) {
       const [existingAfterGuard] = await db

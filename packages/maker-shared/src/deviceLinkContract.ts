@@ -479,6 +479,7 @@ export const MOBILE_REMOTE_INVOKE_CHANNELS = [
   'fs:mkdir-p',
   'worktree:detect-cwd',
   'worktree:list-branches',
+  'worktree:list-sparse-profiles',
   'worktree:suggest-name',
   'worktree:create',
   'worktree:discard-precreated',

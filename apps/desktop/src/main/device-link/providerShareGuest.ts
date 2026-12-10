@@ -190,6 +190,7 @@ export const {
   captureProviderShareGroupRecovery,
   startProviderShareGuest,
   refreshReceivedShares,
+  refreshReceivedSharesAfterCurrent,
   noteProviderShareAccessFailure,
   getReceivedShares,
   isReceivedSharesReady,

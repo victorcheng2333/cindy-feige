@@ -101,6 +101,7 @@ const CODEX_BURST_REPEAT_GAP_MS = 2_000;
 const GRACEFUL_STOP_CONFIRMATION_TIMEOUT_MS = 5_000;
 
 export const SESSION_CLOSED_MID_TURN_MESSAGE = 'Session closed before the current turn delivered a terminal event';
+type SessionCloseOptions = AgentSessionTeardownOptions & { origin?: 'orca-archive' };
 
 export const SESSION_UNAVAILABLE_CODES = [
   'SESSION_CLOSED',
@@ -447,6 +448,7 @@ export class Session {
   private interactionListener: InteractionRequestListener | null = null;
   private turnLifecycleObserver: SessionTurnLifecycleObserver | null = null;
   private unsolicitedTurnGeneration: number | null = null;
+  private providerInitiatedTurnRevision = 0;
   private steerAcceptedGeneration: number | null = null;
   private status: SessionStatus = 'active';
   private closePromise: Promise<void> | null = null;
@@ -623,6 +625,10 @@ export class Session {
 
   getTurnGeneration(): number {
     return this.turnGeneration;
+  }
+
+  getProviderInitiatedTurnRevision(): number {
+    return this.providerInitiatedTurnRevision;
   }
 
   getObservedCurrentTurnTerminal(): {
@@ -1428,11 +1434,11 @@ export class Session {
     return this.beginClose({ reason: 'navigation' }, crashMessage);
   }
 
-  close(opts?: AgentSessionTeardownOptions): Promise<void> {
+  close(opts?: SessionCloseOptions): Promise<void> {
     return this.beginClose(opts ?? { reason: 'navigation' });
   }
 
-  private beginClose(teardown: AgentSessionTeardownOptions, crashMessage?: string): Promise<void> {
+  private beginClose(teardown: SessionCloseOptions, crashMessage?: string): Promise<void> {
     if (this.closePromise) return this.closePromise;
     if (this.status === 'closed') return Promise.resolve();
 
@@ -1523,7 +1529,7 @@ export class Session {
     return true;
   }
 
-  private async performClose(teardown: AgentSessionTeardownOptions, crashMessage?: string): Promise<void> {
+  private async performClose({ origin, ...teardown }: SessionCloseOptions, crashMessage?: string): Promise<void> {
     let closeSucceeded = false;
     try {
       const interruptedCompaction = teardown.reason === 'navigation' && this.handle.isCompactingDeliveredReply?.();
@@ -1531,6 +1537,9 @@ export class Session {
         if (this.terminalEventObservedGeneration !== this.turnGeneration) {
           this.emitUnfinishedTurn(crashMessage, 'session_event_loop_crashed', interruptedCompaction);
         }
+      } else if (origin === 'orca-archive') {
+        this.settleUnfinishedTurn(`${SESSION_CLOSED_MID_TURN_MESSAGE} (Orca Lead requested Worker archive)`,
+          'orca_worker_archived_mid_turn', interruptedCompaction);
       } else {
         this.settleUnfinishedTurn(SESSION_CLOSED_MID_TURN_MESSAGE, 'session_closed_mid_turn', interruptedCompaction);
       }
@@ -2800,6 +2809,7 @@ export class Session {
       this.clearTerminalErrorDrain();
     }
     if (this.isProviderInitiatedTurnStart(event, isBackgroundEvent, isCurrentGeneration)) {
+      this.providerInitiatedTurnRevision++;
       try {
         this.turnLifecycleObserver?.onProviderInitiatedTurn?.(resolvedGeneration);
       } catch (error) {
