@@ -27232,6 +27232,7 @@
     "charged": "Custo de utilização",
     "loading": "A carregar detalhes…",
     "unavailable": "Os detalhes deste registo não estão disponíveis.",
+    "inProgress": "Turno em curso · Estimativa",
     "explanation": "Agrupados por modelo e canal. O valor da subscrição é uma estimativa, não uma cobrança adicional. Apenas são incluídos os custos registados; os registos mais antigos podem ter detalhes incompletos.",
     "source": {
       "subscription": "Subscrição",

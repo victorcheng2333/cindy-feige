@@ -120,3 +120,20 @@ describe("model and channel cost details", () => {
     ).toEqual([{ category: "conversation", model: "", money: money(2) }]);
   });
 });
+
+describe("in-progress usage cost rows", () => {
+  const estimate: UsageCostMoney = { amount: 1, currency: "USD", approximate: true, kind: "value-estimate" };
+  it("keeps the in-progress mark through normalization and never merges it with settled rows", () => {
+    const rows = normalizeUsageCostRows([
+      { model: "opus", category: "conversation", money: estimate },
+      { model: "opus", category: "conversation", money: estimate, inProgress: true },
+      { model: "opus", category: "conversation", money: estimate, inProgress: "yes" },
+    ]);
+    expect(rows.map((row) => row.inProgress)).toEqual([undefined, true, undefined]);
+    const grouped = groupUsageCostRows(rows);
+    expect(grouped).toEqual([
+      { model: "opus", category: "conversation", money: { ...estimate, amount: 2 } },
+      { model: "opus", category: "conversation", money: estimate, inProgress: true },
+    ]);
+  });
+});

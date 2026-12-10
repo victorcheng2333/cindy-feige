@@ -26760,6 +26760,7 @@
     "charged": "按量費用",
     "loading": "正在讀取明細…",
     "unavailable": "這筆記錄暫無明細。",
+    "inProgress": "本輪進行中 · 估算",
     "explanation": "按模型和渠道彙總。訂閱價值是估算，不是額外扣費。僅包含已記錄的費用，歷史記錄的明細可能不完整。",
     "source": {
       "subscription": "訂閱帳戶",

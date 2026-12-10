@@ -15,6 +15,7 @@ export interface UsageCostRow extends UsageBillingSource {
   model: string;
   category: "conversation" | "additional";
   money: UsageCostMoney;
+  inProgress?: true;
 }
 
 export function splitUsageCost(
@@ -98,6 +99,7 @@ export function normalizeUsageCostRows(value: unknown): UsageCostRow[] {
         model: raw.model,
         category: raw.category,
         money,
+        ...(raw.inProgress === true ? { inProgress: true as const } : {}),
       },
     ];
   });
@@ -117,6 +119,7 @@ export function groupUsageCostRows(
       row.money.currency,
       row.money.kind,
       row.money.approximate,
+      row.inProgress === true,
     ]);
     const current = groups.get(key);
     if (current) current.money.amount += row.money.amount;

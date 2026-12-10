@@ -26240,6 +26240,7 @@
     "charged": "按量计费",
     "loading": "方读明细…",
     "unavailable": "此录暂无明细。",
+    "inProgress": "本轮未竟 · 估算",
     "explanation": "按模型与渠道汇总。订阅之值乃估算，非额外扣费。仅含已记之费用，旧录明细或有不全。",
     "source": {
       "subscription": "订阅名籍",

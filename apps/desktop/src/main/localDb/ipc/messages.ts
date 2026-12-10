@@ -61,6 +61,7 @@ import { createAntigravityValueEstimator, estimateHistoricalAntigravityMessage }
 import { buildTurnUsageDetails } from '../../../shared/turnUsageDetails.js';
 import { turnEstimateAmounts } from '../../../shared/turnEstimateAmounts.js';
 import { readSessionCostDetails } from '../../usage/sessionCostDetails.js';
+import { readRunningTurnCostRows } from '../../usage/runningTurnCostDetails.js';
 import {
   addCompatibleRegionalMoney,
   sumMoneyByCurrency,
@@ -516,6 +517,8 @@ export function registerMessageIpc(
       .select({
         clearedAt: sessions.clearedAt,
         ...(options?.includeBreakdown === true && {
+          providerId: sessions.providerId,
+          agentKind: sessions.agentKind,
           recordedTaskTokens: sql<number>`(
             SELECT COALESCE(SUM(${dailySessionUsage.tokens}), 0)
             FROM ${dailySessionUsage}
@@ -550,7 +553,8 @@ export function registerMessageIpc(
     const hasCompleteUsdProjection = entries.every((entry) => typeof entry.costUsd === 'number');
     return {
       ...(options?.includeBreakdown === true ? {
-        costBreakdown: await readSessionCostDetails(getDbClient(), sid),
+        costBreakdown: await readSessionCostDetails(getDbClient(), sid)
+          .then((settled) => [...settled, ...readRunningTurnCostRows(sid, sessionRow, settled)]),
         recordedTaskTokens: sessionRow?.recordedTaskTokens,
       } : {}),
       totalValueMoney,

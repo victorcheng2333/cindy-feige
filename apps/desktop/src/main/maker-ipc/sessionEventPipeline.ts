@@ -3,6 +3,7 @@ import { beginLocalCapacityBooking } from '../usage/subscriptionCapacityQuota.js
 import { isTerminalTurnErrorEvent } from './sessionTurnActivityTracker.js';
 import { observePluginEngineEvent } from '../maker-host/claude-session-background-activity.js';
 import { observeBotLearningEvent } from './botLearningFeedback.js';
+import { observeRunningTurnUsage } from '../usage/runningTurnUsage.js';
 import { projectQuietScheduledOutput } from '../scheduler-host/silent-output.js';
 import type { AgentEvent, Session } from '@cindy/maker-core';
 import { prepareSessionEvent, type PrepareSessionEventDeps } from './sessionEventPreparation.js';
@@ -63,6 +64,7 @@ export function handleSessionEvent(
     prepared.broadcastEvent = project(prepared.broadcastEvent) ?? prepared.broadcastEvent;
   }
   observeBotLearningEvent(session, prepared.attributedEvent);
+  observeRunningTurnUsage(session.id, event, isTerminalTurnErrorEvent(event));
   const stream = persistSessionStreamEvent(deps, session, prepared);
   if (stream.persistedOnly) {
     if (session.agentKind === 'acp') observePluginEngineEvent(session.id, prepared.event);

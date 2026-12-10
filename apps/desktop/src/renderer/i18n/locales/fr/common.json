@@ -27232,6 +27232,7 @@
     "charged": "Frais de consommation",
     "loading": "Chargement des détails…",
     "unavailable": "Les détails de cet enregistrement ne sont pas disponibles.",
+    "inProgress": "Tour en cours · Estimation",
     "explanation": "Les coûts sont regroupés par modèle et par canal. La valeur de l’abonnement est une estimation, sans facturation supplémentaire. Seuls les coûts enregistrés sont inclus ; les anciens enregistrements peuvent être incomplets.",
     "source": {
       "subscription": "Abonnement",

@@ -9,6 +9,8 @@ import {
 import { getStickySessionDeviceId } from '@/features/device-link/stickySessionOrigin';
 import { isDeviceLinkRemotePushCurrent } from '@/lib/remoteDataOwnerPushFence';
 
+const RUNNING_TURN_REFRESH_MS = 10_000;
+
 export function useUsageCostDetails(
   sessionId: string | undefined,
   visible: boolean,
@@ -23,7 +25,8 @@ export function useUsageCostDetails(
   useEffect(() => {
     if (!sessionId || !visible) return;
     let cancelled = false,
-      request = 0;
+      request = 0,
+      turnInProgress = false;
     const owner = getDataOwnerGeneration();
     const deviceId = getStickySessionDeviceId(sessionId);
     const read = async () => {
@@ -33,14 +36,17 @@ export function useUsageCostDetails(
           includeBreakdown: true,
           ...(clientId ? { clientId } : {}),
         });
-        if (!cancelled && version === request && isDataOwnerGenerationCurrent(owner))
+        if (!cancelled && version === request && isDataOwnerGenerationCurrent(owner)) {
+          const rows = Array.isArray(result.costBreakdown)
+            ? normalizeUsageCostRows(result.costBreakdown)
+            : null;
+          turnInProgress = !!rows?.some((row) => row.inProgress);
           setSnapshot({
             key,
-            rows: Array.isArray(result.costBreakdown)
-              ? normalizeUsageCostRows(result.costBreakdown)
-              : null,
+            rows,
             recordedTaskTokens: result.recordedTaskTokens,
           });
+        }
       } catch {
         if (!cancelled && version === request && isDataOwnerGenerationCurrent(owner))
           setSnapshot({ key, rows: null });
@@ -67,8 +73,12 @@ export function useUsageCostDetails(
         })
       : undefined;
     void read();
+    const runningRefresh = setInterval(() => {
+      if (turnInProgress) void read();
+    }, RUNNING_TURN_REFRESH_MS);
     return () => {
       cancelled = true;
+      clearInterval(runningRefresh);
       unsubscribe?.();
       unsubscribeSpend?.();
       unsubscribeRemote?.();

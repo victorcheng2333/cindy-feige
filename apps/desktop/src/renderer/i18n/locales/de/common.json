@@ -26915,6 +26915,7 @@
     "charged": "Nutzungsgebühr",
     "loading": "Details werden geladen…",
     "unavailable": "Für diesen Eintrag sind keine Details verfügbar.",
+    "inProgress": "Laufender Durchgang · Schätzung",
     "explanation": "Nach Modell und Kanal gruppiert. Der Abowert ist eine Schätzung, keine zusätzliche Gebühr. Nur erfasste Kosten sind enthalten; bei älteren Einträgen können Details fehlen.",
     "source": {
       "subscription": "Abo",

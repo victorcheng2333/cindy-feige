@@ -26913,6 +26913,7 @@
     "charged": "Usage charge",
     "loading": "Loading details…",
     "unavailable": "Details are unavailable for this record.",
+    "inProgress": "Current turn in progress · Estimate",
     "explanation": "Grouped by model and channel. Subscription value is an estimate, not an extra charge. Only recorded costs are included; older records may have incomplete details.",
     "source": {
       "subscription": "Subscription",

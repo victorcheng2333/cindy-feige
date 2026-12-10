@@ -26875,6 +26875,7 @@
     "charged": "Biaya penggunaan",
     "loading": "Memuat rincian…",
     "unavailable": "Rincian untuk catatan ini tidak tersedia.",
+    "inProgress": "Giliran sedang berjalan · Perkiraan",
     "explanation": "Dikelompokkan per model dan kanal. Nilai langganan hanya perkiraan, bukan tagihan tambahan. Hanya biaya yang tercatat yang disertakan; catatan lama bisa punya rincian tidak lengkap.",
     "source": {
       "subscription": "Akun langganan",

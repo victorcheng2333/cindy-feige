@@ -20,13 +20,19 @@ export function UsageCostDetails({ rows }: { rows: UsageCostRow[] | null | undef
           {t(rows === undefined ? 'usageCost.loading' : 'usageCost.unavailable')}
         </p>
       ) : (
-        ['conversation', 'additional'].map((category) => {
-          const group = rows.filter((row) => row.category === category);
+        [
+          ...['conversation', 'additional'].map((category) => ({
+            key: category,
+            title: t(`usageCost.${category}`),
+            group: rows.filter((row) => row.category === category && !row.inProgress),
+          })),
+          { key: 'in-progress', title: t('usageCost.inProgress'), group: rows.filter((row) => row.inProgress) },
+        ].map(({ key, title, group }) => {
           if (!group.length) return null;
           return (
-            <section key={category} className="space-y-2">
+            <section key={key} className="space-y-2" data-testid={`usage-cost-section-${key}`}>
               <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 font-medium">
-                <span>{t(`usageCost.${category}`)}</span>
+                <span>{title}</span>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
                   {subtotalKinds.flatMap((kind) =>
                     usageCostTotals(group.filter((row) => row.money.kind === kind)).map((money) => (
