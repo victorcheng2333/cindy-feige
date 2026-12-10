@@ -2402,7 +2402,7 @@ async function learningRequest(message,sender) {
       request.view='page-chat:'+message.chatId;
     }
     // "Continue in Cindy" shows that chat's own task in the app.
-    if(internal && request.op==='task' && (message.reveal===true||message.sync===true||message.state===true||message.scope===true)) {
+    if(internal && request.op==='task' && (message.reveal===true||message.sync===true||message.state===true||message.scope===true||message.media===true)) {
       if(!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       request.view='page-chat:'+message.chatId;
     }

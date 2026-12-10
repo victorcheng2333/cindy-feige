@@ -119,6 +119,7 @@ function compile(text: string, deps: Record<string, unknown>) {
     resolvePluginTaskReadRoute,
     builtinAgentKindOrNull,
     agentSwitchPending: { get: () => undefined },
+    maker: { getSession: () => undefined },
     snapshot: { client: { drizzle: { select: () => defaultQuery } } },
     sessions: {},
     eq: () => true,

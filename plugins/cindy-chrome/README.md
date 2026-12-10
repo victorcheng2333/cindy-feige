@@ -1,6 +1,6 @@
 # Cindy Chrome 个人定制版
 
-基于插件市场的 Cindy Chrome 0.4.99 改出的本地版本（插件 0.4.209，随包 Chrome 扩展 0.4.178），在 Cindy 里以本地开发副本（`local`）安装，Chrome 以开发者模式加载随包扩展。
+基于插件市场的 Cindy Chrome 0.4.99 改出的本地版本（插件 0.4.210，随包 Chrome 扩展 0.4.179），在 Cindy 里以本地开发副本（`local`）安装，Chrome 以开发者模式加载随包扩展。
 
 ## 相对市场版的改动
 

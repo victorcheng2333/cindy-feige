@@ -138,6 +138,8 @@ import { createPluginTargetReviewLoader } from '../cindy-brain/pluginTargetRevie
 import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
 import { createPluginTaskInteractions } from './pluginTaskInteractions.js';
+import { readPluginTaskImage, type PluginTaskImageDeps } from './pluginTaskImage.js';
+import { createPluginTaskImageDeps } from './pluginTaskImage.desktop.js';
 import { fillMessage } from './messageFill.js';
 import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
@@ -468,7 +470,7 @@ import { handleDesktopSilentStopTurnEnd } from './silentStopTurnEnd.desktop.js';
 import { settleSilentStopDoneWithPorts, type SilentStopSettleReason } from './silentStopSettle.js';
 import { surfaceSilentStopFailureWithPorts, type SilentStopFailureCause } from './silentStopFailure.js';
 import { createAgentSwitchBoundaryInsert, createAgentSwitchDbApply, createRememberThinkingIntent, createSwitchedSessionBootstrap, readAgentSwitchSessionRow } from './agentSwitchDepsCore.js';
-import { app, BrowserWindow, dialog, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, shell, type IpcMainInvokeEvent } from 'electron';
 import { registerChatDisplayCacheIpc } from './chatDisplayCacheIpc.js';
 import { accessChatDisplayCache } from './chatDisplayCache.js';
 import { accessBotGroupOutbox, commandBotGroupOutbox, sendCoordinatedBotGroupMessage, setBotGroupOutboxPublisher } from './botGroupOutboxStorage.js';
@@ -17535,7 +17537,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           workspaceKind: row.workspaceKind === 'dialogue' ? 'dialogue' : 'project',
           permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null,
           notificationsMuted: row.notificationsMuted === true,
-          running: maker.getSession(taskId)?.isTurnRunning() === true };
+          running: maker.getSession(taskId)?.isTurnRunning() === true,
+          waitingForUser: (maker.getSession(taskId)?.getTurnControlSnapshot?.().pendingInteractionCount ?? 0) > 0 };
       },
       scheduleAutoTitle: schedulePluginAutoTitle,
       dispatch: async (pluginId, taskId, clientId, text, images = [], context, relay, contextItems = []) => {
@@ -17686,6 +17689,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const completedAt = pluginWorkerCompletedAt({status, working:flow.isWorking, queued:flow.queuedCount, paused:flow.queuePaused, startedAt:row?.activeTurnStartedAt ?? null, endedAt:row?.lastTurnEndedAt ?? null, clearedAt:row?.clearedAt, anchor, taskInput});
     return {row, completedAt, status: completedAt !== null ? 'done' : status === 'done' ? 'idle' : status};
   };
+  const pluginTaskImageDeps: PluginTaskImageDeps = createPluginTaskImageDeps(nativeImage);
   const pluginTaskInteractions = createPluginTaskInteractions({
     run: (pluginId, runId) => pluginTaskServiceForCurrentOwner!().getRun(pluginId, runId),
     title: async (pluginId, taskId) => (await pluginTaskServiceForCurrentOwner!().get(pluginId, taskId)).title,
@@ -18048,6 +18052,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           items: page.items.map(({ id, clientId, role, content, toolUseId, createdAt }) => ({
             id: clientId ?? id, role, content, ...(toolUseId ? { toolUseId } : {}), createdAt })),
           nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
+      }
+      case 'readImage': {
+        await service.get(pluginId, request.taskId);
+        await drainPersistQueue();
+        const image = await readPluginTaskImage(pluginTaskImageDeps, request.taskId, request.source);
+        await service.get(pluginId, request.taskId);
+        return image;
       }
       case 'getRun': return service.getRun(pluginId, request.runId);
       case 'interaction': return pluginTaskInteractions.interaction(pluginId, request.runId);

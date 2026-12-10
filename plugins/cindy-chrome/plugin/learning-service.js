@@ -1,6 +1,6 @@
 import {createSubtitleCache} from './subtitle-cache.js';
 // Host-side learning actions use declared Cindy capabilities, never provider credentials.
-export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,library,tasks,core,locale=()=> 'en',now=Date.now}) {
+export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,imageChat,library,tasks,core,locale=()=> 'en',now=Date.now}) {
   const queues=new Map(),cache=new Map(),subtitleCache=createSubtitleCache({library,core});
   // Keep each slot until the Host call settles (including cancellation), so
   // seeks/retries and other tabs cannot pile up provider calls.
@@ -191,7 +191,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+(req.text||''):'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
-      if(typeof r.text!=='string'||!r.text.trim()||r.text.length>40000)throw Error('BAD_MODEL_OUTPUT');
+      if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');
       // The run's final timeline goes back whole: it is the record of what happened, not the last progress.
       return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.inCindy===true&&typeof r.taskId==='string'&&r.taskId.length<=100?{inCindy:true,task:r.taskId,cursor:typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
     }
@@ -216,6 +216,13 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       return {ok:true,...await rescopeChat({purpose:'webpage-chat',scope:scopeOf(client,req),sites})};
     }
     // The same chat read back from Cindy, after it was opened there: what was asked there since a point.
+    if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='image'){
+      if(!imageChat)throw Error('UPDATE_CINDY');
+      let url='';try{const c=JSON.parse(req.context||'{}')?.url;if(typeof c==='string'&&c.length<=2048)url=c;}catch{}
+      if(!url)throw Error('INVALID_INPUT');
+      await active();
+      return {ok:true,...await imageChat({purpose:'webpage-chat',scope:scopeOf(client,req),url})};
+    }
     if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='sync'){
       if(!syncChat)throw Error('UPDATE_CINDY');
       let cursor=null;try{const c=JSON.parse(req.context||'{}')?.cursor;if(typeof c==='string')cursor=c;}catch{}

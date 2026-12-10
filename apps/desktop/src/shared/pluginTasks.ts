@@ -69,6 +69,7 @@ export interface PluginTaskView {
   hidden?: boolean;
   notificationsMuted?: boolean;
   running?: boolean;
+  waitingForUser?: boolean;
 }
 export interface PluginBackgroundTask {
   taskId: string;
@@ -175,6 +176,7 @@ export type PluginTaskRequest = (
       relay?: PluginTaskMessageRelay;
       followUps?: true;
     }
+  | { type: 'tasks-request'; kind: 'readImage'; taskId: string; source: string }
   | { type: 'tasks-request'; kind: 'getRun'; runId: string }
   | { type: 'tasks-request'; kind: 'interaction'; runId: string }
   | { type: 'tasks-request'; kind: 'answer'; runId: string; ref: string; answer: PluginCompanionAnswer }

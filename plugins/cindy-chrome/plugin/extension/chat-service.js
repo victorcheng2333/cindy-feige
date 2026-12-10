@@ -3,7 +3,7 @@
 // running when the panel closes or another tab comes forward, and a reopened panel picks up the
 // answer where it is. Panels connect over a port named "cindy-chat" and only render what they get.
 (()=>{
-  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=40000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000,STOP_WAIT_MS=15000,STOP_POLL_MS=400;
+  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=120000,CONTEXT_MAX=4000,QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000,STOP_WAIT_MS=15000,STOP_POLL_MS=400;
   const APPROVABLE=new Set(['submit','action','edit','choose']);
   // Cindy accepts 20000 characters of page text per question: one page gets most of it, added tabs share it.
   const PAGE_BUDGET=18000,MAIN_WITH_TABS=10000,TABS_BUDGET=8400,MAX_TABS=3,MAX_QUEUE=5,REQUEST_MAX=480000,MAX_SHOTS=4,MAX_IMAGES=3;
@@ -60,6 +60,7 @@
   }
 
   const str=(v,max=2000)=>typeof v==='string'?v.slice(0,max):'';
+  const answerOf=v=>{const text=str(v,MAX_TEXT+1);if(text.length<=MAX_TEXT)return {text};const line=text.lastIndexOf('\n',MAX_TEXT);return {text:text.slice(0,line>MAX_TEXT/2?line:MAX_TEXT),truncated:true};};
   const num=v=>Number.isFinite(v)?v:0;
   const pageable=url=>/^https?:/i.test(url||'');
   const hostOf=url=>{try{const u=new URL(url);return /^https?:$/.test(u.protocol)?u.hostname.replace(/^www\./,''):'';}catch{return '';}};
@@ -181,7 +182,7 @@
       // so history stays small.
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
       const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,syncCursor:c.syncCursor||null,...(c.syncTask?{syncTask:c.syncTask}:{})}:{}),
-        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.limited==='review'||m.limited==='ask'?{limited:m.limited,...(m.unasked&&m.limited==='ask'?{unasked:m.unasked}:{})}:{}),...(m.stopped?{stopped:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
+        messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quote?{quote:m.quote}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.limited==='review'||m.limited==='ask'?{limited:m.limited,...(m.unasked&&m.limited==='ask'?{unasked:m.unasked}:{})}:{}),...(m.stopped?{stopped:true}:{}),...(m.truncated?{truncated:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{}),...(m.waiting?{waiting:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
       local.set({cindyChats:saved}).catch(()=>{});
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(c=>c.quote||c.tabs.length||c.queue.length)
         .map(c=>[c.id,{quote:c.quote,quotePinned:!!c.quotePinned,tabs:c.tabs,queue:c.queue.map(q=>({id:q.id,question:q.question,...(q.quote?{quote:q.quote}:{}),...(q.tabs?.length?{tabs:q.tabs}:{}),...(q.route?{route:q.route}:{}),...(q.modelName?{modelName:q.modelName}:{}),...(q.page?{page:q.page}:{}),...(q.shots?.length||q.lostImages?{lostImages:(q.shots?.length||0)+(q.lostImages||0)}:{})})),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
@@ -452,7 +453,7 @@
         const sofar=chat.pending.timeline.slice();while(sofar.at(-1)?.type==='text')sofar.pop();
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
         const limited=limitedOf(full,result.permission),unasked=unaskedOf(limited,result.unasked);
-        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        chat.messages.push({role:'assistant',...answerOf(result.text),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
         chat.notice=page?.truncated?{key:'partial'}:limited?{key:limitedNotice(limited,unasked)}:notice;
         adoptCindy(chat,result);
       }catch(error){
@@ -500,7 +501,7 @@
         if(!live()||p.stopping)return;
         if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');
         const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline),limited=limitedOf(p.full,result.permission),unasked=unaskedOf(limited,result.unasked);
-        chat.messages.push({role:'assistant',text:str(result.text,MAX_TEXT),model:p.model||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(steps.length||timeline.length?{worked:now()-p.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        chat.messages.push({role:'assistant',...answerOf(result.text),model:p.model||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(steps.length||timeline.length?{worked:now()-p.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
         if(limited)chat.notice={key:limitedNotice(limited,unasked)};
         adoptCindy(chat,result);
       }catch(error){
@@ -590,7 +591,7 @@
         let changed=false;
         for(const t of r.turns.slice(0,20)){
           if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string'||!t.question.trim())continue;
-          const at=num(t.at)||now(),answer=str(t.answer,MAX_TEXT),running=t.running===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
+          const at=num(t.at)||now(),{text:answer,truncated=false}=answerOf(t.answer),running=t.running===true,waiting=running&&t.waiting===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
           let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
           if(!asked){
             asked={role:'user',text:str(t.question,QUESTION_MAX),cindyId:t.id,inCindy:true,at};
@@ -599,8 +600,8 @@
             chat.messages.splice(place<0?chat.messages.length:place,0,asked);changed=true;
           }
           const said=chat.messages.find(m=>m.role==='assistant'&&m.cindyId===t.id);
-          const work=m=>{if(timeline.length)m.timeline=timeline;else delete m.timeline;if(worked!==null)m.worked=worked;else delete m.worked;if(running)m.started=at;else delete m.started;return m;};
-          if(said){if(said.text!==answer||!!said.running!==running||JSON.stringify(said.timeline||[])!==JSON.stringify(timeline)||(said.worked??null)!==worked){said.text=answer;if(running)said.running=true;else delete said.running;work(said);changed=true;}}
+          const work=m=>{if(truncated)m.truncated=true;else delete m.truncated;if(waiting)m.waiting=true;else delete m.waiting;if(timeline.length)m.timeline=timeline;else delete m.timeline;if(worked!==null)m.worked=worked;else delete m.worked;if(running)m.started=at;else delete m.started;return m;};
+          if(said){if(said.text!==answer||!!said.running!==running||!!said.waiting!==waiting||JSON.stringify(said.timeline||[])!==JSON.stringify(timeline)||(said.worked??null)!==worked){said.text=answer;if(running)said.running=true;else delete said.running;work(said);changed=true;}}
           else if(answer||running||timeline.length){chat.messages.splice(chat.messages.indexOf(asked)+1,0,work({role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at}));changed=true;}
         }
         if(typeof r.cursor==='string'&&r.cursor.length<=200&&r.cursor!==chat.syncCursor){chat.syncCursor=r.cursor;changed=true;}
@@ -646,6 +647,12 @@
           return;
         }
         case 'sync':if(chat)await syncFromCindy(chat);return;
+        case 'media':{
+          if(!chat||typeof m.url!=='string'||!m.url||m.url.length>2048)return;
+          const r=await request({request:{op:'task',id:uuid(),text:'image',context:JSON.stringify({url:m.url}),source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
+          post(client,{type:'media',url:m.url,data:r?.ok&&typeof r.data==='string'&&/^image\/(png|jpeg|gif|webp)$/.test(r.mimeType)?`data:${r.mimeType};base64,${r.data}`:null});
+          return;
+        }
         case 'unwiden':{
           if(!chat||typeof m.site!=='string')return;
           chat.sites=(chat.sites||[]).filter(s=>s!==m.site);publish(chat);save();

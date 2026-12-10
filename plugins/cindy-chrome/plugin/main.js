@@ -314,7 +314,7 @@ async function getLearningService() {
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),
-    answerChat:args=>chat.answer(args)
+    answerChat:args=>chat.answer(args),imageChat:args=>chat.image(args)
   });});
   return learningService;
 }

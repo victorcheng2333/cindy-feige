@@ -273,7 +273,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   const PANEL_SENT=/(^|\n)\[Plugin context\]\n(Webpage question|网页问答请求)\n|^(Webpage question|网页问答请求)\n/;
   // Words the agent said; a record Cindy keeps between turns (an object with no text) says nothing.
   const saidText=content=>{if(typeof content==='string'&&/^\s*\{/.test(content)){try{const v=JSON.parse(content);if(v&&typeof v==='object'&&!Array.isArray(v))return typeof v.text==='string'?v.text:'';}catch{}}return textOf(content);};
-  const SYNC_PAGES=10,SYNC_TURNS=20,SYNC_TEXT_MAX=20000,SYNC_QUIET_MS=10*60*1000,SENT_KEEP=100,SENT_MARKS=20;
+  const SYNC_PAGES=10,SYNC_TURNS=20,SYNC_TEXT_MAX=120001,SYNC_QUIET_MS=10*60*1000,SENT_KEEP=100,SENT_MARKS=20;
   const textMark=text=>{let h=5381;for(const ch of text)h=(Math.imul(h,33)^ch.codePointAt(0))>>>0;return h.toString(36)+':'+text.length;};
   const textOf=content=>typeof content==='string'?content:Array.isArray(content)?content.filter(x=>x?.type==='text').map(x=>x.text||'').join(''):content&&typeof content==='object'?JSON.stringify(content):'';
   const zh=()=>locale().startsWith('zh');
@@ -886,6 +886,17 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       return {applied:await settleLease(entry.taskId,lease)};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'RESCOPE_FAILED'));}
   };
+  run.image=async args=>{
+    try{
+      const caps=await capabilities();
+      if(!caps?.operations?.includes('readImage'))throw Error('UPDATE_CINDY');
+      const key=keyFor(args,caps),s=await state(),entry=key&&s.entries[key];
+      if(!entry)throw Error('IMAGE_UNAVAILABLE');
+      const image=await tasks.readImage({taskId:entry.taskId,source:args.url});
+      if(typeof image?.data!=='string'||!/^image\/(png|jpeg|gif|webp)$/.test(image.mimeType))throw Error('IMAGE_UNAVAILABLE');
+      return {mimeType:image.mimeType,data:image.data};
+    }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'IMAGE_UNAVAILABLE'));}
+  };
   // A chat the user opened in Cindy can go on there. The side panel reads back each question asked in
   // Cindy and the agent's last words on it, from a point the panel keeps; its own turns are left out.
   // The next read starts at the page of the latest question, so an answer still being written is read
@@ -925,6 +936,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       // then what the agent said is progress, not the answer. An older Cindy is read from the messages.
       const open=turn&&turn===turns.at(-1);
       if(open&&(busy===true||busy===null&&last!=='assistant'&&now()-lastAt<SYNC_QUIET_MS))turn.running=true;
+      if(open&&turn.running&&task?.waitingForUser===true)turn.waiting=true;
       const shown=turns.slice(-SYNC_TURNS).map(({work,lastAt:end,...t})=>{
         if(!t.running)work.finish(false);
         const timeline=work.items();

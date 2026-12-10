@@ -5,6 +5,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+if (spawnSync(process.execPath, [join(here, '../scripts/build-vendor.mjs'), '--check'], {stdio: 'inherit'}).status !== 0) process.exit(1);
 
 function findChrome() {
   if (process.env.CHROME_BIN) return process.env.CHROME_BIN;
@@ -33,7 +34,7 @@ const server = spawn(process.execPath, ['-e', `
     if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
     fs.readFile(file, (error, body) => {
       if (error) { res.writeHead(404); res.end(); return; }
-      res.writeHead(200, {'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript'});
+      res.writeHead(200, {'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.css') ? 'text/css' : file.endsWith('.woff2') ? 'font/woff2' : 'text/javascript'});
       res.end(body);
     });
   }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });
@@ -42,7 +43,7 @@ const port = await new Promise(resolve => server.stdout.once('data', data => res
 const address = page => page.startsWith('http:')
   ? `http://127.0.0.1:${port}/tests/sidepanel/${page.slice(5)}`
   : pathToFileURL(join(here, 'sidepanel', page.split('?')[0])).href + (page.includes('?') ? '?' + page.split('?')[1] : '');
-const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html'], ['page actions', 'http:page-ops.html'], ['pdf text', 'http:pdf-text.html']];
+const pages = [['chat', 'harness.html'], ['picker', 'picker.html'], ['picker, remote selected', 'picker.html?sel=remote'], ['picker, with Agy', 'picker.html?agy=1'], ['page reader', 'reader.html'], ['page risk', 'http:page-risk.html'], ['page actions', 'http:page-ops.html'], ['pdf text', 'http:pdf-text.html'], ['rich answers', 'http:rich.html']];
 let n = 0, failed = false;
 for (const [name, page] of pages) {
   const profile = mkdtempSync(join(tmpdir(), 'cindy-sidepanel-test-'));

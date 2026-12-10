@@ -1153,3 +1153,32 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal('extensionVersion' in await createLearningService({model:async()=>({ok:true}),core:globalThis.CindyLearning,library:async()=>({ok:true})}).handle('00000000-0000-4000-8000-000000000042',{op:'config'}),false,'without it nothing is said');
   console.log('41 ok the bundled extension version is reported');
 }
+
+// 42. a turn Cindy holds for the user says so, and pictures of the chat's task are read through Cindy
+{
+  const h=fakeHost({runMs:20}),st=mkStore(),read=[];
+  let held=false;
+  const tasks={...h.tasks,
+    get:async a=>({...(await h.tasks.get(a)),running:held,waitingForUser:held}),
+    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'readImage']}),
+    readImage:async a=>{read.push(a);return {mimeType:'image/png',data:'aGk='};}};
+  const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  assert.ok((await chat({scope:'held',source:{url:'https://h.com/'},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
+  await chat.reveal({scope:'held',purpose:'webpage-chat'}).catch(()=>{});
+  const taskId=Object.values(st.s.value.entries)[0].taskId;
+  const host=await h.tasks.get({taskId});
+  host.messages.push({id:'u2',role:'user',content:'asked in Cindy',createdAt:Date.now()});
+  held=true;
+  const waiting=(await chat.sync({purpose:'webpage-chat',scope:'held',cursor:null})).turns.at(-1);
+  assert.equal(waiting?.running,true);
+  assert.equal(waiting?.waiting,true,'the side panel is told Cindy waits for the user');
+  held=false;
+  const done=(await chat.sync({purpose:'webpage-chat',scope:'held',cursor:null})).turns.at(-1);
+  assert.equal('waiting' in done,false);
+  assert.deepEqual(await chat.image({purpose:'webpage-chat',scope:'held',url:'/work/a.png'}),{mimeType:'image/png',data:'aGk='});
+  assert.deepEqual(read,[{taskId,source:'/work/a.png'}]);
+  await assert.rejects(chat.image({purpose:'webpage-chat',scope:'other',url:'/work/a.png'}),/IMAGE_UNAVAILABLE/,'only the chat\'s own task');
+  const old=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  await assert.rejects(old.image({purpose:'webpage-chat',scope:'held',url:'/work/a.png'}),/UPDATE_CINDY/,'an older Cindy cannot read pictures');
+  console.log('42 ok held turns and task pictures');
+}

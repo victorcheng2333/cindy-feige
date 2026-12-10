@@ -1,49 +1,181 @@
 'use strict';
 // Markdown for side panel answers, following the Cindy app's message renderer (MarkdownRenderer.tsx):
-// GFM, no hard breaks on single newlines, raw HTML dropped, links opened outside the panel, and code
-// blocks with a copy button. Model output is untrusted: HTML is never rendered, images become their
-// alt text, and only http(s)/mailto links stay links.
+// GFM, no hard breaks on single newlines, math, highlighted code, diffs, mermaid diagrams, footnotes and
+// cindy-ui blocks. Model output is untrusted: HTML is never rendered and only http(s)/mailto links
+// navigate. Web pictures load as the answer shows, as in the app, without sending a referrer.
 (()=>{
-  const lib=globalThis.marked;
-  const escape=text=>String(text).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const lib=globalThis.marked,core=globalThis.CindyRichCore,rich=globalThis.CindyRichAnswer;
+  const base=new URL('vendor/',document.currentScript.src).href;
+  const escape=text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const safeHref=href=>{try{const u=new URL(href);return ['http:','https:','mailto:'].includes(u.protocol)?u.href:null;}catch{return null;}};
+  const TEXT={
+    zh:{imageLoading:'正在读取图片…',imageInCindy:'图片在 Cindy 中查看',openFile:'在 Cindy 中打开：{{path}}',picture:'图片',diagram:'流程图',close:'关闭'},
+    en:{imageLoading:'Loading picture…',imageInCindy:'View the picture in Cindy',openFile:'Open in Cindy: {{path}}',picture:'Picture',diagram:'Diagram',close:'Close'},
+  };
+  const config={openTask:null,loadImage:null,changed:null,locale:'en'};
+  const words=()=>TEXT[config.locale==='zh-CN'?'zh':'en'];
+  let current={blocks:[]};
+
+  const isLocalTarget=href=>/^(xdt-file:|xdt-image:|file:|cindy-media:|cindy:)/i.test(href)||/^(\/(?!\/)|~\/|\.\.?\/|[A-Za-z]:[\\/])/.test(href);
+  const isHostImage=href=>/^(xdt-image:|xdt-file:|file:|cindy-media:\/\/)/i.test(href)||/^(\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(href);
+  const isInlineImage=href=>/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(href);
+
+  const media=new Map(),requested=new Set();
+  const imageHtml=(src,alt)=>`<img class="md-image" src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
+  function mediaBody(kind,src,alt){
+    const t=words(),state=media.get(src);
+    if(kind==='remote')return imageHtml(src,alt);
+    if(typeof state==='string')return imageHtml(state,alt);
+    if(state===null||!config.loadImage)return `<button type="button" class="md-media-load" data-open-cindy><strong>${t.imageInCindy}</strong>${alt?`<span>${escape(alt)}</span>`:''}</button>`;
+    return `<span class="md-media-wait">${t.imageLoading}</span>`;
+  }
+  const mediaHtml=(kind,src,alt)=>`<span class="md-media" data-kind="${kind}" data-src="${escape(src)}" data-alt="${escape(alt)}">${mediaBody(kind,src,alt)}</span>`;
+  function repaintMedia(src){
+    for(const node of document.querySelectorAll('.md-media'))if(node.dataset.src===src)node.innerHTML=mediaBody(node.dataset.kind,src,node.dataset.alt);
+    config.changed?.();
+  }
+  function requestMedia(src){
+    if(requested.has(src)||media.has(src)||!config.loadImage)return;requested.add(src);
+    Promise.resolve(config.loadImage(src)).then(data=>{if(data===undefined)return;media.set(src,typeof data==='string'&&isInlineImage(data)?data:null);},()=>media.set(src,null)).finally(()=>{requested.delete(src);repaintMedia(src);});
+  }
+
+  let mermaidReady=null,mermaidId=0;
+  const diagrams=new Map(),drawing=new Set();
+  const dark=()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true;
+  const loadMermaid=()=>mermaidReady??=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');script.src=base+'mermaid.min.js';
+    script.onload=()=>resolve(globalThis.mermaid);script.onerror=()=>{mermaidReady=null;reject(Error('MERMAID_UNAVAILABLE'));};
+    document.head.append(script);
+  });
+  const diagramKey=source=>(dark()?'d':'l')+source;
+  function draw(source){
+    const key=diagramKey(source);if(drawing.has(key)||diagrams.has(key))return;drawing.add(key);
+    loadMermaid().then(async mermaid=>{
+      mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:dark()?'dark':'default',fontFamily:'inherit',suppressErrorRendering:true});
+      const {svg}=await mermaid.render('cindy-mermaid-'+(++mermaidId),source);diagrams.set(key,svg);
+    }).catch(()=>diagrams.set(key,null)).finally(()=>{
+      drawing.delete(key);
+      for(const node of document.querySelectorAll('.md-mermaid'))paintDiagram(node);
+      config.changed?.();
+    });
+  }
+  function paintDiagram(node){
+    const source=node.dataset.source;if(source===undefined)return;
+    const svg=diagrams.get(diagramKey(source));
+    if(typeof svg==='string'){if(!node.classList.contains('drawn')){node.classList.add('drawn');node.innerHTML=`<button type="button" class="md-diagram" data-zoom-diagram aria-label="${words().diagram}">${svg}</button>`;}}
+    else if(svg===undefined)draw(source);
+  }
+
+  function highlight(text,lang){
+    const hljs=globalThis.CindyHighlight;
+    if(!hljs||!lang||text.length>100000||!hljs.getLanguage(lang))return escape(text);
+    try{return hljs.highlight(text,{language:lang,ignoreIllegals:true}).value;}catch{return escape(text);}
+  }
+  function diffHtml(text){
+    const lines=Array.from(core.classifyDiffLines(text.replace(/^\n+|\n+$/g,'').split('\n')));
+    return `<div class="md-code md-diff"><pre><code data-lang="diff" data-raw="${escape(text)}">${lines.map(({text:line,type},i)=>`<span class="md-diff-line ${type}"><span class="md-diff-number">${i+1}</span><span class="md-diff-sign">${type==='add'?'+':type==='del'?'-':' '}</span><span class="md-diff-text">${escape(type==='ctx'?line:line.slice(1).replace(/^ /,''))||' '}</span></span>`).join('')}</code></pre></div>`;
+  }
+  function codeHtml(text,lang,closed){
+    const name=String(lang||'').split(/\s/)[0],lower=name.toLowerCase();
+    if(lower==='diff')return diffHtml(text);
+    const block=`<div class="md-code"><pre><code${name?` data-lang="${escape(name)}"`:''} class="hljs">${highlight(text,lower)}</code></pre></div>`;
+    return lower==='mermaid'&&closed?`<div class="md-mermaid" data-source="${escape(text)}">${block}</div>`:block;
+  }
+  function math(source,display){
+    const katex=globalThis.katex;
+    if(!katex)return escape(display?`$$${source}$$`:`$${source}$`);
+    const html=katex.renderToString(source,{displayMode:display,throwOnError:false,strict:'ignore',errorColor:'inherit',maxSize:20,maxExpand:200,output:'htmlAndMathml'});
+    return display?`<div class="md-math">${html}</div>`:html;
+  }
+  function inlineMath(src){
+    const open=/^\$+/.exec(src)?.[0].length||0;if(!open||open>2)return;
+    const rest=src.slice(open);if(!rest||(open===1&&/^\s/.test(rest)))return;
+    for(let i=0;i<rest.length;i++){
+      const c=rest[i];
+      if(c==='\n'||c==='`')return;
+      if(c==='\\'){i++;continue;}
+      if(c!=='$')continue;
+      const close=/^\$+/.exec(rest.slice(i))[0].length;
+      if(close!==open){i+=close-1;continue;}
+      const body=rest.slice(0,i);
+      if(!body.trim()||(open===1&&(/\s$/.test(body)||/^\d/.test(rest.slice(i+1)))))return;
+      return {raw:src.slice(0,open+i+open),text:body.trim()};
+    }
+  }
+
   const parser=new lib.Marked({gfm:true,breaks:false,renderer:{
     html:()=> '',
-    image:({text})=>escape(text||''),
-    link({href,title,tokens}){const inner=this.parser.parseInline(tokens),url=safeHref(href);
-      return url?`<a href="${escape(url)}"${title?` title="${escape(title)}"`:''} target="_blank" rel="noopener noreferrer">${inner}</a>`:inner;},
-    code:({text,lang})=>`<div class="md-code"><pre><code${lang?` data-lang="${escape(String(lang).split(/\s/)[0])}"`:''}>${escape(text)}</code></pre></div>`,
-    table(token){const head=token.header.map(c=>`<th>${this.parser.parseInline(c.tokens)}</th>`).join(''),rows=token.rows.map(r=>`<tr>${r.map(c=>`<td>${this.parser.parseInline(c.tokens)}</td>`).join('')}</tr>`).join('');
-      return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;},
+    image({href,text}){
+      const alt=text||'';
+      if(isInlineImage(href))return imageHtml(href,alt);
+      if(/^https?:\/\//i.test(href))return mediaHtml('remote',href,alt);
+      if(isHostImage(href))return mediaHtml('host',href,alt);
+      return escape(alt);
+    },
+    link({href,title,tokens}){
+      const inner=this.parser.parseInline(tokens),url=safeHref(href);
+      if(url)return `<a href="${escape(url)}"${title?` title="${escape(title)}"`:''} target="_blank" rel="noopener noreferrer">${inner}</a>`;
+      if(!isLocalTarget(href))return inner;
+      let path=href.replace(/^(xdt-file|file):\/\//i,'');try{path=decodeURIComponent(path);}catch{}
+      return `<button type="button" class="md-file" data-open-cindy title="${escape(words().openFile.replace('{{path}}',path))}">${inner}</button>`;
+    },
+    code({text,lang,raw}){return codeHtml(text,lang,!/^ {0,3}(`{3,}|~{3,})/.test(raw)||/\n {0,3}(`{3,}|~{3,})[ \t]*\n*$/.test(raw));},
+    table(token){
+      const cell=(tag,c,i)=>`<${tag}${token.align[i]?` align="${token.align[i]}"`:''}${c.text.length>16?' data-long':''}>${this.parser.parseInline(c.tokens)}</${tag}>`;
+      return `<div class="md-table"><table><thead><tr>${token.header.map((c,i)=>cell('th',c,i)).join('')}</tr></thead><tbody>${token.rows.map(r=>`<tr>${r.map((c,i)=>cell('td',c,i)).join('')}</tr>`).join('')}</tbody></table></div>`;
+    },
   }});
-  // CommonMark will not close **bold** that ends on punctuation right before a letter, which is how
-  // Chinese is written ("**注意：**这里"), nor open one that starts on punctuation after a letter. Like the
-  // app's CJK-friendly markdown, such a pair still reads as bold.
-  parser.use({extensions:[{name:'cjkStrong',level:'inline',
-    start(src){const i=src.indexOf('**');return i<0?undefined:i;},
-    tokenizer(src){
-      const m=/^\*\*(?!\s)([^*\n]*?[^\s*])\*\*/.exec(src);
-      // Only CJK text gets the relaxed rule, and code, links, escapes and HTML stay with marked's own.
-      if(!m||!/^[\p{P}\p{S}]|[\p{P}\p{S}]$/u.test(m[1])||!/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\u3000-\u303f\uff00-\uffef]/u.test(m[1])||/[`\\<]|\]\(/.test(m[1]))return;
-      return {type:'strong',raw:m[0],text:m[1],tokens:this.lexer.inlineTokens(m[1])};
-    }}]});
-  let current={};
-  const withOptions=(options,run)=>{const saved=current;current=options||{};try{return run();}finally{current=saved;}};
-  const rich=globalThis.CindyRichAnswer;
-  if(rich)parser.use({extensions:[{name:'cindyUi',level:'block',
-    start(src){const m=/(^|\n) {0,3}(`{3,}|~{3,})[ \t]*cindy-ui/.exec(src);return m?m.index+m[1].length:undefined;},
-    tokenizer(src){const f=rich.fence(src);return f?{type:'cindyUi',raw:f.raw,lines:f.lines,complete:f.complete}:undefined;},
-    renderer(token){
-      const {html,dropped}=rich.html(rich.parse(token.lines),{markdown:text=>parser.parse(text)});
-      const note=dropped&&token.complete&&current.richNote?`<p class="rich-answer-caption rich-answer-note">${escape(current.richNote)}</p>`:'';
-      return `<div class="rich-answer">${html}${note}</div>`;
-    }}]});
-  function decorate(box,{copyLabel='Copy',copiedLabel='Copied',icon}={}){
+  const atLineStart=(src,pattern)=>{const m=pattern.exec(src);return m?m.index+m[1].length:undefined;};
+  parser.use({extensions:[
+    {name:'cindyUi',level:'block',
+      start:src=>atLineStart(src,/(^|\n) {0,3}(`{3,}|~{3,})[ \t]*cindy-ui/),
+      tokenizer(src){const f=rich?.fence(src);return f?{type:'cindyUi',raw:f.raw,body:f.body,complete:f.complete}:undefined;},
+      renderer(token){
+        const at=current.blocks.push({body:token.body,complete:token.complete||!current.streaming})-1;
+        return `<div class="rich-answer" data-rich-index="${at}"></div>`;
+      }},
+    {name:'mathBlock',level:'block',
+      start:src=>atLineStart(src,/(^|\n) {0,3}\$\$/),
+      tokenizer(src){const m=/^ {0,3}\$\$[ \t]*\n([\s\S]+?)\n[ \t]*\$\$[ \t]*(?:\n+|$)/.exec(src)||/^ {0,3}\$\$((?:\\.|[^$\\\n])+?)\$\$[ \t]*(?:\n+|$)/.exec(src);return m?{type:'mathBlock',raw:m[0],text:m[1].trim()}:undefined;},
+      renderer:token=>math(token.text,true)},
+    {name:'mathInline',level:'inline',
+      start:src=>{const i=src.indexOf('$');return i<0?undefined:i;},
+      tokenizer(src){const m=inlineMath(src);return m?{type:'mathInline',...m}:undefined;},
+      renderer:token=>math(token.text,false)},
+    {name:'footnote',level:'block',
+      start:src=>atLineStart(src,/(^|\n)\[\^[^\]\s]{1,40}\]:/),
+      tokenizer(src){const m=/^\[\^([^\]\s]{1,40})\]:[ \t]*([^\n]*(?:\n[ \t]{2,}[^\n]*)*)(?:\n+|$)/.exec(src);if(!m)return;const token={type:'footnote',raw:m[0],label:m[1],tokens:[]};this.lexer.inline(m[2].replace(/\n[ \t]+/g,' '),token.tokens);return token;},
+      renderer(token){return `<div class="md-footnote"><sup>${escape(token.label)}</sup><span>${this.parser.parseInline(token.tokens)}</span></div>`;}},
+    {name:'footnoteRef',level:'inline',
+      start:src=>{const i=src.indexOf('[^');return i<0?undefined:i;},
+      tokenizer(src){const m=/^\[\^([^\]\s]{1,40})\](?![(:])/.exec(src);return m?{type:'footnoteRef',raw:m[0],label:m[1]}:undefined;},
+      renderer:token=>`<sup class="md-fnref">${escape(token.label)}</sup>`},
+    // CommonMark will not close **bold** that ends on punctuation right before a letter, which is how
+    // Chinese is written ("**注意：**这里"), nor open one that starts on punctuation after a letter. Like the
+    // app's CJK-friendly markdown, such a pair still reads as bold.
+    {name:'cjkStrong',level:'inline',
+      start(src){const i=src.indexOf('**');return i<0?undefined:i;},
+      tokenizer(src){
+        const m=/^\*\*(?!\s)([^*\n]*?[^\s*])\*\*/.exec(src);
+        // Only CJK text gets the relaxed rule, and code, links, escapes and HTML stay with marked's own.
+        if(!m||!/^[\p{P}\p{S}]|[\p{P}\p{S}]$/u.test(m[1])||!/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}　-〿＀-￯]/u.test(m[1])||/[`\\<]|\]\(/.test(m[1]))return;
+        return {type:'strong',raw:m[0],text:m[1],tokens:this.lexer.inlineTokens(m[1])};
+      }},
+  ]});
+  const prepare=text=>core.normalizeMathDelimiters(core.stripInternalWebCitations(String(text||'')),{preserveLineCount:true});
+  function withOptions(options,run){
+    const saved=current;current=options;if(options.locale)config.locale=options.locale;
+    try{return run();}finally{current=saved;}
+  }
+  const inner=(text,options)=>withOptions({...options,blocks:[]},()=>parser.parse(prepare(text)));
+
+  function decorate(box,options){
+    const {copyLabel='Copy',copiedLabel='Copied',icon}=options;
     for(const block of box.querySelectorAll('.md-code')){
       if(block.querySelector('.md-copy'))continue;
       const code=block.querySelector('code'),button=document.createElement('button');button.type='button';button.className='md-copy';button.title=copyLabel;button.setAttribute('aria-label',copyLabel);
       if(icon)button.append(icon('copy'));
-      button.onclick=async()=>{try{await navigator.clipboard.writeText(code.textContent);button.replaceChildren(icon?icon('check'):'');button.title=copiedLabel;setTimeout(()=>{button.replaceChildren(icon?icon('copy'):'');button.title=copyLabel;},1500);}catch{}};
+      button.onclick=async()=>{const target=button.closest('.md-code')?.querySelector('code');if(!target)return;try{await navigator.clipboard.writeText(target.dataset.raw??target.textContent);button.replaceChildren(icon?icon('check'):'');button.title=copiedLabel;setTimeout(()=>{button.replaceChildren(icon?icon('copy'):'');button.title=copyLabel;},1500);}catch{}};
       // The fence's language sits in the block's top bar, across from the copy button, as in the app.
       const lang=code.dataset.lang;
       if(lang&&!block.querySelector('.md-lang')){const label=document.createElement('span');label.className='md-lang';label.textContent=lang.slice(0,24);block.append(label);}
@@ -51,26 +183,66 @@
     }
     return box;
   }
+  function hydrate(root,options){
+    decorate(root,options);
+    for(const node of root.querySelectorAll('.md-mermaid'))paintDiagram(node);
+    for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))requestMedia(node.dataset.src);
+  }
+  function mountRich(box,options,blocks,offset){
+    if(!rich)return;
+    for(const host of box.querySelectorAll('.rich-answer[data-rich-index]')){
+      const at=Number(host.dataset.richIndex),block=blocks[at];if(!block||host.dataset.mounted)continue;host.dataset.mounted='1';
+      rich.mount(host,{source:block.body,complete:block.complete,stateKey:`${options.stateKey||'answer'}:${offset+at}`,locale:config.locale,
+        markdown:text=>inner(text,options),hydrate:root=>hydrate(root,options),send:options.send,openTask:()=>config.openTask?.(),painted:()=>config.changed?.()});
+    }
+  }
   function render(text,options={}){
     const box=document.createElement('div');box.className='md';
-    const template=document.createElement('template');template.innerHTML=withOptions(options,()=>parser.parse(String(text||'')));
+    const blocks=[],run={...options,blocks};
+    const template=document.createElement('template');template.innerHTML=withOptions(run,()=>parser.parse(prepare(text)));
     box.append(template.content);
-    return decorate(box,options);
+    hydrate(box,options);
+    mountRich(box,options,blocks,0);
+    return box;
   }
   // While an answer streams, blocks that are already complete keep their nodes: only the block being
   // written is rebuilt, so the reader can select and copy earlier text mid-answer.
   function update(box,text,options={}){
     box.classList.add('md','md-live');
-    const tokens=parser.lexer(String(text||'')),blocks=tokens.filter(t=>t.type!=='space');
+    const tokens=withOptions({...options,blocks:[]},()=>parser.lexer(prepare(text))),blocks=tokens.filter(t=>t.type!=='space');
     const nodes=[...box.children];let i=0;
     while(i<blocks.length-1&&i<nodes.length&&nodes[i].dataset.raw===blocks[i].raw)i++;
     for(const node of nodes.slice(i))node.remove();
+    let richBefore=blocks.slice(0,i).filter(t=>t.type==='cindyUi').length;
     for(const token of blocks.slice(i)){
       const wrap=document.createElement('div');wrap.className='md-block';wrap.dataset.raw=token.raw;
-      const template=document.createElement('template');template.innerHTML=withOptions(options,()=>parser.parser(Object.assign([token],{links:tokens.links})));
-      wrap.append(template.content);box.append(decorate(wrap,options));
+      const found=[],template=document.createElement('template');
+      template.innerHTML=withOptions({...options,blocks:found,streaming:true},()=>parser.parser(Object.assign([token],{links:tokens.links})));
+      wrap.append(template.content);box.append(wrap);hydrate(wrap,options);
+      mountRich(wrap,options,found,richBefore);richBefore+=found.length;
     }
     return box;
   }
-  globalThis.CindyMarkdown={render,update};
+  function zoom(content){
+    const dialog=document.createElement('dialog');dialog.className='md-lightbox';
+    const close=document.createElement('button');close.type='button';close.className='md-lightbox-close';close.textContent='×';close.setAttribute('aria-label',words().close);
+    const body=document.createElement('div');body.append(content);dialog.append(close,body);document.body.append(dialog);
+    close.onclick=()=>dialog.close();dialog.addEventListener('click',event=>{if(event.target===dialog||event.target===body)dialog.close();});
+    dialog.onclose=()=>dialog.remove();dialog.showModal();
+  }
+  document.addEventListener('click',event=>{
+    const target=event.target;if(!(target instanceof Element))return;
+    if(target.closest('[data-open-cindy]')){config.openTask?.();return;}
+    const image=target.closest('img.md-image');
+    if(image){const copy=document.createElement('img');copy.src=image.src;copy.alt=image.alt;zoom(copy);return;}
+    const diagram=target.closest('[data-zoom-diagram]');
+    if(diagram){const svg=diagram.querySelector('svg');if(svg){const copy=svg.cloneNode(true);copy.style.maxWidth='none';const natural=svg.viewBox?.baseVal?.width;if(natural)copy.setAttribute('width',Math.round(natural));zoom(copy);}}
+  });
+  document.addEventListener('error',event=>{
+    const image=event.target;if(!(image instanceof HTMLImageElement)||!image.classList.contains('md-image'))return;
+    const node=image.closest('.md-media');if(!node)return;
+    const url=safeHref(node.dataset.src),name=escape(node.dataset.alt||words().picture);
+    node.innerHTML=url?`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name;
+  },true);
+  globalThis.CindyMarkdown={render,update,configure:values=>Object.assign(config,values)};
 })();

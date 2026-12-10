@@ -7,6 +7,22 @@ marked 16.4.2 (Markdown parser for the side panel chat; extension/vendor/marked.
 Source: https://github.com/markedjs/marked
 License: MIT; full text: extension/vendor/marked-LICENSE.md
 
+KaTeX 0.16.47 (math in side panel answers; extension/vendor/katex/, unmodified official build and fonts)
+Source: https://github.com/KaTeX/KaTeX
+License: MIT; full text: extension/vendor/katex-LICENSE
+
+highlight.js 11.11.1 (code highlighting; extension/vendor/highlight.min.js and highlight.css, bundled by scripts/build-vendor.mjs)
+Source: https://github.com/highlightjs/highlight.js
+License: BSD-3-Clause; full text: extension/vendor/highlight-LICENSE
+
+Mermaid 11.16.0 (diagrams; extension/vendor/mermaid.min.js, unmodified official build, loaded only when an answer has a diagram)
+Source: https://github.com/mermaid-js/mermaid
+License: MIT; full text: extension/vendor/mermaid-LICENSE
+
+Lucide 0.468.0 (icons used by answer components, bundled into extension/vendor/rich-answer-core.js)
+Source: https://github.com/lucide-icons/lucide
+License: ISC; full text: extension/vendor/lucide-LICENSE
+
 --------------------------------------------------------------------------------
 Lucide (https://lucide.dev) — the "dog" icon used for the extension icons (extension/icons/*.png
 and the inlined copy in extension/brand-icon.js), and the outline icons in the side panel and model picker.
