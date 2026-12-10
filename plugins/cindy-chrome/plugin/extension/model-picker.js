@@ -103,7 +103,6 @@
       if(sel&&row){
         const {engine:e,effort}=label(sel,row);
         const em=el('span','trigger-engine');em.style.color=ENGINE[e.agent]?.color||'';em.append(engineMark(e.agent,12));box.append(em,el('span','trigger-name',row.name));
-        if(row.remote)box.append(el('span','trigger-remote',row.remote.device));
         if(effort)box.append(el('span','trigger-effort',effortText(effort)));
         if(sel.fast){const z=el('span','trigger-bolt');z.append(lucide('zap',13,{fill:true,stroke:1.5}));box.append(z);}
         box.title=[ENGINE[e.agent]?.title,row.name,row.remote?.device].filter(Boolean).join(' · ');

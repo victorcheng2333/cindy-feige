@@ -590,7 +590,7 @@
         let changed=false;
         for(const t of r.turns.slice(0,20)){
           if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string'||!t.question.trim())continue;
-          const at=num(t.at)||now(),answer=str(t.answer,MAX_TEXT),running=t.running===true;
+          const at=num(t.at)||now(),answer=str(t.answer,MAX_TEXT),running=t.running===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
           let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
           if(!asked){
             asked={role:'user',text:str(t.question,QUESTION_MAX),cindyId:t.id,inCindy:true,at};
@@ -599,8 +599,9 @@
             chat.messages.splice(place<0?chat.messages.length:place,0,asked);changed=true;
           }
           const said=chat.messages.find(m=>m.role==='assistant'&&m.cindyId===t.id);
-          if(said){if(said.text!==answer||!!said.running!==running){said.text=answer;if(running)said.running=true;else delete said.running;changed=true;}}
-          else if(answer||running){chat.messages.splice(chat.messages.indexOf(asked)+1,0,{role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at});changed=true;}
+          const work=m=>{if(timeline.length)m.timeline=timeline;else delete m.timeline;if(worked!==null)m.worked=worked;else delete m.worked;if(running)m.started=at;else delete m.started;return m;};
+          if(said){if(said.text!==answer||!!said.running!==running||JSON.stringify(said.timeline||[])!==JSON.stringify(timeline)||(said.worked??null)!==worked){said.text=answer;if(running)said.running=true;else delete said.running;work(said);changed=true;}}
+          else if(answer||running||timeline.length){chat.messages.splice(chat.messages.indexOf(asked)+1,0,work({role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at}));changed=true;}
         }
         if(typeof r.cursor==='string'&&r.cursor.length<=200&&r.cursor!==chat.syncCursor){chat.syncCursor=r.cursor;changed=true;}
         if(changed){chat.updated=now();publish(chat);save();}

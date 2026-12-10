@@ -27,6 +27,17 @@
       if(!m||!/^[\p{P}\p{S}]|[\p{P}\p{S}]$/u.test(m[1])||!/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\u3000-\u303f\uff00-\uffef]/u.test(m[1])||/[`\\<]|\]\(/.test(m[1]))return;
       return {type:'strong',raw:m[0],text:m[1],tokens:this.lexer.inlineTokens(m[1])};
     }}]});
+  let current={};
+  const withOptions=(options,run)=>{const saved=current;current=options||{};try{return run();}finally{current=saved;}};
+  const rich=globalThis.CindyRichAnswer;
+  if(rich)parser.use({extensions:[{name:'cindyUi',level:'block',
+    start(src){const m=/(^|\n) {0,3}(`{3,}|~{3,})[ \t]*cindy-ui/.exec(src);return m?m.index+m[1].length:undefined;},
+    tokenizer(src){const f=rich.fence(src);return f?{type:'cindyUi',raw:f.raw,lines:f.lines,complete:f.complete}:undefined;},
+    renderer(token){
+      const {html,dropped}=rich.html(rich.parse(token.lines),{markdown:text=>parser.parse(text)});
+      const note=dropped&&token.complete&&current.richNote?`<p class="rich-answer-caption rich-answer-note">${escape(current.richNote)}</p>`:'';
+      return `<div class="rich-answer">${html}${note}</div>`;
+    }}]});
   function decorate(box,{copyLabel='Copy',copiedLabel='Copied',icon}={}){
     for(const block of box.querySelectorAll('.md-code')){
       if(block.querySelector('.md-copy'))continue;
@@ -42,7 +53,7 @@
   }
   function render(text,options={}){
     const box=document.createElement('div');box.className='md';
-    const template=document.createElement('template');template.innerHTML=parser.parse(String(text||''));
+    const template=document.createElement('template');template.innerHTML=withOptions(options,()=>parser.parse(String(text||'')));
     box.append(template.content);
     return decorate(box,options);
   }
@@ -56,7 +67,7 @@
     for(const node of nodes.slice(i))node.remove();
     for(const token of blocks.slice(i)){
       const wrap=document.createElement('div');wrap.className='md-block';wrap.dataset.raw=token.raw;
-      const template=document.createElement('template');template.innerHTML=parser.parser(Object.assign([token],{links:tokens.links}));
+      const template=document.createElement('template');template.innerHTML=withOptions(options,()=>parser.parser(Object.assign([token],{links:tokens.links})));
       wrap.append(template.content);box.append(decorate(wrap,options));
     }
     return box;
