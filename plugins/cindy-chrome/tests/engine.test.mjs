@@ -412,7 +412,9 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.match(sent.at(-1).text,/gave this chat full access/,'with full access the agent is told its steps run without asking');
   assert.equal(h.log.filter(x=>x[0]==='create').at(-1)[4],'bypassPermissions','a full-access chat task runs with full access');
   assert.doesNotMatch(sent.at(-1).text,/auto-review/,'with full access ordinary steps are not held back');
-  assert.match(sent.at(-1).text,/Money steps .* still come back as CONFIRMATION_REQUIRED: the side panel asks the user/,'money still asks the user');
+  assert.match(sent.at(-1).text,/when it does, take those steps too, as a task with full access in Cindy would/,'with full access money steps run like in Cindy');
+  assert.doesNotMatch(sent.at(-1).text,/the side panel asks the user/,'with full access the side panel asks nothing');
+  assert.match(sent.at(-1).text,/Tabs you opened earlier in this chat stay yours in later turns/,'the agent goes on in the tabs it opened before');
   assert.match(sent.at(-1).text,/Passwords, one-time codes and uploads .* the user does on the page themselves/,'passwords, codes and uploads are the user\'s own');
   assert.match(sent.at(-1).text,/with full access every site is open to you there, in the user's own Chrome/,'with full access other sites open without asking');
   assert.doesNotMatch(sent.at(-1).text,/PAGE_OUT_OF_SCOPE/,'with full access no site needs the user\'s OK');
@@ -420,6 +422,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(log.at(-1),'release:string','the tab is given back afterwards');
   await chat({scope:'act-review',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'go on',prompt:'q',tabId:7});
   assert.match(sent.at(-1).text,/PAGE_OUT_OF_SCOPE, and the side panel then offers the user to allow that site for this chat/,'with auto-review another site needs the user\'s OK');
+  assert.match(sent.at(-1).text,/Money steps \(.*\) go through the same review/,'with auto-review money steps go to Cindy\'s review, as in Cindy');
   await new Promise(r=>setTimeout(r,10));
   log.length=0;
   await chat({scope:'no-page',source:{url:'',title:''},purpose:'webpage-chat',question:'search the docs',prompt:'q',fullAccess:true});
@@ -1124,4 +1127,13 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok((await chat({scope:'q',source:{url:'',title:''},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
   assert.doesNotMatch(texts.at(-1),/local project/,'a chat without a project hears nothing about one');
   console.log('39 ok the agent knows its project folder');
+}
+
+// 40. a page title's invisible watermark stays out of the task's name
+{
+  const h=fakeHost({runMs:20}),st=mkStore();
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  assert.ok((await chat({scope:'title',source:{url:'https://xd.feishu.cn/wiki/x',title:'\u200d\u2062\u2063\ufeff\u2061 \u2064 游戏详情页 - 飞书云文档'},purpose:'webpage-chat',question:'q',prompt:'q'})).ok);
+  assert.match(h.log.filter(x=>x[0]==='create').at(-1)[2],/ · 游戏详情页 - 飞书云文档$/,'only the visible words of the title name the task');
+  console.log('40 ok a title watermark is left out');
 }

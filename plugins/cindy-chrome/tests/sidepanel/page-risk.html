@@ -134,12 +134,19 @@ refusedAs('a form with only an icon button still needs the user','iconRadio','cl
 refusedAs('a form that sends to another site still needs the user','awayRadio','click',{},'action');
 allowed('a tick box that starts with an adding word is low risk in a form','addBox','click');
 allowed('a harmless option is not judged by the other options in its label','statusSelect','select',{values:['draft']});
-check('auto mode still asks for passwords, money and closing an account',R.alwaysAsks({kind:'secret',label:'password'})&&R.alwaysAsks({kind:'submit',label:'Pay now'})&&R.alwaysAsks({kind:'action',label:'立即购买'})&&R.alwaysAsks({kind:'action',label:'Delete my account'})&&R.alwaysAsks({kind:'leave',label:'x'})&&R.alwaysAsks({kind:'upload',label:'file'}));
-check('auto mode asks for money in every language the risk words cover',['購入','支払','お支払いへ進む','注文を確定する','구매','결제','주문하기','Jetzt kaufen','Zahlungspflichtig bestellen','Payer','Comprar ahora','Pagar','Купить','Оплатить','結帳','下單'].every(label=>R.alwaysAsks({kind:'submit',label})));
+check('passwords, uploads and leaving the site are always the user\'s',R.alwaysAsks({kind:'secret',label:'password'})&&R.alwaysAsks({kind:'leave',label:'x'})&&R.alwaysAsks({kind:'upload',label:'file'})&&!R.reviewable({kind:'secret',label:'password'}));
+check('money and closing an account follow the permission like any step, as in Cindy: reviewed under auto-review',['Pay now','立即购买','Delete my account'].every(label=>!R.alwaysAsks({kind:'submit',label})&&R.reviewable({kind:'submit',label})));
+{
+  const words=['購入','支払','お支払いへ進む','注文を確定する','구매','결제','주문하기','Jetzt kaufen','Zahlungspflichtig bestellen','Payer','Comprar ahora','Pagar','Купить','Оплатить','結帳','下單'];
+  const box=document.createElement('div');box.innerHTML=words.map((w,i)=>'<button id="money'+i+'" type="button">'+w+'</button>').join('');document.body.append(box);
+  const marked=words.map((w,i)=>R.classify($('money'+i),'click'));
+  check('money is recognised in every language the risk words cover, so the review sees it',marked.every(r=>r?.money===true&&R.reviewable(r)),JSON.stringify(marked.filter(r=>!r?.money)));
+  box.remove();
+}
 {
   const shop=document.createElement('div');shop.innerHTML='<button id="buyJa" type="button">購入する</button><button id="payKo" type="button">결제하기</button><button id="saveJa" type="button">保存</button>';document.body.append(shop);
   const ja=R.classify($('buyJa'),'click'),ko=R.classify($('payKo'),'click'),save=R.classify($('saveJa'),'click');
-  check('a step that spends money is marked as such when it is classified',ja?.money===true&&ko?.money===true&&R.alwaysAsks(ja)&&R.alwaysAsks(ko)&&!!save&&!save.money&&!R.alwaysAsks(save),JSON.stringify([ja,ko,save]));
+  check('a step that spends money is marked as such when it is classified',ja?.money===true&&ko?.money===true&&!R.alwaysAsks(ja)&&R.reviewable(ja)&&!!save&&!save.money&&!R.alwaysAsks(save),JSON.stringify([ja,ko,save]));
   shop.remove();
 }
 {

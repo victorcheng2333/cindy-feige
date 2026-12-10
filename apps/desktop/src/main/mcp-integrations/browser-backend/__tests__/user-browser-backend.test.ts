@@ -2063,6 +2063,35 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     });
   });
 
+  it('keeps the tabs a chat opened for its next turns, still only on the sites it may use', async () => {
+    let permission = 'bypassPermissions';
+    const { side, sent, leases } = leased({ lease: { url: 'https://shop.test/cart' }, permission: () => permission });
+    const amazon = ((await side({ action: 'open', url: 'https://www.amazon.test/s?k=phone' })).data as { targetId: string }).targetId;
+    expect(await side({ action: 'act', targetId: amazon, request: { kind: 'click', ref: 'r1' } })).toMatchObject({ ok: true });
+
+    leases.release('side-1');
+    leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser', url: 'https://shop.test/cart' });
+    expect(await side({ action: 'snapshot', targetId: amazon })).toMatchObject({ ok: true });
+    expect(await side({ action: 'act', targetId: amazon, request: { kind: 'click', ref: 'r2' } })).toMatchObject({ ok: true });
+    expect(sent('click').at(-1)).toMatchObject({ tabId: 42, own: true, access: 'full' });
+    expect(tabsOf(await side({ action: 'tabs' })).map((tab) => tab.owner)).toEqual(['user', 'cindy']);
+
+    await side({ action: 'act', request: { kind: 'click', ref: 'r3' } });
+    expect(sent('click').at(-1)).toMatchObject({ tabId: 7 });
+    expect('own' in (sent('click').at(-1) as object)).toBe(false);
+
+    permission = 'auto';
+    leases.release('side-1');
+    leases.grant({ taskId: 'side-1', tabId: 7, instanceId: 'my-browser', url: 'https://shop.test/cart' });
+    expect(await side({ action: 'act', targetId: amazon, request: { kind: 'click', ref: 'r4' } })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('PAGE_OUT_OF_SCOPE'),
+    });
+
+    const other = leased({ lease: { taskId: 'side-2', url: 'https://shop.test/cart' } });
+    expect(await other.b.call({ action: 'act', targetId: amazon, request: { kind: 'click', ref: 'r5' }, __mcpSessionId: 'side-2' } as never)).toMatchObject({ ok: false });
+  });
+
   it('serves a chat without a bound page in the user browser, on the sites its permission reaches', async () => {
     let permission = 'auto';
     const { side, sent } = leased({ lease: { tabId: undefined, sites: ['docs.test'] }, permission: () => permission });

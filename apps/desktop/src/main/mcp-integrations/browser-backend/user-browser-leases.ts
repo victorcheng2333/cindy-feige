@@ -70,7 +70,7 @@ function scopeSites(scope: LeaseScope): string[] {
 
 const FULL_ACCESS_SITES_NOTE =
   '这个对话是完全访问:要去别的网站,用 open 在新标签页打开,任何网站都可以,都在用户自己的 Chrome 里。';
-const FULL_ACCESS_STEPS_NOTE = '付款、下单这类涉及金钱的步骤仍会先问用户;密码、验证码和上传要用户自己完成。';
+const FULL_ACCESS_STEPS_NOTE = '页面上的步骤直接执行,不再问用户,付款、下单这类步骤也一样,所以只做用户明确要求的;密码、验证码和上传要用户自己完成。';
 
 function tablessNote(scope: LeaseScope): string {
   const extra = [...scope.sites];
@@ -313,8 +313,11 @@ export function screenshotViewport(
   return viewport ? { viewport } : {};
 }
 
+const OWN_TABS_TASKS_MAX = 64;
+
 export class UserBrowserLeases<T extends LeaseTarget> {
   private readonly scopes = new Map<string, LeaseScope>();
+  private readonly ownTabs = new Map<string, { instanceId: string; targets: Set<string> }>();
   private readonly requests = new WeakMap<BackendRequest, LeaseScope>();
 
   constructor(private readonly host: UserBrowserLeaseHost<T>) {}
@@ -340,17 +343,29 @@ export class UserBrowserLeases<T extends LeaseTarget> {
 
   clear(): void {
     this.scopes.clear();
+    this.ownTabs.clear();
+  }
+
+  private ownTargetsOf(taskId: string, instanceId: string): Set<string> {
+    const kept = this.ownTabs.get(taskId);
+    this.ownTabs.delete(taskId);
+    const entry = kept?.instanceId === instanceId ? kept : { instanceId, targets: new Set<string>() };
+    this.ownTabs.set(taskId, entry);
+    while (this.ownTabs.size > OWN_TABS_TASKS_MAX) this.ownTabs.delete(this.ownTabs.keys().next().value as string);
+    return entry.targets;
   }
 
   payload(kind: string, payload: Record<string, unknown>, taskId: string | undefined): Record<string, unknown> {
     const options = this.host.options();
-    return options.getTabLease && BROWSER_EXTENSION_GUARDED_ACTIONS.includes(kind)
-      ? {
-          ...payload,
-          guard: true,
-          access: taskId && options.getTaskPermission?.(taskId) === 'bypassPermissions' ? 'full' : 'review',
-        }
-      : payload;
+    if (!options.getTabLease || !BROWSER_EXTENSION_GUARDED_ACTIONS.includes(kind)) return payload;
+    const scope = taskId ? this.scopes.get(taskId) : undefined;
+    const own = !!scope && typeof payload.tabId === 'number' && payload.tabId !== scope.lease.tabId;
+    return {
+      ...payload,
+      guard: true,
+      access: taskId && options.getTaskPermission?.(taskId) === 'bypassPermissions' ? 'full' : 'review',
+      ...(own ? { own: true } : {}),
+    };
   }
 
   actOptions(taskId: string, payload?: Record<string, unknown>): { sites?: () => string[] } {
@@ -460,7 +475,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
       const site = browserExtensionSite(lease.url) ?? before?.site;
       scope = {
         lease,
-        ownTargets: new Set(before?.ownTargets ?? []),
+        ownTargets: this.ownTargetsOf(taskId, lease.instanceId),
         sites: new Set((lease.sites ?? []).filter((s) => s !== site)),
         ...(before?.leasedTargetId ? { leasedTargetId: before.leasedTargetId } : {}),
         ...(site ? { site } : {}),

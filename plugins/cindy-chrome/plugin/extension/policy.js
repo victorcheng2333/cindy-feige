@@ -83,6 +83,7 @@
     if (payload.guard != null && payload.guard !== true) throw new Error('Invalid guard.');
     if (payload.confirm != null && (typeof payload.confirm !== 'string' || payload.confirm.length > 300)) throw new Error('Invalid confirm.');
     if (payload.access != null && !['full','review'].includes(payload.access)) throw new Error('Invalid access.');
+    if (payload.own != null && payload.own !== true) throw new Error('Invalid own.');
     if (payload.limit != null && (!Number.isInteger(payload.limit) || payload.limit < 1 || payload.limit > (action === 'snapshot' ? 500 : 100))) throw new Error('Limit must be 1–'+(action === 'snapshot' ? 500 : 100)+'.');
     if (payload.maxChars != null && (!Number.isInteger(payload.maxChars) || payload.maxChars < 256 || payload.maxChars > 30000)) throw new Error('maxChars must be 256–30000.');
     if (payload.waitMs != null && (!Number.isInteger(payload.waitMs) || payload.waitMs < 0 || payload.waitMs > 15000)) throw new Error('waitMs must be 0–15000.');

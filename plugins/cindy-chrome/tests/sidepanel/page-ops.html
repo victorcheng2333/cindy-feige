@@ -156,7 +156,7 @@ const fresh = () => { resetPicker(); document.activeElement?.blur?.(); globalThi
     const toReview = await act('click', {selector: '#publish', guard: true});
     turnsInto('付款');
     const turned = await act('click', {selector: '#publish', guard: true, confirm: toReview.confirm});
-    check('a reviewed step whose control turns into a payment during the pointer\'s glide is not taken', turned.error === 'CONFIRMATION_REQUIRED' && turned.review !== true && submits === before, JSON.stringify(turned));
+    check('a reviewed step whose control turns into a payment during the pointer\'s glide is not taken, and the payment needs its own review', turned.error === 'CONFIRMATION_REQUIRED' && turned.review === true && turned.confirm !== toReview.confirm && /付款/.test(turned.confirm) && submits === before, JSON.stringify(turned));
     calm();
     const stillGood = await act('click', {selector: '#publish', guard: true, confirm: toReview.confirm});
     check('the challenge is not spent by a step that was refused after the glide', stillGood.ok === true && submits === before + 1, JSON.stringify(stillGood));
@@ -174,24 +174,34 @@ const fresh = () => { resetPicker(); document.activeElement?.blur?.(); globalThi
     const fullSecret = await act('type', {selector: '#pw', guard: true, auto: true, text: 'x'});
     check('with full access a password still asks', fullSecret.error === 'CONFIRMATION_REQUIRED' && document.getElementById('pw').value === '', JSON.stringify(fullSecret));
 
+    const away = document.createElement('a'); away.id = 'away'; away.href = 'https://elsewhere.example/item'; away.textContent = 'Elsewhere item';
+    let followed = 0; away.addEventListener('click', e => { e.preventDefault(); followed++; }); document.body.append(away);
+    const userTabAway = await act('click', {selector: '#away', guard: true, auto: true});
+    check('with full access the user\'s own tab still does not follow a link to another site', userTabAway.error === 'CONFIRMATION_REQUIRED' && userTabAway.kind === 'leave' && followed === 0, JSON.stringify(userTabAway));
+    const ownTabAway = await act('click', {selector: '#away', guard: true, auto: true, own: true});
+    check('with full access a tab the agent opened follows a link to another site', ownTabAway.ok === true && followed === 1, JSON.stringify(ownTabAway));
+    const reviewedAway = await act('click', {selector: '#away', guard: true, own: true});
+    check('under auto-review a tab the agent opened does not follow a link to another site', reviewedAway.error === 'CONFIRMATION_REQUIRED' && reviewedAway.kind === 'leave' && followed === 1, JSON.stringify(reviewedAway));
+    away.remove();
+
     const toPay = () => { publish().textContent = '付款'; };
     const beforeHover = submits;
     const hovered = await act('click', {selector: '#publish', guard: true});
     publish().addEventListener('pointerover', toPay, {once: true});
     const hoverTurned = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
-    check('a reviewed step whose control turns into a payment when the pointer comes over it is not taken', hoverTurned.error === 'CONFIRMATION_REQUIRED' && hoverTurned.execution === 'not_executed' && hoverTurned.review !== true && submits === beforeHover, JSON.stringify(hoverTurned));
+    check('a reviewed step whose control turns into a payment when the pointer comes over it is not taken, and the payment needs its own review', hoverTurned.error === 'CONFIRMATION_REQUIRED' && hoverTurned.execution === 'not_executed' && hoverTurned.review === true && hoverTurned.confirm !== hovered.confirm && submits === beforeHover, JSON.stringify(hoverTurned));
     calm();
     const hoverCalm = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
     const hoverAgain = await act('click', {selector: '#publish', guard: true, confirm: hovered.confirm});
     check('the reviewed step, its control back as it was, then runs once', hoverCalm.ok === true && hoverAgain.error === 'CONFIRMATION_REQUIRED' && submits === beforeHover + 1, JSON.stringify([hoverCalm, hoverAgain]));
     publish().addEventListener('pointerover', toPay, {once: true});
     const fullHover = await act('click', {selector: '#publish', guard: true, auto: true});
-    check('with full access a control that turns into a payment when the pointer comes over it still asks', fullHover.error === 'CONFIRMATION_REQUIRED' && submits === beforeHover + 1, JSON.stringify(fullHover));
+    check('with full access a payment runs like any step, as in Cindy', fullHover.ok === true && submits === beforeHover + 2, JSON.stringify(fullHover));
     calm();
     const pressed = await act('click', {selector: '#publish', guard: true});
     publish().addEventListener('mousedown', toPay, {once: true});
     const pressTurned = await act('click', {selector: '#publish', guard: true, confirm: pressed.confirm});
-    check('a control that turns into a payment while it is pressed is not clicked, and the press is not called not done', pressTurned.error === 'CONFIRMATION_REQUIRED' && pressTurned.halted === true && pressTurned.execution === 'unknown' && /press and release went to the page/.test(pressTurned.message) && submits === beforeHover + 1, JSON.stringify(pressTurned));
+    check('a control that turns into a payment while it is pressed is not clicked, and the press is not called not done', pressTurned.error === 'CONFIRMATION_REQUIRED' && pressTurned.halted === true && pressTurned.execution === 'unknown' && /press and release went to the page/.test(pressTurned.message) && submits === beforeHover + 2, JSON.stringify(pressTurned));
     calm();
 
     const unfocus = () => { document.activeElement?.blur?.(); globalThis.__cindyFocus = null; };

@@ -20,9 +20,14 @@ a site (the agent works on whichever sites the chat was allowed):
   opens itself may go to any site without the user allowing it first (2026-12-10, decision from the user). The
   user's own page still stays on its site, and a page step there is still refused once the user takes that
   tab elsewhere.
-- In both modes money steps and closing an account ask the user from the side panel card (allow once);
-  passwords, one-time codes, uploads and links to other sites are refused for the user to do on the
-  page themselves. None of them pass on a confirmation.
+- Money steps and closing an account follow the mode like any other step, as a task in Cindy does
+  (2026-12-10, decision from the user: align with the app): reviewed under auto-review, run with full
+  access. Passwords, one-time codes and uploads are refused in both modes for the user to do on the page
+  themselves, and none of them pass on a confirmation. A link to another site is refused too, except with
+  full access in a tab the agent opened itself (the desktop marks such steps `own: true`).
+- Tabs the agent opened stay the chat's own for its later turns (kept per task in the desktop's lease
+  layer), still only on the sites the chat may use; before, each turn's new lease forgot them and the agent
+  opened the same pages again.
 
 A step is judged against what the element is when it takes effect. Its preparation (the pointer's
 glide, the pointer coming over the element, the field taking focus) only looks at an allowance; the

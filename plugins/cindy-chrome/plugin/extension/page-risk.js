@@ -272,9 +272,11 @@
     if(spend){globalThis.__cindyAllowed=null;globalThis.__cindyRefused=null;}
     return true;
   }
-  // What always asks the user, in either mode: passwords and one-time codes, money (paying, buying,
-  // ordering, subscribing, transfers), closing an account, uploads and leaving the site.
-  const alwaysAsks=risk=>!!risk&&(['secret','leave','upload'].includes(risk.kind)||risk.money===true||MONEY.test(risk.label||''));
+  // What the user always does on the page themselves, in either mode: passwords and one-time codes, and
+  // uploads. Leaving the site is held back too, except with full access in a tab the agent opened itself.
+  // Money and closing an account follow the task's permission like any other step, as in Cindy itself
+  // (2026-12-10, decision from the user): reviewed under auto-review, run with full access.
+  const alwaysAsks=risk=>!!risk&&['secret','leave','upload'].includes(risk.kind);
   // With auto-review, any other step with consequences goes to Cindy's review instead of the side panel.
   // The refusal carries a one-time challenge: a readable account of the step for the review, and a
   // random token kept in this isolated world (the page cannot reach it) with the element, the action

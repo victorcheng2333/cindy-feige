@@ -1080,10 +1080,13 @@ async function pageOperation(job) {
   // consequences, such as sending, buying, deleting, signing in or typing a secret, is not taken: the
   // result says what it was, and the user does that step.
   const guarded = job.payload?.guard === true;
-  // With full access the user lets the agent act without asking, except where page-risk says a step
-  // always asks (passwords, codes, money, closing an account, uploads, leaving the site). The job stays
+  // With full access the user lets the agent act without asking, as a task with full access in Cindy,
+  // except what page-risk leaves to the user (passwords, codes, uploads, leaving the site). The job stays
   // guarded: no uploads, nothing in a frame from another site, and the lease keeps it on the chat's sites.
   const asks = guarded && job.payload?.auto !== true;
+  // With full access, a tab the agent opened itself may follow a link to another site; the user's own
+  // tab stays on its site.
+  const hard = (R,risk) => !!R.alwaysAsks?.(risk) && !(!asks && job.payload?.own === true && risk.kind === 'leave');
   // With auto-review (the default), a step with consequences is first refused with a one-time challenge
   // (see page-risk); the agent repeats it with that challenge, Cindy has the repeated call reviewed
   // against the user's request (asking the user when the review wants to), and the page runs it only for
@@ -1101,7 +1104,7 @@ async function pageOperation(job) {
     if (!R) return {kind:'unchecked',label:'the safety check is missing'};
     const risk = R.classify(node,kind,a);
     if (!risk) return null;
-    if (!asks && !R.alwaysAsks?.(risk)) return null;
+    if (!asks && !hard(R,risk)) return null;
     if (R.allowOnce?.(risk,node,kind,a,spend)) { if (spend) { allowedByUser = true; spent = risk; } return null; }
     if (asks && R.reviewable?.(risk)) {
       if (confirmed !== null && R.redeem?.(risk,node,kind,a,spend)) { if (spend) { allowedByUser = true; spent = risk; } return null; }
@@ -1151,7 +1154,7 @@ async function pageOperation(job) {
     const R = globalThis.CindyPageRisk;
     if (!R) return {kind:'unchecked',label:'the safety check is missing'};
     const risk = R.classify(node,kind,a);
-    if (!risk || (!asks && !R.alwaysAsks?.(risk)) || (hardOnly && !R.alwaysAsks?.(risk))) return null;
+    if (!risk || (!asks && !hard(R,risk)) || (hardOnly && !hard(R,risk))) return null;
     return spent && spent.kind === risk.kind && spent.label === risk.label ? null : risk;
   };
   // The press itself went to the page (pointerdown, mousedown, mouseup), and a page may act on those, so
@@ -1714,7 +1717,16 @@ async function tabAction(job,tab,policy) {
       for (let attempt = 0; ; attempt++) {
         if (!await stillShown()) return switched();
         try { dataUrl = await withDeadline(chrome.tabs.captureVisibleTab(tab.windowId,{format,...(format === 'jpeg' ? {quality:85} : {})}),12000,Error('SCREENSHOT_TIMEOUT')); break; }
-        catch (e) { if (attempt >= 3 || !/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(e.message)) throw e; await sleep(550); }
+        catch (e) {
+          // Chrome also refuses a capture now and then while the window is being drawn or brought forward
+          // (2026-12-10: an Amazon tab in Cindy's window failed once and was captured on the next try).
+          if (e.message === 'SCREENSHOT_TIMEOUT') throw e;
+          if (attempt >= 3) {
+            if (await debuggerAllowed()) return debuggerScreenshot(tab,a,jobTaskId);
+            throw Error('SCREENSHOT_FAILED');
+          }
+          await sleep(/MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(e.message) ? 550 : 350);
+        }
       }
       if (!await stillShown()) return switched();
     } finally {
@@ -2014,7 +2026,7 @@ async function handle(job,policy,target) {
   } catch (e) {
     const debuggerError = debuggerFailure(e);
     if (debuggerError) return debuggerError;
-    const messages = {SCREENSHOT_TIMEOUT:'Chrome did not render a frame for this window in time (it may be occluded or on another desktop space). Retry or use a DOM read.',BROWSER_PAGE_RESTRICTED:'Chrome protects this Web Store domain from extension access, including the legacy developer console. Store-installed extensions have the same restriction. Refreshing or granting site access will not help; no page content was read or modified.',ADDRESS_UNVERIFIED:'The browser could not identify an accessible current document. See reason for the document or local-URL restriction. No page content was read. Inspect the retained tab; do not open replacements or retry in a loop.',PAGE_NOT_OPEN:'This action has no open target. Inspect browser_tabs once; do not repeatedly open the URL to repair a stale action.',PAGE_CHANGED:'The existing tab navigated. No new tab was opened. Inspect browser_tabs once and use the actual URL; do not retry the old URL or invent URL variants.',TAB_ACCESS_FAILED:'The existing tab is still present but inaccessible. No replacement was opened. Check browser permissions.',PAGE_LOAD_TIMEOUT:'Loading timed out; the same tab was retained. Inspect its state once. Do not loop retries, change query strings, or open duplicate URLs.',REDIRECT_BLOCKED:'The existing tab redirected to a site that is not allowed. No replacement will be opened. Review its permissions; do not bypass the denial.'};
+    const messages = {SCREENSHOT_FAILED:'Chrome could not capture this tab after several tries (its window may be hidden, on another desktop space, or still drawing). Read the page as text instead, or try the screenshot again in a moment.',SCREENSHOT_TIMEOUT:'Chrome did not render a frame for this window in time (it may be occluded or on another desktop space). Retry or use a DOM read.',BROWSER_PAGE_RESTRICTED:'Chrome protects this Web Store domain from extension access, including the legacy developer console. Store-installed extensions have the same restriction. Refreshing or granting site access will not help; no page content was read or modified.',ADDRESS_UNVERIFIED:'The browser could not identify an accessible current document. See reason for the document or local-URL restriction. No page content was read. Inspect the retained tab; do not open replacements or retry in a loop.',PAGE_NOT_OPEN:'This action has no open target. Inspect browser_tabs once; do not repeatedly open the URL to repair a stale action.',PAGE_CHANGED:'The existing tab navigated. No new tab was opened. Inspect browser_tabs once and use the actual URL; do not retry the old URL or invent URL variants.',TAB_ACCESS_FAILED:'The existing tab is still present but inaccessible. No replacement was opened. Check browser permissions.',PAGE_LOAD_TIMEOUT:'Loading timed out; the same tab was retained. Inspect its state once. Do not loop retries, change query strings, or open duplicate URLs.',REDIRECT_BLOCKED:'The existing tab redirected to a site that is not allowed. No replacement will be opened. Review its permissions; do not bypass the denial.'};
     return {...fail(e.message in messages ? e.message : 'CHROME_OPERATION_FAILED',messages[e.message] || 'Browser access failed. Inspect the existing page and extension permissions; do not automatically open a replacement.',failureState()),...(e.message==='ADDRESS_UNVERIFIED' ? {reason:e.reason || 'UNKNOWN'} : {}),...(e.message==='PAGE_LOAD_TIMEOUT'?{tabId:e.tabId,status:e.tabStatus}:{}),retryable:false};
   }
 }
