@@ -782,6 +782,28 @@ async function fetchJSON(base,path,session,body,timeout = 5000,version = wireVer
   } finally { controller.abort(); }
 }
 const wsCapable = new Set();
+function newerPlugin(a,b){
+  const parts=v=>String(v||'').split('.').map(n=>Number.parseInt(n,10)||0);
+  const x=parts(a),y=parts(b);
+  for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0);}
+  return false;
+}
+// The developer build is loaded unpacked from the installed plugin's folder, so an update of the plugin
+// replaces these files on disk while the old code keeps running. On connecting, the plugin says which
+// extension version it ships; when that is not the one running, the extension reloads once to pick up
+// the files on disk (chats and queued questions are kept in storage and come back).
+async function reloadIfUpdated(){
+  try{
+    if('update_url' in chrome.runtime.getManifest())return;
+    const bundled=(await chatConfig())?.extensionVersion;
+    const running=chrome.runtime.getManifest().version;
+    if(typeof bundled!=='string'||bundled===running)return;
+    const {reloadedFor}=await chrome.storage.local.get('reloadedFor');
+    if(reloadedFor?.version===bundled&&Date.now()-reloadedFor.at<60000)return;
+    await chrome.storage.local.set({reloadedFor:{version:bundled,at:Date.now()}});
+    chrome.runtime.reload();
+  }catch{}
+}
 function discover() {
   if(discovery)return discovery;
   discovery=discoverBridge().finally(()=>{discovery=null;});
@@ -823,10 +845,14 @@ async function discoverBridge() {
         const learningImage=r.capabilities?.includes('learning-image-v1')===true;
         const learningImages=r.capabilities?.includes('learning-images-v1')===true;
         const learningAnswer=r.capabilities?.includes('learning-answer-v1')===true;
-        return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningImages,learningAnswer,auth};
+        return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningImages,learningAnswer,auth,plugin:typeof r.installedVersion==='string'?r.installedVersion:''};
       }catch{return null;}
     }));
-    const found=candidates.find(Boolean);
+    // Two copies of the plugin can run at once (the market one and a local build): the newest one answers
+    // for this extension, not whichever took the lower port when Cindy started (2026-12-10: after a
+    // restart the panel talked to the older copy until the user chose this one again in Cindy).
+    const found=candidates.filter(Boolean).reduce((best,c)=>!best||newerPlugin(c.plugin,best.plugin)?c:best,null);
+    if(found)void reloadIfUpdated();
     if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});return bridge;}
   }
   wsCapable.clear();

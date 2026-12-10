@@ -1,6 +1,6 @@
 # Cindy Chrome 个人定制版
 
-基于插件市场的 Cindy Chrome 0.4.99 改出的本地版本（插件 0.4.202，随包 Chrome 扩展 0.4.172），在 Cindy 里以本地开发副本（`local`）安装，Chrome 以开发者模式加载随包扩展。
+基于插件市场的 Cindy Chrome 0.4.99 改出的本地版本（插件 0.4.206，随包 Chrome 扩展 0.4.176），在 Cindy 里以本地开发副本（`local`）安装，Chrome 以开发者模式加载随包扩展。
 
 ## 相对市场版的改动
 
@@ -48,7 +48,8 @@
 3. 切换浏览器连接：在 Cindy「设置 → 插件」里打开本地版 Cindy Chrome，点「使用此浏览器扩展」并确认。
 4. 加载扩展：Chrome 扩展管理页打开开发者模式，「Load unpacked」选择已安装插件目录下的 `extension/`，路径形如 `~/Library/Application Support/Cindy/owners/<id>/cindy-brain/_ns/local/my-browser/extension`。加载后的扩展 ID 是开发版的 `knfakgg…`，然后停用商店版。
 5. 之后每次更新，如果改了 `extension/`，要在 Chrome 扩展管理页点一次「重新加载」。
-6. 每次用 Forge 重装本地版后，Cindy 会把浏览器原生通道还给个人范围的市场版，重启后也不会自动换回。要到「设置 → 插件 → 本地版 Cindy Chrome」再点一次「使用此浏览器扩展」并确认；Cindy 日志里本地版出现 `NATIVE_HOST_IN_USE`、扩展连到市场版的端口，就是这个情况。
+6. 同时启用市场版和本地版时，扩展连接版本号更高的那份（本地版），不再看 Cindy 启动时谁先占了端口。市场版建议在 Cindy 里停用，这样重装本地版后不会把浏览器通道还给市场版，也就不用再点「使用此浏览器扩展」。
+7. 开发版扩展连接 Cindy 时会检查插件目录里的扩展是否比正在运行的新，新的话自动重新加载一次（插件在配置里告诉扩展自己带的扩展版本号）；更新插件后不用再去扩展管理页点「重新加载」。这个能力从 0.4.173 起生效，从更早版本升级时还需要手动重新加载一次。
 
 运行测试：`node tests/engine.test.mjs`（含追问只发问题、纯聊天任务、在 Cindy 中继续）、`node tests/sidepanel.test.mjs`（后者需要本机有 Chrome 或 Playwright 的 chrome-headless-shell，也可用 `CHROME_BIN` 指定）
 

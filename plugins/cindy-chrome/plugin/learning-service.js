@@ -1,6 +1,6 @@
 import {createSubtitleCache} from './subtitle-cache.js';
 // Host-side learning actions use declared Cindy capabilities, never provider credentials.
-export function createLearningService({model,models,projects,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,library,tasks,core,locale=()=> 'en',now=Date.now}) {
+export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,library,tasks,core,locale=()=> 'en',now=Date.now}) {
   const queues=new Map(),cache=new Map(),subtitleCache=createSubtitleCache({library,core});
   // Keep each slot until the Host call settles (including cancellation), so
   // seeks/retries and other tabs cannot pile up provider calls.
@@ -89,7 +89,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     const active=async()=>{if(!await isActive())throw Error('REQUEST_CANCELLED');};
     const progress=(stage,detail={})=>onProgress({stage,...detail});
     await active();
-    if(req.op==='config')return {ok:true,locale:locale(),languages:core.languages,features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};
+    if(req.op==='config'){const bundled=await extensionVersion?.().catch(()=>null);return {ok:true,locale:locale(),languages:core.languages,...(typeof bundled==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(bundled)?{extensionVersion:bundled}:{}),features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};}
     if(req.op==='subtitle-cache-clear'){
       await subtitleCache.clear(client,req);for(const k of cache.keys())if(JSON.parse(k)[0]===client)cache.delete(k);
       return {ok:true};

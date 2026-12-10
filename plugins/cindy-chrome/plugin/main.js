@@ -282,6 +282,13 @@ async function sidePanelProjects(){
   return (Array.isArray(r?.projects)?r.projects:[]).filter(p=>text(p?.directory,4096)&&text(p?.id,4096)&&p.id===p.directory)
     .map(p=>({id:p.id,label:text(p.label,200)||p.id.split('/').filter(Boolean).at(-1)||p.id})).slice(0,200);
 }
+// The version of the Chrome extension shipped in this package, read from the installed files: a developer
+// build of the extension compares it with its own and reloads itself after the plugin was updated.
+let bundledExtension=null;
+function bundledExtensionVersion(){
+  bundledExtension??=fetch('/extension/manifest.json',{cache:'no-store'}).then(r=>r.json()).then(m=>typeof m?.version==='string'?m.version:null).catch(()=>{bundledExtension=null;return null;});
+  return bundledExtension;
+}
 async function getLearningService() {
   if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
     const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
@@ -303,6 +310,7 @@ async function getLearningService() {
     library:args=>cindy.send({type:'library-request',...args}),
     models:sidePanelModels,
     projects:sidePanelProjects,
+    extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),

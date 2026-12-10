@@ -1137,3 +1137,13 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.match(h.log.filter(x=>x[0]==='create').at(-1)[2],/ · 游戏详情页 - 飞书云文档$/,'only the visible words of the title name the task');
   console.log('40 ok a title watermark is left out');
 }
+
+// 41. the plugin says which extension version it ships, so a developer build can pick up an update
+{
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const said=v=>createLearningService({model:async()=>({ok:true}),core:globalThis.CindyLearning,library:async()=>({ok:true}),extensionVersion:async()=>v}).handle('00000000-0000-4000-8000-000000000041',{op:'config'});
+  assert.equal((await said('0.4.174')).extensionVersion,'0.4.174','the bundled extension version goes with the config');
+  assert.equal('extensionVersion' in await said('not a version'),false,'anything but a plain version is left out');
+  assert.equal('extensionVersion' in await createLearningService({model:async()=>({ok:true}),core:globalThis.CindyLearning,library:async()=>({ok:true})}).handle('00000000-0000-4000-8000-000000000042',{op:'config'}),false,'without it nothing is said');
+  console.log('41 ok the bundled extension version is reported');
+}
