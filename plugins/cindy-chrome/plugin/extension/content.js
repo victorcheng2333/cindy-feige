@@ -999,20 +999,17 @@
       root.append(el('style',`@keyframes fade{to{opacity:0}}:host(.leaving) .cursor{animation:fade .8s ease forwards}
 .cursor{position:fixed;left:0;top:0;opacity:0;pointer-events:none;transform:translate(var(--x,50vw),var(--y,60vh));transition:transform var(--glide,.4s) cubic-bezier(.22,.61,.36,1),opacity .18s ease;will-change:transform}
 .cursor.on{opacity:1}
-.cursor svg{display:block;width:26px;height:26px;margin:-3px 0 0 -5px;filter:drop-shadow(0 0 6px rgba(223,12,39,.55)) drop-shadow(0 1px 2px rgba(0,0,0,.35));transition:transform .12s ease}
-.cursor path{fill:url(#cindy-cursor-fill);stroke:#fff;stroke-width:1.6;stroke-linejoin:round}
+.cursor svg{display:block;width:26px;height:26px;margin:-3px 0 0 -5px;filter:drop-shadow(0 0 6px rgba(95,130,232,.55)) drop-shadow(0 1px 2px rgba(0,0,0,.35));transition:transform .12s ease}
+.cursor path{fill:#5F82E8;stroke:#fff;stroke-width:1.6;stroke-linejoin:round}
 .cursor.down svg{transform:scale(.84)}
-.cursor .ring{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;border:2px solid rgba(223,12,39,.9);box-shadow:0 0 10px rgba(223,12,39,.45);opacity:0;transform:scale(.3)}
+.cursor .ring{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;border:2px solid rgba(95,130,232,.9);box-shadow:0 0 10px rgba(95,130,232,.45);opacity:0;transform:scale(.3)}
 .cursor.click .ring{animation:ring .5s ease-out}
 @keyframes ring{from{opacity:.95;transform:scale(.3)}to{opacity:0;transform:scale(1.7)}}
 @media (prefers-reduced-motion:reduce){.cursor,.cursor svg{transition:opacity .18s ease}.cursor.click .ring{animation:none}}`));
       agentCursor=el('div',undefined,'cursor');
       const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
-      // Cindy's red, as on the desktop: a gradient from #DF0C27 to #A61629 with a soft red glow.
-      const defs=document.createElementNS(ns,'defs'),fill=document.createElementNS(ns,'linearGradient');fill.setAttribute('id','cindy-cursor-fill');fill.setAttribute('x1','0');fill.setAttribute('y1','0');fill.setAttribute('x2','1');fill.setAttribute('y2','1');
-      for(const [offset,color] of [['0','#DF0C27'],['1','#A61629']]){const stop=document.createElementNS(ns,'stop');stop.setAttribute('offset',offset);stop.setAttribute('stop-color',color);fill.append(stop);}
-      defs.append(fill);
-      const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M4 2.5v16.6l4.6-4.2 3 6.6 2.9-1.3-3-6.5 6.3-.3z');svg.append(defs,arrow);
+      // The same blue as the cua driver's agent cursor, so a pointer reads the same in the page and on the desktop.
+      const arrow=document.createElementNS(ns,'path');arrow.setAttribute('d','M4 2.5v16.6l4.6-4.2 3 6.6 2.9-1.3-3-6.5 6.3-.3z');svg.append(arrow);
       agentCursor.append(svg,el('span',undefined,'ring'));
       root.append(agentCursor);
       document.documentElement.append(agentMark);
