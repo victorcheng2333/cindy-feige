@@ -27,6 +27,7 @@
 | [Electron 进程边界与 Renderer 安全](electron-security-and-process-boundaries.md) | 修改 Renderer、preload、BrowserWindow、WebView、IPC 授权、外链或新增独立辅助窗口之前 | 路径 |
 | [通用工程规范（不可约简判断）](engineering-conventions.md) | 新增测试、设计 IPC 风格、优化读取/缓存/轮询性能或落地 i18n 术语之前 | 主题 |
 | [开发环境与依赖准备](environment-setup.md) | 首次克隆、新 worktree 安装依赖或修改依赖配置之前 | 路径 |
+| [本 fork 的维护约定](fork-maintenance.md) | 在本 fork（`victorcheng2333/cindy-feige`，个人维护、不回合上游）里同步上游、提交推送、整理提交历史、打包并替换多台 Mac，或新增 fork 自有功能之前 | 主题 |
 | [IM 轮次与续接回传](im-turn-flow.md) | 修改 IM 任务派发、插话、轮次回传或宿主续接之前 | 路径 |
 | [交互视图工程规则](interactive-views.md) | 改动交互视图隔离、授权、跨端兼容、作者契约或共享消息投影、设备通道、安装批准、权限展示前 | 路径 |
 | [客户端日志上报与脱敏（红线）](log-upload-and-redaction.md) | 修改客户端日志采集、脱敏、上报、崩溃补传或手机诊断卡之前 | 路径 |

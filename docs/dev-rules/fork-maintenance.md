@@ -1,0 +1,57 @@
+# 本 fork 的维护约定
+
+> **读取时机**：在本 fork（`victorcheng2333/cindy-feige`，个人维护、不回合上游）里同步上游、提交推送、整理提交历史、打包并替换多台 Mac，或新增 fork 自有功能之前
+> **适用路径**：按主题
+
+这份文件记录维护者在多台电脑上开发本 fork 时共用的约定。Cindy 的记忆只保存在当前电脑上，
+不会跨电脑同步；需要每台电脑都遵守的约定写在这里，随仓库同步。只和某一台电脑有关的偏好
+（例如那台电脑的真机、账号）留在那台电脑的 Cindy 记忆里。
+
+## 一、两台电脑协作
+
+- 每次开始开发前先在 main 上 `git pull --ff-only origin main`，拿到另一台电脑推的提交。
+- 本地 main 和 `origin/main` 两边各有新提交时，用 rebase 把本地未推送的提交排到远端之后，
+  不留 `Merge origin/main` 合并提交；rebase 冲突无法干净解决时才退回普通合并。
+- 已推送的提交默认不改写。确需整理（例如压缩提交）时，只改写还没被另一台电脑拉取的那部分，
+  先向维护者确认，再用 `git push --force-with-lease=main:<预期远端提交>` 推送。
+- 工作区有别的任务没提交的改动时，不擅自暂存、重置或覆盖；需要切换版本时先问维护者，
+  并另存一份补丁备份。
+
+## 二、同步上游
+
+- `upstream`（makecindy/cindy）只读，只向 `origin` 推送，不向上游提 PR。
+- 合并上游用合并提交，标题写 `Merge upstream/main (<短哈希>) into main`。冲突要同时保留 fork 功能
+  和上游改动，合并后跑类型检查、相关单测和独立审查，再推送并盯完 CI。
+- 每个提交都带 `Signed-off-by`；Agent 参与的提交再加 `Assisted-by: Cindy (https://cindy.app)`。
+- Cindy Chrome 插件每次改动都会升版本号。推送前把同一功能的零碎提交压成一个，只保留最终版本号。
+
+## 三、fork 代码写法（对齐上游 Host 迁移）
+
+上游正在把桌面主进程里的后台逻辑迁到零 Electron 的 cindy-host（见
+[架构原则与不变量](architecture-invariants.md)）。fork 的新代码按同样方向写，既不新增迁移债，
+也能减少同步冲突：
+
+- 新的后台逻辑、SQLite 写入和 profile 目录文件写入，放进不依赖 Electron 的核心文件
+  （`*Core.ts`、`packages/*`，或 fork 自有的独立模块）。桌面处理函数只留几行转接。
+- 不在上游文件里写成段的新逻辑，只留接入调用。Cindy Chrome 侧边栏在上游文件里的全部接入点，
+  记在 [upstream-touchpoints.md](../../plugins/cindy-chrome/docs/upstream-touchpoints.md)，改动接入点时同步更新。
+- 新增主进程通道优先在 Host 实现。暂时只能放桌面端的 fork 通道，登记到
+  `docs/host/channel-debt-baseline.json`；同步上游时保留 fork 登记的条目。
+- 上游的 `pnpm check:host-migration-direction` 合入后，同步时运行一次，确认 fork 自己的增量没有往旧路径堆逻辑。
+
+## 四、打包与替换多台 Mac
+
+- 打包按 [个人打包](desktop-development.md#个人打包)：在仓库根目录运行
+  `NODE_OPTIONS=--max-old-space-size=12288 pnpm package -- --region cn`。装依赖、跑测试、打包和签名
+  统一用 Node 22（`export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`）：Node 25 过不了 Expo 58 的
+  引擎检查，Node 26 打包会静默中断。
+- 同架构的多台 Mac 只构建和签名一次，再把同一个签名包分发过去，不在每台电脑上重新编译。流程见
+  [跨机传包与替换](desktop-development.md#跨机传包与替换macos)：源电脑经 Cindy 里配好的 SSH 主机，
+  把签名包和最新的 `install-local-build.mjs`、`install-local-build-worker.sh` 推到目标电脑的
+  `~/Library/Caches/cindy-local-install/incoming/`；在目标电脑核对哈希、签名和区域后，用
+  `node install-local-build.mjs --zip <包路径>` 替换；替换后核对 `status.json` 为 `ok`、
+  `cindy-source.json` 是目标提交、新主进程不带代理环境变量，最后清掉 `incoming/`。
+
+## 五、称呼
+
+- 「猫猫」指 [Mac 猫猫](../../apps/remote-mac-usage/README.md)，「iOS 猫猫」指 [iOS 猫猫](../../apps/remote-ios-usage/README.md)。

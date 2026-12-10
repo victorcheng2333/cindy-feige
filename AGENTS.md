@@ -2,9 +2,9 @@
 
 本仓负责 `apps/desktop`、`apps/mobile`、`apps/host`、`apps/cindy-headless`、`apps/remote-daemon` 与共享 `packages/*`（服务端在独立仓库，未要求勿跨仓改；模块与入口见 [repo-map.md](docs/dev-rules/repo-map.md)）。
 
-## 本 fork 个人交付
+## 本 fork
 
-默认个人使用，按[个人打包](docs/dev-rules/desktop-development.md#个人打包)交付大陆版，跨机先检连通性见[跨机传包](docs/dev-rules/desktop-development.md#跨机传包与替换macos)；「猫猫」指 [Mac 猫猫](apps/remote-mac-usage/README.md)，「iOS 猫猫」指 [iOS 猫猫](apps/remote-ios-usage/README.md)。
+同步、打包、多机替换与「猫猫」等约定见 [fork-maintenance.md](docs/dev-rules/fork-maintenance.md)。
 
 ## 产品方向
 
