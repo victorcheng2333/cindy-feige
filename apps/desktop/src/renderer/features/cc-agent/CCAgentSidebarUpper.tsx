@@ -76,6 +76,7 @@ import { matchesPluginSessionSource } from '@cindy/maker-shared/mcp-apps';
 import { useAgentIslandActivity, useAgentIslandActivityMap } from '@/state/agentIslandActivity';
 import { MainListScopeHeader } from './sidebar/MainListScopeHeader';
 import { aggregateDeviceLamps } from './sidebar/deviceChips';
+import { omitTasksShownWithPartner } from './lib/partnerShownTasks';
 import { DeviceLampsContext } from './sidebar/deviceLampsContext';
 import { useSidebarDeviceView } from './sidebar/deviceViewPrefs';
 import { useEnvironmentHealthAlerts } from './sidebar/useEnvironmentHealthAlerts';
@@ -1650,10 +1651,6 @@ function ExpandedView({
   const dedupeNestedTasks =
     filter.status === 'active' && filter.creators === 'all' && nestedTaskKeys.size > 0;
   const dedupeInboxNestedTasks = filter.inbox.creators === 'all' && nestedTaskKeys.size > 0;
-  const alreadyShownWithPartner = useCallback((session: Session) => (
-    session.status === 'active' && !session.pinnedAt &&
-    nestedTaskKeys.has(`${session.deviceLinkDeviceId ?? ''}:${session.id}`)
-  ), [nestedTaskKeys]);
   const inboxFilter = filter.inbox;
   const tasksHideAttentionSignals = useTaskCreatedHideAttentionSignals(hideTaskCreated);
   const inboxHideAttentionSignals = useTaskCreatedHideAttentionSignals(inboxFilter.hideTaskCreated);
@@ -1669,21 +1666,12 @@ function ExpandedView({
       ? tasks
       : tasks.filter((session) => matchesPluginSessionSource(session, filter.pluginSources));
   }, [sidebarSessions, hideAutomations, hideIm, hideTaskCreated, creators, lastActivity, taskCreatorIndex, filter.pluginSources, tasksHideAttentionSignals]);
-  const activityFilteredSessions = useMemo(() => {
-    if (dedupeNestedTasks) {
-      let anyOmitted = false;
-      for (const session of baseActivityFilteredSessions) {
-        if (alreadyShownWithPartner(session)) {
-          anyOmitted = true;
-          break;
-        }
-      }
-      if (anyOmitted) {
-        return baseActivityFilteredSessions.filter((session) => !alreadyShownWithPartner(session));
-      }
-    }
-    return baseActivityFilteredSessions;
-  }, [baseActivityFilteredSessions, alreadyShownWithPartner, dedupeNestedTasks]);
+  const activityFilteredSessions = useMemo(
+    () => dedupeNestedTasks
+      ? omitTasksShownWithPartner(baseActivityFilteredSessions, nestedTaskKeys)
+      : baseActivityFilteredSessions,
+    [baseActivityFilteredSessions, nestedTaskKeys, dedupeNestedTasks],
+  );
   const deviceView = useSidebarDeviceView();
   const deviceLampSessions = useMemo(() => {
     if (deviceView !== 'devices') return EMPTY_DEVICE_LAMP_SESSIONS;
@@ -1699,11 +1687,13 @@ function ExpandedView({
       undefined,
       tasksHideAttentionSignals,
     );
-    return filter.pluginSources === 'all' || filter.pluginSources === undefined ? tasks
+    const listed = filter.pluginSources === 'all' || filter.pluginSources === undefined ? tasks
       : tasks.filter(session => matchesPluginSessionSource(session, filter.pluginSources));
-  }, [deviceView, selectedMachineId, baseActivityFilteredSessions, sessions, remoteProjectSessions,
+    return dedupeNestedTasks ? omitTasksShownWithPartner(listed, nestedTaskKeys) : listed;
+  }, [deviceView, selectedMachineId, activityFilteredSessions, sessions, remoteProjectSessions,
     filter.status, effectiveIncludeArchived, hiddenProjectKeys, projectKeyScope, hideAutomations,
-    hideIm, hideTaskCreated, creators, lastActivity, taskCreatorIndex, filter.pluginSources, tasksHideAttentionSignals]);
+    hideIm, hideTaskCreated, creators, lastActivity, taskCreatorIndex, filter.pluginSources, tasksHideAttentionSignals,
+    dedupeNestedTasks, nestedTaskKeys]);
   const deviceLamps = useMemo(
     () => aggregateDeviceLamps(deviceLampSessions, {
       runningSessionIds: displayRunningSessionIds,
@@ -1731,21 +1721,12 @@ function ExpandedView({
       .filter(session => matchesPluginSessionSource(session, filter.pluginSources)),
     [statusIndependentSidebarSessions, inboxFilter, taskCreatorIndex, filter.pluginSources, inboxHideAttentionSignals],
   );
-  const inboxSourceSessions = useMemo(() => {
-    if (dedupeInboxNestedTasks) {
-      let anyOmitted = false;
-      for (const session of baseInboxSourceSessions) {
-        if (alreadyShownWithPartner(session)) {
-          anyOmitted = true;
-          break;
-        }
-      }
-      if (anyOmitted) {
-        return baseInboxSourceSessions.filter((session) => !alreadyShownWithPartner(session));
-      }
-    }
-    return baseInboxSourceSessions;
-  }, [baseInboxSourceSessions, alreadyShownWithPartner, dedupeInboxNestedTasks]);
+  const inboxSourceSessions = useMemo(
+    () => dedupeInboxNestedTasks
+      ? omitTasksShownWithPartner(baseInboxSourceSessions, nestedTaskKeys)
+      : baseInboxSourceSessions,
+    [baseInboxSourceSessions, nestedTaskKeys, dedupeInboxNestedTasks],
+  );
   const isInboxTeammateTask = isTeammateOwnInboxTask;
   const inboxGroups = useProjectGroups(inboxSourceSessions, projectAliases.aliases, true,
     undefined, localPlatform, undefined, projectAliasMembers);

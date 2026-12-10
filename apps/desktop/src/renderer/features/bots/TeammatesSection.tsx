@@ -22,6 +22,7 @@ import {
   type SidebarPartnerDescriptor,
 } from './useBotWorkspaceData';
 import { openBotGlanceTab, useActiveBotGlanceTaskId } from '@/features/right-sidebar/lib/openBotGlanceTab';
+import { partnerShownTaskKeys } from '@/features/cc-agent/lib/partnerShownTasks';
 import {
   Check,
   CircleUserRound,
@@ -620,18 +621,10 @@ export function TeammatesSection({ onNestedTaskKeys, inboxNow, onTaskAction, onC
     return keys;
   }, [nestedTasksByGroup]);
   const nestedTasksByPartner = useBotNestedTasksMap(nestedPartners, groupOwnedSessionKeys);
-  const visibleNestedTaskKeys = JSON.stringify([...new Set([
-    ...[...nestedTasksByPartner.values()].flatMap((summary) =>
-      [...summary.allTasks, ...summary.sidebarTasks]
-        .filter(({ session }) => session.status !== 'archived' && session.status !== 'deleted' && !session.pinnedAt)
-        .map(({ session }) => `${session.deviceLinkDeviceId ?? ''}:${session.id}`),
-    ),
-    ...[...nestedTasksByGroup.values()].flatMap((summary) =>
-      summary.sidebarTasks
-        .filter(({ session }) => !session.pinnedAt)
-        .map(({ session }) => `${session.deviceLinkDeviceId ?? ''}:${session.id}`),
-    ),
-  ])].sort());
+  const visibleNestedTaskKeys = JSON.stringify(partnerShownTaskKeys([
+    ...nestedTasksByPartner.values(),
+    ...nestedTasksByGroup.values(),
+  ]));
   useLayoutEffect(() => {
     onNestedTaskKeys?.(new Set(JSON.parse(visibleNestedTaskKeys) as string[]));
   }, [onNestedTaskKeys, visibleNestedTaskKeys]);
