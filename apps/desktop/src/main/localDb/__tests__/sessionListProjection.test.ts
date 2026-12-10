@@ -410,6 +410,7 @@ describe('session list projection backfill SQL', () => {
         );
         CREATE TABLE plugin_task_requests (
           id TEXT PRIMARY KEY,
+          plugin_id TEXT NOT NULL DEFAULT '',
           operation TEXT NOT NULL,
           payload TEXT NOT NULL
         );
@@ -432,6 +433,11 @@ describe('session list projection backfill SQL', () => {
 
       insertSession.run('plugin-improject-only', 'plugin');
       insertReceipt.run('plugin-improject-only', 'create', JSON.stringify({ imProject: '/repo' }));
+
+      insertSession.run('chrome-side-panel-project', 'plugin');
+      sqlite
+        .prepare('INSERT INTO plugin_task_requests (id, plugin_id, operation, payload) VALUES (?, ?, ?, ?)')
+        .run('chrome-side-panel-project', '_ns__local__my-browser', 'create', JSON.stringify({ imProject: '/repo' }));
 
       insertSession.run('plugin-ordinary', 'plugin');
       insertReceipt.run('plugin-ordinary', 'create', JSON.stringify({ title: 'Code review' }));
@@ -465,6 +471,7 @@ describe('session list projection backfill SQL', () => {
 
       expect(byId.get('plugin-wechat')).toBe('wechat');
       expect(byId.get('plugin-improject-only')).toBe('im');
+      expect(byId.get('chrome-side-panel-project')).toBeNull();
       expect(byId.get('plugin-ordinary')).toBeNull();
       expect(byId.get('official-slack')).toBe('slack');
       expect(byId.get('desktop-takeover')).toBeNull();

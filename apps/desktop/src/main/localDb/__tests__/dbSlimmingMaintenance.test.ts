@@ -1232,6 +1232,7 @@ describe('discardCancelledDbSlimmingMaintenance', () => {
         );
         CREATE TABLE plugin_task_requests (
           id TEXT PRIMARY KEY,
+          plugin_id TEXT NOT NULL DEFAULT '',
           operation TEXT NOT NULL,
           payload TEXT NOT NULL
         );

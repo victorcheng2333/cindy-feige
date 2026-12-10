@@ -69,7 +69,8 @@ export const SESSION_LIST_IM_CHANNEL_SQL = `(
       NULLIF(trim(sessions.im_channel), ''),
       (
         SELECT CASE
-          WHEN json_valid(r.payload) AND json_extract(r.payload, '$.imProject') IS NOT NULL THEN 'im'
+          WHEN json_valid(r.payload) AND json_extract(r.payload, '$.imProject') IS NOT NULL
+            AND substr(r.plugin_id, -12) <> '__my-browser' THEN 'im'
         END
         FROM plugin_task_requests r
         WHERE r.id = sessions.id AND r.operation = 'create'
