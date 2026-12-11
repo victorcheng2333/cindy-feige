@@ -88,6 +88,7 @@ private struct HoldToTalkColors {
   let border: Color
   let accent: Color
   let onAccent: Color
+  let danger: Color
   let dark: Bool
 
   init(_ palette: HoldToTalkPalette) {
@@ -99,10 +100,12 @@ private struct HoldToTalkColors {
     border = Color(uiColor: palette.border)
     accent = Color(uiColor: palette.accent)
     onAccent = Color(uiColor: palette.onAccent)
+    danger = Color(uiColor: palette.danger)
     dark = palette.dark
   }
 
-  var shadow: Color { .black.opacity(dark ? 0.35 : 0.08) }
+  var shadow: Color { .black.opacity(dark ? 0.4 : 0.14) }
+  var softShadow: Color { .black.opacity(dark ? 0.3 : 0.06) }
 }
 
 @available(iOS 26.0, *)
@@ -118,70 +121,80 @@ struct HoldToTalkOverlay: View {
     let colors = HoldToTalkColors(controller.palette)
     let strings = controller.strings
     let interactiveTap = controller.tapMode && !controller.closing
+    let settledIn = shown || reduceMotion
+    let cancelling = zone == .cancel && !controller.tapMode
     ZStack(alignment: .bottom) {
-      (reduceTransparency ? colors.background : colors.background.opacity(colors.dark ? 0.8 : 0.72))
+      (reduceTransparency ? colors.background : colors.background.opacity(colors.dark ? 0.82 : 0.7))
         .ignoresSafeArea()
         .accessibilityHidden(true)
       VStack(spacing: 0) {
         Spacer(minLength: 80)
         HoldToTalkBubble(settled: controller.heldText ?? voice.transcript.settled,
                          pending: controller.heldText == nil ? voice.transcript.pending : "",
-                         level: controller.held ? 0 : voice.level,
+                         level: controller.held || controller.closing ? 0 : voice.level,
                          preparing: controller.heldText == nil && voice.phase == .preparing,
-                         cancelling: zone == .cancel,
+                         cancelling: cancelling,
                          closing: controller.closing,
                          colors: colors, strings: strings)
-          .padding(.horizontal, 24)
-        Text(controller.hint)
-          .font(.subheadline.weight(.medium))
-          .monospacedDigit()
-          .foregroundStyle(colors.secondary)
-          .contentTransition(.opacity)
-          .padding(.top, 16)
-          .accessibilityIdentifier("holdToTalk.hint")
-        HStack {
-          HoldToTalkZoneButton(title: strings.cancel, symbol: "xmark", active: zone == .cancel, tapMode: interactiveTap, colors: colors) {
+          .padding(.horizontal, 28)
+          .scaleEffect(settledIn ? 1 : 0.82, anchor: .bottom)
+          .opacity(settledIn ? 1 : 0)
+        HStack(alignment: .bottom) {
+          HoldToTalkZoneButton(title: strings.cancel, symbol: "xmark", lit: zone == .cancel ? colors.danger : nil,
+                               tapMode: interactiveTap, colors: colors) {
             controller.choose(.cancel)
           }
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.cancelFrame = $0 }
           .accessibilityIdentifier("holdToTalk.cancel")
           Spacer()
-          HoldToTalkZoneButton(title: strings.edit, symbol: "pencil", active: zone == .edit, tapMode: interactiveTap, colors: colors) {
+          HoldToTalkZoneButton(title: strings.edit, symbol: "pencil", lit: zone == .edit ? colors.accent : nil,
+                               tapMode: interactiveTap, colors: colors) {
             controller.choose(.edit)
           }
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.editFrame = $0 }
           .accessibilityIdentifier("holdToTalk.edit")
         }
-        .padding(.horizontal, 40)
-        .padding(.top, 34)
-        .padding(.bottom, 24)
-        HoldToTalkSendArc(active: zone == .send, level: controller.held ? 0 : voice.level, tapMode: interactiveTap,
+        .padding(.horizontal, 36)
+        .padding(.top, 44)
+        .opacity(settledIn ? 1 : 0)
+        .offset(y: settledIn ? 0 : 16)
+        Text(controller.hint)
+          .font(.subheadline.weight(.semibold))
+          .monospacedDigit()
+          .foregroundStyle(cancelling ? colors.danger : colors.secondary)
+          .contentTransition(.opacity)
+          .padding(.top, 22)
+          .padding(.bottom, 14)
+          .accessibilityIdentifier("holdToTalk.hint")
+        HoldToTalkSendArc(active: zone == .send || controller.tapMode, tapMode: interactiveTap,
                           colors: colors, strings: strings) {
           controller.choose(.send)
         }
+        .offset(y: settledIn ? 0 : 56)
       }
-      .offset(y: shown || reduceMotion ? 0 : 24)
     }
     .animation(.snappy(duration: 0.2), value: zone)
     .animation(.smooth(duration: 0.2), value: controller.closing)
-    .sensoryFeedback(.selection, trigger: zone)
-    .onAppear { withAnimation(.smooth(duration: 0.22)) { shown = true } }
+    .sensoryFeedback(trigger: zone) { _, next in
+      next == .send ? .selection : .impact(weight: .light)
+    }
+    .onAppear { withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) { shown = true } }
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isModal)
   }
 }
 
 @available(iOS 26.0, *)
-private struct HoldToTalkSurface<S: InsettableShape>: ViewModifier {
-  let shape: S
-  let colors: HoldToTalkColors
-  var lit = false
-
-  func body(content: Content) -> some View {
-    content
-      .background(lit ? colors.accent : colors.raised, in: shape)
-      .overlay(shape.strokeBorder(colors.border, lineWidth: lit ? 0 : 0.5))
-      .shadow(color: colors.shadow, radius: 18, y: 6)
+private struct HoldToTalkBubbleTail: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+    path.addQuadCurve(to: CGPoint(x: rect.midX, y: rect.maxY),
+                      control: CGPoint(x: rect.midX - rect.width * 0.12, y: rect.minY + rect.height * 0.35))
+    path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY),
+                      control: CGPoint(x: rect.midX + rect.width * 0.12, y: rect.minY + rect.height * 0.35))
+    path.closeSubpath()
+    return path
   }
 }
 
@@ -198,45 +211,61 @@ private struct HoldToTalkBubble: View {
   @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 18
 
   private var empty: Bool { settled.isEmpty && pending.isEmpty }
+  private var fill: Color { cancelling ? colors.danger : colors.accent }
+  private var ink: Color { colors.onAccent }
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
     Group {
       if preparing, empty {
         HStack(spacing: 10) {
-          ProgressView().tint(colors.secondary)
-          Text(strings.preparing).foregroundStyle(colors.secondary)
+          ProgressView().tint(ink)
+          Text(strings.preparing).foregroundStyle(ink)
         }
-        .font(.callout)
-        .padding(.horizontal, 20).padding(.vertical, 16)
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 22).padding(.vertical, 18)
       } else if empty {
-        HoldToTalkLevelBars(level: level, color: colors.text)
-          .padding(.horizontal, 26).padding(.vertical, 18)
+        HoldToTalkWaveform(level: level, color: ink, count: 15, height: 30, mirrored: true)
+          .padding(.horizontal, 30).padding(.vertical, 18)
       } else {
-        ScrollView {
-          Text("\(Text(settled).foregroundStyle(colors.text))\(Text(pending).foregroundStyle(colors.tertiary))")
-            .font(.system(size: textSize))
-            .lineSpacing(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.vertical, 16)
-        }
-        .defaultScrollAnchor(.bottom)
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 260)
-        .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .bottomTrailing) {
-          if closing, !cancelling {
-            ProgressView().controlSize(.small).tint(colors.secondary).padding(10)
-              .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 12) {
+          ScrollView {
+            Text("\(Text(settled).foregroundStyle(ink))\(Text(pending).foregroundStyle(ink.opacity(0.6)))")
+              .font(.system(size: textSize, weight: .medium))
+              .lineSpacing(7)
+              .frame(maxWidth: .infinity, alignment: .leading)
           }
+          .defaultScrollAnchor(.bottom)
+          .scrollBounceBehavior(.basedOnSize)
+          .frame(maxHeight: 240)
+          .fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: 8) {
+            HoldToTalkWaveform(level: level, color: ink.opacity(0.75), count: 11, height: 14, mirrored: false)
+            Spacer(minLength: 0)
+            if closing, !cancelling {
+              ProgressView().controlSize(.small).tint(ink).accessibilityHidden(true)
+            }
+          }
+          .frame(height: 16)
         }
+        .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 14)
       }
     }
-    .modifier(HoldToTalkSurface(shape: shape, colors: colors))
-    .opacity(cancelling ? 0.4 : 1)
-    .scaleEffect(cancelling ? 0.97 : 1)
+    .background(alignment: .bottom) {
+      ZStack(alignment: .bottom) {
+        shape.fill(fill)
+        HoldToTalkBubbleTail()
+          .fill(fill)
+          .frame(width: 22, height: 11)
+          .offset(y: 10)
+      }
+    }
+    .compositingGroup()
+    .shadow(color: colors.shadow, radius: 22, y: 10)
+    .scaleEffect(cancelling ? 0.96 : 1, anchor: .bottom)
     .frame(maxWidth: empty ? nil : .infinity, alignment: .center)
-    .animation(.smooth(duration: 0.18), value: empty)
+    .animation(.smooth(duration: 0.2), value: empty)
+    .animation(.snappy(duration: 0.18), value: cancelling)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(empty ? (preparing ? strings.preparing : strings.listening) : settled + pending)
     .accessibilityIdentifier("holdToTalk.text")
@@ -244,21 +273,44 @@ private struct HoldToTalkBubble: View {
 }
 
 @available(iOS 26.0, *)
-private struct HoldToTalkLevelBars: View {
+private struct HoldToTalkWaveform: View {
   let level: Float
   let color: Color
-  private let weights: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
+  let count: Int
+  let height: CGFloat
+  let mirrored: Bool
+  @State private var samples: [Float] = []
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var historyLength: Int { mirrored ? count / 2 + 1 : count }
+
+  private func value(at index: Int) -> Float {
+    if reduceMotion { return level }
+    let history = samples.isEmpty ? Array(repeating: Float(0), count: historyLength) : samples
+    let position = mirrored ? historyLength - 1 - abs(index - count / 2) : index
+    return history[max(0, min(position, history.count - 1))]
+  }
 
   var body: some View {
-    HStack(spacing: 4) {
-      ForEach(weights.indices, id: \.self) { index in
+    HStack(spacing: height > 20 ? 4 : 3) {
+      ForEach(0..<count, id: \.self) { index in
+        let barWidth: CGFloat = height > 20 ? 4 : 3
         Capsule()
           .fill(color)
-          .frame(width: 4, height: 6 + 18 * weights[index] * CGFloat(max(0.08, min(level, 1))))
+          .frame(width: barWidth, height: max(barWidth, height * CGFloat(max(0.14, min(value(at: index), 1)))))
       }
     }
-    .frame(height: 26)
-    .animation(.smooth(duration: 0.12), value: level)
+    .frame(height: height)
+    .animation(.smooth(duration: 0.12), value: samples)
+    .onAppear { samples = Array(repeating: 0, count: historyLength) }
+    .onChange(of: level) { _, next in
+      guard !reduceMotion else { return }
+      var history = samples.count == historyLength ? samples : Array(repeating: 0, count: historyLength)
+      history.removeFirst()
+      history.append(next)
+      samples = history
+    }
+    .accessibilityHidden(true)
   }
 }
 
@@ -266,24 +318,28 @@ private struct HoldToTalkLevelBars: View {
 private struct HoldToTalkZoneButton: View {
   let title: String
   let symbol: String
-  let active: Bool
+  let lit: Color?
   let tapMode: Bool
   let colors: HoldToTalkColors
   let action: () -> Void
-  @ScaledMetric(relativeTo: .body) private var side: CGFloat = 72
+  @ScaledMetric(relativeTo: .body) private var side: CGFloat = 66
 
   var body: some View {
-    let size = min(side, 88)
-    let label = VStack(spacing: 10) {
+    let size = min(side, 84)
+    let active = lit != nil
+    let label = VStack(spacing: 12) {
       Image(systemName: symbol)
-        .font(.system(size: size * 0.36, weight: .semibold))
-        .foregroundStyle(active ? colors.onAccent : colors.text)
+        .font(.system(size: size * 0.34, weight: .semibold))
+        .foregroundStyle(active ? colors.onAccent : colors.secondary)
         .frame(width: size, height: size)
-        .modifier(HoldToTalkSurface(shape: Circle(), colors: colors, lit: active))
-        .scaleEffect(active ? 1.12 : 1)
+        .background(lit ?? colors.raised, in: Circle())
+        .overlay(Circle().strokeBorder(colors.border, lineWidth: active ? 0 : 0.5))
+        .shadow(color: active ? colors.shadow : colors.softShadow, radius: active ? 16 : 10, y: active ? 6 : 3)
+        .scaleEffect(active ? 1.2 : 1)
       Text(title)
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(active ? colors.text : colors.secondary)
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(active ? (lit ?? colors.text) : colors.tertiary)
+        .offset(y: active ? 6 : 0)
     }
     if tapMode {
       Button(action: action) { label }.buttonStyle(.plain).accessibilityLabel(title)
@@ -296,7 +352,6 @@ private struct HoldToTalkZoneButton: View {
 @available(iOS 26.0, *)
 private struct HoldToTalkSendArc: View {
   let active: Bool
-  let level: Float
   let tapMode: Bool
   let colors: HoldToTalkColors
   let strings: HoldToTalkStrings
@@ -306,12 +361,11 @@ private struct HoldToTalkSendArc: View {
     GeometryReader { proxy in
       let width = proxy.size.width
       Ellipse()
-        .fill(colors.raised)
+        .fill(active ? colors.raised : colors.background)
         .overlay(Ellipse().strokeBorder(colors.border, lineWidth: 0.5))
-        .shadow(color: colors.shadow, radius: 24, y: -2)
-        .frame(width: width * 1.8, height: proxy.size.height * 2.2)
-        .position(x: width / 2, y: proxy.size.height * 1.1)
-        .opacity(active ? 1 : 0.6)
+        .shadow(color: active ? colors.shadow : colors.softShadow, radius: 28, y: -4)
+        .frame(width: width * 1.9, height: proxy.size.height * 2.3)
+        .position(x: width / 2, y: proxy.size.height * 1.15)
         .overlay(alignment: .top) {
           Group {
             if tapMode {
@@ -323,13 +377,16 @@ private struct HoldToTalkSendArc: View {
               }
               .foregroundStyle(colors.text)
             } else {
-              HoldToTalkWaveform(level: level, color: active ? colors.text : colors.tertiary)
+              Image(systemName: "waveform")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(active ? colors.text : colors.tertiary)
+                .scaleEffect(active ? 1 : 0.9)
             }
           }
-          .padding(.top, 50)
+          .padding(.top, 44)
         }
     }
-    .frame(height: 140)
+    .frame(height: 132)
     .ignoresSafeArea(edges: .bottom)
     .contentShape(Rectangle())
     .onTapGesture { if tapMode { action() } }
@@ -338,33 +395,5 @@ private struct HoldToTalkSendArc: View {
     .accessibilityAddTraits(tapMode ? .isButton : [])
     .accessibilityAction { if tapMode { action() } }
     .accessibilityIdentifier("holdToTalk.send")
-  }
-}
-
-@available(iOS 26.0, *)
-private struct HoldToTalkWaveform: View {
-  let level: Float
-  let color: Color
-  static let count = 25
-  @State private var samples = Array(repeating: Float(0.06), count: HoldToTalkWaveform.count)
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  var body: some View {
-    HStack(spacing: 3) {
-      ForEach(samples.indices, id: \.self) { index in
-        let value = reduceMotion ? level : samples[index]
-        Capsule()
-          .fill(color.opacity(0.35 + 0.65 * Double(index) / Double(Self.count - 1)))
-          .frame(width: 3, height: 4 + 26 * CGFloat(max(0.06, min(value, 1))))
-      }
-    }
-    .frame(height: 30)
-    .animation(.smooth(duration: 0.1), value: samples)
-    .onChange(of: level) { _, next in
-      guard !reduceMotion else { return }
-      samples.removeFirst()
-      samples.append(next)
-    }
-    .accessibilityHidden(true)
   }
 }

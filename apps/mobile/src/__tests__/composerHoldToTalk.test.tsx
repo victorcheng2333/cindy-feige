@@ -60,6 +60,7 @@ vi.mock('@/theme', () => ({
       border: 'rgba(56, 56, 56, 0.62)',
       cta: '#EDEDED',
       ctaText: '#121212',
+      destructive: '#F43D3F',
     },
   }),
 }));
@@ -147,7 +148,7 @@ it('hands the native view the theme, the speech locale and seconds placeholders 
       secondsLeft: 'composer.holdToTalk.secondsLeft:{count}',
       tapLimitReached: 'composer.holdToTalk.tapLimitReached:{count}',
     },
-    palette: { dark: true, background: 0x121212, text: 0xEDEDED, onAccent: 0x121212 },
+    palette: { dark: true, background: 0x121212, text: 0xEDEDED, onAccent: 0x121212, danger: 0xF43D3F },
   });
 });
 

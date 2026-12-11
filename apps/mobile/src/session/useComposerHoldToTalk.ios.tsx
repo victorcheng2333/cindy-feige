@@ -157,6 +157,7 @@ export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: C
       ['border', colors.border],
       ['accent', colors.cta],
       ['onAccent', colors.ctaText],
+      ['danger', colors.destructive],
     ];
     const result: Record<string, number | boolean> = { dark: mode === 'dark' };
     for (const [key, value] of entries) {
