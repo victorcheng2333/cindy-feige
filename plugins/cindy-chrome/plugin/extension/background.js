@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','youtube-transcript.js','site-captions.js','chat-service.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;

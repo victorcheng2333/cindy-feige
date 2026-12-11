@@ -2,7 +2,7 @@
 <html><head><meta charset="utf-8"><title>sidepanel harness</title></head>
 <body>
 <pre id="result">RUNNING</pre>
-<script src="../../plugin/extension/chat-service.js"></script>
+<script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
 let projectsOn=false;
@@ -11,7 +11,7 @@ const listeners={activated:[],updated:[],message:[]};
 const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[],callsAsked=[];
 const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.keys(store)))if(k in store)out[k]=structuredClone(store[k]);return out;};
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
-let answerDelay=1500,oneImage=false,cancelFails=false;
+let answerDelay=1500,oneImage=false,cancelFails=false,oldQuotes=false;
 const live=new Map();
 // The background's chat service, with a fake Cindy behind it.
 const transcripts={},pdfTexts={},pdfBudgets=[];
@@ -21,7 +21,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
+  config:async()=>({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -159,6 +159,9 @@ const checks=[];const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+
 async function type(f,text){const q=f.contentDocument.getElementById('question');q.value=text;q.dispatchEvent(new Event('input'));await wait(20);}
 // real-wait: a picture is decoded and re-encoded off the page's clock, so the check polls for its result
 async function until(test,tries=1500){for(let i=0;i<tries&&!test();i++)await wait(10);return test();}
+// The quotes a question carried: the list ahead of the page text, under the mark its context names.
+const sentQuotes=r=>{const q=JSON.parse(r.context||'{}').quotes;if(!q)return null;const head='[cindy-quotes '+q.mark+']';return r.text.startsWith(head)?{list:JSON.parse(r.text.slice(head.length,head.length+q.length)),page:r.text.slice(head.length+q.length+1)}:null;};
+const chips=(f,where='#context')=>[...f.contentDocument.querySelectorAll(where+' .quote-chip')].map(c=>c.querySelector('.quote-chip-text').textContent+(c.classList.contains('live')?' (live)':''));
 async function submit(f,text){await type(f,text);f.contentDocument.getElementById('composer').requestSubmit();await wait(80);}
 (async()=>{
   try{
@@ -225,9 +228,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     activate(1);await wait(300);
     // A quote from the page shows above the box and goes with the question.
     await service.quote({...tabs[1]},'A quoted passage from the page');await wait(100);
-    check('quote shows as a chip',d().querySelector('.chip.quote .chip-text')?.textContent==='A quoted passage from the page',d().getElementById('context').textContent);
+    check('quote shows as a pill',JSON.stringify(chips(f))==='["A quoted passage from the page"]'&&!!d().querySelector('#context .quote-chip .quote-close'),d().getElementById('context').innerHTML.slice(0,300));
     await submit(f,'What does it mean?');
-    check('quote goes with the question',JSON.parse(requests.at(-1).request.context).quote==='A quoted passage from the page'&&!!d().querySelector('.user-quote')&&!d().querySelector('.chip.quote'),requests.at(-1).request.context);
+    {const sent=sentQuotes(requests.at(-1).request);
+    check('quote goes with the question as a list ahead of the page text',JSON.stringify(sent?.list)==='["A quoted passage from the page"]'&&sent.page.startsWith('Readable text')&&!('quote' in JSON.parse(requests.at(-1).request.context))&&requests.at(-1).request.instruction==='What does it mean?',requests.at(-1).request.text.slice(0,200));
+    check('the sent question shows its quote as a pill and the box is empty again',JSON.stringify(chips(f,'.turn.user:nth-last-child(1 of .turn.user) .user-quotes'))==='["A quoted passage from the page"]'&&!chips(f).length,[...d().querySelectorAll('.turn.user')].at(-1)?.innerHTML.slice(0,300));}
     await wait(answerDelay+200);
     // Continue in Cindy opens this chat's own task.
     check('continue in Cindy offered once answered',!$('continue').hidden,'hidden');
@@ -348,19 +353,31 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a page with no text and nothing added still goes, with a placeholder Cindy accepts',last.pageless!==true&&last.request.text==='-'&&last.request.source?.url==='https://a.example/page'&&JSON.parse(last.request.context).tab?.id===1,JSON.stringify({pageless:last.pageless,text:last.request.text,src:last.request.source}));
     delete tabs[1].empty;
     await wait(answerDelay+200);
-    // A selection on the page becomes the quote while the panel shows that tab, and leaves with it.
+    // A selection on the page shows as one more quote while the panel shows that tab, and leaves with it.
     await service.selection(1,'live selected text');await wait(80);
-    check('the page selection shows as a quote',d().querySelector('.chip.quote .chip-text')?.textContent==='live selected text',$('context').textContent);
+    check('the page selection shows as a quote marked as the selection',JSON.stringify(chips(f))==='["live selected text (live)"]',$('context').textContent);
     await service.selection(1,'');await wait(80);
-    check('clearing the selection removes the quote',!d().querySelector('.chip.quote'),$('context').textContent);
+    check('clearing the selection removes the quote',!chips(f).length,$('context').textContent);
     await service.selection(1,'again selected');await wait(80);
-    d().querySelector('.chip.quote .chip-close').click();await wait(80);
-    await service.selection(1,'again selected');await wait(80);
-    check('a removed quote does not come straight back',!d().querySelector('.chip.quote'),$('context').textContent);
+    d().querySelector('#context .quote-chip .quote-close').click();
+    check('removing a quote takes it off at once',!chips(f).length,$('context').textContent);
+    await wait(80);await service.selection(1,'again selected');await wait(80);
+    check('a removed quote does not come straight back',!chips(f).length,$('context').textContent);
     await service.quote({...tabs[1]},'asked with the button');await wait(80);
     await service.selection(1,'a later selection');await wait(80);
-    check('a quote added with the button is not replaced by a selection',d().querySelector('.chip.quote .chip-text')?.textContent==='asked with the button',$('context').textContent);
-    d().querySelector('.chip.quote .chip-close').click();await wait(80);
+    check('quotes added and the page selection sit side by side, added ones first',JSON.stringify(chips(f))==='["asked with the button","a later selection (live)"]',JSON.stringify(chips(f)));
+    await service.quote({...tabs[1]},'a second passage');await wait(80);
+    check('"Ask Cindy" adds another quote rather than replacing one',JSON.stringify(chips(f))==='["asked with the button","a second passage","a later selection (live)"]',JSON.stringify(chips(f)));
+    // Backspace in an empty box takes off the last quote, one per press.
+    $('question').value='';$('question').focus();
+    const backspace=()=>{const e=new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true});$('question').dispatchEvent(e);return e.defaultPrevented;};
+    const firstPress=backspace();
+    check('Backspace in an empty box removes the last quote',firstPress&&JSON.stringify(chips(f))==='["asked with the button","a second passage"]',JSON.stringify(chips(f)));
+    backspace();await wait(80);
+    check('each Backspace removes one more, and the background agrees',JSON.stringify(chips(f))==='["asked with the button"]'&&JSON.stringify(service._chats.get(service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1))?.id)?.quotes.map(q=>q.text))==='["asked with the button"]',JSON.stringify(chips(f)));
+    $('question').value='typed';const typedBack=backspace();
+    check('Backspace with text in the box edits the text, not the quotes',!typedBack&&chips(f).length===1,'');
+    $('question').value='';backspace();await wait(80);
     // A screenshot of the page goes with the next question and stays as a small preview on it.
     $('attach').click();await wait(50);
     const shotItem=[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('截取当前页面'));
@@ -395,15 +412,91 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'**注意：**这是重点，**“引用”**内容\n\nx**(n+1)**y\n\n**`**kwargs`**');await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: 注意'));
     const lastMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1);
     check('Chinese bold around punctuation renders as bold',[...(lastMd?.querySelectorAll('strong')||[])].map(n=>n.textContent).join('|')==='注意：|“引用”|**kwargs'&&lastMd.textContent.includes('x**(n+1)**y'),lastMd?.innerHTML.slice(0,300));
-    // Text picked in an answer can be quoted into the next question, like the app's selection quote.
+    // Text picked in the chat can be added to the next question, like the app's selection quote.
     await until(()=>!d().querySelector('.assistant-live'));await wait(600);
-    const walker=d().createTreeWalker([...d().querySelectorAll('#messages .message.assistant .md')].at(-1),NodeFilter.SHOW_TEXT);let answerText=walker.nextNode();while(answerText&&answerText.textContent.trim().length<9)answerText=walker.nextNode();
-    const pick=d().createRange();pick.setStart(answerText,0);pick.setEnd(answerText,Math.min(9,answerText.textContent.length));
-    d().getSelection().removeAllRanges();d().getSelection().addRange(pick);await until(()=>!d().querySelector('.answer-quote').hidden);
-    check('picking text in an answer offers to quote it',!d().querySelector('.answer-quote').hidden&&d().querySelector('.answer-quote').textContent==='引用',d().querySelector('.answer-quote')?.outerHTML.slice(0,160));
-    const pickedText=d().getSelection().toString().trim();d().querySelector('.answer-quote').click();await wait(80);
-    check('the quote goes into the next question',d().querySelector('.chip.quote .chip-text')?.textContent===pickedText&&d().querySelector('.answer-quote').hidden&&d().activeElement===$('question'),JSON.stringify({chip:d().querySelector('.chip.quote .chip-text')?.textContent,pickedText}));
-    d().querySelector('.chip.quote .chip-close').click();await wait(60);
+    {
+      const bar=()=>d().querySelector('.selection-quote'),shown=()=>bar()&&!bar().hidden;
+      const textIn=node=>{const w=d().createTreeWalker(node,NodeFilter.SHOW_TEXT);let t=w.nextNode();while(t&&t.textContent.trim().length<9)t=w.nextNode();return t;};
+      const select=(a,ao,b,bo)=>{const r=d().createRange();r.setStart(a,ao);r.setEnd(b,bo);d().getSelection().removeAllRanges();d().getSelection().addRange(r);return r;};
+      const letGo=async()=>{d().dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));await wait(60);};
+      const answerText=textIn([...d().querySelectorAll('#messages .message.assistant .md')].at(-1));
+      const pick=select(answerText,0,answerText,Math.min(9,answerText.textContent.length));await wait(120);
+      check('picking text does not offer anything until the mouse is let go',!shown(),bar()?.outerHTML.slice(0,160));
+      await letGo();
+      check('letting go offers "Add to chat" like the app',shown()&&bar().textContent==='添加到对话'&&!!bar().querySelector('svg'),bar()?.outerHTML.slice(0,200));
+      {const b=bar().getBoundingClientRect(),end=pick.getClientRects(),edge=end[end.length-1],list=$('messages').getBoundingClientRect(),foot=d().querySelector('footer').getBoundingClientRect();
+      check('the button sits where the pick ends, inside the chat and clear of the box',Math.abs((b.left+b.right)/2-Math.min(Math.max(edge.right,b.width/2+8),400-b.width/2-8))<2&&b.top>=list.top&&b.bottom<=foot.top&&(b.bottom<=edge.top||b.top>=edge.bottom),JSON.stringify({b,edge,top:list.top,foot:foot.top}));}
+      $('messages').dispatchEvent(new Event('scroll'));
+      check('scrolling hides the button',!shown(),'');
+      await letGo();f.contentWindow.dispatchEvent(new Event('resize'));
+      check('resizing hides the button',!shown(),'');
+      await letGo();d().getSelection().removeAllRanges();await wait(20);
+      check('clearing the selection hides the button',!shown(),'');
+      // Near the bottom of the chat the button goes above the pick, never over the box.
+      const lastAnswer=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1),lastText=(()=>{const w=d().createTreeWalker(lastAnswer,NodeFilter.SHOW_TEXT);let t,n;while((n=w.nextNode()))if(n.textContent.trim())t=n;return t;})();
+      $('messages').scrollTop=$('messages').scrollHeight;await wait(30);
+      select(lastText,0,lastText,lastText.textContent.length);await letGo();
+      {const b=bar().getBoundingClientRect(),foot=d().querySelector('footer').getBoundingClientRect();check('at the bottom of the chat the button stays clear of the box',shown()&&b.bottom<=foot.top+.5,JSON.stringify({b,foot:foot.top}));}
+      // Adding shows the pill at once, puts the caret at the end of what is typed, and keeps the layout.
+      $('question').value='draft before';$('question').dispatchEvent(new Event('input'));
+      select(answerText,0,answerText,Math.min(9,answerText.textContent.length));await letGo();
+      const pickedText=d().getSelection().toString().trim();const before=$('messages').getBoundingClientRect().height;
+      bar().querySelector('button').click();
+      check('the quote shows as a pill at once, without waiting for the background',JSON.stringify(chips(f))===JSON.stringify([pickedText])&&!shown()&&d().getSelection().isCollapsed,JSON.stringify({chips:chips(f),pickedText}));
+      check('the box takes the keyboard with the caret at the end',d().activeElement===$('question')&&$('question').selectionStart===$('question').value.length&&$('question').selectionEnd===$('question').value.length,$('question').selectionStart+'/'+$('question').value.length);
+      await wait(80);
+      check('the pill row changes the chat height by no more than one row',before-$('messages').getBoundingClientRect().height<=34,before+' -> '+$('messages').getBoundingClientRect().height);
+      check('the background keeps the same quote under the same id',JSON.stringify(chips(f))===JSON.stringify([pickedText])&&d().querySelectorAll('#context .quote-chip').length===1,JSON.stringify(chips(f)));
+      // A pick across a question and its answer keeps the words and leaves out the buttons, time and model.
+      const userText=textIn([...d().querySelectorAll('#messages .turn.user .user-text')].at(-1));
+      select(userText,0,answerText,Math.min(9,answerText.textContent.length));await letGo();
+      bar().querySelector('button').click();await wait(80);
+      const across=chips(f)[1]||'',acrossFull=service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1)).quotes[1]?.text||'';
+      check('a pick across messages keeps both and leaves out what is not message text',acrossFull.includes(userText.textContent.trim().slice(0,8))&&acrossFull.includes(answerText.textContent.slice(0,9).trim())&&!/test-model|复制|刚刚|分钟/.test(acrossFull)&&/\n/.test(acrossFull),JSON.stringify(acrossFull));
+      check('a pill shows one line of the passage',!across.includes('\n')&&across===acrossFull.replace(/\s+/g,' ').trim(),JSON.stringify(across));
+      // Hovering a pill shows the whole passage after a moment, as in the app.
+      const second=d().querySelectorAll('#context .quote-chip')[1],tipNode=()=>d().querySelector('.quote-tip');
+      second.dispatchEvent(new PointerEvent('pointerenter'));await wait(120);
+      check('the full text waits a moment before showing',tipNode().hidden,'');
+      await wait(250);
+      check('hovering a pill shows the whole passage',!tipNode().hidden&&tipNode().textContent==='“'+acrossFull+'”',tipNode().textContent.slice(0,120));
+      second.dispatchEvent(new PointerEvent('pointerleave'));await wait(150);
+      check('leaving the pill hides it',tipNode().hidden,'');
+      // Each pill can be removed on its own.
+      d().querySelectorAll('#context .quote-chip .quote-close')[0].click();await wait(80);
+      check('removing one pill keeps the others',chips(f).length===1&&chips(f)[0]===across,JSON.stringify(chips(f)));
+      // Sending carries every quote, in order, and the question shows them as pills.
+      select(answerText,0,answerText,Math.min(9,answerText.textContent.length));await letGo();bar().querySelector('button').click();await wait(80);
+      $('question').value='';await submit(f,'Compare these');
+      const sent=sentQuotes(requests.at(-1).request);
+      check('a question carries all its quotes in order',JSON.stringify(sent?.list)===JSON.stringify([acrossFull,pickedText])&&JSON.parse(requests.at(-1).request.context).quotes.mark.length===8,requests.at(-1).request.text.slice(0,300));
+      const askedRow=[...d().querySelectorAll('.turn.user')].at(-1);
+      check('the sent question shows each quote as a pill above its words',JSON.stringify(chips(f,'.turn.user:nth-last-child(1 of .turn.user) .user-quotes'))===JSON.stringify([across,pickedText])&&askedRow.querySelector('.user-quotes').nextElementSibling?.classList.contains('user-text')&&!chips(f).length,askedRow?.innerHTML.slice(0,300));
+      const sentPill=askedRow.querySelector('.user-quotes .quote-chip');sentPill.dispatchEvent(new PointerEvent('pointerenter'));await wait(350);
+      check('a sent quote shows its whole passage on hover',!tipNode().hidden&&tipNode().textContent==='“'+acrossFull+'”',tipNode().textContent.slice(0,120));
+      sentPill.dispatchEvent(new PointerEvent('pointerleave'));await wait(150);
+      check('the chat keeps the quotes of a question',JSON.stringify(localStore.cindyChats.find(c=>c.messages.some(m=>m.text==='Compare these'))?.messages.find(m=>m.text==='Compare these')?.quotes)===JSON.stringify([acrossFull,pickedText]),'');
+      await wait(answerDelay+200);
+      // Regenerating asks with the same quotes; editing brings them back to the box.
+      [...d().querySelectorAll('.message.assistant')].at(-1).querySelector('.meta .icon-button:nth-child(2)').click();await wait(100);
+      check('regenerating sends the same quotes',JSON.stringify(sentQuotes(requests.at(-1).request)?.list)===JSON.stringify([acrossFull,pickedText])&&JSON.parse(requests.at(-1).request.context).regenerate===true,requests.at(-1).request.text.slice(0,200));
+      await wait(answerDelay+200);
+      [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
+      check('editing a question brings its quotes back as pills',JSON.stringify(chips(f))===JSON.stringify([across,pickedText])&&$('question').value==='Compare these',JSON.stringify(chips(f)));
+      // A long pick is cut at 4000 characters with an ellipsis, like the app.
+      for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
+      $('question').value='';await submit(f,'L'.repeat(3995));await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: LLL'));await wait(100);
+      const longMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1),longRange=d().createRange();longRange.selectNodeContents(longMd);
+      d().getSelection().removeAllRanges();d().getSelection().addRange(longRange);await letGo();bar().querySelector('button').click();await wait(80);
+      const longQuote=service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1)).quotes[0]?.text||'';
+      check('a long pick keeps 4000 characters and an ellipsis',longQuote.length===4001&&longQuote.endsWith('…')&&longQuote.startsWith('Answer to: LLL'),longQuote.length+' '+longQuote.slice(-5));
+      for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
+      // A Cindy plugin from before quote lists takes the quotes joined, in its single quote field.
+      oldQuotes=true;await service.quote({...tabs[1]},'first for an old plugin');await service.quote({...tabs[1]},'second for an old plugin');await wait(80);
+      await submit(f,'Old plugin');
+      check('an older plugin gets the quotes joined in its one quote field',JSON.parse(requests.at(-1).request.context).quote==='first for an old plugin\n\nsecond for an old plugin'&&requests.at(-1).request.text.startsWith('Readable text'),requests.at(-1).request.context.slice(0,200));
+      oldQuotes=false;await wait(answerDelay+200);
+    }
     // A failure nothing names still shows its code.
     await submit(f,'This BREAKS');await until(()=>$('status').textContent.includes('错误码'));
     check('an unnamed failure shows its code',$('status').textContent.includes('（错误码：WEIRD_FAILURE）'),$('status').textContent);
@@ -557,6 +650,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a picture in an answer is read through Cindy for this chat',!!d().querySelector('.assistant img.md-image[src^="data:image/png;base64,"]')&&mediaAsked.length===1&&mediaAsked[0].media===true&&JSON.parse(mediaAsked[0].request.context).url==='/work/shot.png',JSON.stringify(mediaAsked[0]?.request));
     d().querySelector('.assistant [data-a=call]')?.click();await wait(900);
     check('a plugin button runs through Cindy for this chat and says so',callsAsked.length===1&&callsAsked[0].media===true&&JSON.parse(callsAsked[0].request.translation).tool==='send'&&JSON.parse(callsAsked[0].request.translation).args.to==='team'&&!d().querySelector('.assistant [data-a=call]')?.hasAttribute('aria-busy'),JSON.stringify([callsAsked[0]?.request,d().querySelector('.assistant [data-a=call]')?.outerHTML]));
+    // A question asked in Cindy with quotes shows them as pills, as the app wrote them.
+    syncReply={ok:true,turns:[{id:'c2',question:'> <!-- cindy-composer-quote -->\n> quoted in Cindy\n> on two lines\n\nWhat about this?',answer:'Sure',at:askedAt+2,answeredAt:askedAt+3}],cursor:'k3'};
+    await wait(5300);
+    {const row=[...d().querySelectorAll('.turn.user')].at(-1);
+    check('a question asked in Cindy with a quote shows the quote as a pill',JSON.stringify([...row.querySelectorAll('.user-quotes .quote-chip-text')].map(n=>n.textContent))==='["quoted in Cindy on two lines"]'&&row.querySelector('.user-text')?.textContent==='What about this?',row?.innerHTML.slice(0,300));}
     syncReply={ok:true,turns:[],cursor:'k2'};
     // What is typed while an answer runs is kept, and comes back when the panel opens again.
     await submit(f,'Long draft answer');await wait(100);
@@ -744,7 +842,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const fresh=await service.quote({id:2,url:'https://b.example/page',title:'Page B'},'a passage from B');await wait(400);
     const restarted=restartWith();await restarted.load();
     const back=restarted._chats.get(fresh);
-    check('a new chat with only a quote survives a restart',!!back&&back.quote==='a passage from B'&&back.quotePinned===true&&back.tabId===2,JSON.stringify(back&&{q:back.quote,p:back.quotePinned,t:back.tabId}));
+    check('a new chat with only a quote survives a restart',!!back&&JSON.stringify(back.quotes.map(q=>q.text))==='["a passage from B"]'&&!back.live&&back.tabId===2,JSON.stringify(back&&{q:back.quotes,l:back.live,t:back.tabId}));
     answerDelay=5000;
     const portA=portPair('cindy-chat');service.connect(portA[1]);portA[0].postMessage({type:'ask',chatId:fresh,question:'asked before the restart'});await wait(500);
     // A question that reached Cindy is read on by its run after a restart, never asked again.
@@ -785,6 +883,14 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const legacy=CindyChatService.create({chrome:{storage:{local:storage(legacyStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
       config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:()=>new Promise(()=>{})});
     await legacy.load();
+    // Chats an earlier version kept had one quote per question and one in the box.
+    const oldQuoteStore={cindyChats:[{id:'legacy-quote',url:'https://c.example/',messages:[{role:'user',text:'asked about it',quote:'an old quoted passage'},{role:'assistant',text:'a'}],created:1,updated:1}],
+      cindyChatComposer:[['legacy-quote',{quote:'kept in the box',quotePinned:true,tabs:[],queue:[{id:'q1',question:'waiting',quote:'quoted while waiting'}]}],['legacy-live',{quote:'a page selection',quotePinned:false,tabs:[],queue:[],url:'https://d.example/',created:1}]]};
+    const oldQuoteService=CindyChatService.create({chrome:{storage:{local:storage(oldQuoteStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:()=>new Promise(()=>{})});
+    await oldQuoteService.load();
+    {const c=oldQuoteService._chats.get('legacy-quote'),live=oldQuoteService._chats.get('legacy-live');
+    check('a quote saved by an earlier version shows on its question, in the box and in the queue',JSON.stringify(c?.messages[0].quotes)==='["an old quoted passage"]'&&!('quote' in c.messages[0])&&JSON.stringify(c.quotes.map(q=>q.text))==='["kept in the box"]'&&JSON.stringify(c.queue[0]?.quotes)==='["quoted while waiting"]'&&live?.live==='a page selection'&&!live.quotes.length,JSON.stringify({m:c?.messages[0],q:c?.quotes,queue:c?.queue,live:live&&{l:live.live,q:live.quotes}}));}
     check('an answer an earlier version marked as run with less keeps that mark',legacy._chats.get('legacy-limited')?.messages.at(-1)?.limited==='review',JSON.stringify(legacy._chats.get('legacy-limited')?.messages.at(-1)));
     // A long chat keeps how it began and what was asked along the way, past the message limit and a restart.
     {

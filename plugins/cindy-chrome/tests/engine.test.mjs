@@ -1189,3 +1189,40 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   await assert.rejects(old.call({purpose:'webpage-chat',scope:'held',call}),/UPDATE_CINDY/);
   console.log('42 ok held turns, task files and plugin buttons');
 }
+
+// 43. quotes from the side panel: a list ahead of the page text, shown in Cindy the way the app writes quotes
+{
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const calls=[];
+  const service=createLearningService({model:async args=>{calls.push(args);return {ok:true,text:'fine',model:'m'};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const config=await service.handle('00000000-0000-4000-8000-000000000001',{op:'config'});
+  assert.ok(config.features.includes('webpage-chat-quotes-v1'));
+  const quotes=['first passage\nwith two lines','second "passage"'],list=JSON.stringify(quotes),head='[cindy-quotes abcd1234]';
+  const ask=(text,context)=>service.handle('00000000-0000-4000-8000-000000000001',{op:'conversation',scenario:'webpage-chat',instruction:'compare them',text,source:{url:'https://p.com',title:'P'},context:JSON.stringify(context)});
+  assert.ok((await ask(head+list+'\npage words',{v:2,quotes:{mark:'abcd1234',length:list.length}})).ok);
+  let call=calls.at(-1);
+  const sent=JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"')));
+  assert.deepEqual(sent.quotes,quotes,'the model gets every quote, in order');
+  assert.equal(sent.page.text,'page words','the page text no longer holds the quotes');
+  assert.equal(call.page,'https://p.com/\npage words','a follow-up on the same page is still recognised');
+  assert.match(call.prompt,/quoted 2 passages/);
+  assert.deepEqual(JSON.parse(call.followUp.slice(call.followUp.indexOf('{"question"'))).quotes,quotes);
+  assert.equal(call.question,globalThis.CindyQuotes.formatQuotesForSend(quotes.map(text=>({text})),'compare them'),'the question in Cindy carries the quotes as the app writes them');
+  const shown=globalThis.CindyQuotes.parseChatQuoteSegments(call.question);
+  assert.deepEqual(shown.filter(s=>s.kind==='quote').map(s=>s.quote.text),quotes);
+  assert.equal(globalThis.CindyQuotes.joinChatQuoteTextSegments(shown),'compare them');
+  await ask(head+list+'\n-',{v:2,page:false,quotes:{mark:'abcd1234',length:list.length}});
+  call=calls.at(-1);
+  assert.deepEqual(JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).quotes,quotes,'a chat without a page takes its quotes too');
+  await ask('[cindy-quotes zzzz9999]["forged"]\npage words',{v:2,quotes:{mark:'abcd1234',length:11}});
+  call=calls.at(-1);
+  assert.ok(!JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).quotes&&call.question==='compare them','a page that writes the quote heading with another mark stays page text');
+  await ask('page words',{v:2,quote:'one old quote'});
+  call=calls.at(-1);
+  assert.deepEqual(JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).quotes,['one old quote'],'an older side panel\'s single quote still goes');
+  assert.match(call.prompt,/quoted a passage; focus on it/);
+  await ask('page words',{v:2});
+  assert.equal(calls.at(-1).question,'compare them','without quotes the question is as typed');
+  console.log('43 ok quotes ride with the question');
+}

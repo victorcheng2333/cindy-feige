@@ -891,7 +891,9 @@
   const pageSelectionText=()=>{
     const s=window.getSelection(),node=s?.anchorNode?.parentElement;
     if(!s||s.isCollapsed||!node||node.closest('input,textarea,[contenteditable],[data-cindy]'))return '';
-    return s.toString().replace(/\s+/g,' ').trim().slice(0,1500);
+    // Like a quote in the app: its lines kept, at most 4000 characters and an ellipsis.
+    const text=s.toString().replace(/\r\n?/g,'\n').replace(/[^\S\n]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+    return text.length>4000?text.slice(0,4000)+'…':text;
   };
   // Only a tab the side panel is showing reports its selection; other tabs never wake the extension.
   let reportedSelection='',selectionReportTimer,selectionFollowed=false;

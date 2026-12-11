@@ -30,6 +30,7 @@ async function bundle(entry, globalName, footer) {
 const style = name => readFileSync(join(packageDir('highlight.js'), 'styles', name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').trim();
 const generated = {
   'rich-answer-core.js': await bundle('vendor-core.ts', 'CindyRichCore'),
+  'chat-quotes.js': await bundle('vendor-quotes.ts', 'CindyQuotes', 'globalThis.CindyQuotes=CindyQuotes;'),
   'highlight.min.js': await bundle('vendor-highlight.mjs', 'CindyHighlight', 'CindyHighlight=CindyHighlight.default;'),
   'highlight.css': `${style('github.min.css')}\n@media(prefers-color-scheme:dark){${style('github-dark.min.css')}}\n`,
 };
