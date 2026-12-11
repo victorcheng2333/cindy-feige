@@ -20508,13 +20508,15 @@
         "device": "Gerät",
         "dialogue": "Chat",
         "automation": "Automatisierung",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "Äußerste Ebene",
         "dialogue": "Aufgaben ohne Projekt",
         "automation": "Automatisierungsläufe",
-        "im": "Aufgaben aus IM-Kanälen"
+        "im": "Aufgaben aus IM-Kanälen",
+        "chrome": "Chats aus der Chrome-Seitenleiste ohne Projekt"
       },
       "filterGroupByDeviceManualTip": "Bei manueller Sortierung ist die Gruppierung nach Gerät nicht verfügbar",
       "deviceGroup": {
@@ -20948,7 +20950,8 @@
         "dialogue": "Chat",
         "automation": "Automatisierung",
         "device": "Gerät",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "Aufgabenstatus",
       "taskStatus": {

@@ -20397,13 +20397,15 @@
         "device": "设备",
         "dialogue": "对话",
         "automation": "自动化",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "最外层",
         "dialogue": "没有项目的任务",
         "automation": "自动化运行的任务",
-        "im": "来自 IM 渠道的任务"
+        "im": "来自 IM 渠道的任务",
+        "chrome": "来自 Chrome 侧边栏、没有项目的对话"
       },
       "filterGroupByDeviceManualTip": "手动排序时按设备分组暂不可用",
       "deviceGroup": {
@@ -20837,7 +20839,8 @@
         "dialogue": "对话",
         "automation": "自动化",
         "device": "设备",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "任务状态",
       "taskStatus": {

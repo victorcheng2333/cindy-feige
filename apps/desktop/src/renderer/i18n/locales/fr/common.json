@@ -20727,13 +20727,15 @@
         "device": "Appareil",
         "dialogue": "Conversation",
         "automation": "Automatisation",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "Niveau extérieur",
         "dialogue": "Tâches sans projet",
         "automation": "Exécutions d’automatisations",
-        "im": "Tâches des canaux IM"
+        "im": "Tâches des canaux IM",
+        "chrome": "Discussions du panneau latéral Chrome sans projet"
       },
       "filterGroupByDeviceManualTip": "Le regroupement par appareil n'est pas disponible en tri manuel",
       "deviceGroup": {
@@ -21176,7 +21178,8 @@
         "dialogue": "Conversation",
         "automation": "Automatisation",
         "device": "Appareil",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "Statut des tâches",
       "taskStatus": {

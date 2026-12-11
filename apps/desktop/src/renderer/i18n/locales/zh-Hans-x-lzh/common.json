@@ -20397,13 +20397,15 @@
         "device": "机",
         "dialogue": "言谈",
         "automation": "自运",
-        "im": "即时通讯"
+        "im": "即时通讯",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "最外之层",
         "dialogue": "无案之差事",
         "automation": "自运所行之差事",
-        "im": "即时通讯所来之差事"
+        "im": "即时通讯所来之差事",
+        "chrome": "自 Chrome 侧栏而无案之谈"
       },
       "filterGroupByDeviceManualTip": "手动排序时，暂不能依设备分组",
       "deviceGroup": {
@@ -20837,7 +20839,8 @@
         "dialogue": "言谈",
         "automation": "自运",
         "device": "机",
-        "im": "即时通讯"
+        "im": "即时通讯",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "差事状态",
       "taskStatus": {

@@ -20397,13 +20397,15 @@
         "device": "機",
         "dialogue": "言談",
         "automation": "自運",
-        "im": "即時通訊"
+        "im": "即時通訊",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "最外之層",
         "dialogue": "無案之差事",
         "automation": "自運所行之差事",
-        "im": "即時通訊所來之差事"
+        "im": "即時通訊所來之差事",
+        "chrome": "自 Chrome 側欄而無案之談"
       },
       "filterGroupByDeviceManualTip": "手動排序時，暫不能依裝置分組",
       "deviceGroup": {
@@ -20837,7 +20839,8 @@
         "dialogue": "言談",
         "automation": "自運",
         "device": "機",
-        "im": "即時通訊"
+        "im": "即時通訊",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "差事狀態",
       "taskStatus": {

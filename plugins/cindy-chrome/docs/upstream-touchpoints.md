@@ -19,6 +19,8 @@
 | `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskCall.ts` | 侧边栏执行回答里的插件按钮：只执行本任务回答给出的按钮、固定参数不能改，走 App 自己按钮那条授权链路 |
+| `apps/desktop/src/main/localDb/chromeChatSessions.ts` | 认出侧边栏对话的任务（Chrome 插件建的插件任务），给任务列表带上 `chromeChat` |
+| `apps/desktop/src/renderer/features/cc-agent/lib/chromeSidebarGroup.ts` | 侧边栏「Chrome」分组：把没选项目的侧边栏对话从【对话】里分出来，以及分组开关的读写 |
 | `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」带给插件读取的应用信息 |
 | 上面这些文件对应的 `__tests__` | 租约规则在 `user-browser-backend.test.ts` 里通过后端的公开接口来测，所以合并时接入点被冲掉，这些测试会直接失败；`pluginTaskWaitingWiring.guard.test.ts` 检查 `register.ts` 里的等待判断接线 |
 
@@ -67,6 +69,12 @@
 | `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线 |
 | `maker-ipc/pluginTaskService.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `setNotificationsMuted`、`interaction`、`answer` 三个任务操作的定义和校验 |
 | `maker-ipc/register.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts`、`shared/ghostPageBridge.ts` | 插件任务操作 `readMedia`、`callPlugin`；`register.ts` 的任务视图多一个 `waitingForUser` |
+| `localDb/sessionQueries.ts`、`localDb/mapper.ts`、`renderer/lib/ccAgent.types.ts` | 任务列表查询选出 `chromeChat`，映射到 `Session.chromeChat` |
+| `renderer/features/cc-agent/lib/mainListModel.ts` | 列表项类型 `chrome-group`；`buildMainListEntries` 的 `groupChrome` 分区；`dialogueGroupActionSessions` 排除；设备分组与取会话两处加上 `chrome-group` |
+| `renderer/features/cc-agent/hooks/useSidebarFilter.ts`、`hooks/useMainListEntries.ts` | `groupChrome` 状态与传递 |
+| `renderer/features/cc-agent/sidebar/SidebarFilterPopover.tsx` | 分组设置里的「Chrome」开关 |
+| `renderer/features/cc-agent/sidebar/sections/ProjectsSection.tsx` | 「Chrome」分组的折叠键与渲染（和 IM、插件分组同一分支） |
+| `renderer/i18n/locales/*/common.json` | `ccAgent.sidebar.filterGroupBy.chrome`、`groupSummary.chrome`、`filterGroupByHint.chrome` |
 | `mcp-apps/ipc.ts` | `setPluginTaskCallRunner`：把回答按钮的执行器交给插件任务 |
 | `cindy-brain/index.ts`、`shared/ghost.ts` | 插件读到的应用信息经 `withUserBubble` 带上 `userBubble`，启动时 `watchUserBubble` |
 | `maker-ipc/pluginWriteAccessGate.ts` | 拒绝时带上 `reason`（`declined` / `pending` / `failed`）和 `remembered` |

@@ -1,4 +1,5 @@
 import type { ProjectKeyComparisonScope } from '../../../../shared/projectKeys';
+import { GROUP_CHROME_KEY, loadGroupChrome, persistGroupChrome } from '../lib/chromeSidebarGroup';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { sidebarModeKey } from '@/hooks/sidebarModeKey';
 import { sidebarOwnerStorageKey } from '@/lib/sidebarOwnerStorage';
@@ -146,6 +147,7 @@ export interface UseSidebarFilterReturn {
   groupAutomation: boolean;
   groupIm?: boolean;
   groupPlugin: boolean;
+  groupChrome?: boolean;
   groupDevice: boolean;
   sortBy: FilterSortBy;
   pinnedSortBy: PinnedSortBy;
@@ -166,6 +168,7 @@ export interface UseSidebarFilterReturn {
   setGroupAutomation: (groupAutomation: boolean) => void;
   setGroupIm?: (groupIm: boolean) => void;
   setGroupPlugin: (groupPlugin: boolean) => void;
+  setGroupChrome?: (groupChrome: boolean) => void;
   setGroupDevice: (groupDevice: boolean) => void;
   setSortBy: (sortBy: FilterSortBy) => void;
   setPinnedSortBy: (sortBy: PinnedSortBy) => void;
@@ -343,6 +346,7 @@ export function useSidebarFilter(
   const [groupAutomation, setGroupAutomationState] = useStoredFilter(GROUP_AUTOMATION_KEY, loadGroupAutomation);
   const [groupIm, setGroupImState] = useStoredFilter(GROUP_IM_KEY, loadGroupIm);
   const [groupPlugin, setGroupPluginState] = useStoredFilter(GROUP_PLUGIN_KEY, loadGroupPlugin);
+  const [groupChrome, setGroupChromeState] = useStoredFilter(GROUP_CHROME_KEY, loadGroupChrome);
   const [groupDevice, setGroupDeviceState] = useStoredFilter(GROUP_DEVICE_KEY, loadGroupDevice);
   const [sortBy, setSortByState] = useState<FilterSortBy>(() => {
     migrateLegacyManualSort();
@@ -639,6 +643,10 @@ export function useSidebarFilter(
     setGroupPluginState(next);
     persistGroupPlugin(next);
   });
+  const setGroupChrome = useStableCallback((next: boolean) => {
+    setGroupChromeState(next);
+    persistGroupChrome(next);
+  });
 
   const setGroupDevice = useStableCallback((next: boolean) => {
     setGroupDeviceState(next);
@@ -792,6 +800,7 @@ export function useSidebarFilter(
     groupAutomation,
     groupIm,
     groupPlugin,
+    groupChrome,
     groupDevice,
     sortBy,
     pinnedSortBy,
@@ -811,6 +820,7 @@ export function useSidebarFilter(
     setGroupAutomation,
     setGroupIm,
     setGroupPlugin,
+    setGroupChrome,
     setGroupDevice,
     setSortBy,
     setPinnedSortBy,

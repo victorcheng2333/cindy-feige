@@ -20397,13 +20397,15 @@
         "device": "デバイス",
         "dialogue": "チャット",
         "automation": "自動化",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "最上位",
         "dialogue": "プロジェクトのないタスク",
         "automation": "自動化の実行",
-        "im": "IM チャンネルのタスク"
+        "im": "IM チャンネルのタスク",
+        "chrome": "Chrome サイドパネルからの、プロジェクトのないチャット"
       },
       "filterGroupByDeviceManualTip": "手動並び替え中はデバイス別のグループ化を使用できません",
       "deviceGroup": {
@@ -20837,7 +20839,8 @@
         "dialogue": "チャット",
         "automation": "自動化",
         "device": "デバイス",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "タスクの状態",
       "taskStatus": {

@@ -20488,13 +20488,15 @@
         "device": "Perangkat",
         "dialogue": "Obrolan",
         "automation": "Otomatisasi",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "Paling luar",
         "dialogue": "Tugas tanpa proyek",
         "automation": "Jalan otomasi",
-        "im": "Tugas dari kanal IM"
+        "im": "Tugas dari kanal IM",
+        "chrome": "Obrolan dari panel samping Chrome tanpa proyek"
       },
       "filterGroupByDeviceManualTip": "Pengelompokan per perangkat tidak tersedia saat mengurutkan manual",
       "deviceGroup": {
@@ -20928,7 +20930,8 @@
         "dialogue": "Obrolan",
         "automation": "Otomatisasi",
         "device": "Perangkat",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "Status tugas",
       "taskStatus": {

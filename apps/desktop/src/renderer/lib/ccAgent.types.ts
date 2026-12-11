@@ -282,6 +282,7 @@ export interface Session {
   agentKind: AgentKind;
   source?: SessionSource;
   imChannel?: string | null;
+  chromeChat?: boolean;
   sideChatPromoted?: true;
   companion?: { id: string; role: string; taskProjectDir?: string; channel?: string; routineId?: string } | null;
   orcaLeadSessionId?: string;

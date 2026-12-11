@@ -27,6 +27,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Chrome,
   Coins,
   CornerDownRight,
   Filter,
@@ -548,6 +549,7 @@ export function SidebarFilterPopover({
     groupAutomation,
     groupIm = false,
     groupPlugin,
+    groupChrome = false,
     groupDevice,
     sortBy,
     projectOrder,
@@ -567,6 +569,7 @@ export function SidebarFilterPopover({
     setGroupAutomation,
     setGroupIm,
     setGroupPlugin,
+    setGroupChrome,
     setGroupDevice,
     setSortBy,
     setHideAutomations,
@@ -611,6 +614,12 @@ export function SidebarFilterPopover({
       key: 'plugin', Icon: Puzzle, checked: groupPlugin, onToggle: () => setGroupPlugin(!groupPlugin),
       hintKey: undefined,
     },
+    ...(setGroupChrome
+      ? [{
+          key: 'chrome', Icon: Chrome, checked: groupChrome, onToggle: () => setGroupChrome(!groupChrome),
+          hintKey: 'ccAgent.sidebar.filterGroupByHint.chrome',
+        }]
+      : []),
   ];
   const activeGroups = groupChoices.filter((choice) => choice.checked);
   const groupByValue =

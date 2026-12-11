@@ -23,6 +23,7 @@ import {
 } from './automationSidebarGrouping';
 import { sessionActivityMs, sessionCreatedMs } from './dateSessionGrouping';
 import type { ProjectNode } from './projectGrouping';
+import { isChromeSidebarSession, partitionChromeSessions } from './chromeSidebarGroup';
 
 export type MainListEntry =
   | { kind: 'project'; project: ProjectNode }
@@ -31,6 +32,7 @@ export type MainListEntry =
   | { kind: 'cindy-make-group'; sessions: Session[] }
   | { kind: 'automations-group'; sessions: Session[] }
   | { kind: 'im-group'; sessions: Session[] }
+  | { kind: 'chrome-group'; sessions: Session[] }
   | SidebarSessionEntry;
 
 export interface MainListPriorityContext {
@@ -139,7 +141,8 @@ export function getMainListEntrySessions(entry: MainListEntry): readonly Session
     entry.kind === 'plugin-group' ||
     entry.kind === 'cindy-make-group' ||
     entry.kind === 'automations-group' ||
-    entry.kind === 'im-group'
+    entry.kind === 'im-group' ||
+    entry.kind === 'chrome-group'
   ) {
     return entry.sessions;
   }
@@ -233,6 +236,7 @@ export interface BuildMainListEntriesInput {
   groupAutomation?: boolean;
   groupIm?: boolean;
   groupPlugin?: boolean;
+  groupChrome?: boolean;
   sortBy: FilterSortBy;
   projectOrder?: FilterProjectOrder;
   manualProjectOrder: readonly string[];
@@ -362,10 +366,12 @@ export function dialogueGroupActionSessions(
   {
     groupAutomation = false,
     groupIm = false,
+    groupChrome = false,
     scheduleSessionIndex,
   }: {
     groupAutomation?: boolean;
     groupIm?: boolean;
+    groupChrome?: boolean;
     scheduleSessionIndex?: ReadonlyMap<string, AutomationScheduleSessionInfo>;
   } = {},
 ): Session[] {
@@ -374,7 +380,8 @@ export function dialogueGroupActionSessions(
       session.source !== 'plugin-page' &&
       !isCindyMakeFamilySource(session.source) &&
       !(groupAutomation && getAutomationSidebarGroupInfo(session, scheduleSessionIndex)) &&
-      !(groupIm && isImSidebarSession(session)),
+      !(groupIm && isImSidebarSession(session)) &&
+      !(groupChrome && isChromeSidebarSession(session)),
   );
 }
 
@@ -402,6 +409,7 @@ export function buildMainListEntries({
   groupAutomation = false,
   groupIm = false,
   groupPlugin = false,
+  groupChrome = false,
   sortBy,
   projectOrder = 'activity',
   manualProjectOrder,
@@ -445,6 +453,14 @@ export function buildMainListEntries({
       } else {
         unclassified = [...pluginPages, ...unclassified];
       }
+    }
+  }
+  if (groupChrome) {
+    const chromePartition = partitionChromeSessions({ dialogues, unclassified });
+    dialogues = chromePartition.dialogues;
+    unclassified = chromePartition.unclassified;
+    if (chromePartition.chrome.length) {
+      entries.push({ kind: 'chrome-group', sessions: sortSessionsForMainList(chromePartition.chrome, sortBy, ctx) });
     }
   }
   if (groupAutomation) {
@@ -662,7 +678,8 @@ export function splitEntriesByDevice(
       entry.kind !== 'plugin-group' &&
       entry.kind !== 'cindy-make-group' &&
       entry.kind !== 'automations-group' &&
-      entry.kind !== 'im-group'
+      entry.kind !== 'im-group' &&
+      entry.kind !== 'chrome-group'
     ) {
       flattened.push(entry);
       continue;

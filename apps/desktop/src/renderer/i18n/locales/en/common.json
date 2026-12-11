@@ -20506,13 +20506,15 @@
         "device": "Device",
         "dialogue": "Chat",
         "automation": "Automation",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "filterGroupByHint": {
         "device": "Outermost",
         "dialogue": "Sessions without a project",
         "automation": "Automation runs",
-        "im": "Sessions from IM channels"
+        "im": "Sessions from IM channels",
+        "chrome": "Chats from the Chrome side panel without a project"
       },
       "filterGroupByDeviceManualTip": "Group by device is unavailable while sorting manually",
       "deviceGroup": {
@@ -20946,7 +20948,8 @@
         "dialogue": "Chat",
         "automation": "Automation",
         "device": "Device",
-        "im": "IM"
+        "im": "IM",
+        "chrome": "Chrome"
       },
       "taskStatusHeading": "Session status",
       "taskStatus": {

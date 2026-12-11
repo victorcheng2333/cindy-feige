@@ -89,7 +89,9 @@ function labels(entries: MainListEntry[]): string[] {
                 ? `im:${entry.sessions.map((session) => session.title).join(',')}`
                 : entry.kind === 'plugin-group'
                   ? 'plugin-group'
-                  : `s:${entry.session.title}`,
+                  : entry.kind === 'chrome-group'
+                    ? `chrome:${entry.sessions.map((session) => session.title).join(',')}`
+                    : `s:${entry.session.title}`,
   );
 }
 

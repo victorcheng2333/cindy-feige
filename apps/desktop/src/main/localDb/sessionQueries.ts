@@ -9,6 +9,7 @@ import { DrizzleScheduleStorage } from '../scheduler-host/storage';
 import { imBindings, sessions } from './schema';
 import { ordinaryTaskSourceFilter } from './sessionVisibility.js';
 import { SESSION_LIST_IM_CHANNEL_SQL } from './sessionListProjection.sql';
+import { CHROME_CHAT_SESSION_SQL } from './chromeChatSessions.js';
 import { LIST_PREVIEW_EXTRACT_SQL, LATEST_VISIBLE_PREVIEW_FILTER_SQL } from './sessionListProjection';
 import { sessionToCamel, type SessionRowWithCount } from './mapper';
 import { projectSessionContextWindow, type ContextWindowSession } from '../../shared/sessionContextWindow';
@@ -74,6 +75,7 @@ export interface SessionListRow {
   orcaLeadSessionId?: string | null;
   pluginSessionJson?: string | null;
   imChannel?: string | null;
+  chromeChat?: number | null;
   tagsJson?: string;
   companionJson?: string | null;
 }
@@ -92,6 +94,7 @@ function sessionReadSelection(includePluginSession: boolean) {
     session: sessions,
     ...(includePluginSession ? { pluginSessionJson: PLUGIN_SESSION_SOURCE_SQL } : {}),
     imChannel: IM_SESSION_CHANNEL_SQL,
+    chromeChat: CHROME_CHAT_SESSION_SQL,
     companionJson: historyCompanionJson(OUTER_SESSION_ID_SQL).as('companion_json'),
     tagsJson:
       sql<string>`(SELECT coalesce(json_group_array(json_object('id',t.id,'name',t.name,'nameCustomized',json(CASE WHEN t.name_customized THEN 'true' ELSE 'false' END),'color',t.color,'favoriteOrder',t.favorite_order,'sortOrder',t.sort_order,'revision',t.revision)), '[]') FROM task_tags t JOIN session_task_tags st ON st.tag_id=t.id WHERE st.session_id=${OUTER_SESSION_ID_SQL})`.as(
@@ -106,6 +109,7 @@ function sessionReadSelection(includePluginSession: boolean) {
 export function flattenSessionReadRow(row: SessionListRow): SessionRowWithCount {
   return { ...row.session, ...(row.archivedSchedule !== undefined ? { archivedSchedule: row.archivedSchedule } : {}), pluginSessionJson: row.pluginSessionJson,
     ...(row.imChannel ? { imChannel: row.imChannel } : {}),
+    ...(row.chromeChat ? { chromeChat: true } : {}),
     ...(row.orcaLeadSessionId ? { orcaLeadSessionId: row.orcaLeadSessionId } : {}),
     companion: parseHistoryCompanion(row.companionJson),
     tags: normalizeTaskTags(JSON.parse(row.tagsJson ?? '[]')), messageCount: row.messageCount,

@@ -18,6 +18,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Chrome,
   Hammer,
   MessageCircle,
   MessagesSquare,
@@ -25,6 +26,7 @@ import {
   SquarePen,
   Timer,
 } from 'lucide-react';
+import { CHROME_GROUP_KEY } from '../../lib/chromeSidebarGroup';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -594,6 +596,7 @@ export function ProjectsSection({
     groupAutomation: filter.groupAutomation,
     groupIm: filter.groupIm,
     groupPlugin: filter.groupPlugin,
+    groupChrome: filter.groupChrome,
     sortBy: filter.sortBy,
     projectOrder: displayedProjectOrder.projectOrder,
     manualProjectOrder: displayedProjectOrder.manualProjectOrder,
@@ -780,6 +783,7 @@ export function ProjectsSection({
         if (entry.kind === 'cindy-make-group') return [`${CINDY_MAKE_GROUP_KEY}:${scope}`];
         if (entry.kind === 'automations-group') return [`${AUTOMATIONS_GROUP_KEY}:${scope}`];
         if (entry.kind === 'im-group') return [`${IM_GROUP_KEY}:${scope}`];
+        if (entry.kind === 'chrome-group') return [`${CHROME_GROUP_KEY}:${scope}`];
         return [];
       });
     if (!deviceGroupingActive) {
@@ -971,11 +975,12 @@ export function ProjectsSection({
         />
       );
     }
-    if (entry.kind === 'automations-group' || entry.kind === 'im-group' || entry.kind === 'plugin-group') {
+    if (entry.kind === 'automations-group' || entry.kind === 'im-group' || entry.kind === 'plugin-group' || entry.kind === 'chrome-group') {
       const isPlugin = entry.kind === 'plugin-group';
       const isIm = entry.kind === 'im-group';
-      const GroupIcon = isPlugin ? Puzzle : isIm ? MessageCircle : Timer;
-      const groupKey = `${isPlugin ? PLUGINS_GROUP_KEY : isIm ? IM_GROUP_KEY : AUTOMATIONS_GROUP_KEY}:${dialogueGroupKey}`;
+      const isChrome = entry.kind === 'chrome-group';
+      const GroupIcon = isChrome ? Chrome : isPlugin ? Puzzle : isIm ? MessageCircle : Timer;
+      const groupKey = `${isChrome ? CHROME_GROUP_KEY : isPlugin ? PLUGINS_GROUP_KEY : isIm ? IM_GROUP_KEY : AUTOMATIONS_GROUP_KEY}:${dialogueGroupKey}`;
       const isCollapsed = collapsedDialogueGroups.has(groupKey);
       return (
         <SessionGroupNode
@@ -983,7 +988,7 @@ export function ProjectsSection({
           sessions={entry.sessions}
           lamp={lampAgg(entry.sessions)}
           foldExemptSessionIds={lampFoldExemptIds}
-          groupTitle={t(isPlugin ? 'sidebar.tabs.plugins' : isIm ? 'ccAgent.sidebar.filterGroupBy.im' : 'ccAgent.layout.automations')}
+          groupTitle={t(isChrome ? 'ccAgent.sidebar.filterGroupBy.chrome' : isPlugin ? 'sidebar.tabs.plugins' : isIm ? 'ccAgent.sidebar.filterGroupBy.im' : 'ccAgent.layout.automations')}
           groupIcon={<GroupIcon size={15} strokeWidth={1.8} className="shrink-0" aria-hidden />}
           collapsed={isCollapsed}
           onToggle={() => setDialogueCollapsed([groupKey], !isCollapsed)}
@@ -1024,6 +1029,7 @@ export function ProjectsSection({
         : dialogueGroupActionSessions(dialogueActionSessions, {
             groupAutomation: filter.groupAutomation,
             groupIm: filter.groupIm,
+            groupChrome: filter.groupChrome,
             scheduleSessionIndex,
           }).filter(
             (session) =>
