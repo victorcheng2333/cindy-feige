@@ -145,7 +145,8 @@
       "notHeard": "Kurang jelas. Coba lagi",
       "micDenied": "Izinkan akses mikrofon dulu",
       "unsupported": "Pengenalan suara di perangkat tidak tersedia di sini",
-      "failed": "Tidak bisa mulai mendengarkan. Tahan lagi"
+      "failed": "Tidak bisa mulai mendengarkan. Tahan lagi",
+      "busy": "Masih memproses yang sebelumnya. Tahan lagi sebentar lagi"
     }
   }
 }

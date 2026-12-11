@@ -145,7 +145,8 @@
       "notHeard": "No se entendió. Inténtalo de nuevo",
       "micDenied": "Primero permite el acceso al micrófono",
       "unsupported": "El reconocimiento de voz en el dispositivo no está disponible aquí",
-      "failed": "No se pudo empezar a escuchar. Mantén pulsado de nuevo"
+      "failed": "No se pudo empezar a escuchar. Mantén pulsado de nuevo",
+      "busy": "Aún se está procesando lo anterior. Mantén pulsado de nuevo en un momento"
     }
   }
 }

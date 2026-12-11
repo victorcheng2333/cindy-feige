@@ -125,7 +125,7 @@ import {
 import { useSessionPaneLayout } from '@/session/ResidentHomeList';
 import { readComposerEntry, useComposerDock } from '@/session/composerMorph';
 import { useComposerPillOpen } from '@/session/useComposerPillOpen';
-import { canHoldToTalk } from '@/session/composerHoldToTalk';
+import { isHoldToTalkDraftEmpty, resolveHoldToTalkGate } from '@/session/composerHoldToTalk';
 import { useComposerHoldToTalk, type ComposerHoldToTalkOptions } from '@/session/useComposerHoldToTalk';
 import { useComposerImageExpansion } from '@/session/useComposerImageExpansion';
 import { DockKeyboardBottomSpacer } from '@/session/ComposerDockKeyboardFollow';
@@ -2355,9 +2355,9 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     else requestAnimationFrame(() => firstMessageInputRef.current?.focus());
   }, [composerPillOpen.onCollapsedPress, patchDraft, voiceDictationMarks]);
   const holdToTalk = useComposerHoldToTalk({
-    enabled: canHoldToTalk({
+    gate: resolveHoldToTalkGate({
       editable: !creating && !creationPending,
-      draftEmpty: draft.firstMessage.length === 0,
+      draftEmpty: isHoldToTalkDraftEmpty(draft.firstMessage, 0),
       voiceBusy: voiceIsBusy,
       voiceStartPending,
       sending: creating,

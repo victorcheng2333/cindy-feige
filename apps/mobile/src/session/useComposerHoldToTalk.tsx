@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import type { HoldToTalkAction, HoldToTalkNotice } from './composerHoldToTalk';
+import type { HoldToTalkAction, HoldToTalkGate, HoldToTalkNotice } from './composerHoldToTalk';
 
 export interface ComposerHoldToTalkOptions {
-  enabled: boolean;
+  gate: HoldToTalkGate;
   onAction(action: Exclude<HoldToTalkAction, { type: 'notice' } | { type: 'none' }>): void;
   onHoldStart?(): void;
   testID?: string;
@@ -23,6 +23,10 @@ const inert: ComposerHoldToTalk = {
   noticeText: null,
   clearNotice: () => undefined,
 };
+
+export function holdToTalkOwnsTouch(): boolean {
+  return false;
+}
 
 export function useComposerHoldToTalk(_options: ComposerHoldToTalkOptions): ComposerHoldToTalk {
   return inert;

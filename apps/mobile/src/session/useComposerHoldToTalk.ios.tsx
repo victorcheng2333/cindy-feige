@@ -3,9 +3,11 @@ import { getLocales } from 'expo-localization';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { processColor, StyleSheet, type ViewProps } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { mobileDebugLog } from '@/debug/mobileDebugLog';
 import { useTheme } from '@/theme';
 import { mobileVoiceCallStore } from '@/voice-call/mobileVoiceCallStore';
 import {
+  describeHoldToTalkDiagnostic,
   parseHoldToTalkOutcome,
   resolveHoldToTalkAction,
   resolveHoldToTalkSpeechLocale,
@@ -17,11 +19,13 @@ type NativeEvent<T> = { nativeEvent: T };
 
 type NativeProps = ViewProps & {
   enabled: boolean;
+  blockedReason: string;
   locale: string;
   strings: Record<string, string>;
   palette: Record<string, number | boolean>;
   onHoldStart(event: NativeEvent<Record<string, never>>): void;
   onOutcome(event: NativeEvent<unknown>): void;
+  onDiagnostic(event: NativeEvent<unknown>): void;
 };
 
 const NOTICE_MS = 5000;
@@ -29,6 +33,7 @@ const NOTICE_MS = 5000;
 const nativeModule = requireOptionalNativeModule<{
   supported?: boolean;
   availability(locale: string): Promise<string>;
+  ownsTouch?(): boolean;
 }>('CindyHoldToTalk');
 const NativeTarget = nativeModule?.supported === true ? requireNativeView<NativeProps>('CindyHoldToTalk') : null;
 const availabilityRequests = new Map<string, Promise<boolean>>();
@@ -38,10 +43,18 @@ function requestAvailability(locale: string): Promise<boolean> {
   const cached = availabilityRequests.get(locale);
   if (cached) return cached;
   const request = (nativeModule?.availability(locale) ?? Promise.resolve('unsupported'))
-    .then((value) => value !== 'unsupported')
-    .catch(() => false)
-    .then((available) => {
+    .catch((error: unknown) => {
+      mobileDebugLog('warn', 'voice', 'hold-to-talk availability failed', {
+        locale,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return 'unsupported';
+    })
+    .then((value) => {
+      const available = value !== 'unsupported';
       availabilityResults.set(locale, available);
+      if (!available && availabilityRequests.get(locale) === request) availabilityRequests.delete(locale);
+      mobileDebugLog(available ? 'debug' : 'info', 'voice', 'hold-to-talk availability', { locale, value });
       return available;
     });
   availabilityRequests.set(locale, request);
@@ -50,7 +63,15 @@ function requestAvailability(locale: string): Promise<boolean> {
 
 function rememberUnsupported(locale: string): void {
   availabilityResults.set(locale, false);
-  availabilityRequests.set(locale, Promise.resolve(false));
+  availabilityRequests.delete(locale);
+}
+
+export function holdToTalkOwnsTouch(): boolean {
+  try {
+    return NativeTarget != null && nativeModule?.ownsTouch?.() === true;
+  } catch {
+    return false;
+  }
 }
 
 function voiceCallActive(): boolean {
@@ -62,7 +83,12 @@ function colorValue(value: string): number | null {
   return typeof processed === 'number' ? processed : null;
 }
 
-export function useComposerHoldToTalk({ enabled, onAction, onHoldStart, testID }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
+function logDiagnostic(event: NativeEvent<unknown>): void {
+  const diagnostic = describeHoldToTalkDiagnostic(event.nativeEvent);
+  if (diagnostic) mobileDebugLog(diagnostic.level, 'voice', `hold-to-talk ${diagnostic.event}`, diagnostic.detail);
+}
+
+export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
   const { t, i18n } = useTranslation();
   const { colors, mode } = useTheme();
   const locale = useMemo(
@@ -158,10 +184,16 @@ export function useComposerHoldToTalk({ enabled, onAction, onHoldStart, testID }
   }, [locale, showNotice]);
 
   const usable = NativeTarget != null && available && !callActive;
+  const hiddenReason = NativeTarget == null ? 'unsupported' : !available ? 'unavailable' : callActive ? 'voiceCall' : null;
+  useEffect(() => {
+    mobileDebugLog('debug', 'voice', 'hold-to-talk target', { mounted: hiddenReason === null, reason: hiddenReason ?? '', locale });
+  }, [hiddenReason, locale]);
   const element = NativeTarget && usable ? (
     <NativeTarget
-      enabled={enabled}
+      blockedReason={gate.blockedReason ?? ''}
+      enabled={gate.enabled}
       locale={locale}
+      onDiagnostic={logDiagnostic}
       onHoldStart={handleHoldStart}
       onOutcome={handleOutcome}
       palette={palette}

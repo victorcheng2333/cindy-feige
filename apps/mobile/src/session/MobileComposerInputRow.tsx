@@ -33,6 +33,8 @@ import { motionDuration, motionEasing, radius, spacing } from '@/theme/tokens';
 import { useReduceMotionEnabled } from '@/hooks/useReduceMotion';
 import { useIosKeyboardFocusRecovery, type KeyboardEventSource } from '@/session/useIosKeyboardFocusRecovery';
 import { useVoicePillWidthStyle } from './voicePillWidthMotion';
+import { holdToTalkOwnsTouch } from './useComposerHoldToTalk';
+import { mobileDebugLog } from '@/debug/mobileDebugLog';
 import {
   COMPOSER_SINGLE_LINE_HEIGHT,
   COMPOSER_TEXT_HORIZONTAL_PADDING,
@@ -423,6 +425,10 @@ export function MobileComposerInputRow({
               cancelable={!collapsedHold?.active}
               delayLongPress={collapsedHold?.delayLongPress}
               onLongPress={collapsedHold ? () => {
+                if (holdToTalkOwnsTouch()) {
+                  mobileDebugLog('info', 'voice', 'hold-to-talk kept the composer long press');
+                  return;
+                }
                 if (!collapsedHold.onLongPress()) (onCollapsedPress ?? focusInputKeepingSelection)();
               } : undefined}
               onPress={onCollapsedPress ?? focusInputKeepingSelection}

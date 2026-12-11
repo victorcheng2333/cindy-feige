@@ -236,29 +236,48 @@ final class HoldToTalkController {
   }
 }
 
+enum HoldToTalkDriverPhase: Equatable, Sendable {
+  case idle
+  case live
+  case finishing
+  case settling
+}
+
 @available(iOS 26.0, *)
 @MainActor
 final class HoldToTalkDriver {
   static let shared = HoldToTalkDriver()
+  static let settleAfterFinish: TimeInterval = 0.2
   private static let log = Logger(subsystem: "app.cindy.holdtotalk", category: "Driver")
   private var current: HoldToTalkController?
   private weak var owner: AnyObject?
   private var watchers: [NSObjectProtocol] = []
+  private var finishedAt: Date?
 
   var active: Bool { current != nil }
+
+  var phase: HoldToTalkDriverPhase {
+    if let current { return current.closing ? .finishing : .live }
+    if let finishedAt, Date().timeIntervalSince(finishedAt) < Self.settleAfterFinish { return .settling }
+    return .idle
+  }
 
   func isOwned(by candidate: AnyObject) -> Bool { current != nil && owner === candidate }
 
   @discardableResult
   func begin(owner: AnyObject, window: UIWindow?, tapMode: Bool, locale: Locale, strings: HoldToTalkStrings,
              palette: HoldToTalkPalette, finish: @escaping @MainActor (HoldToTalkOutcome) -> Void) -> Bool {
-    guard current == nil else { return false }
+    guard current == nil else {
+      Self.log.notice("begin refused: another hold is still running")
+      return false
+    }
     let dictation = HoldToTalkDictation(source: Self.makeSource(), locale: locale)
     let controller = HoldToTalkController(voice: dictation, tapMode: tapMode, strings: strings, palette: palette) { [weak self] outcome in
       HoldToTalkPresenter.shared.dismiss()
       self?.unwatch()
       self?.current = nil
       self?.owner = nil
+      self?.finishedAt = Date()
       finish(outcome)
     }
     current = controller

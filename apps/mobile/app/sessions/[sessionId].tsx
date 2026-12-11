@@ -509,7 +509,7 @@ import { useComposerPressFallback } from '@/session/composerPressFallback';
 import { useComposerDock } from '@/session/composerMorph';
 import { DockKeyboardLift, DockKeyboardViewportSpacer } from '@/session/ComposerDockKeyboardFollow';
 import { useComposerPillOpen } from '@/session/useComposerPillOpen';
-import { canHoldToTalk } from '@/session/composerHoldToTalk';
+import { isHoldToTalkDraftEmpty, resolveHoldToTalkGate } from '@/session/composerHoldToTalk';
 import { useComposerHoldToTalk, type ComposerHoldToTalkOptions } from '@/session/useComposerHoldToTalk';
 import { useVoiceDraftTapToStop } from '@/session/voiceDraftTapToStop';
 import { composerBottomContentPadding, composerGeometry } from '@/session/composerGeometry';
@@ -14916,9 +14916,9 @@ function SessionComposerInput({
   const composerEffectiveContentHeight = composerInputContentHeight;
   const voiceDraftShowsListeningPrompt = voiceIsListening && draft.length === 0;
   const holdToTalk = useComposerHoldToTalk({
-    enabled: canHoldToTalk({
+    gate: resolveHoldToTalkGate({
       editable: canUseComposer && !composerLayout.input.disabled,
-      draftEmpty: draft.length === 0 && composerQuoteCount === 0,
+      draftEmpty: isHoldToTalkDraftEmpty(draft, composerQuoteCount),
       voiceBusy: voiceIsBusy,
       voiceStartPending,
       sending,

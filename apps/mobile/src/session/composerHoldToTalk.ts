@@ -6,9 +6,25 @@ export type HoldToTalkOutcome =
   | { kind: 'interrupted'; text: string }
   | { kind: 'cancelled' }
   | { kind: 'empty' }
+  | { kind: 'blocked'; reason: string }
   | { kind: 'failed'; reason: HoldToTalkFailureReason };
 
-export type HoldToTalkNotice = 'notHeard' | 'micDenied' | 'unsupported' | 'failed';
+export type HoldToTalkNotice = 'notHeard' | 'micDenied' | 'unsupported' | 'failed' | 'busy';
+
+export type HoldToTalkBlockReason = 'notEditable' | 'sending' | 'draftNotEmpty' | 'voiceBusy' | 'voiceStarting';
+
+export interface HoldToTalkGate {
+  enabled: boolean;
+  blockedReason: HoldToTalkBlockReason | null;
+}
+
+export type HoldToTalkDiagnosticLevel = 'debug' | 'info' | 'warn';
+
+export interface HoldToTalkDiagnostic {
+  level: HoldToTalkDiagnosticLevel;
+  event: string;
+  detail: Record<string, string | number | boolean>;
+}
 
 export type HoldToTalkAction =
   | { type: 'send'; text: string }
@@ -31,6 +47,8 @@ export function parseHoldToTalkOutcome(payload: unknown): HoldToTalkOutcome | nu
     case 'cancelled':
     case 'empty':
       return { kind: record.kind };
+    case 'blocked':
+      return { kind: 'blocked', reason: typeof record.reason === 'string' ? record.reason : '' };
     case 'failed':
       return {
         kind: 'failed',
@@ -56,6 +74,8 @@ export function resolveHoldToTalkAction(outcome: HoldToTalkOutcome): HoldToTalkA
     }
     case 'empty':
       return { type: 'notice', notice: 'notHeard' };
+    case 'blocked':
+      return { type: 'notice', notice: 'busy' };
     case 'failed':
       if (outcome.reason === 'micDenied') return { type: 'notice', notice: 'micDenied' };
       if (outcome.reason === 'unsupported') return { type: 'notice', notice: 'unsupported' };
@@ -65,18 +85,53 @@ export function resolveHoldToTalkAction(outcome: HoldToTalkOutcome): HoldToTalkA
   }
 }
 
-export function canHoldToTalk(input: {
+export function isHoldToTalkDraftEmpty(draft: string, quoteCount: number): boolean {
+  return quoteCount === 0 && draft.trim().length === 0;
+}
+
+export function resolveHoldToTalkGate(input: {
   editable: boolean;
   draftEmpty: boolean;
   voiceBusy: boolean;
   voiceStartPending: boolean;
   sending: boolean;
-}): boolean {
-  return input.editable
-    && input.draftEmpty
-    && !input.voiceBusy
-    && !input.voiceStartPending
-    && !input.sending;
+}): HoldToTalkGate {
+  const blockedReason: HoldToTalkBlockReason | null = !input.editable ? 'notEditable'
+    : input.sending ? 'sending'
+      : !input.draftEmpty ? 'draftNotEmpty'
+        : input.voiceBusy ? 'voiceBusy'
+          : input.voiceStartPending ? 'voiceStarting'
+            : null;
+  return { enabled: blockedReason === null, blockedReason };
+}
+
+const QUIET_DIAGNOSTICS = new Set(['declined:draftNotEmpty', 'declined:nativeText', 'declined:markedText', 'missed:releasedEarly']);
+const WARNING_DIAGNOSTICS = new Set(['refused', 'driverRefused', 'tapModeRefused']);
+const EVENT_ENVELOPE_KEYS = new Set(['event', 'target', 'timeStamp']);
+
+function diagnosticValue(value: unknown): string | number | boolean | null {
+  if (typeof value === 'string') return value.slice(0, 80);
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'boolean') return value;
+  return null;
+}
+
+export function describeHoldToTalkDiagnostic(payload: unknown): HoldToTalkDiagnostic | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.event !== 'string' || !record.event) return null;
+  const event = record.event;
+  const detail: Record<string, string | number | boolean> = {};
+  for (const [key, raw] of Object.entries(record)) {
+    if (EVENT_ENVELOPE_KEYS.has(key)) continue;
+    const value = diagnosticValue(raw);
+    if (value !== null) detail[key] = value;
+  }
+  const reason = typeof detail.reason === 'string' ? detail.reason : '';
+  const level: HoldToTalkDiagnosticLevel = QUIET_DIAGNOSTICS.has(`${event}:${reason}`) ? 'debug'
+    : WARNING_DIAGNOSTICS.has(event) ? 'warn'
+      : 'info';
+  return { level, event, detail };
 }
 
 const SPEECH_LOCALE_BY_APP_LANGUAGE: Record<string, string> = {
