@@ -71,8 +71,8 @@ afterEach(() => {
 
 describe('官方飞书 / Lark 轮次载体(msg.op)', () => {
   it.each([
-    ['cindy', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/open#session/task-1?device=mac-1'],
-    ['cindycn', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/open#session/task-1?device=mac-1'],
+    ['cindy', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/#session/task-1?device=mac-1'],
+    ['cindycn', 'https://share.cindy.com.cn', 'https://share.cindy.com.cn/#session/task-1?device=mac-1'],
     ['cindy', null, 'cindy://session/task-1?device=mac-1'],
   ])('终稿里的 %s:// 任务链接按中转页地址 %s 改写', async (scheme, base, expected) => {
     const h = harness({ shareBaseUrl: () => base });

@@ -334,11 +334,11 @@ it('rewrites task links in official card markdown, translations, buttons and str
     links: [{ label: '打开', url: 'cindycn://session/abc' }],
   } });
   expect(sent[0]).toMatchObject({ card: { markdown: {
-    text: '[任务](https://share.cindy.com.cn/open#session/abc)',
-    i18n: { en_us: '[Task](https://share.cindy.com.cn/open#session/abc?device=mac-1)' },
+    text: '[任务](https://share.cindy.com.cn/#session/abc)',
+    i18n: { en_us: '[Task](https://share.cindy.com.cn/#session/abc?device=mac-1)' },
   } } });
-  expect(sent[1]).toMatchObject({ text: '见 [任务](https://share.cindy.com.cn/open#session/abc)' });
-  expect(sent[3]).toMatchObject({ card: { links: [{ label: '打开', url: 'https://share.cindy.com.cn/open#session/abc' }] } });
+  expect(sent[1]).toMatchObject({ text: '见 [任务](https://share.cindy.com.cn/#session/abc)' });
+  expect(sent[3]).toMatchObject({ card: { links: [{ label: '打开', url: 'https://share.cindy.com.cn/#session/abc' }] } });
 });
 
 it('retains the exact update for replay after an ambiguous official response', async () => {
@@ -384,7 +384,7 @@ it('normalizes whitelisted session button URLs before CardKit validation and sti
     });
     expect(created.revision).toBe(1);
     expect(JSON.stringify(send.mock.calls[0]?.[0]?.data)).toContain(
-      'https://share.cindy.com.cn/open#session/abc?device=mac-1',
+      'https://share.cindy.com.cn/#session/abc?device=mac-1',
     );
 
     const updated = await run(false, {
@@ -398,7 +398,7 @@ it('normalizes whitelisted session button URLs before CardKit validation and sti
     });
     expect(updated.revision).toBe(2);
     expect(JSON.stringify(send.mock.calls.at(-1)?.[0]?.data)).toContain(
-      'https://share.cindy.com.cn/open#session/abc?message=m1',
+      'https://share.cindy.com.cn/#session/abc?message=m1',
     );
 
     send.mockClear();

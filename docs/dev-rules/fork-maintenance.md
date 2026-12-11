@@ -71,3 +71,14 @@
 - **冷启动不弹额度不足通知**：菜单栏面板启动后 3 分钟内只记录额度状态、不发「额度不足」系统通知（刚启动时数据未就绪会被误判成
   「由够用变不足」）；之后真的变成不足时照常通知。改在 `apps/desktop/src/main/quota-overview/panelController.ts` 的
   `STARTUP_LOW_ALERT_QUIET_MS`。
+
+## 七、飞书里的任务链接
+
+飞书不放行 `cindy://`，所以个人和官方飞书机器人发出的任务链接都改写成自建中转页的 https 链接，
+由网页按设备拉起 Cindy：电脑用 `cindy://`，手机用 `cindycn://`。
+
+- 网址在 `apps/desktop/src/main/im/feishu/feishuTaskLinkPage.ts`，桌面和 Host 共用；只有国内版改写。
+- 网页源码在 `deploy/feishu-task-link/index.html`，用 XD Sites 发布到站点 `cindycn-open`，只能在公司网络打开。
+  换地址时两处一起改。
+- 上游的 #17694 撤回了同类改写（它依赖的官方中转页没有上线）。同步上游时保留 fork 的
+  `packages/lizi-im/src/feishu/sessionLinks.ts` 和各处的 `shareBaseUrl` 接线，不要跟着删。

@@ -1,9 +1,6 @@
-import { getBuildClientEndpoint } from '../../clientEndpointsService.js';
+import { CURRENT_CINDY_REGION } from '../../../shared/brandRegion.js';
+import { feishuTaskLinkPage } from './feishuTaskLinkPage.js';
 
 export function buildFeishuShareBaseUrl(): string | null {
-  try {
-    return getBuildClientEndpoint('shareBaseUrl');
-  } catch {
-    return null;
-  }
+  return feishuTaskLinkPage(CURRENT_CINDY_REGION);
 }

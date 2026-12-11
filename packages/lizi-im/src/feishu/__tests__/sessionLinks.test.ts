@@ -21,7 +21,7 @@ describe('feishu session link rewriting', () => {
   it('rewrites cindycn:// session links from the China mobile app like cindy:// ones', () => {
     expect(
       rewriteCindySessionUrl(`cindycn://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`, CN_SHARE),
-    ).toBe(`${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
+    ).toBe(`${CN_SHARE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
     expect(rewriteCindySessionUrl('cindycn://settings/im-bot', CN_SHARE)).toBeNull();
     expect(
       rewriteFeishuSessionLinks(
@@ -29,17 +29,17 @@ describe('feishu session link rewriting', () => {
         CN_SHARE,
       ),
     ).toBe(
-      `[任务](${CN_SHARE}/open#session/${SAMPLE_SESSION}) <a href="${CN_SHARE}/open#session/${SAMPLE_SESSION}">打开</a>`,
+      `[任务](${CN_SHARE}/#session/${SAMPLE_SESSION}) <a href="${CN_SHARE}/#session/${SAMPLE_SESSION}">打开</a>`,
     );
   });
 
   it('rewrites whitelisted cindy:// and xdt-maker:// session links and rejects invalid targets', () => {
     expect(
       rewriteCindySessionUrl(`cindy://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`, CN_SHARE),
-    ).toBe(`${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
+    ).toBe(`${CN_SHARE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
     expect(
       rewriteCindySessionUrl('xdt-maker://session/feishu_1%3A2?device=mac-1&message=msg_42', `${GLOBAL_SHARE}/`),
-    ).toBe(`${GLOBAL_SHARE}/open#session/feishu_1%3A2?device=mac-1&message=msg_42`);
+    ).toBe(`${GLOBAL_SHARE}/#session/feishu_1%3A2?device=mac-1&message=msg_42`);
 
     for (const bad of [
       'https://github.com/makecindy/cindy/pull/17296',
@@ -86,21 +86,21 @@ describe('feishu session link rewriting', () => {
 
     const output = rewriteFeishuSessionLinks(input, CN_SHARE);
     expect(output).toContain(
-      `[审查 Cindy PR #17296 (082ff39)](${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE})`,
+      `[审查 Cindy PR #17296 (082ff39)](${CN_SHARE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE})`,
     );
-    expect(output).toContain(`[PR [WIP] #1](<${CN_SHARE}/open#session/${SAMPLE_SESSION}> "打开")`);
-    expect(output).toContain(`<a href="${CN_SHARE}/open#session/${SAMPLE_SESSION}?message=m1">打开</a>`);
+    expect(output).toContain(`[PR [WIP] #1](<${CN_SHARE}/#session/${SAMPLE_SESSION}> "打开")`);
+    expect(output).toContain(`<a href="${CN_SHARE}/#session/${SAMPLE_SESSION}?message=m1">打开</a>`);
     expect(output).toContain('[PR #17296](https://github.com/makecindy/cindy/pull/17296)');
     expect(output).toContain(`\`[行内](cindy://session/${SAMPLE_SESSION})\``);
     expect(output).toContain(`\`<a href="cindy://session/${SAMPLE_SESSION}">x</a>\``);
-    expect(output).toContain(`<a href="${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=d1&amp;message=m1">实体</a>`);
-    expect(output).toContain(`[含括号](${CN_SHARE}/open#session/${SAMPLE_SESSION}?message=m%29tail)`);
-    expect(output).toContain(`<a href='${CN_SHARE}/open#session/${SAMPLE_SESSION}?message=m%27x'>单引号</a>`);
+    expect(output).toContain(`<a href="${CN_SHARE}/#session/${SAMPLE_SESSION}?device=d1&amp;message=m1">实体</a>`);
+    expect(output).toContain(`[含括号](${CN_SHARE}/#session/${SAMPLE_SESSION}?message=m%29tail)`);
+    expect(output).toContain(`<a href='${CN_SHARE}/#session/${SAMPLE_SESSION}?message=m%27x'>单引号</a>`);
     expect(output).toContain(`<a data-href="cindy://session/${SAMPLE_SESSION}">忽略</a>`);
     expect(output).toContain(`[代码块内不改写](cindy://session/${SAMPLE_SESSION})`);
     expect(output).toContain(`[波浪号代码块不改写](cindy://session/${SAMPLE_SESSION})`);
     expect(output).toContain(`[四反引号嵌套不改写](cindy://session/${SAMPLE_SESSION})`);
-    expect(output).toContain(`[外部](${CN_SHARE}/open#session/${SAMPLE_SESSION})`);
+    expect(output).toContain(`[外部](${CN_SHARE}/#session/${SAMPLE_SESSION})`);
     expect(output).toContain(`[未闭合围栏不改写](cindy://session/${SAMPLE_SESSION})`);
 
     const adversarial = `${'<a '.repeat(20_000)}${'['.repeat(20_000)}cindy://session/${SAMPLE_SESSION}`;
@@ -111,7 +111,7 @@ describe('feishu session link rewriting', () => {
 
   it('rewrites session links inside v1, v2 markdown, mixed reply, and process panel cards via explicit or scoped shareBaseUrl', () => {
     const link = `[审查 Cindy PR #17296 (082ff39)](cindy://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE})`;
-    const expectedUrl = `${CN_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`;
+    const expectedUrl = `${CN_SHARE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`;
 
     const v1 = buildInteractiveCardV1({ body: link, buttons: [] }, CN_SHARE);
     expect(JSON.stringify(v1)).toContain(expectedUrl);
@@ -126,7 +126,7 @@ describe('feishu session link rewriting', () => {
       shareBaseUrl: GLOBAL_SHARE,
     });
     const mixedJson = JSON.stringify(mixed);
-    expect(mixedJson).toContain(`${GLOBAL_SHARE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
+    expect(mixedJson).toContain(`${GLOBAL_SHARE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`);
     expect(mixedJson).not.toContain('cindy://session/');
 
     const scope = createFeishuScope({ host: null, shareBaseUrl: () => CN_SHARE });
@@ -150,7 +150,7 @@ describe('feishu session link rewriting', () => {
     );
     const codeExamplesJson = JSON.stringify(cardWithCodeExamples);
     expect(codeExamplesJson).toContain(`[行内示例](cindy://session/${SAMPLE_SESSION})`);
-    expect(codeExamplesJson).toContain(`[任务](${CN_SHARE}/open#session/${SAMPLE_SESSION})`);
+    expect(codeExamplesJson).toContain(`[任务](${CN_SHARE}/#session/${SAMPLE_SESSION})`);
     expect(codeExamplesJson).toContain(`[波浪号示例](cindy://session/${SAMPLE_SESSION})`);
   });
 
@@ -175,7 +175,7 @@ describe('feishu session link rewriting', () => {
     });
     expect(await carrierNoOpt.finalize(link)).toBe(true);
     expect(JSON.stringify(capturedWithoutOption[0])).toContain(`cindy://session/${SAMPLE_SESSION}`);
-    expect(JSON.stringify(capturedWithoutOption[0])).not.toContain(`${CN_SHARE}/open#`);
+    expect(JSON.stringify(capturedWithoutOption[0])).not.toContain(`${CN_SHARE}/#`);
 
     const capturedThrowing: unknown[] = [];
     const carrierThrowing = startFeishuTurnCarrier({

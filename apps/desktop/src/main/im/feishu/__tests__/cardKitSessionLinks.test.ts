@@ -9,7 +9,7 @@ const SAMPLE_DEVICE = 'a686c74eef3b651ce42789a043161d2ae91283c1494ed3613ab9bfe80
 describe('feishu cardKit session link rewriting', () => {
   it('rewrites cindy://session links in renderFeishuCard markdown, i18n, status, and open_url buttons', () => {
     const link = `[PR #17296](cindy://session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE})`;
-    const expected = `${SHARE_BASE}/open#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`;
+    const expected = `${SHARE_BASE}/#session/${SAMPLE_SESSION}?device=${SAMPLE_DEVICE}`;
 
     const rendered = renderFeishuCard(
       {
@@ -28,7 +28,7 @@ describe('feishu cardKit session link rewriting', () => {
     );
     const json = JSON.stringify(rendered);
     expect(json).toContain(`(${expected})`);
-    expect(json).toContain(`"default_url":"${SHARE_BASE}/open#session/${SAMPLE_SESSION}"`);
+    expect(json).toContain(`"default_url":"${SHARE_BASE}/#session/${SAMPLE_SESSION}"`);
     expect(json).toContain('"default_url":"https://github.com/makecindy/cindy/pull/17296"');
     expect(json).not.toContain('cindy://session/');
   });
@@ -44,7 +44,7 @@ describe('feishu cardKit session link rewriting', () => {
     const im = { callApi, getShareBaseUrl: () => SHARE_BASE };
     const state = {};
     const link = `[任务](cindy://session/${SAMPLE_SESSION})`;
-    const expected = `[任务](${SHARE_BASE}/open#session/${SAMPLE_SESSION})`;
+    const expected = `[任务](${SHARE_BASE}/#session/${SAMPLE_SESSION})`;
 
     await applyCardKit(
       im,

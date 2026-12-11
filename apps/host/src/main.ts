@@ -7,6 +7,7 @@ import {confirmCloudGuestWhenOnline} from '@cindy/auth-client/linux-cloud';
 import { resolveAutomaticProjectIcon } from '../../desktop/src/main/projectAutomaticIcon.js';
 import { assembleProjectAliases } from './assembly/project-aliases.js';
 import { readProjectIconImage, readProjectInfo } from '../../desktop/src/main/projectInfoCore.js';
+import { feishuTaskLinkPage } from '../../desktop/src/main/im/feishu/feishuTaskLinkPage.js';
 import { bindHostProfileServices } from './agent/profile-services.js';
 import { reconcileDeletedTaskViewState } from '../../desktop/src/main/mcp-apps/viewStateStore.js';
 import { clientMigrationContract } from './client-migration-contract.mjs';
@@ -1232,7 +1233,7 @@ const migrationProgress = createMigrationProgress();
 
 function buildFeishuShareBaseUrl(): string | null {
   try {
-    return readAuthEndpoints(resolveHostRegion()).shareBaseUrl ?? null;
+    return feishuTaskLinkPage(resolveHostRegion());
   } catch {
     return null;
   }
