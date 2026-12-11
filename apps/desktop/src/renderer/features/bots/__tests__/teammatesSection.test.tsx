@@ -5,7 +5,7 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
   useConfirmDialog: () => ({ confirm: vi.fn() }),
 }));
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, beforeAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/makerChatStore', () => ({
@@ -1728,6 +1728,44 @@ it('opens local Cindy directly to canonical chat from the merged device row', as
   });
 });
 
+it('titles a lone pending partner task with a single inbox header in the expanded task strip', async () => {
+  const pendingTask = {
+    id: 'partner-pending-1',
+    title: 'Review partner draft',
+    status: 'active',
+    workingDir: '/tmp/app',
+    createdAt: '2026-12-08T00:00:00.000Z',
+    updatedAt: '2026-12-08T01:00:00.000Z',
+    lastActivityAt: '2026-12-08T01:00:00.000Z',
+    createdBySession: {
+      kind: 'session',
+      sessionId: 'quiet-bot-chat',
+      botId: 'quiet-bot',
+      botName: 'Quiet Bot',
+    },
+  };
+  (window.electronAPI.localDb as Record<string, unknown>).sessions = {
+    list: vi.fn(async () => [pendingTask]),
+  };
+  mocks.running = new Map();
+  mocks.profiles = [bot({ id: 'quiet-bot', name: 'Quiet Bot' })];
+  writeTeammatesViewMode('fixture-owner', 'icons');
+
+  await renderSidebar();
+
+  const strip = await screen.findByTestId('bot-icons-active-tasks');
+  await waitFor(() => expect(within(strip).getByText('Review partner draft')).toBeTruthy());
+  expect(within(strip).getAllByText(/ccAgent\.sidebar\.inbox\.inbox/)).toHaveLength(1);
+  const inboxHeader = within(screen.getByTestId('bot-icons-section-inbox'))
+    .getByRole('button', { name: /ccAgent\.sidebar\.inbox\.inbox/ });
+  expect(inboxHeader.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.queryByTestId('bot-icons-section-working')).toBeNull();
+
+  fireEvent.click(inboxHeader);
+  expect(inboxHeader.getAttribute('aria-expanded')).toBe('false');
+  expect(within(strip).getAllByText(/ccAgent\.sidebar\.inbox\.inbox/)).toHaveLength(1);
+});
+
 it('keeps a collapsed active partner tasks entry reachable when the teammates section is collapsed', async () => {
   const runningTask = {
     id: 'partner-active-1',
@@ -1758,19 +1796,24 @@ it('keeps a collapsed active partner tasks entry reachable when the teammates se
 
   await renderSidebar();
 
-  const toggle = await screen.findByTestId('bot-icons-active-toggle');
+  const workingHeader = () => within(screen.getByTestId('bot-icons-section-working'))
+    .getByRole('button', { name: /ccAgent\.sidebar\.inbox\.working/ });
+  const toggle = await waitFor(workingHeader);
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(toggle);
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('Build partner release')).toBeTruthy();
+  expect(screen.queryByTestId('bot-icons-active-toggle')).toBeNull();
 
   writeTeammatesViewMode('fixture-owner', 'list');
   writeCollapsedTeammateAvatars('fixture-owner', false);
   cleanup();
   await renderSidebar();
 
-  const listCollapsedToggle = await screen.findByTestId('bot-icons-active-toggle');
+  const listCollapsedToggle = await waitFor(workingHeader);
   expect(listCollapsedToggle.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(listCollapsedToggle);
+  expect(listCollapsedToggle.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByText('Build partner release')).toBeTruthy();
+  expect(screen.getAllByText(/ccAgent\.sidebar\.inbox\.working/)).toHaveLength(1);
 });

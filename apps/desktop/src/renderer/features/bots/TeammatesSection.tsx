@@ -13,6 +13,8 @@ import {
   type BotNestedTaskAction,
   type CompletePartnerTask,
   type IconStripPartnerTaskEntry,
+  type PartnerNestedBucket,
+  type PartnerNestedBucketCollapse,
 } from './BotSidebarNestedTasks';
 import { useTeammateMenuPointerGuard } from './useTeammateMenuPointerGuard';
 import {
@@ -147,6 +149,8 @@ const HEADER_ICON_BUTTON_CLASS =
 
 const AVATAR_SLOT_PX = 44;
 const CHAT_PREVIEW_LIMIT = 5;
+const ICON_STRIP_TASKS_DEFAULT_COLLAPSE: PartnerNestedBucketCollapse = { inbox: false, working: false };
+const COLLAPSED_SECTION_TASKS_DEFAULT_COLLAPSE: PartnerNestedBucketCollapse = { inbox: true, working: true };
 
 function useAvatarRowCapacity(element: HTMLDivElement | null): number {
   const [width, setWidth] = useState(0);
@@ -243,7 +247,7 @@ export function TeammatesSection({ onNestedTaskKeys, inboxNow, onTaskAction, onC
     if (next) {
       setShowAllChats(false);
       setKeepSelectedChat(Boolean(selectedChat && needsAttention(selectedChat)));
-      setCollapsedTasksExpanded(false);
+      setCollapsedTasksState({ ownerId: dataOwnerId, collapsed: COLLAPSED_SECTION_TASKS_DEFAULT_COLLAPSE });
     }
     writeTeammatesSectionCollapsed(dataOwnerId, next);
   };
@@ -537,29 +541,28 @@ export function TeammatesSection({ onNestedTaskKeys, inboxNow, onTaskAction, onC
     () => (nestedExpandState.ownerId === dataOwnerId ? nestedExpandState.map : {}),
     [dataOwnerId, nestedExpandState],
   );
-  const [iconTasksState, setIconTasksState] = useState<{ ownerId: string | null; expanded: boolean }>({
+  const [iconTasksState, setIconTasksState] = useState<{ ownerId: string | null; collapsed: PartnerNestedBucketCollapse }>({
     ownerId: dataOwnerId,
-    expanded: true,
+    collapsed: ICON_STRIP_TASKS_DEFAULT_COLLAPSE,
   });
-  const iconTasksExpanded = iconTasksState.ownerId === dataOwnerId ? iconTasksState.expanded : true;
-  const setIconTasksExpanded = (updater: boolean | ((prev: boolean) => boolean)) => {
+  const iconTasksCollapsed =
+    iconTasksState.ownerId === dataOwnerId ? iconTasksState.collapsed : ICON_STRIP_TASKS_DEFAULT_COLLAPSE;
+  const toggleIconTasksBucket = (bucket: PartnerNestedBucket) => {
     setIconTasksState((prev) => {
-      const current = prev.ownerId === dataOwnerId ? prev.expanded : true;
-      const next = typeof updater === 'function' ? updater(current) : updater;
-      return { ownerId: dataOwnerId, expanded: next };
+      const current = prev.ownerId === dataOwnerId ? prev.collapsed : ICON_STRIP_TASKS_DEFAULT_COLLAPSE;
+      return { ownerId: dataOwnerId, collapsed: { ...current, [bucket]: !current[bucket] } };
     });
   };
-  const [collapsedTasksState, setCollapsedTasksState] = useState<{ ownerId: string | null; expanded: boolean }>({
+  const [collapsedTasksState, setCollapsedTasksState] = useState<{ ownerId: string | null; collapsed: PartnerNestedBucketCollapse }>({
     ownerId: dataOwnerId,
-    expanded: false,
+    collapsed: COLLAPSED_SECTION_TASKS_DEFAULT_COLLAPSE,
   });
-  const collapsedTasksExpanded =
-    collapsedTasksState.ownerId === dataOwnerId ? collapsedTasksState.expanded : false;
-  const setCollapsedTasksExpanded = (updater: boolean | ((prev: boolean) => boolean)) => {
+  const collapsedSectionTasksCollapsed =
+    collapsedTasksState.ownerId === dataOwnerId ? collapsedTasksState.collapsed : COLLAPSED_SECTION_TASKS_DEFAULT_COLLAPSE;
+  const toggleCollapsedSectionTasksBucket = (bucket: PartnerNestedBucket) => {
     setCollapsedTasksState((prev) => {
-      const current = prev.ownerId === dataOwnerId ? prev.expanded : false;
-      const next = typeof updater === 'function' ? updater(current) : updater;
-      return { ownerId: dataOwnerId, expanded: next };
+      const current = prev.ownerId === dataOwnerId ? prev.collapsed : COLLAPSED_SECTION_TASKS_DEFAULT_COLLAPSE;
+      return { ownerId: dataOwnerId, collapsed: { ...current, [bucket]: !current[bucket] } };
     });
   };
   const toggleNestedExpand = (rowKey: string, currentExpanded: boolean) => {
@@ -1487,15 +1490,11 @@ export function TeammatesSection({ onNestedTaskKeys, inboxNow, onTaskAction, onC
         <BotIconStripActiveTasks
           onCompleteTask={onCompleteTask}
           entries={collectIconTaskEntries(visibleChats)}
-          expanded={collapsed ? collapsedTasksExpanded : iconTasksExpanded}
+          collapsedBuckets={collapsed ? collapsedSectionTasksCollapsed : iconTasksCollapsed}
           activeTaskId={activeGlanceTaskId ?? activeMainTaskId}
           now={now}
           onTaskAction={onTaskAction}
-          onToggleExpand={() =>
-            collapsed
-              ? setCollapsedTasksExpanded((value) => !value)
-              : setIconTasksExpanded((value) => !value)
-          }
+          onToggleBucket={collapsed ? toggleCollapsedSectionTasksBucket : toggleIconTasksBucket}
         />
       ) : null}
 
@@ -1924,11 +1923,11 @@ export function TeammatesSection({ onNestedTaskKeys, inboxNow, onTaskAction, onC
           <BotIconStripActiveTasks
             onCompleteTask={onCompleteTask}
             entries={collectIconTaskEntries(hiddenActiveChats)}
-            expanded={collapsedTasksExpanded}
+            collapsedBuckets={collapsedSectionTasksCollapsed}
             activeTaskId={activeGlanceTaskId ?? activeMainTaskId}
             now={now}
             onTaskAction={onTaskAction}
-            onToggleExpand={() => setCollapsedTasksExpanded((value) => !value)}
+            onToggleBucket={toggleCollapsedSectionTasksBucket}
           />
         );
       })() : null}

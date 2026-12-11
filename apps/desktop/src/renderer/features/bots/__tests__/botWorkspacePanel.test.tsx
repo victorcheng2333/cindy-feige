@@ -1156,7 +1156,7 @@ describe('BotSidebarNestedTasks', () => {
     render(mode === 'list' ? (
       <BotSidebarNestedTasks {...props} partnerRoute={null} partnerSelected={false} cloudHome={false} summary={summary} />
     ) : (
-      <BotIconStripActiveTasks {...props} onToggleExpand={() => {}} entries={summary.sidebarTasks.map(item => ({
+      <BotIconStripActiveTasks {...props} collapsedBuckets={{ inbox: false, working: false }} onToggleBucket={() => {}} entries={summary.sidebarTasks.map(item => ({
         partnerKey: 'local:bot-1', partnerRoute: null, partnerSelected: false, cloudHome: false, item,
       }))} />
     ));
@@ -1342,7 +1342,8 @@ describe('BotSidebarNestedTasks', () => {
         : <BotIconStripActiveTasks
             {...props}
             entries={[{ ...partner, partnerKey: 'bot-1', item: summary.sidebarTasks[0]! }]}
-            onToggleExpand={() => {}}
+            collapsedBuckets={{ inbox: false, working: false }}
+            onToggleBucket={() => {}}
           />,
     );
 
@@ -1389,15 +1390,15 @@ describe('BotSidebarNestedTasks', () => {
   it('renders collapsible active partner tasks under Avatar Mode (BotIconStripActiveTasks) and drills into Level-2', () => {
     const t1 = makeSession({ id: 't-run', title: 'Build preview', agentKind: 'codex', userSendAt: '2026-12-06T09:50:00Z' });
     const summary = classifyBotWorkspaceTasks([t1], new Set(['t-run']), new Map(), new Map(), () => null);
-    const onToggle = vi.fn();
+    const onToggleBucket = vi.fn();
 
     const { rerender, container } = render(
       <BotIconStripActiveTasks
         entries={[]}
-        expanded
+        collapsedBuckets={{ inbox: false, working: false }}
         activeTaskId={null}
         now={Date.now()}
-        onToggleExpand={onToggle}
+        onToggleBucket={onToggleBucket}
       />,
     );
     expect(container.firstChild).toBeNull();
@@ -1414,16 +1415,17 @@ describe('BotSidebarNestedTasks', () => {
             item: summary.sidebarTasks[0]!,
           },
         ]}
-        expanded
+        collapsedBuckets={{ inbox: false, working: false }}
         activeTaskId={null}
         now={Date.now()}
-        onToggleExpand={onToggle}
+        onToggleBucket={onToggleBucket}
       />,
     );
 
     expect(screen.getByTestId('bot-icons-active-tasks')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('bot-icons-active-toggle'));
-    expect(onToggle).toHaveBeenCalledTimes(1);
+    const workingSection = screen.getByTestId('bot-icons-section-working');
+    fireEvent.click(within(workingSection).getByRole('button', { name: /ccAgent\.sidebar\.inbox\.working/ }));
+    expect(onToggleBucket).toHaveBeenCalledWith('working');
 
     fireEvent.click(screen.getByText('Build preview'));
     expect(h.navigate).toHaveBeenCalledWith('/bots/bot-1/session/root-s1');
@@ -1433,6 +1435,56 @@ describe('BotSidebarNestedTasks', () => {
         selectedTaskId: 't-run',
       }),
     );
+  });
+
+  it('renders exactly one header per avatar-mode bucket so a lone inbox task is not titled twice', () => {
+    const inboxTask = makeSession({ id: 'strip-lone-inbox', title: 'Lone inbox task', userSendAt: '2026-12-06T09:00:00Z' });
+    const summary = classifyBotWorkspaceTasks([inboxTask], new Set(), new Map(), new Map(), () => null);
+    const entries = summary.sidebarTasks.map((item) => ({
+      partnerKey: 'local:bot-1',
+      bot: { id: 'bot-1', name: 'Cindy', sessionId: 'root-s1' },
+      partnerRoute: '/bots/bot-1/session/root-s1',
+      partnerSelected: false,
+      cloudHome: false,
+      item,
+    }));
+    const onToggleBucket = vi.fn();
+
+    const { rerender } = render(
+      <BotIconStripActiveTasks
+        entries={entries}
+        collapsedBuckets={{ inbox: false, working: false }}
+        activeTaskId={null}
+        now={Date.now()}
+        onToggleBucket={onToggleBucket}
+      />,
+    );
+
+    const strip = screen.getByTestId('bot-icons-active-tasks');
+    expect(within(strip).getAllByText(/ccAgent\.sidebar\.inbox\.inbox/)).toHaveLength(1);
+    expect(within(strip).queryByText(/ccAgent\.sidebar\.inbox\.working/)).toBeNull();
+    expect(screen.queryByTestId('bot-icons-section-working')).toBeNull();
+    const inboxHeader = within(screen.getByTestId('bot-icons-section-inbox')).getByRole('button', {
+      name: /ccAgent\.sidebar\.inbox\.inbox/,
+    });
+    expect(inboxHeader.getAttribute('aria-expanded')).toBe('true');
+    expect(inboxHeader.textContent).toContain('1');
+    expect(within(strip).getAllByTestId('bot-icons-task-row')).toHaveLength(1);
+
+    fireEvent.click(inboxHeader);
+    expect(onToggleBucket).toHaveBeenCalledWith('inbox');
+
+    rerender(
+      <BotIconStripActiveTasks
+        entries={entries}
+        collapsedBuckets={{ inbox: true, working: true }}
+        activeTaskId={null}
+        now={Date.now()}
+        onToggleBucket={onToggleBucket}
+      />,
+    );
+    expect(within(strip).getAllByText(/ccAgent\.sidebar\.inbox\.inbox/)).toHaveLength(1);
+    expect(inboxHeader.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('marks bot-glance as non-detachable while keeping standard sidebar tabs detachable', () => {
@@ -1640,10 +1692,10 @@ describe('BotSidebarNestedTasks', () => {
           cloudHome: false,
           item,
         }))}
-        expanded
+        collapsedBuckets={{ inbox: false, working: false }}
         activeTaskId={null}
         now={Date.now()}
-        onToggleExpand={vi.fn()}
+        onToggleBucket={vi.fn()}
         onCompleteTask={vi.fn()}
       />,
     );
