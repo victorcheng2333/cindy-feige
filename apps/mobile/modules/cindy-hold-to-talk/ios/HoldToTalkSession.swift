@@ -30,6 +30,8 @@ struct HoldToTalkPalette: Record {
   @Field var accent: UIColor = .label
   @Field var onAccent: UIColor = .systemBackground
   @Field var danger: UIColor = .systemRed
+  @Field var record: UIColor? = nil
+  @Field var onRecord: UIColor? = nil
 }
 
 enum HoldToTalkZone: Equatable, Sendable {

@@ -1,3 +1,5 @@
+import { WECHAT_GREEN, contrastRatio, userBubbleSeed, type UserBubblePreference } from '@cindy/maker-shared';
+
 export type HoldToTalkFailureReason = 'micDenied' | 'micUnavailable' | 'unsupported' | 'recognition';
 
 export type HoldToTalkOutcome =
@@ -132,6 +134,49 @@ export function describeHoldToTalkDiagnostic(payload: unknown): HoldToTalkDiagno
     : WARNING_DIAGNOSTICS.has(event) ? 'warn'
       : 'info';
   return { level, event, detail };
+}
+
+export interface HoldToTalkRecordColors {
+  record: string;
+  onRecord: string;
+}
+
+const RECORD_INK_DARK = '#111111';
+const RECORD_INK_LIGHT = '#ffffff';
+const RECORD_MIN_CONTRAST = 4.5;
+const WECHAT_RECORD: Record<'light' | 'dark', HoldToTalkRecordColors> = {
+  light: { record: WECHAT_GREEN, onRecord: RECORD_INK_DARK },
+  dark: { record: '#0f7f47', onRecord: RECORD_INK_LIGHT },
+};
+
+function channels(hex: string): number[] {
+  return [1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16));
+}
+
+function hexOf(values: number[]): string {
+  return `#${values.map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+function toward(hex: string, target: number, amount: number): string {
+  return hexOf(channels(hex).map((value) => value + (target - value) * amount));
+}
+
+export function resolveHoldToTalkRecordColors(preference: UserBubblePreference, mode: 'light' | 'dark'): HoldToTalkRecordColors {
+  const seed = userBubbleSeed(preference) ?? WECHAT_GREEN;
+  if (seed.toLowerCase() === WECHAT_GREEN) return WECHAT_RECORD[mode];
+  if (mode === 'dark') {
+    for (let step = 0; step <= 20; step += 1) {
+      const record = toward(seed, 0, 0.2 + step * 0.04);
+      if (contrastRatio(record, RECORD_INK_LIGHT) >= RECORD_MIN_CONTRAST) return { record, onRecord: RECORD_INK_LIGHT };
+    }
+    return { record: '#1f1f1f', onRecord: RECORD_INK_LIGHT };
+  }
+  const onRecord = contrastRatio(seed, RECORD_INK_DARK) >= contrastRatio(seed, RECORD_INK_LIGHT) ? RECORD_INK_DARK : RECORD_INK_LIGHT;
+  for (let step = 0; step <= 20; step += 1) {
+    const record = toward(seed, onRecord === RECORD_INK_DARK ? 255 : 0, step * 0.05);
+    if (contrastRatio(record, onRecord) >= RECORD_MIN_CONTRAST) return { record, onRecord };
+  }
+  return WECHAT_RECORD.light;
 }
 
 const SPEECH_LOCALE_BY_APP_LANGUAGE: Record<string, string> = {

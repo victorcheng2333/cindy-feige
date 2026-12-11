@@ -5,11 +5,13 @@ import { processColor, StyleSheet, type ViewProps } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { mobileDebugLog } from '@/debug/mobileDebugLog';
 import { useTheme } from '@/theme';
+import { useUserBubbleAppearance } from '@/theme/userBubblePreference';
 import { mobileVoiceCallStore } from '@/voice-call/mobileVoiceCallStore';
 import {
   describeHoldToTalkDiagnostic,
   parseHoldToTalkOutcome,
   resolveHoldToTalkAction,
+  resolveHoldToTalkRecordColors,
   resolveHoldToTalkSpeechLocale,
   type HoldToTalkNotice,
 } from './composerHoldToTalk';
@@ -91,6 +93,7 @@ function logDiagnostic(event: NativeEvent<unknown>): void {
 export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
   const { t, i18n } = useTranslation();
   const { colors, mode } = useTheme();
+  const { preference: bubblePreference } = useUserBubbleAppearance();
   const locale = useMemo(
     () => resolveHoldToTalkSpeechLocale(i18n.language, getLocales()[0]?.languageTag),
     [i18n.language],
@@ -159,13 +162,15 @@ export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: C
       ['onAccent', colors.ctaText],
       ['danger', colors.destructive],
     ];
+    const recordColors = resolveHoldToTalkRecordColors(bubblePreference, mode);
+    entries.push(['record', recordColors.record], ['onRecord', recordColors.onRecord]);
     const result: Record<string, number | boolean> = { dark: mode === 'dark' };
     for (const [key, value] of entries) {
       const color = colorValue(value);
       if (color != null) result[key] = color;
     }
     return result;
-  }, [colors, mode]);
+  }, [bubblePreference, colors, mode]);
 
   const handleHoldStart = useCallback(() => {
     clearNotice();

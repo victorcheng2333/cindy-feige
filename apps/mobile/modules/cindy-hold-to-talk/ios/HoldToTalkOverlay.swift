@@ -121,8 +121,8 @@ private struct HoldToTalkColors {
     onAccent = Color(uiColor: palette.onAccent)
     danger = Color(uiColor: palette.danger)
     dark = palette.dark
-    record = Color(uiColor: dark ? Self.recordDark : Self.recordLight)
-    onRecord = Color(uiColor: dark ? Self.onRecordDark : Self.onRecordLight)
+    record = Color(uiColor: palette.record ?? (dark ? Self.recordDark : Self.recordLight))
+    onRecord = Color(uiColor: palette.onRecord ?? (dark ? Self.onRecordDark : Self.onRecordLight))
     cancel = dark ? Color(uiColor: Self.cancelDark) : danger
     onCancel = dark ? Color(uiColor: Self.onCancelDark) : onAccent
   }

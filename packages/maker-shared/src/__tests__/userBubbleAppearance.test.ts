@@ -6,6 +6,8 @@ import {
   parseUserBubblePreference,
   resolveUserBubbleColors,
   userBubbleChipColors,
+  userBubbleSeed,
+  WECHAT_GREEN,
   type UserBubblePreference,
 } from "../userBubbleAppearance";
 
@@ -99,6 +101,22 @@ describe("personal message bubble appearance", () => {
           expect(contrastRatio(surface, colors.foreground)).toBeGreaterThanOrEqual(4.5);
         }
       }
+    }
+  });
+  it("offers WeChat green as a preset that stays green yet readable in both modes", () => {
+    expect(USER_BUBBLE_PRESETS).toContain("wechat");
+    expect(parseUserBubblePreference("wechat")).toBe("wechat");
+    expect(userBubbleSeed("wechat")).toBe(WECHAT_GREEN);
+    const roles = {
+      light: ["#0F0F0F", "#4D4D4A", "#686864"],
+      dark: ["#EDEDED", "#BDBDBD", "#999999"],
+    } as const;
+    for (const mode of ["light", "dark"] as const) {
+      const colors = resolveUserBubbleColors("wechat", mode, roles[mode])!;
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(colors.background.slice(i, i + 2), 16));
+      expect(g).toBeGreaterThan(r + 20);
+      expect(g).toBeGreaterThan(b);
+      for (const role of roles[mode]) expect(contrastRatio(colors.background, role)).toBeGreaterThanOrEqual(4.5);
     }
   });
 });

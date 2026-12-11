@@ -4,11 +4,13 @@ import { resolve } from 'node:path';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { USER_BUBBLE_PRESETS, contrastRatio } from '@cindy/maker-shared';
 import {
   describeHoldToTalkDiagnostic,
   isHoldToTalkDraftEmpty,
   parseHoldToTalkOutcome,
   resolveHoldToTalkGate,
+  resolveHoldToTalkRecordColors,
   resolveHoldToTalkAction,
   resolveHoldToTalkSpeechLocale,
 } from '@/session/composerHoldToTalk';
@@ -22,6 +24,11 @@ const bridge = vi.hoisted(() => ({
   callActive: false,
   listeners: new Set<() => void>(),
   logs: [] as unknown[][],
+  bubblePreference: 'default' as string,
+}));
+
+vi.mock('@/theme/userBubblePreference', () => ({
+  useUserBubbleAppearance: () => ({ preference: bridge.bubblePreference }),
 }));
 
 vi.mock('@/debug/mobileDebugLog', () => ({
@@ -82,6 +89,7 @@ const readyGate = { enabled: true, blockedReason: null };
 beforeEach(() => {
   bridge.props = null;
   bridge.logs = [];
+  bridge.bubblePreference = 'default';
   bridge.callActive = false;
   bridge.module = { supported: true, availability: vi.fn(async () => 'ready') };
 });
@@ -148,7 +156,7 @@ it('hands the native view the theme, the speech locale and seconds placeholders 
       secondsLeft: 'composer.holdToTalk.secondsLeft:{count}',
       tapLimitReached: 'composer.holdToTalk.tapLimitReached:{count}',
     },
-    palette: { dark: true, background: 0x121212, text: 0xEDEDED, onAccent: 0x121212, danger: 0xF43D3F },
+    palette: { dark: true, background: 0x121212, text: 0xEDEDED, onAccent: 0x121212, danger: 0xF43D3F, record: 0x0F7F47, onRecord: 0xFFFFFF },
   });
 });
 
@@ -298,6 +306,23 @@ it('tells the old composer long press when the native hold already owns the fing
   expect(legacy.holdToTalkOwnsTouch()).toBe(false);
   const fallback = await import('@/session/useComposerHoldToTalk');
   expect(fallback.holdToTalkOwnsTouch()).toBe(false);
+});
+
+it('records in WeChat green by default and follows the chosen bubble color otherwise', async () => {
+  expect(resolveHoldToTalkRecordColors('default', 'light')).toEqual({ record: '#07c160', onRecord: '#111111' });
+  expect(resolveHoldToTalkRecordColors('default', 'dark')).toEqual({ record: '#0f7f47', onRecord: '#ffffff' });
+  expect(resolveHoldToTalkRecordColors('wechat', 'dark')).toEqual({ record: '#0f7f47', onRecord: '#ffffff' });
+  for (const mode of ['light', 'dark'] as const) {
+    for (const preference of [...USER_BUBBLE_PRESETS, '#000000', '#ffffff', '#ffff00', '#0000ff'] as const) {
+      const colors = resolveHoldToTalkRecordColors(preference, mode);
+      expect(contrastRatio(colors.record, colors.onRecord)).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  expect(resolveHoldToTalkRecordColors('blue', 'light').record).not.toBe('#07c160');
+  bridge.bubblePreference = 'blue';
+  await mountHook();
+  const blue = resolveHoldToTalkRecordColors('blue', 'dark');
+  expect(bridge.props!.palette.record).toBe(Number.parseInt(blue.record.slice(1), 16));
 });
 
 it('maps native failures and malformed payloads to safe outcomes', () => {

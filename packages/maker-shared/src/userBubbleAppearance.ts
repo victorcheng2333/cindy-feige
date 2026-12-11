@@ -6,6 +6,7 @@ export const USER_BUBBLE_PRESETS = [
   "blue",
   "lavender",
   "red",
+  "wechat",
 ] as const;
 export type UserBubblePreset = (typeof USER_BUBBLE_PRESETS)[number];
 export type UserBubblePreference = UserBubblePreset | `#${string}`;
@@ -18,6 +19,8 @@ const presetHues = {
   lavender: 275,
   red: 352,
 };
+
+export const WECHAT_GREEN = "#07c160";
 
 export function parseUserBubblePreference(
   value: unknown,
@@ -59,6 +62,7 @@ export function userBubbleSeed(
   preference: UserBubblePreference,
 ): string | null {
   if (preference === "default") return null;
+  if (preference === "wechat") return WECHAT_GREEN;
   return preference.startsWith("#")
     ? preference
     : bubbleHueColor(presetHues[preference as keyof typeof presetHues]);
@@ -67,6 +71,7 @@ export function userBubbleSeed(
 const tint = {
   preset: { light: 0.17, dark: 0.13 },
   custom: { light: 0.3, dark: 0.18 },
+  wechat: { light: 0.45, dark: 0.3 },
 };
 const FOREGROUND_MIN_CONTRAST = 7;
 const TEXT_ROLE_MIN_CONTRAST = 4.5;
@@ -104,7 +109,8 @@ export function resolveUserBubbleColors(
     constrainingRoles.every(
       (role) => contrastRatio(background, role) >= TEXT_ROLE_MIN_CONTRAST,
     );
-  let strength = tint[preference.startsWith("#") ? "custom" : "preset"][mode];
+  const tintKind = preference === "wechat" ? "wechat" : preference.startsWith("#") ? "custom" : "preset";
+  let strength = tint[tintKind][mode];
   if (!readable(mix(strength))) {
     let low = 0;
     let high = strength;
