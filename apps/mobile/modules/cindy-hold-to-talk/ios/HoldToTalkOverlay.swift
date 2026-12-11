@@ -2,13 +2,17 @@ import CoreImage
 import SwiftUI
 import UIKit
 
+struct HoldToTalkSnapshot: @unchecked Sendable {
+  let image: CGImage
+}
+
 @available(iOS 26.0, *)
 @MainActor
 final class HoldToTalkPresenter {
   static let shared = HoldToTalkPresenter()
   private var window: UIWindow?
-  private static let blurSigma: CGFloat = 18
-  private static let context = CIContext(options: [.cacheIntermediates: false])
+  nonisolated private static let blurSigma: CGFloat = 18
+  nonisolated private static let context = CIContext(options: [.cacheIntermediates: false])
 
   var showing: Bool { window != nil }
 
@@ -26,12 +30,19 @@ final class HoldToTalkPresenter {
 
     let root = UIViewController()
     root.view.backgroundColor = .clear
-    if let reference, !UIAccessibility.isReduceTransparencyEnabled, let backdrop = Self.blurredBackdrop(of: reference) {
-      let image = UIImageView(image: backdrop)
+    if let reference, !UIAccessibility.isReduceTransparencyEnabled, let shot = Self.snapshot(of: reference) {
+      let image = UIImageView()
       image.contentMode = .scaleToFill
       image.frame = root.view.bounds
       image.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       root.view.addSubview(image)
+      Task.detached(priority: .userInitiated) {
+        let backdrop = Self.blurred(shot)
+        await MainActor.run {
+          guard let backdrop else { return }
+          UIView.transition(with: image, duration: 0.12, options: .transitionCrossDissolve) { image.image = backdrop }
+        }
+      }
     }
     let host = UIHostingController(rootView: HoldToTalkOverlay(controller: controller))
     host.view.backgroundColor = .clear
@@ -51,13 +62,17 @@ final class HoldToTalkPresenter {
     return true
   }
 
-  static func blurredBackdrop(of window: UIWindow) -> UIImage? {
+  static func snapshot(of window: UIWindow) -> HoldToTalkSnapshot? {
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     let shot = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
       _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
     }
-    guard let input = CIImage(image: shot) else { return nil }
+    return shot.cgImage.map(HoldToTalkSnapshot.init)
+  }
+
+  nonisolated static func blurred(_ shot: HoldToTalkSnapshot) -> UIImage? {
+    let input = CIImage(cgImage: shot.image)
     let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: blurSigma).cropped(to: input.extent)
     guard let cgImage = context.createCGImage(blurred, from: input.extent) else { return nil }
     return UIImage(cgImage: cgImage)

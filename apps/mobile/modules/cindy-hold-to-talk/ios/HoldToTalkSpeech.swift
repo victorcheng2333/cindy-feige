@@ -89,6 +89,23 @@ struct HoldToTalkTranscriptMerger {
 }
 
 @available(iOS 26.0, *)
+@MainActor
+enum HoldToTalkWarmCache {
+  private static var formats: [String: HoldToTalkAudioFormat] = [:]
+
+  static func format(for locale: Locale) -> HoldToTalkAudioFormat? { formats[locale.identifier] }
+
+  static func remember(_ format: HoldToTalkAudioFormat, for locale: Locale) { formats[locale.identifier] = format }
+
+  static func forget(_ locale: Locale) { formats[locale.identifier] = nil }
+
+  static func prewarm(locale: Locale) async {
+    guard format(for: locale) == nil, let format = await HoldToTalkRecognizer.audioFormat(locale: locale) else { return }
+    remember(format, for: locale)
+  }
+}
+
+@available(iOS 26.0, *)
 enum HoldToTalkRecognizer {
   private static let log = Logger(subsystem: "app.cindy.holdtotalk", category: "Recognizer")
 
@@ -167,8 +184,9 @@ enum HoldToTalkRecognizer {
     }
     let analyzers = modules.map { SpeechAnalyzer(modules: [$0]) }
     let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
-    for analyzer in analyzers {
-      try await analyzer.prepareToAnalyze(in: format)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for analyzer in analyzers { group.addTask { try await analyzer.prepareToAnalyze(in: format) } }
+      try await group.waitForAll()
     }
     continuation.yield(.listening)
     let feeds = analyzers.map { _ in AsyncStream.makeStream(of: AnalyzerInput.self) }
@@ -505,6 +523,8 @@ final class HoldToTalkDictation {
   private(set) var phase: HoldToTalkPhase = .idle
   private(set) var transcript = HoldToTalkTranscript()
   private(set) var level: Float = 0
+  @ObservationIgnored private(set) var timings: [String: Int] = [:]
+  @ObservationIgnored private var startedAt = Date()
 
   @ObservationIgnored private let source: any HoldToTalkAudioSource
   @ObservationIgnored private let locale: Locale
@@ -518,6 +538,7 @@ final class HoldToTalkDictation {
 
   func begin() {
     guard phase == .idle, work == nil else { return }
+    startedAt = Date()
     phase = .preparing
     work = Task { await run() }
   }
@@ -526,9 +547,11 @@ final class HoldToTalkDictation {
     if case .failed = phase { return "" }
     guard let work else { return transcript.text }
     if phase != .idle { phase = .finishing }
+    mark("released")
     stopped = true
     source.stop()
     _ = await Self.wait(for: work, upTo: Self.finishWait)
+    mark("finalized")
     if case .failed = phase { return "" }
     phase = .idle
     level = 0
@@ -551,16 +574,22 @@ final class HoldToTalkDictation {
         return
       }
       #endif
-      if await HoldToTalkRecognizer.availability(locale: locale) == .unsupported { throw HoldToTalkFailure.unsupported }
-      var format = await HoldToTalkRecognizer.audioFormat(locale: locale)
+      var format = HoldToTalkWarmCache.format(for: locale)
+      mark(format == nil ? "coldStart" : "warmStart")
       if format == nil {
-        try await HoldToTalkRecognizer.installAssets(locale: locale)
+        if await HoldToTalkRecognizer.availability(locale: locale) == .unsupported { throw HoldToTalkFailure.unsupported }
         format = await HoldToTalkRecognizer.audioFormat(locale: locale)
+        if format == nil {
+          try await HoldToTalkRecognizer.installAssets(locale: locale)
+          format = await HoldToTalkRecognizer.audioFormat(locale: locale)
+        }
       }
       guard let format else { throw HoldToTalkFailure.unsupported }
+      mark("formatReady")
       try Task.checkCancellation()
       if stopped { return }
       let audio = try await source.start(format: format)
+      mark("micStarted")
       if stopped {
         source.stop()
         return
@@ -577,9 +606,13 @@ final class HoldToTalkDictation {
       for try await update in HoldToTalkRecognizer.transcribe(engineAudio, locale: locale) {
         switch update {
         case .preparing: if phase == .preparing || phase == .listening { phase = .preparing }
-        case .listening: if phase == .preparing { phase = .listening }
+        case .listening:
+          mark("listening")
+          HoldToTalkWarmCache.remember(format, for: locale)
+          if phase == .preparing { phase = .listening }
         case let .text(next):
           transcript = next
+          if !next.text.isEmpty { mark("firstText") }
           if phase == .preparing { phase = .listening }
         }
       }
@@ -587,8 +620,15 @@ final class HoldToTalkDictation {
       return
     } catch {
       source.stop()
-      phase = .failed((error as? HoldToTalkFailure) ?? .recognition)
+      let failure = (error as? HoldToTalkFailure) ?? .recognition
+      if failure == .unsupported || failure == .recognition { HoldToTalkWarmCache.forget(locale) }
+      phase = .failed(failure)
     }
+  }
+
+  private func mark(_ name: String) {
+    guard timings[name] == nil else { return }
+    timings[name] = Int((Date().timeIntervalSince(startedAt) * 1000).rounded())
   }
 
   #if DEBUG

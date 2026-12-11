@@ -16,7 +16,12 @@ public final class CindyHoldToTalkModule: Module {
       #if DEBUG
       if HoldToTalkScript.fromEnvironment() != nil { return HoldToTalkAvailability.ready.rawValue }
       #endif
-      return await HoldToTalkRecognizer.availability(locale: CindyHoldToTalkTarget.resolveLocale(locale)).rawValue
+      let resolved = CindyHoldToTalkTarget.resolveLocale(locale)
+      let result = await HoldToTalkRecognizer.availability(locale: resolved)
+      if result == .ready {
+        Task { @MainActor in await HoldToTalkWarmCache.prewarm(locale: resolved) }
+      }
+      return result.rawValue
     }
     View(CindyHoldToTalkTarget.self) {
       Events("onHoldStart", "onOutcome", "onDiagnostic")
@@ -119,7 +124,7 @@ final class CindyHoldToTalkTarget: ExpoView {
     accessibilityElementsHidden = true
   }
 
-  static func resolveLocale(_ identifier: String) -> Locale {
+  nonisolated static func resolveLocale(_ identifier: String) -> Locale {
     identifier.isEmpty ? Locale.current : Locale(identifier: identifier)
   }
 
@@ -357,8 +362,11 @@ final class CindyHoldToTalkTarget: ExpoView {
     onHoldStart([:])
     return HoldToTalkDriver.shared.begin(owner: self, window: window, tapMode: tapMode,
                                          locale: Self.resolveLocale(localeIdentifier),
-                                         strings: strings, palette: palette) { [weak self] outcome in
+                                         strings: strings, palette: palette) { [weak self] outcome, timings in
       self?.onOutcome(outcome.payload)
+      if !timings.isEmpty {
+        self?.diagnostic("sessionTimings", reason: tapMode ? "tap" : "hold", timings)
+      }
     }
   }
 

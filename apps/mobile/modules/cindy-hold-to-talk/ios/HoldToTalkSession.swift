@@ -267,7 +267,7 @@ final class HoldToTalkDriver {
 
   @discardableResult
   func begin(owner: AnyObject, window: UIWindow?, tapMode: Bool, locale: Locale, strings: HoldToTalkStrings,
-             palette: HoldToTalkPalette, finish: @escaping @MainActor (HoldToTalkOutcome) -> Void) -> Bool {
+             palette: HoldToTalkPalette, finish: @escaping @MainActor (HoldToTalkOutcome, [String: Int]) -> Void) -> Bool {
     guard current == nil else {
       Self.log.notice("begin refused: another hold is still running")
       return false
@@ -279,14 +279,14 @@ final class HoldToTalkDriver {
       self?.current = nil
       self?.owner = nil
       self?.finishedAt = Date()
-      finish(outcome)
+      finish(outcome, dictation.timings)
     }
     current = controller
     self.owner = owner
     guard HoldToTalkPresenter.shared.show(controller, over: window) else {
       current = nil
       self.owner = nil
-      finish(.failed(.microphoneUnavailable))
+      finish(.failed(.microphoneUnavailable), [:])
       return false
     }
     watchInterruptions()
