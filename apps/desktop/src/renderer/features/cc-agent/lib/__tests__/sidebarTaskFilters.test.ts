@@ -306,6 +306,21 @@ describe('isSessionHiddenBySidebarRules', () => {
     )).toBe(false);
   });
 
+  it('keeps a provisioning dispatched task under the project filter but hides an unsent draft', () => {
+    const projectFilter = baseContext({
+      rules: { ...baseContext().rules, projects: ['local:/repo'] },
+    });
+    const dispatched = makeSession({
+      id: 'dispatched-provisioning',
+      userSendAt: null,
+      _count: { messages: 0 },
+      createdBySession: { kind: 'session', sessionId: 'dispatcher' },
+    });
+    const emptyDraft = makeSession({ id: 'empty-draft', userSendAt: null, _count: { messages: 0 } });
+    expect(isSessionHiddenBySidebarRules(dispatched, projectFilter)).toBe(false);
+    expect(isSessionHiddenBySidebarRules(emptyDraft, projectFilter)).toBe(true);
+  });
+
   it('filters IM tasks across all origins with hideIm and persists hideIm per mode', () => {
     const tasks: Session[] = [
       makeSession({ id: 'desktop', source: 'desktop' }),

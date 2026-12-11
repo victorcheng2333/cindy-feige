@@ -315,6 +315,19 @@ export function pinnedSessionIdsInDisplayOrder(sessions: readonly Session[]): st
     .map((s) => s.id);
 }
 
+export function isUnsentDraftSession(session: Session, provisionalDraftTaskId?: string | null): boolean {
+  const isAutoPlaced = Boolean(
+    session.companion?.taskProjectDir
+    || session.createdBySession
+    || session.source === 'scheduler'
+    || session.source === 'plugin',
+  ) || session.id === provisionalDraftTaskId;
+  return !isAutoPlaced
+    && !isOrcaLeadSession(session)
+    && session.userSendAt == null
+    && (session._count?.messages ?? 0) === 0;
+}
+
 export function groupSessions(
   sessions: readonly Session[],
   options: GroupSessionsOptions = {},
@@ -416,17 +429,9 @@ export function groupSessions(
       continue;
     }
     const dir = normalizeWorkingDir(sessionTaskProjectDirectory(s));
-    const noPhysicalMessages = (s._count?.messages ?? 0) === 0;
-    const isOrcaLead = isOrcaLeadSession(s);
-    const isAutoPlacedSession =
-      !!s.companion?.taskProjectDir || s.source === 'scheduler' || s.source === 'plugin' || s.id === options.provisionalDraftTaskId;
     if (
       dir == null ||
-      (!options.includeDraftsInProjects &&
-        !isAutoPlacedSession &&
-        !isOrcaLead &&
-        s.userSendAt == null &&
-        noPhysicalMessages)
+      (!options.includeDraftsInProjects && isUnsentDraftSession(s, options.provisionalDraftTaskId))
     ) {
       unclassified.push(s);
     } else {

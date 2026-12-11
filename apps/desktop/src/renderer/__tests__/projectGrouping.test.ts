@@ -60,6 +60,7 @@ function s(partial: Partial<Session>): Session {
     createdAt: partial.createdAt ?? '2026-01-01T00:00:00.000Z',
     updatedAt,
     _count: partial._count,
+    ...(partial.createdBySession ? { createdBySession: partial.createdBySession } : {}),
   };
 }
 
@@ -981,6 +982,22 @@ describe('groupSessions', () => {
     expect(r.unclassified).toHaveLength(0);
     expect(r.projects).toHaveLength(1);
     expect(r.projects[0].sessions).toHaveLength(2);
+  });
+
+  it('places a task dispatched by another task under its project while its worktree is still provisioning', () => {
+    const dispatched = s({
+      workingDir: '/p/foo/.cindy-worktrees/eager-mendel',
+      projectDir: '/p/foo',
+      userSendAt: null,
+      _count: { messages: 0 },
+      createdBySession: { kind: 'session', sessionId: 'dispatcher', title: 'Group chat' },
+    });
+    const emptyDraft = s({ workingDir: '/p/foo', projectDir: '/p/foo', userSendAt: null, _count: { messages: 0 } });
+    const r = groupSessions([dispatched, emptyDraft]);
+    expect(r.unclassified).toEqual([emptyDraft]);
+    expect(r.projects).toHaveLength(1);
+    expect(r.projects[0].workingDir).toBe('/p/foo');
+    expect(r.projects[0].sessions).toEqual([dispatched]);
   });
 
   it('allows manually imported external sessions to create standalone projects', () => {
