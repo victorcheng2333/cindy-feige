@@ -1,5 +1,4 @@
 import {createSubtitleCache} from './subtitle-cache.js';
-import './extension/vendor/chat-quotes.js';
 const QUOTES_MAX=8,QUOTE_MAX=4001;
 // The side panel's quotes for one question: a list ahead of the page text, after "[cindy-quotes <mark>]",
 // as long as the context says. Anything else in the page text stays page text.
@@ -10,11 +9,6 @@ function quotedOf(ctx,text){
   let list=[];try{list=JSON.parse(text.slice(head.length,head.length+sent.length));}catch{}
   const quotes=(Array.isArray(list)?list:[]).filter(q=>typeof q==='string'&&q.trim()).slice(0,QUOTES_MAX).map(q=>q.trim().slice(0,QUOTE_MAX));
   return {quotes,pageText:text.slice(head.length+sent.length).replace(/^\n/,'')};
-}
-// The question as Cindy shows it in the chat's task: its quotes first, written the way the app writes them.
-function askedWith(quotes,question){
-  const core=globalThis.CindyQuotes;
-  return quotes.length&&core?core.formatQuotesForSend(quotes.map(text=>({text})),question):question;
 }
 // Host-side learning actions use declared Cindy capabilities, never provider credentials.
 export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,mediaChat,callChat,userBubble,library,tasks,core,locale=()=> 'en',now=Date.now}) {
@@ -208,7 +202,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quotes.length?{quotes}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:askedWith(quotes,req.instruction),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
       if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');

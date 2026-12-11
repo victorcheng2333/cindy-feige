@@ -1190,7 +1190,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   console.log('42 ok held turns, task files and plugin buttons');
 }
 
-// 43. quotes from the side panel: a list ahead of the page text, shown in Cindy the way the app writes quotes
+// 43. quotes from the side panel: a list ahead of the page text, taken off again for the model
 {
   await import(P+'/extension/learning-core.js');
   const {createLearningService}=await import(P+'/learning-service.js');
@@ -1208,10 +1208,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(call.page,'https://p.com/\npage words','a follow-up on the same page is still recognised');
   assert.match(call.prompt,/quoted 2 passages/);
   assert.deepEqual(JSON.parse(call.followUp.slice(call.followUp.indexOf('{"question"'))).quotes,quotes);
-  assert.equal(call.question,globalThis.CindyQuotes.formatQuotesForSend(quotes.map(text=>({text})),'compare them'),'the question in Cindy carries the quotes as the app writes them');
-  const shown=globalThis.CindyQuotes.parseChatQuoteSegments(call.question);
-  assert.deepEqual(shown.filter(s=>s.kind==='quote').map(s=>s.quote.text),quotes);
-  assert.equal(globalThis.CindyQuotes.joinChatQuoteTextSegments(shown),'compare them');
+  assert.equal(call.question,'compare them','the question shown in Cindy stays as typed: Cindy reads quote marks only in its own messages');
   await ask(head+list+'\n-',{v:2,page:false,quotes:{mark:'abcd1234',length:list.length}});
   call=calls.at(-1);
   assert.deepEqual(JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).quotes,quotes,'a chat without a page takes its quotes too');
