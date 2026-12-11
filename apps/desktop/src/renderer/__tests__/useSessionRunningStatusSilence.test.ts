@@ -46,6 +46,7 @@ const storeMock = vi.hoisted(() => ({
   heldByAgentIsland: new Set<string>(),
   pausedQueueSessions: new Set<string>(),
   attentionClearedListeners: new Set<(sessionId: string) => void>(),
+  deliveredElsewhereAt: new Map<string, number>(),
 }));
 
 vi.mock('@/state/agentIslandActivity', () => ({
@@ -79,6 +80,7 @@ vi.mock('@/lib/sessionAttentionStore', () => ({
   addSessionAttention: vi.fn(),
   clearSessionAttention: vi.fn(),
   getSessionAttentionKind: vi.fn(() => undefined),
+  getSessionReplyDeliveredElsewhereAt: (sessionId: string) => storeMock.deliveredElsewhereAt.get(sessionId),
   hasSessionAttention: vi.fn(() => false),
   subscribeSessionAttentionCleared: (listener: (sessionId: string) => void) => {
     storeMock.attentionClearedListeners.add(listener);
@@ -139,6 +141,7 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     storeMock.heldByAgentIsland.clear();
     storeMock.pausedQueueSessions.clear();
     storeMock.attentionClearedListeners.clear();
+    storeMock.deliveredElsewhereAt.clear();
     resetSilencedSessionDoneStoreForTests();
     resetSessionStartingStoreForTests();
     __resetSessionTailReadStoreForTests();
@@ -148,6 +151,45 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.useRealTimers();
+  });
+
+  it.each(['before-stop', 'during-debounce'])('keeps a reply already delivered to IM or an extension unread-free (%s)', async (timing) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const onSessionDone = vi.fn();
+    renderHook(() => useSessionRunningStatus(undefined, { onSessionDone }));
+    await emitSnapshot(new Map([['relayed', status(true)]]));
+    vi.setSystemTime(20_000);
+    if (timing === 'before-stop') storeMock.deliveredElsewhereAt.set('relayed', 20_000);
+    await emitSnapshot(new Map([['relayed', status(false)]]));
+    if (timing === 'during-debounce') storeMock.deliveredElsewhereAt.set('relayed', 20_100);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(addSessionAttention).not.toHaveBeenCalled();
+    expect(onSessionDone).not.toHaveBeenCalled();
+  });
+
+  it('still marks done when the only delivery belongs to an earlier turn', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    storeMock.deliveredElsewhereAt.set('relayed', 9_000);
+    const onSessionDone = vi.fn();
+    renderHook(() => useSessionRunningStatus(undefined, { onSessionDone }));
+    await emitSnapshot(new Map([['relayed', status(true)]]));
+    await emitSnapshot(new Map([['relayed', status(false)]]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(addSessionAttention).toHaveBeenCalledWith('relayed', 'done');
+    expect(onSessionDone).toHaveBeenCalledWith('relayed');
+  });
+
+  it('keeps the error mark even when the failed reply reached IM', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    renderHook(() => useSessionRunningStatus(undefined));
+    await emitSnapshot(new Map([['relayed', status(true)]]));
+    storeMock.deliveredElsewhereAt.set('relayed', 11_000);
+    await emitSnapshot(new Map([['relayed', status(false, true)]]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(addSessionAttention).toHaveBeenCalledWith('relayed', 'error');
   });
 
   it.each(['before-stop', 'during-debounce', 'missing-snapshot'])('keeps IM completion quiet (%s), but alerts for the next App turn and errors', async (timing) => {

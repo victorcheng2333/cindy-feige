@@ -17,6 +17,7 @@ export interface ImCompanionRouteDeps {
   }): Promise<ImCompanionSessionResult | null>;
   archiveLane(routeKey: string, botId?: string): Promise<string[]>;
   prepareSend?(sessionId: string, signal?: AbortSignal): Promise<string | null>;
+  onReplyDelivered?(sessionId: string): void;
 }
 
 export function companionConnectionRouteKeyPrefix(channel: string, botContextId: string): string {

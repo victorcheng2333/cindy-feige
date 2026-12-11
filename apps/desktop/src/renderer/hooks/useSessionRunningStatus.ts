@@ -6,6 +6,7 @@ import {
   addSessionAttention,
   clearSessionAttention,
   getSessionAttentionKind,
+  getSessionReplyDeliveredElsewhereAt,
   hasSessionAttention,
   subscribeSessionAttentionCleared,
   useSessionAttentionSnapshot,
@@ -130,6 +131,7 @@ export function useSessionRunningStatus(
   const errorAlertTurnRef = useRef(new Map<string, number>());
 
   const pendingDoneTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const turnStartedAtRef = useRef(new Map<string, number>());
 
   const notifications = useSessionAttentionSnapshot();
 
@@ -139,6 +141,7 @@ export function useSessionRunningStatus(
 
     for (const sessionId of currentRunningSet) {
       if (!prevRunning.has(sessionId)) {
+        turnStartedAtRef.current.set(sessionId, Date.now());
         if (makerChatStore.hasSessionRecoveryPending(sessionId)) {
           recoveryAttemptRunningRef.current.add(sessionId);
         } else {
@@ -163,6 +166,8 @@ export function useSessionRunningStatus(
 
     for (const sessionId of prevRunning) {
       if (!currentRunningSet.has(sessionId)) {
+        const turnStartedAt = turnStartedAtRef.current.get(sessionId);
+        turnStartedAtRef.current.delete(sessionId);
         const recoveryAttempt = recoveryAttemptRunningRef.current.delete(sessionId);
         const info = statusMap.get(sessionId);
         const isSideTaskStop = info?.sideTask ?? makerChatStore.wasLastStopSideTask(sessionId);
@@ -238,6 +243,13 @@ export function useSessionRunningStatus(
               cur.hasPendingInputHandoff === true);
           if (!hasTerminalError && (isSessionDoneSilenced(sessionId)
             || makerChatStore.wasLastStopQuietCompletion(sessionId))) return;
+          const deliveredElsewhereAt = getSessionReplyDeliveredElsewhereAt(sessionId);
+          if (
+            !hasTerminalError &&
+            deliveredElsewhereAt !== undefined &&
+            turnStartedAt !== undefined &&
+            deliveredElsewhereAt >= turnStartedAt
+          ) return;
           const ownedNow = isSessionTerminalNotificationOwnedByScheduler(sessionId);
           if (
             !wasActiveAtCompletion &&

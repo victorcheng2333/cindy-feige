@@ -248,6 +248,7 @@ export interface HookDispatcherDeps {
   resolveInteraction?: (interactionId: string, buttonId: string) => boolean;
   subscribeUiContinuation?: (listener: (sessionId: string, clientId: string) => void) => () => void;
   subscribeChannelTurn?: (listener: (sessionId: string, workingDir: string, phase: 'starting' | 'undispatched', source?: ChannelTurnSource) => void) => () => void;
+  onReplyDelivered?: (sessionId: string) => void;
   subscribeUiSessionIntervention?: (listener: (sessionId: string) => void) => () => void;
   subscribeUiTurnDispatching?: (
     listener: (sessionId: string, clientId: string) => void,
@@ -1304,6 +1305,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       } else {
         persistTerminal({ ...terminal, delivery: 'sent' }, completedAt);
       }
+      noteReplyDelivered(message);
       return;
     }
     const buf = pendingTurnEnds.get(connectionId) ?? [];
@@ -1311,6 +1313,16 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     if (buf.length > MAX_PENDING_TURN_ENDS) buf.shift();
     pendingTurnEnds.set(connectionId, buf);
     log.warn(`turn.end buffered (connection offline): ${connectionId}`);
+  }
+
+  function noteReplyDelivered(message: HookTurnEndMessage): void {
+    const { sessionId, status } = message.payload;
+    if (!sessionId || status !== 'ok' || !deps.onReplyDelivered) return;
+    try {
+      deps.onReplyDelivered(sessionId);
+    } catch {
+      log.warn('hook reply delivery could not mark the task read');
+    }
   }
 
   function rememberAck(key: string, ack: TaskAckPayload | null): void {
@@ -1365,6 +1377,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     allowed: (connectionId, dir) => accountActive && dirStillAllowed(connectionId, dir),
     sender: (connectionId) => accountActive && serverFeatures.get(connectionId)?.includes(HOOK_FEATURE_SESSION_RESULT)
       ? sendFns.get(connectionId) : undefined,
+    delivered: noteReplyDelivered,
   });
   const unsubscribeBackgroundResults = deps.subscribeChannelTurn?.((sessionId, dir, phase, source) => {
     if (phase === 'starting') backgroundResults.start(sessionId, dir, source);
@@ -3334,6 +3347,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
                 completedAt: pending.completedAt,
               });
             }
+            noteReplyDelivered(pending.message);
           }
           buf.shift();
           flushedRequestIds.add(pending.terminal.requestId);

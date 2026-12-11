@@ -22,6 +22,7 @@ import {
   clearSystemSessionAttention,
   flushPendingRemoteReceiptsForDevice,
   getSessionAttentionKind,
+  getSessionReplyDeliveredElsewhereAt,
   hasSessionAttention,
   noteRemoteSessionSyncCompleted,
   noteRemoteSessionSyncStarted,
@@ -147,6 +148,26 @@ describe('main 广播的会话已读消费(applyMainSessionAttentionCleared)', (
 
     applyMainSessionAttentionCleared('s1', 'explicit');
     expect(hasSessionAttention('s1')).toBe(false);
+  });
+
+  it('remembers the latest outside delivery so a late done mark can be skipped', () => {
+    addSessionAttention('s1', 'done');
+
+    applyMainSessionAttentionCleared('s1', 'passive', 2_000);
+    applyMainSessionAttentionCleared('s1', 'passive', 1_000);
+
+    expect(hasSessionAttention('s1')).toBe(false);
+    expect(getSessionReplyDeliveredElsewhereAt('s1')).toBe(2_000);
+    expect(ipcClearMock).not.toHaveBeenCalled();
+  });
+
+  it('records an outside delivery without lifting an error mark', () => {
+    addSessionAttention('s1', 'error');
+
+    applyMainSessionAttentionCleared('s1', 'passive', 3_000);
+
+    expect(getSessionAttentionKind('s1')).toBe('error');
+    expect(getSessionReplyDeliveredElsewhereAt('s1')).toBe(3_000);
   });
 });
 

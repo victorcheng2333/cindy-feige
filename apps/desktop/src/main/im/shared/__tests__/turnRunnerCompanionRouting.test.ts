@@ -242,6 +242,7 @@ let companion: {
   resolveSession: ReturnType<typeof vi.fn>;
   archiveLane: ReturnType<typeof vi.fn>;
   prepareSend: ReturnType<typeof vi.fn>;
+  onReplyDelivered: ReturnType<typeof vi.fn>;
 };
 let acquirePendingAgentSwitch: ReturnType<typeof vi.fn>;
 let previewSwitchTarget: ReturnType<typeof vi.fn>;
@@ -324,6 +325,7 @@ beforeEach(() => {
       return [id];
     }),
     prepareSend: vi.fn(async () => null),
+    onReplyDelivered: vi.fn(),
   };
   acquirePendingAgentSwitch = vi.fn(async () => () => undefined);
   previewSwitchTarget = vi.fn(async () => null);
@@ -765,6 +767,29 @@ describe('turnRunner: connection handed to a companion bot', () => {
     expect(harnesses.get(legacyIdFor(BOT_CONTEXT, OWNER))!.send).toHaveBeenCalledTimes(2);
     expect(previewSwitchTarget).toHaveBeenCalledTimes(1);
     expect(createSessionArgs[0]!.vendorOptions).toEqual({ telegramChatId: OWNER, source: 'telegram' });
+  });
+
+  it.each([
+    { outcome: 'delivered', commit: async () => undefined, expected: true },
+    { outcome: 'failed', commit: async () => { throw new Error('send failed'); }, expected: false },
+  ])('marks the companion chat read only after its reply was $outcome to the IM', async ({ commit, expected }) => {
+    const id = 'mimi-main';
+    const h = makeSessionHarness(id);
+    harnesses.set(id, h);
+    const commitFinal = vi.fn(commit);
+    runner = createTurnRunner({
+      ...fakeAdapter,
+      channel: 'wecom',
+      output: { kind: 'chunked-text', im: fakeAdapter.im, beginReply: vi.fn(async () => undefined), commitFinal },
+    }, fakeRepo, fakeCards, { companion: companion as unknown as ImCompanionRouteDeps });
+
+    await runTurn(OWNER, 'question');
+    h.emit({ type: 'text', data: { text: 'answer', isFinal: true } } as AgentEvent);
+    h.emit({ type: 'done', data: {} } as AgentEvent);
+    await vi.waitFor(() => expect(commitFinal).toHaveBeenCalledOnce());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    if (expected) expect(companion.onReplyDelivered).toHaveBeenCalledExactlyOnceWith(id);
+    else expect(companion.onReplyDelivered).not.toHaveBeenCalled();
   });
 
   it('routes the owner DM into the bot’s canonical session without channel vendor options', async () => {

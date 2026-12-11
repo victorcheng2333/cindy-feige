@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import {
   APP_ATTENTION_COUNT_CHANNEL,
   SESSION_ATTENTION_CLEARED_CHANNEL,
+  type SessionAttentionClearedPayload,
   type SessionAttentionClearIntent,
 } from '../shared/sessionAttention';
 import { createLogger } from './logger';
@@ -125,6 +126,15 @@ export function clearSessionAttention(
   sessionId: string,
   intent: SessionAttentionClearIntent = 'passive',
 ): void {
+  clearSessionAttentionWithPayload({ sessionId, intent });
+}
+
+export function markSessionReplyDeliveredElsewhere(sessionId: string, at: number = Date.now()): void {
+  clearSessionAttentionWithPayload({ sessionId, intent: 'passive', deliveredElsewhereAt: at });
+}
+
+function clearSessionAttentionWithPayload(payload: SessionAttentionClearedPayload): void {
+  const { sessionId, intent } = payload;
   if (!sessionId) return;
   const hadAppBadgeAttention = attentionSessionIds.delete(sessionId);
   if (
@@ -134,17 +144,14 @@ export function clearSessionAttention(
     applyBadge(getAttentionCount() === 0);
   }
   onSessionAttentionCleared?.(sessionId, intent);
-  broadcastSessionAttentionCleared(sessionId, intent);
+  broadcastSessionAttentionCleared(payload);
 }
 
-function broadcastSessionAttentionCleared(
-  sessionId: string,
-  intent: SessionAttentionClearIntent,
-): void {
+function broadcastSessionAttentionCleared(payload: SessionAttentionClearedPayload): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue;
     try {
-      win.webContents.send(SESSION_ATTENTION_CLEARED_CHANNEL, { sessionId, intent });
+      win.webContents.send(SESSION_ATTENTION_CLEARED_CHANNEL, payload);
     } catch (err) {
       log.warn('[app-badge] broadcast session-attention-cleared failed:', err);
     }

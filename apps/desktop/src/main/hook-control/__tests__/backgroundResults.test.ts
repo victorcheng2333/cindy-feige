@@ -14,12 +14,13 @@ function fixture(key = 'telegram:dm:bot:user:g0') {
   const owned = vi.fn(() => false);
   const cancel = vi.fn(() => watch.onEnd({ status: 'error', finalText: '', errorMessage: 'cancelled', durationMs: 0 }));
   const watchContinuation = vi.fn((req: HookContinuationWatchRequest) => { watch = req; req.onClaim(); return cancel; });
+  const delivered = vi.fn();
   const output = createBackgroundResults({
     bindings: { get, set() {}, remove() {}, findBySession: () => [{ connectionId: 'conn', externalKey: key }] },
     runner: { watchContinuation } as unknown as HookSessionRunner,
-    sender, allowed, owned, generation: () => generation, log: { warn: vi.fn() },
+    sender, allowed, owned, generation: () => generation, delivered, log: { warn: vi.fn() },
   });
-  return { output, send, sender, get, allowed, owned, watchContinuation, cancel,
+  return { output, send, sender, get, allowed, owned, watchContinuation, cancel, delivered,
     watch: () => watch, rotate: () => { generation++; } };
 }
 const result = { status: 'ok' as const, finalText: '自动执行结果', errorMessage: null, durationMs: 10 };
@@ -44,6 +45,24 @@ describe('IM session background results', () => {
       status: 'ok', finalText: result.finalText, usage: { durationMs: 10 },
       background: true, externalKey: key, attachments: outcome.attachments,
     }) }));
+  });
+
+  it('reports a background result as delivered only after the IM accepted it', () => {
+    const sentFixture = fixture('slack:T:C:1.2');
+    sentFixture.output.start('session', '/work', 'other-task');
+    sentFixture.watch().onSettling?.();
+    sentFixture.watch().onEnd(result);
+    expect(sentFixture.delivered).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'turn.end', payload: expect.objectContaining({ sessionId: 'session', status: 'ok', background: true }),
+    }));
+
+    const offlineFixture = fixture('slack:T:C:1.2');
+    offlineFixture.send.mockReturnValue(false);
+    offlineFixture.output.start('session', '/work', 'other-task');
+    offlineFixture.watch().onSettling?.();
+    offlineFixture.watch().onEnd(result);
+    expect(offlineFixture.send).toHaveBeenCalledOnce();
+    expect(offlineFixture.delivered).not.toHaveBeenCalled();
   });
 
   it.each(['x:post:1', 'discord:dm:100000000000000001:200000000000000002:g0', 'matrix:channel-1', 'arbitrary', 'dm:U1:invalid', 'T1:C1:invalid'])(

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 
 import { getDbClient } from '../../localDb/client/current';
 import {
@@ -6,7 +6,9 @@ import {
   ensureBotChannelLaneSession,
   findBotChannelLaneSession,
 } from '../../localDb/ipc/bots';
-import { botProfiles, sessions } from '../../localDb/schema';
+import { botProfiles, botSessionLinks, sessions } from '../../localDb/schema';
+import { markSessionReplyDeliveredElsewhere } from '../../appBadgeService';
+import { markBotReadPositions } from '../../maker-ipc/botReadStateStore.js';
 import { resolveBotCanonicalSession } from '../../maker-ipc/botCanonicalSessionRegistry';
 import { broadcastSessionCreated, prepareBotSessionForImSend } from '../../maker-ipc/register';
 import { ensureBotCanonicalSession } from '../../maker-ipc/botCanonicalSessionEnsure.js';
@@ -19,6 +21,25 @@ async function readProfileStatus(botId: string): Promise<string | null> {
     .where(eq(botProfiles.id, botId))
     .limit(1);
   return row?.status ?? null;
+}
+
+async function readCanonicalBotId(sessionId: string): Promise<string | null> {
+  const [link] = await getDbClient()
+    .drizzle.select({ botId: botSessionLinks.botId })
+    .from(botSessionLinks)
+    .where(and(
+      eq(botSessionLinks.sessionId, sessionId),
+      eq(botSessionLinks.role, 'canonical'),
+      isNull(botSessionLinks.archivedAt),
+    ))
+    .limit(1);
+  return link?.botId ?? null;
+}
+
+export async function markImReplyDeliveredRead(sessionId: string, at: number = Date.now()): Promise<void> {
+  markSessionReplyDeliveredElsewhere(sessionId, at);
+  const botId = await readCanonicalBotId(sessionId);
+  if (botId) markBotReadPositions({ [botId]: at });
 }
 
 async function isActiveSession(sessionId: string): Promise<boolean> {
@@ -69,5 +90,9 @@ export function createImCompanionRouteDeps(ownerBotId: string | ((chatId?: strin
     archiveLane: (routeKey, botId) => archiveBotChannelLanes({ routeKey, botId }),
 
     prepareSend: (sessionId, signal) => prepareBotSessionForImSend(sessionId, signal),
+
+    onReplyDelivered: (sessionId) => {
+      void markImReplyDeliveredRead(sessionId).catch(() => undefined);
+    },
   };
 }

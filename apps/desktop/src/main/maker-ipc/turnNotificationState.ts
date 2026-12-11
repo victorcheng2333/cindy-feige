@@ -31,6 +31,14 @@ export function stampTurnCompletionPolicy(
   };
 }
 
+export function queuedTurnNotificationMode(
+  item: { silent?: boolean; sourcePlugin?: unknown },
+  isTaskNotificationsMuted: () => boolean,
+): TurnNotificationMode {
+  if (item.silent === true) return 'silent';
+  return item.sourcePlugin !== undefined && isTaskNotificationsMuted() ? 'silent' : 'notify';
+}
+
 export interface QuietTurnArchivePolicy {
   startedAtMs: number;
   createdForSilentDispatch: boolean;

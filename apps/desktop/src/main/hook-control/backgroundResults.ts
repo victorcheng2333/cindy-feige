@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { makeTurnEnd, type HookMessage } from '@cindy/slack-hook-protocol';
+import { makeTurnEnd, type HookMessage, type HookTurnEndMessage } from '@cindy/slack-hook-protocol';
 import type { HookSessionRunner } from './dispatcher';
 import type { HookBindingStore } from './bindings';
 import { providerForExternalKey } from './providerRouting.js';
@@ -13,6 +13,7 @@ export function createBackgroundResults(deps: {
   allowed(connectionId: string, workingDir: string): boolean;
   sender(connectionId: string): ((message: HookMessage) => boolean) | undefined;
   generation(): number;
+  delivered?(message: HookTurnEndMessage): void;
   log: { warn(message: string): void };
 }) {
   const watches = new Map<string, { cancel(): void; active: boolean }>();
@@ -52,12 +53,13 @@ export function createBackgroundResults(deps: {
             if (deps.sender(target.connectionId) !== target.send ||
                 !deps.allowed(target.connectionId, workingDir) ||
                 deps.bindings.get(target.connectionId, target.externalKey) !== sessionId) continue;
-            try { target.send?.(makeTurnEnd({
+            const message = makeTurnEnd({
               background: true, requestId: randomUUID(), externalKey: target.externalKey, sessionId,
               status: outcome.status, finalText: outcome.finalText, errorMessage: outcome.errorMessage,
               usage: { durationMs: outcome.durationMs },
               ...(outcome.attachments ? { attachments: outcome.attachments } : {}),
-            })); } catch { deps.log.warn('background session result could not be sent'); }
+            });
+            try { if (target.send?.(message)) deps.delivered?.(message); } catch { deps.log.warn('background session result could not be sent'); }
           }
         },
       });

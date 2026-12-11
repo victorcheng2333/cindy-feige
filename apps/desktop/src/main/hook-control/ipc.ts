@@ -30,6 +30,7 @@ import { openDeviceAuthorizationCard } from '../plugin-oauth/deviceCard.js';
 import { buildOfficialBotCommandMenus } from '../im/shared/botCommands.js';
 import { stopSessionTurnExplicitly } from '../maker-ipc/register.js';
 import { onChannelTurn } from '../maker-ipc/channelTurnSignal.js';
+import { markImReplyDeliveredRead } from '../im/shared/imBotBindingRuntime.js';
 import { getMaker } from '../maker-host/index.js';
 import { getDesktopProviderService } from '../maker-host/createDesktopProviderService.js';
 import { WorktreeManager } from '../worktree/index.js';
@@ -764,6 +765,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       resolveInteraction: resolveHookInteraction,
       subscribeUiContinuation: onUiContinuation,
       subscribeChannelTurn: (listener) => onChannelTurn((session, phase, source) => listener(session.id, session.workDir, phase, source)),
+      onReplyDelivered: (sessionId) => { void markImReplyDeliveredRead(sessionId).catch(() => undefined); },
       subscribeUiSessionIntervention: onUiSessionIntervention,
       subscribeUiTurnDispatching: onUiTurnDispatching,
       subscribeUiTurnUndispatched: onUiTurnUndispatched,

@@ -11,3 +11,9 @@ export interface AppAttentionSnapshot {
 }
 
 export type SessionAttentionClearIntent = 'explicit' | 'passive';
+
+export interface SessionAttentionClearedPayload {
+  sessionId: string;
+  intent: SessionAttentionClearIntent;
+  deliveredElsewhereAt?: number;
+}

@@ -516,7 +516,31 @@ export function clearSessionAttention(
   return removed;
 }
 
-export function applyMainSessionAttentionCleared(sessionId: string, intent: AttentionClearIntent): void {
+const MAX_REPLY_DELIVERED_ELSEWHERE_ENTRIES = 2_000;
+const replyDeliveredElsewhereAt = new Map<string, number>();
+subscribeDataOwnerGeneration(() => {
+  replyDeliveredElsewhereAt.clear();
+});
+
+export function getSessionReplyDeliveredElsewhereAt(sessionId: string): number | undefined {
+  return replyDeliveredElsewhereAt.get(sessionId);
+}
+
+function noteReplyDeliveredElsewhere(sessionId: string, at: number): void {
+  if ((replyDeliveredElsewhereAt.get(sessionId) ?? 0) >= at) return;
+  replyDeliveredElsewhereAt.delete(sessionId);
+  replyDeliveredElsewhereAt.set(sessionId, at);
+  if (replyDeliveredElsewhereAt.size <= MAX_REPLY_DELIVERED_ELSEWHERE_ENTRIES) return;
+  const oldest = replyDeliveredElsewhereAt.keys().next().value;
+  if (oldest !== undefined) replyDeliveredElsewhereAt.delete(oldest);
+}
+
+export function applyMainSessionAttentionCleared(
+  sessionId: string,
+  intent: AttentionClearIntent,
+  deliveredElsewhereAt?: number,
+): void {
+  if (deliveredElsewhereAt !== undefined) noteReplyDeliveredElsewhere(sessionId, deliveredElsewhereAt);
   if (intent === 'passive' && attentionMap.get(sessionId) === 'error') return;
   groupReplyAttention.delete(sessionId);
   const removed = attentionMap.delete(sessionId);
@@ -527,11 +551,21 @@ export function applyMainSessionAttentionCleared(sessionId: string, intent: Atte
 
 function parseAttentionClearedPayload(
   payload: unknown,
-): { sessionId: string; intent: AttentionClearIntent } | null {
+): { sessionId: string; intent: AttentionClearIntent; deliveredElsewhereAt?: number } | null {
   if (typeof payload !== 'object' || payload === null) return null;
-  const { sessionId, intent } = payload as { sessionId?: unknown; intent?: unknown };
+  const { sessionId, intent, deliveredElsewhereAt } = payload as {
+    sessionId?: unknown;
+    intent?: unknown;
+    deliveredElsewhereAt?: unknown;
+  };
   if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
-  return { sessionId, intent: intent === 'explicit' ? 'explicit' : 'passive' };
+  return {
+    sessionId,
+    intent: intent === 'explicit' ? 'explicit' : 'passive',
+    ...(typeof deliveredElsewhereAt === 'number' && Number.isFinite(deliveredElsewhereAt) && deliveredElsewhereAt > 0
+      ? { deliveredElsewhereAt }
+      : {}),
+  };
 }
 
 const unsubscribeMainAttentionCleared = (() => {
@@ -541,7 +575,7 @@ const unsubscribeMainAttentionCleared = (() => {
   return subscribe((payload: unknown) => {
     const parsed = parseAttentionClearedPayload(payload);
     if (!parsed) return;
-    applyMainSessionAttentionCleared(parsed.sessionId, parsed.intent);
+    applyMainSessionAttentionCleared(parsed.sessionId, parsed.intent, parsed.deliveredElsewhereAt);
   });
 })();
 

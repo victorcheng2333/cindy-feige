@@ -5129,6 +5129,7 @@ export function createTurnRunner(
       await ensureStreamingHandle(turn);
     }
     const finalView = composeStreamingView(turn);
+    let replyDelivered = !turn.streamingOutputInvalidated;
     if (turn.streamingOutputInvalidated) {
     } else if (output.kind === 'rich-card' && output.commitFinal && turn.userMessageId) {
       turn.streamingHandle?.close();
@@ -5137,6 +5138,7 @@ export function createTurnRunner(
           inputMessageId: turn.userMessageId, progressMessageId: turn.streamingHandle?.messageId,
           mediaAbsPaths: turn.mediaAbsPaths, allowedFileRoots: turn.allowedFileRoots, threadTs: turn.scopeKey });
       } catch (error) {
+        replyDelivered = false;
         log.warn(`[${channel}/turn] durable final output failed: ${error instanceof Error ? error.message : 'unknown'}`);
       }
     } else if (turn.streamingHandle) {
@@ -5161,6 +5163,7 @@ export function createTurnRunner(
           }
         }
       } catch {
+        replyDelivered = false;
       }
     } else {
       try {
@@ -5181,6 +5184,7 @@ export function createTurnRunner(
         }
         log.info(`[${channel}/turn] streaming surface unavailable — final output delivered via fallback`);
       } catch (err) {
+        replyDelivered = false;
         log.warn(
           `[${channel}/turn] fallback send failed (non-fatal): ${
             err instanceof Error ? err.message : String(err)
@@ -5189,6 +5193,13 @@ export function createTurnRunner(
       }
     }
     settleTurnTerminal(turn);
+    if (replyDelivered && turn.terminalKind === 'done' && state.botLane && state.makerSession.id) {
+      try {
+        deps.companion?.onReplyDelivered?.(state.makerSession.id);
+      } catch {
+        log.warn(`[${channel}/turn] delivered reply could not mark the companion chat read`);
+      }
+    }
     log.info(
       `turn done for session=...${(state.makerSession.id ?? '').slice(-8)}, queueDepth=${state.queue.length}`,
     );

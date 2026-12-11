@@ -233,6 +233,7 @@ function makeDispatcher(overrides?: {
   subscribeUiTurnDispatching?: HookDispatcherDeps['subscribeUiTurnDispatching'];
   subscribeUiTurnUndispatched?: HookDispatcherDeps['subscribeUiTurnUndispatched'];
   subscribeChannelTurn?: HookDispatcherDeps['subscribeChannelTurn'];
+  onReplyDelivered?: HookDispatcherDeps['onReplyDelivered'];
   accountInitiallyActive?: boolean;
   resolveOwnerDisplayName?: HookDispatcherDeps['resolveOwnerDisplayName'];
   getLocale?: HookDispatcherDeps['getLocale'];
@@ -262,6 +263,7 @@ function makeDispatcher(overrides?: {
     subscribeUiTurnDispatching: overrides?.subscribeUiTurnDispatching,
     subscribeUiTurnUndispatched: overrides?.subscribeUiTurnUndispatched,
     subscribeChannelTurn: overrides?.subscribeChannelTurn,
+    onReplyDelivered: overrides?.onReplyDelivered,
     accountInitiallyActive: overrides?.accountInitiallyActive,
     resolveOwnerDisplayName: overrides?.resolveOwnerDisplayName,
     getLocale: overrides?.getLocale,
@@ -3585,6 +3587,57 @@ describe('dispatcher 核心语义', () => {
       }
     },
   );
+
+  it('reports a successful reply as read in Cindy once the IM has taken it, including after reconnecting', async () => {
+    const fr = fakeRunner();
+    const onReplyDelivered = vi.fn();
+    const { d } = makeDispatcher({ runner: fr.runner, onReplyDelivered });
+    const c = collector();
+    try {
+      d.onConnected('conn-1', c.send);
+      d.handleDispatch('conn-1', dispatch({ requestId: 'online' }), c.send);
+      await tick();
+      fr.finish({ finalText: '在线回复' });
+      await tick();
+      const onlineSession = c.last('turn.end')?.payload.sessionId;
+      expect(onlineSession).toBeTruthy();
+      expect(onReplyDelivered).toHaveBeenCalledExactlyOnceWith(onlineSession);
+
+      onReplyDelivered.mockClear();
+      d.handleDispatch('conn-1', dispatch({ requestId: 'offline' }), c.send);
+      await tick();
+      c.setOnline(false);
+      fr.finish({ finalText: '离线回复' });
+      await tick();
+      expect(onReplyDelivered).not.toHaveBeenCalled();
+
+      c.setOnline(true);
+      d.onConnected('conn-1', c.send);
+      await tick();
+      expect(c.last('turn.end')?.payload.finalText).toBe('离线回复');
+      expect(onReplyDelivered).toHaveBeenCalledExactlyOnceWith(c.last('turn.end')?.payload.sessionId);
+    } finally {
+      d.dispose();
+    }
+  });
+
+  it('does not mark a failed reply read', async () => {
+    const fr = fakeRunner();
+    const onReplyDelivered = vi.fn();
+    const { d } = makeDispatcher({ runner: fr.runner, onReplyDelivered });
+    const c = collector();
+    try {
+      d.onConnected('conn-1', c.send);
+      d.handleDispatch('conn-1', dispatch(), c.send);
+      await tick();
+      fr.finish({ status: 'error', finalText: '', errorMessage: 'boom' });
+      await tick();
+      expect(c.last('turn.end')?.payload.status).toBe('error');
+      expect(onReplyDelivered).not.toHaveBeenCalled();
+    } finally {
+      d.dispose();
+    }
+  });
 
   it('离线缓冲里超过投递时效的 turn.end 重连时丢弃，不因进程是否重启而分叉', async () => {
     vi.useFakeTimers();

@@ -5,6 +5,7 @@ import {
   createTurnNotificationRegistry,
   isEventMarkedSilentCompletion,
   isSilencedTurnEvent,
+  queuedTurnNotificationMode,
   setTurnSilenceProbe,
   stampTurnCompletionPolicy,
 } from '../turnNotificationState.js';
@@ -241,5 +242,24 @@ describe('turn silence probes and wire note', () => {
     expect(piNote).toContain('[静默轮次]');
     expect(piNote).toContain('cindy_mcp_call_tool');
     expect(piNote).toContain('notify_current_turn');
+  });
+});
+
+describe('queuedTurnNotificationMode', () => {
+  const plugin = { pluginId: 'cindy-chrome' };
+
+  it('finishes a plugin turn quietly when the plugin muted its task, because the reply goes back to the plugin', () => {
+    expect(queuedTurnNotificationMode({ sourcePlugin: plugin }, () => true)).toBe('silent');
+  });
+
+  it('keeps notifying for plugin turns in unmuted tasks and for the user’s own messages in muted tasks', () => {
+    expect(queuedTurnNotificationMode({ sourcePlugin: plugin }, () => false)).toBe('notify');
+    expect(queuedTurnNotificationMode({}, () => true)).toBe('notify');
+  });
+
+  it('keeps explicit silent sends silent without reading the mute flag', () => {
+    const muted = vi.fn(() => false);
+    expect(queuedTurnNotificationMode({ silent: true }, muted)).toBe('silent');
+    expect(muted).not.toHaveBeenCalled();
   });
 });

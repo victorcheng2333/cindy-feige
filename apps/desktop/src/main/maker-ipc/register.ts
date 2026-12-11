@@ -97,6 +97,7 @@ import { getSchedulerIfInitialized, getScheduleStorageIfInitialized, resumeInter
 import { archiveQuietSilentTask } from '../scheduler-host/quietRunArchive.desktop.js';
 import {
   createTurnNotificationRegistry,
+  queuedTurnNotificationMode,
   setTurnSilenceProbe,
   type TurnNotificationMode,
 } from './turnNotificationState.js';
@@ -24536,7 +24537,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         remoteHostId: item.createOpts?.remoteHostId ?? liveSessionForSilence?.remoteHostId ?? null,
       });
       turnNotificationRegistry.beginTurn(sessionId, {
-        mode: item.silent === true ? 'silent' : 'notify',
+        mode: queuedTurnNotificationMode(item, () => isSessionNotificationsMutedSync(sessionId)),
         presetSilent: item.silent === true,
         projectKey: silenceProjectKey,
         clientId: item.clientId,
