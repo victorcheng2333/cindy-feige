@@ -55,6 +55,8 @@ import {
   type ProviderUsageTotals,
 } from './providerUsageStats';
 import { ShareAvatar } from './ShareAvatar';
+import { ProviderUsageSortHeader } from './ProviderUsageSortHeader';
+import { nextProviderUsageSort, sortProviderUsageItems, type ProviderUsageSort, type ProviderUsageSortKey } from './providerUsageSort';
 import {
   ShareMemberMenu,
   ShareMemberReshares,
@@ -133,6 +135,8 @@ export function ProviderUsageSection({
   const [partyChoice, setParty] = useState('all');
   const [computerChoice, setComputer] = useState('all');
   const [breakdownChoice, setBreakdown] = useState<StackBy>('party');
+  const [tableSort, setTableSort] = useState<ProviderUsageSort | null>(null);
+  const sortTable = useCallback((key: ProviderUsageSortKey) => setTableSort((current) => nextProviderUsageSort(current, key)), []);
   const breakdown: StackBy = !group && breakdownChoice === 'computer' ? 'party' : breakdownChoice;
   const breakdownId = useId();
   const [stackChoice, setStack] = useState<StackBy>('party');
@@ -464,6 +468,8 @@ export function ProviderUsageSection({
               onToggle={toggleParty}
               memberActions={memberActions}
               time={time}
+              sort={tableSort}
+              onSort={sortTable}
             />
           ) : breakdown === 'computer' ? (
             <ComputerTable
@@ -476,10 +482,12 @@ export function ProviderUsageSection({
               colorOf={computerColor}
               selected={computer}
               onToggle={toggleComputer}
+              sort={tableSort}
+              onSort={sortTable}
             />
           ) : (
             <>
-              <ModelTable rows={inRange} order={modelOrder} colorOf={modelColor} rangeLabel={rangeLabel} />
+              <ModelTable rows={inRange} order={modelOrder} colorOf={modelColor} rangeLabel={rangeLabel} sort={tableSort} onSort={sortTable} />
               <p className="mt-2 text-12 text-[var(--text-tertiary)]">{t('providerShare.manage.members.estimateNote')}</p>
             </>
           )}
@@ -620,6 +628,8 @@ function PartyTable({
   onToggle,
   memberActions,
   time,
+  sort,
+  onSort,
 }: {
   parties: readonly UsageParty[];
   rows: readonly ProviderUsageRow[];
@@ -632,12 +642,14 @@ function PartyTable({
   onToggle: (key: string) => void;
   memberActions?: ProviderShareMemberActions;
   time: ShareTimeFormat;
+  sort: ProviderUsageSort | null;
+  onSort: (key: ProviderUsageSortKey) => void;
 }) {
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
   const byParty = groupUsageRows(filterUsageRows(rows, filter, { party: true }), (row) => row.party);
   const todayByParty = groupUsageRows(filterUsageRows(rows, { ...filter, range: 'today' }, { party: true }), (row) => row.party);
-  const items = parties.map((party) => {
+  const items = sortProviderUsageItems(parties.map((party) => {
     const list = byParty.get(party.key) ?? [];
     return {
       party,
@@ -647,7 +659,7 @@ function PartyTable({
       computers: usedComputerCount(list),
       color: colorOf(party.key),
     };
-  });
+  }), sort);
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
   const allRows = items.flatMap((item) => item.list);
   const grand = summarizeUsageRows(allRows);
@@ -663,11 +675,11 @@ function PartyTable({
           <thead>
             <tr>
               <th className={cn(TH_CLASS, FIRST_COL_CLASS, 'text-left')}>{t('providerGroup.usage.byParty.col.party')}</th>
-              <th className={TH_CLASS}>{t('usageHistory.byAgent.col.totalInRange', { range: rangeLabel })}</th>
+              <ProviderUsageSortHeader column="tokens" label={t('usageHistory.byAgent.col.totalInRange', { range: rangeLabel })} sort={sort} onSort={onSort} />
               <th className={TH_CLASS}>{t('usageHistory.byAgent.col.share')}</th>
               {showToday && <th className={TH_CLASS}>{t('usageHistory.byAgent.col.today')}</th>}
               <th className={TH_CLASS} title={t('usageHistory.cacheHitTooltip')}>{t('usageHistory.byModel.col.hitRate')}</th>
-              <th className={TH_CLASS}>{t('providerShare.manage.members.table.amount')}</th>
+              <ProviderUsageSortHeader column="amount" label={t('providerShare.manage.members.table.amount')} sort={sort} onSort={onSort} />
               <th className={TH_CLASS} title={t('providerGroup.usage.col.unitPriceTooltip')}>{t('providerGroup.usage.col.unitPrice')}</th>
               {showComputers && <th className={TH_CLASS}>{t('providerGroup.usage.byParty.col.computers')}</th>}
               {actionColumn && <th className={cn(TH_CLASS, 'w-10')} aria-label={t('providerGroup.usage.byParty.col.actions')} />}
@@ -808,6 +820,8 @@ function ComputerTable({
   colorOf,
   selected,
   onToggle,
+  sort,
+  onSort,
 }: {
   groupKeys: readonly string[];
   rows: readonly ProviderUsageRow[];
@@ -818,6 +832,8 @@ function ComputerTable({
   colorOf: (key: string | null) => string;
   selected: string;
   onToggle: (key: string) => void;
+  sort: ProviderUsageSort | null;
+  onSort: (key: ProviderUsageSortKey) => void;
 }) {
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
@@ -825,7 +841,7 @@ function ComputerTable({
   const byComputer = groupUsageRows(filterUsageRows(rows, filter, { computer: true }), keyOf);
   const todayByComputer = groupUsageRows(filterUsageRows(rows, { ...filter, range: 'today' }, { computer: true }), keyOf);
   const computers = [...groupKeys, ...(byComputer.has(null) ? [null] : [])];
-  const items = computers
+  const items = sortProviderUsageItems(computers
     .map((key) => {
       const list = byComputer.get(key) ?? [];
       return {
@@ -837,7 +853,7 @@ function ComputerTable({
         color: colorOf(key),
       };
     })
-    .filter((item) => item.totals.tokens > 0 || item.totals.amount !== null || (item.key !== null && groupKeys.includes(item.key)));
+    .filter((item) => item.totals.tokens > 0 || item.totals.amount !== null || (item.key !== null && groupKeys.includes(item.key))), sort);
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
   const allRows = items.flatMap((item) => item.list);
   const grand = summarizeUsageRows(allRows);
@@ -851,11 +867,11 @@ function ComputerTable({
           <thead>
             <tr>
               <th className={cn(TH_CLASS, FIRST_COL_CLASS, 'text-left')}>{t('providerGroup.usage.byComputer.col.computer')}</th>
-              <th className={TH_CLASS}>{t('usageHistory.byAgent.col.totalInRange', { range: rangeLabel })}</th>
+              <ProviderUsageSortHeader column="tokens" label={t('usageHistory.byAgent.col.totalInRange', { range: rangeLabel })} sort={sort} onSort={onSort} />
               <th className={TH_CLASS}>{t('usageHistory.byAgent.col.share')}</th>
               {showToday && <th className={TH_CLASS}>{t('usageHistory.byAgent.col.today')}</th>}
               <th className={TH_CLASS} title={t('usageHistory.cacheHitTooltip')}>{t('usageHistory.byModel.col.hitRate')}</th>
-              <th className={TH_CLASS}>{t('providerShare.manage.members.table.amount')}</th>
+              <ProviderUsageSortHeader column="amount" label={t('providerShare.manage.members.table.amount')} sort={sort} onSort={onSort} />
               <th className={TH_CLASS} title={t('providerGroup.usage.col.unitPriceTooltip')}>{t('providerGroup.usage.col.unitPrice')}</th>
               <th className={TH_CLASS}>{t('providerGroup.usage.byComputer.col.parties')}</th>
             </tr>
@@ -936,18 +952,22 @@ function ModelTable({
   order,
   colorOf,
   rangeLabel,
+  sort,
+  onSort,
 }: {
   rows: readonly ProviderUsageRow[];
   order: readonly string[];
   colorOf: (key: string) => string;
   rangeLabel: string;
+  sort: ProviderUsageSort | null;
+  onSort: (key: ProviderUsageSortKey) => void;
 }) {
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
-  const items = [...groupUsageRows(rows, modelKeyOf).entries()]
+  const items = sortProviderUsageItems([...groupUsageRows(rows, modelKeyOf).entries()]
     .map(([key, list]) => ({ key, list, kind: list[0]!.kind, model: list[0]!.model, totals: summarizeUsageRows(list) }))
     .filter((item) => item.totals.tokens > 0 || item.totals.turns > 0 || item.totals.amount !== null)
-    .sort((a, b) => b.totals.tokens - a.totals.tokens || order.indexOf(a.key) - order.indexOf(b.key));
+    .sort((a, b) => b.totals.tokens - a.totals.tokens || order.indexOf(a.key) - order.indexOf(b.key)), sort);
   const total = items.reduce((sum, item) => sum + item.totals.tokens, 0);
   const grand = summarizeUsageRows(items.flatMap((item) => item.list));
   if (items.length === 0) {
@@ -959,14 +979,14 @@ function ModelTable({
         <thead>
           <tr>
             <th className={cn(TH_CLASS, FIRST_COL_CLASS, 'text-left')}>{t('usageHistory.byModel.col.model')}</th>
-            <th className={TH_CLASS}>{t('usageHistory.byModel.col.totalInRange', { range: rangeLabel })}</th>
+            <ProviderUsageSortHeader column="tokens" label={t('usageHistory.byModel.col.totalInRange', { range: rangeLabel })} sort={sort} onSort={onSort} />
             <th className={TH_CLASS}>{t('usageHistory.byModel.col.share')}</th>
             <th className={TH_CLASS}>{t('usageHistory.byModel.col.input')}</th>
             <th className={TH_CLASS}>{t('usageHistory.byModel.col.output')}</th>
             <th className={TH_CLASS}>{t('usageHistory.byModel.col.cacheRead')}</th>
             <th className={TH_CLASS}>{t('usageHistory.byModel.col.cacheCreate')}</th>
             <th className={TH_CLASS} title={t('usageHistory.cacheHitTooltip')}>{t('usageHistory.byModel.col.hitRate')}</th>
-            <th className={TH_CLASS}>{t('providerShare.manage.members.table.amount')}</th>
+            <ProviderUsageSortHeader column="amount" label={t('providerShare.manage.members.table.amount')} sort={sort} onSort={onSort} />
             <th className={TH_CLASS} title={t('providerGroup.usage.col.unitPriceTooltip')}>{t('providerGroup.usage.col.unitPrice')}</th>
           </tr>
         </thead>
