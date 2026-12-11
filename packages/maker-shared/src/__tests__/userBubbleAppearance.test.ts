@@ -22,6 +22,7 @@ describe("personal message bubble appearance", () => {
       null,
       {},
       "unknown",
+      "wechat",
       "#fff",
       "#000000;url(x)",
       "#zzzzzz",

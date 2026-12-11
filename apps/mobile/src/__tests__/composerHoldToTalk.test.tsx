@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { USER_BUBBLE_PRESETS, contrastRatio } from '@cindy/maker-shared';
+import { USER_BUBBLE_PRESETS, contrastRatio, parseUserBubblePreference } from '@cindy/maker-shared';
 import {
   describeHoldToTalkDiagnostic,
   isHoldToTalkDraftEmpty,
@@ -308,10 +308,13 @@ it('tells the old composer long press when the native hold already owns the fing
   expect(fallback.holdToTalkOwnsTouch()).toBe(false);
 });
 
-it('records in WeChat green by default and follows the chosen bubble color otherwise', async () => {
+it('records in green by default and follows the chosen bubble color otherwise', async () => {
   expect(resolveHoldToTalkRecordColors('default', 'light')).toEqual({ record: '#07c160', onRecord: '#111111' });
   expect(resolveHoldToTalkRecordColors('default', 'dark')).toEqual({ record: '#0f7f47', onRecord: '#ffffff' });
-  expect(resolveHoldToTalkRecordColors('wechat', 'dark')).toEqual({ record: '#0f7f47', onRecord: '#ffffff' });
+  for (const mode of ['light', 'dark'] as const) {
+    expect(resolveHoldToTalkRecordColors(parseUserBubblePreference('wechat'), mode)).toEqual(resolveHoldToTalkRecordColors('default', mode));
+  }
+  expect(resolveHoldToTalkRecordColors('#07C160', 'dark')).toEqual({ record: '#0f7f47', onRecord: '#ffffff' });
   for (const mode of ['light', 'dark'] as const) {
     for (const preference of [...USER_BUBBLE_PRESETS, '#000000', '#ffffff', '#ffff00', '#0000ff'] as const) {
       const colors = resolveHoldToTalkRecordColors(preference, mode);

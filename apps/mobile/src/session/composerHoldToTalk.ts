@@ -1,4 +1,4 @@
-import { WECHAT_GREEN, contrastRatio, userBubbleSeed, type UserBubblePreference } from '@cindy/maker-shared';
+import { contrastRatio, userBubbleSeed, type UserBubblePreference } from '@cindy/maker-shared';
 
 export type HoldToTalkFailureReason = 'micDenied' | 'micUnavailable' | 'unsupported' | 'recognition';
 
@@ -144,8 +144,9 @@ export interface HoldToTalkRecordColors {
 const RECORD_INK_DARK = '#111111';
 const RECORD_INK_LIGHT = '#ffffff';
 const RECORD_MIN_CONTRAST = 4.5;
-const WECHAT_RECORD: Record<'light' | 'dark', HoldToTalkRecordColors> = {
-  light: { record: WECHAT_GREEN, onRecord: RECORD_INK_DARK },
+const RECORD_GREEN = '#07c160';
+const DEFAULT_RECORD: Record<'light' | 'dark', HoldToTalkRecordColors> = {
+  light: { record: RECORD_GREEN, onRecord: RECORD_INK_DARK },
   dark: { record: '#0f7f47', onRecord: RECORD_INK_LIGHT },
 };
 
@@ -162,8 +163,8 @@ function toward(hex: string, target: number, amount: number): string {
 }
 
 export function resolveHoldToTalkRecordColors(preference: UserBubblePreference, mode: 'light' | 'dark'): HoldToTalkRecordColors {
-  const seed = userBubbleSeed(preference) ?? WECHAT_GREEN;
-  if (seed.toLowerCase() === WECHAT_GREEN) return WECHAT_RECORD[mode];
+  const seed = userBubbleSeed(preference) ?? RECORD_GREEN;
+  if (seed.toLowerCase() === RECORD_GREEN) return DEFAULT_RECORD[mode];
   if (mode === 'dark') {
     for (let step = 0; step <= 20; step += 1) {
       const record = toward(seed, 0, 0.2 + step * 0.04);
@@ -176,7 +177,7 @@ export function resolveHoldToTalkRecordColors(preference: UserBubblePreference, 
     const record = toward(seed, onRecord === RECORD_INK_DARK ? 255 : 0, step * 0.05);
     if (contrastRatio(record, onRecord) >= RECORD_MIN_CONTRAST) return { record, onRecord };
   }
-  return WECHAT_RECORD.light;
+  return DEFAULT_RECORD.light;
 }
 
 const SPEECH_LOCALE_BY_APP_LANGUAGE: Record<string, string> = {
