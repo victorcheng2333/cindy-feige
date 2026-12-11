@@ -37,10 +37,24 @@ struct HoldToTalkPalette: Record {
 enum HoldToTalkZone: Equatable, Sendable {
   case send, cancel, edit
 
-  static func at(_ point: CGPoint, cancel: CGRect, edit: CGRect, slack: CGFloat = 14) -> HoldToTalkZone {
-    if cancel.insetBy(dx: -slack, dy: -slack).contains(point) { return .cancel }
-    if edit.insetBy(dx: -slack, dy: -slack).contains(point) { return .edit }
+  static let enterSlack: CGFloat = 24
+  static let stickySlack: CGFloat = 60
+
+  static func at(_ point: CGPoint, cancel: CGRect, edit: CGRect, current: HoldToTalkZone = .send,
+                 enter: CGFloat = enterSlack, sticky: CGFloat = stickySlack) -> HoldToTalkZone {
+    if current == .cancel, cancel.insetBy(dx: -sticky, dy: -sticky).contains(point) { return .cancel }
+    if current == .edit, edit.insetBy(dx: -sticky, dy: -sticky).contains(point) { return .edit }
+    if cancel.insetBy(dx: -enter, dy: -enter).contains(point) { return .cancel }
+    if edit.insetBy(dx: -enter, dy: -enter).contains(point) { return .edit }
     return .send
+  }
+
+  var name: String {
+    switch self {
+    case .send: return "send"
+    case .cancel: return "cancel"
+    case .edit: return "edit"
+    }
   }
 }
 
@@ -115,6 +129,7 @@ final class HoldToTalkController {
   @ObservationIgnored private var ticker: Task<Void, Never>?
   @ObservationIgnored private var heldTask: Task<String, Never>?
   @ObservationIgnored private var interruptedWhileClosing = false
+  @ObservationIgnored private(set) var zoneBeforeRelease: HoldToTalkZone?
   @ObservationIgnored private var finished = false
   @ObservationIgnored private let limit: TimeInterval
   @ObservationIgnored private let onOutcome: (HoldToTalkOutcome) -> Void
@@ -176,13 +191,20 @@ final class HoldToTalkController {
 
   func move(to point: CGPoint) {
     guard !closing, !tapMode else { return }
-    let next = HoldToTalkZone.at(point, cancel: cancelFrame, edit: editFrame)
+    let next = HoldToTalkZone.at(point, cancel: cancelFrame, edit: editFrame, current: zone)
     if next != zone { zone = next }
   }
 
   func release(at point: CGPoint? = nil) {
+    zoneBeforeRelease = zone
     if let point { move(to: point) }
     choose(zone)
+  }
+
+  var report: [String: Any] {
+    var fields: [String: Any] = ["zone": zone.name]
+    if let zoneBeforeRelease { fields["zoneBeforeRelease"] = zoneBeforeRelease.name }
+    return fields
   }
 
   func choose(_ zone: HoldToTalkZone) {
@@ -269,20 +291,25 @@ final class HoldToTalkDriver {
 
   @discardableResult
   func begin(owner: AnyObject, window: UIWindow?, tapMode: Bool, locale: Locale, strings: HoldToTalkStrings,
-             palette: HoldToTalkPalette, finish: @escaping @MainActor (HoldToTalkOutcome, [String: Int]) -> Void) -> Bool {
+             palette: HoldToTalkPalette, finish: @escaping @MainActor (HoldToTalkOutcome, [String: Any]) -> Void) -> Bool {
     guard current == nil else {
       Self.log.notice("begin refused: another hold is still running")
       return false
     }
     let dictation = HoldToTalkDictation(source: Self.makeSource(), locale: locale)
+    weak var made: HoldToTalkController?
     let controller = HoldToTalkController(voice: dictation, tapMode: tapMode, strings: strings, palette: palette) { [weak self] outcome in
+      var report: [String: Any] = dictation.timings
+      report.merge(made?.report ?? [:]) { _, new in new }
+      report["outcome"] = outcome.payload["kind"]
       HoldToTalkPresenter.shared.dismiss()
       self?.unwatch()
       self?.current = nil
       self?.owner = nil
       self?.finishedAt = Date()
-      finish(outcome, dictation.timings)
+      finish(outcome, report)
     }
+    made = controller
     current = controller
     self.owner = owner
     guard HoldToTalkPresenter.shared.show(controller, over: window) else {
