@@ -21,6 +21,7 @@ const presetHues = {
 };
 
 export const WECHAT_GREEN = "#07c160";
+export const WECHAT_BUBBLE_GREEN = "#9df29f";
 
 export function parseUserBubblePreference(
   value: unknown,
@@ -90,11 +91,14 @@ export function resolveUserBubbleColors(
   mode: "light" | "dark",
   textRoles: readonly string[] = [],
 ) {
-  const seed = userBubbleSeed(preference);
+  const dark = mode === "dark";
+  const seed = preference === "wechat" && !dark ? WECHAT_BUBBLE_GREEN : userBubbleSeed(preference);
   if (!seed) return null;
   const channels = rgb(seed);
-  const dark = mode === "dark";
   const foreground = toHex(Array(3).fill(dark ? 232 : 38));
+  if (preference === "wechat" && !dark) {
+    return { background: seed, foreground, border: toHex(channels.map((v) => v - 24)) };
+  }
   const mix = (strength: number) =>
     toHex(
       channels.map((v) =>
