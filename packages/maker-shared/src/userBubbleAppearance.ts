@@ -6,7 +6,6 @@ export const USER_BUBBLE_PRESETS = [
   "blue",
   "lavender",
   "red",
-  "wechat",
 ] as const;
 export type UserBubblePreset = (typeof USER_BUBBLE_PRESETS)[number];
 export type UserBubblePreference = UserBubblePreset | `#${string}`;
@@ -19,9 +18,6 @@ const presetHues = {
   lavender: 275,
   red: 352,
 };
-
-export const WECHAT_GREEN = "#07c160";
-export const WECHAT_BUBBLE_GREEN = "#9df29f";
 
 export function parseUserBubblePreference(
   value: unknown,
@@ -63,7 +59,6 @@ export function userBubbleSeed(
   preference: UserBubblePreference,
 ): string | null {
   if (preference === "default") return null;
-  if (preference === "wechat") return WECHAT_GREEN;
   return preference.startsWith("#")
     ? preference
     : bubbleHueColor(presetHues[preference as keyof typeof presetHues]);
@@ -72,7 +67,6 @@ export function userBubbleSeed(
 const tint = {
   preset: { light: 0.17, dark: 0.13 },
   custom: { light: 0.3, dark: 0.18 },
-  wechat: { light: 0.45, dark: 0.3 },
 };
 const FOREGROUND_MIN_CONTRAST = 7;
 const TEXT_ROLE_MIN_CONTRAST = 4.5;
@@ -91,14 +85,11 @@ export function resolveUserBubbleColors(
   mode: "light" | "dark",
   textRoles: readonly string[] = [],
 ) {
-  const dark = mode === "dark";
-  const seed = preference === "wechat" && !dark ? WECHAT_BUBBLE_GREEN : userBubbleSeed(preference);
+  const seed = userBubbleSeed(preference);
   if (!seed) return null;
   const channels = rgb(seed);
+  const dark = mode === "dark";
   const foreground = toHex(Array(3).fill(dark ? 232 : 38));
-  if (preference === "wechat" && !dark) {
-    return { background: seed, foreground, border: toHex(channels.map((v) => v - 24)) };
-  }
   const mix = (strength: number) =>
     toHex(
       channels.map((v) =>
@@ -113,8 +104,7 @@ export function resolveUserBubbleColors(
     constrainingRoles.every(
       (role) => contrastRatio(background, role) >= TEXT_ROLE_MIN_CONTRAST,
     );
-  const tintKind = preference === "wechat" ? "wechat" : preference.startsWith("#") ? "custom" : "preset";
-  let strength = tint[tintKind][mode];
+  let strength = tint[preference.startsWith("#") ? "custom" : "preset"][mode];
   if (!readable(mix(strength))) {
     let low = 0;
     let high = strength;

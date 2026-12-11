@@ -6,9 +6,6 @@ import {
   parseUserBubblePreference,
   resolveUserBubbleColors,
   userBubbleChipColors,
-  userBubbleSeed,
-  WECHAT_BUBBLE_GREEN,
-  WECHAT_GREEN,
   type UserBubblePreference,
 } from "../userBubbleAppearance";
 
@@ -70,7 +67,6 @@ describe("personal message bubble appearance", () => {
     ];
     for (const mode of ["light", "dark"] as const) {
       for (const preference of [...USER_BUBBLE_PRESETS.slice(1), ...custom]) {
-        if (preference === "wechat" && mode === "light") continue;
         const { background } = resolveUserBubbleColors(
           preference,
           mode,
@@ -104,21 +100,5 @@ describe("personal message bubble appearance", () => {
         }
       }
     }
-  });
-  it("offers WeChat green matching the WeChat desktop bubble in light mode and readable in dark mode", () => {
-    expect(USER_BUBBLE_PRESETS).toContain("wechat");
-    expect(parseUserBubblePreference("wechat")).toBe("wechat");
-    expect(userBubbleSeed("wechat")).toBe(WECHAT_GREEN);
-    const light = resolveUserBubbleColors("wechat", "light", ["#0F0F0F", "#4D4D4A", "#686864"])!;
-    expect(light.background).toBe(WECHAT_BUBBLE_GREEN);
-    expect(contrastRatio(light.background, light.foreground)).toBeGreaterThanOrEqual(7);
-    expect(contrastRatio(light.background, "#4D4D4A")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(light.background, "#686864")).toBeGreaterThanOrEqual(4);
-    const darkRoles = ["#EDEDED", "#BDBDBD", "#999999"];
-    const dark = resolveUserBubbleColors("wechat", "dark", darkRoles)!;
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(dark.background.slice(i, i + 2), 16));
-    expect(g).toBeGreaterThan(r + 10);
-    expect(g).toBeGreaterThan(b);
-    for (const role of darkRoles) expect(contrastRatio(dark.background, role)).toBeGreaterThanOrEqual(4.5);
   });
 });
