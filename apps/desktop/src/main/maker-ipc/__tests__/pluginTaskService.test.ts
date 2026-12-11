@@ -3038,3 +3038,20 @@ it.each([
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it('carries quoted plugin messages to dispatch, binds the flag to the request key and titles from the words', async () => {
+  const f = fixture();
+  const schedule = vi.fn();
+  f.deps.scheduleAutoTitle = schedule;
+  const task = await f.service.create('p', { requestKey: 'quoted', autoTitle: true });
+  const text = '> <!-- cindy-composer-quote -->\n> picked passage\n\nWhat does it mean?';
+  const request = { taskId: task.taskId, expectedRevision: task.revision, requestKey: 'send', text, context: 'page', quotesEncoded: true as const };
+  const run = await f.service.send('p', request);
+  expect(f.deps.dispatch).toHaveBeenCalledExactlyOnceWith('p', task.taskId, run.inputMessageId, text, [], 'page', undefined, [], { quotesEncoded: true });
+  expect(schedule).toHaveBeenCalledWith('p', task.taskId, '> picked passage\n\nWhat does it mean?', '> picked passage\n\nWhat does it mean?');
+  expect(await f.service.send('p', request)).toEqual(run);
+  const { quotesEncoded: _flag, ...plain } = request;
+  await expect(f.service.send('p', plain)).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  await f.service.send('p', { ...plain, requestKey: 'plain' });
+  expect(vi.mocked(f.deps.dispatch).mock.calls.at(-1)).toHaveLength(6);
+});

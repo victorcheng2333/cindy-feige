@@ -1,4 +1,5 @@
 import './extension/learning-core.js';
+import './extension/vendor/chat-quotes.js';
 const timing=globalThis.CindyLearning.learningTiming;
 const progressTextMax=globalThis.CindyLearning.progressTextMax;
 // Model work runs through Cindy's public task API, so any route the user picks (including a model
@@ -600,7 +601,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     if(pending.image&&!pictures){delete entry.pending;await persist();fail('SCREENSHOT_LOST');}
     // Its text was too big to save, and the plugin restarted before Cindy took it.
     if(!nonempty(pending.text)){delete entry.pending;await persist();fail('QUESTION_LOST');}
-    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pictures?{attachments:pictures}:{})});}
+    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pending.quotesEncoded?{quotesEncoded:true}:{}),...(pictures?{attachments:pictures}:{})});}
     catch(e){if(['REVISION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(e.code)){pendingImages.delete(pending.key);delete entry.pending;await persist();}throw e;}
     pendingImages.delete(pending.key);
     ownedRun(entry,run);entry.pending={...pending,runId:run.runId};remember(entry,run,pending.text);await persist();return run;
@@ -779,10 +780,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
           await active();
           const chosen=textFor(task.revision);
           const asContext=pageChat&&caps.messageContext===true&&typeof args.question==='string'&&args.question.trim();
+          // The question's quotes, written the way the app writes them, where Cindy shows them as quotes too
+          // (messageQuotes); an older Cindy gets the question as typed, its quotes only in the context.
+          const quoted=asContext&&caps.messageQuotes===true&&globalThis.CindyQuotes&&Array.isArray(args.quotes)&&args.quotes.length?globalThis.CindyQuotes.encodePluginQuotedMessage(args.quotes,args.question):'';
           const pictures=pageChat&&caps.messageAttachments?picturesOf(args,Number.isInteger(caps.messageAttachments.maxCount)&&caps.messageAttachments.maxCount>0?caps.messageAttachments.maxCount:4):[];
           const key=crypto.randomUUID(),withImage=pictures.length>0;
           if(withImage)pendingImages.set(key,pictures);
-          entry.pending={key,...(withImage?{image:true}:{}),text:asContext?args.question.trim():chosen.text,...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
+          entry.pending={key,...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
           entry.sends=(entry.sends||0)+1;
           await persist();
         }

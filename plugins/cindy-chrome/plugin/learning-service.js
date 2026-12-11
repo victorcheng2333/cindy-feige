@@ -202,7 +202,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quotes.length?{quotes}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(quotes.length?{quotes}:{}),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
       if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');

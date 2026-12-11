@@ -207,6 +207,7 @@ import { createPluginTargetStore } from './pluginTargetStore.js';
 import { collectPluginAttachmentPayloadTexts, withPluginMessageAttachments } from '../cindy-media/pluginMessageAttachments.js';
 import { isPluginTaskPermissionMode, type PluginTaskRoute, type PluginTaskRequest, type PluginTaskView } from '../../shared/pluginTasks.js';
 import { buildPluginMessage } from '../../shared/pluginMessage.js';
+import { isPluginQuotedMessage } from '../../shared/pluginMessageQuotes.js';
 import { createHash as pluginTaskConfigHash } from 'node:crypto';
 import { finishCompanionEnvironmentRemoval } from '../bot-import/runtime.js';
 import { setImportProbeConfirmation } from '../bot-import/probeAuthorization.js';
@@ -14287,6 +14288,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     message: string;
     persistedContent?: string;
     pastedTextRanges?: AgentInputQueuedMessage['chatMessage']['pastedTextRanges'];
+    quotesEncoded?: boolean;
     files?: AgentInputQueuedMessage['files'];
     contextFiles?: AgentInputQueuedMessage['contextFiles'];
     clientId?: string;
@@ -15321,6 +15323,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           files: params.files,
           contextFiles: params.contextFiles,
           pastedTextRanges: params.pastedTextRanges,
+          ...(params.quotesEncoded ? { quotesEncoded: true } : {}),
           inheritTargetPlanMode: params.inheritTargetPlanMode,
           taskActionDeliveryGuard: params.taskActionDeliveryGuard,
           ...(params.silent === true ? { silent: true } : {}),
@@ -17781,8 +17784,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           waitingForUser: (maker.getSession(taskId)?.getTurnControlSnapshot?.().pendingInteractionCount ?? 0) > 0 };
       },
       scheduleAutoTitle: schedulePluginAutoTitle,
-      dispatch: async (pluginId, taskId, clientId, text, images = [], context, relay, contextItems = []) => {
+      dispatch: async (pluginId, taskId, clientId, text, images = [], context, relay, contextItems = [], options) => {
         assertPlugin(pluginId);
+        const quotesEncoded = options?.quotesEncoded === true && isPluginQuotedMessage(text);
         const pluginName = sanitizeSourceName(getInstalledGhostName(pluginId));
         const sourceRelay = readMessageSourcePluginRelay(relay);
         const message = buildPluginMessage(text, context, t('newChat.pastedText.pluginContextLabel'));
@@ -17791,6 +17795,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           await validate();
           const outcome = await sendToSessionInternal({ targetSessionId: taskId, clientId,
             message: message.text, pastedTextRanges: message.pastedTextRanges,
+            ...(quotesEncoded ? { quotesEncoded: true } : {}),
             autoReviewUserText: text, forceQueue: true, files, contextFiles,
             sourcePlugin: { pluginId, ...(pluginName ? { name: pluginName } : {}), ...(sourceRelay ? { relay: sourceRelay } : {}) },
             authorizationGuard: { validate, assertCurrent: () => assertPlugin(pluginId) }, onAccepted: validate });
@@ -18819,6 +18824,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     message: string;
     persistedContent: string;
     pastedTextRanges?: AgentInputQueuedMessage['chatMessage']['pastedTextRanges'];
+    quotesEncoded?: boolean;
     files?: AgentInputQueuedMessage['files'];
     contextFiles?: AgentInputQueuedMessage['contextFiles'];
     clientId: string;
@@ -18880,6 +18886,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     message: string;
     persistedContent: string;
     pastedTextRanges?: AgentInputQueuedMessage['chatMessage']['pastedTextRanges'];
+    quotesEncoded?: boolean;
     clientId: string;
     meta: SessionControlInputMeta;
     files?: AgentInputQueuedMessage['files'];
@@ -18914,12 +18921,13 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const fileAttachments = params.files?.flatMap((file) =>
       file.category !== 'image' && file.path
         ? [{ name: file.name, path: file.path, ...(file.url ? { url: file.url } : {}) }] : []);
-    const persistedContent = params.files?.length || params.pastedTextRanges?.length
+    const persistedContent = params.files?.length || params.pastedTextRanges?.length || params.quotesEncoded
       ? JSON.stringify({
           text: params.persistedContent,
           images: imageAttachments.filter((image) => 'url' in image),
           files: fileAttachments,
           ...(params.pastedTextRanges?.length ? { pastedTextRanges: params.pastedTextRanges } : {}),
+          ...(params.quotesEncoded ? { quotesEncoded: true } : {}),
         })
       : params.persistedContent;
     const hiddenTriggerForAgent = !params.message.startsWith(UI_ACTION_TRIGGER_PREFIX)
@@ -18957,6 +18965,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...(imageAttachments.length ? { images: imageAttachments } : {}),
         ...(fileAttachments?.length ? { files: fileAttachments } : {}),
         ...(params.pastedTextRanges?.length ? { pastedTextRanges: params.pastedTextRanges } : {}),
+        ...(params.quotesEncoded ? { quotesEncoded: true } : {}),
       },
       createOpts,
       ...(params.origin ? { origin: modelOnlyEnvelope && (params.origin.kind === 'session' || params.origin.kind === 'orca')

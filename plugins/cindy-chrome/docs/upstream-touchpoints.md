@@ -23,6 +23,7 @@
 | `apps/desktop/src/renderer/features/cc-agent/lib/chromeSidebarGroup.ts` | 侧边栏「Chrome」分组：把没选项目的侧边栏对话从【对话】里分出来，以及分组开关的读写 |
 | `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」带给插件读取的应用信息 |
 | `apps/desktop/src/renderer/components/chat/selectionQuoteText.ts` | 选中文字引用的取位与取字：按钮放在松手处、上下自适应和夹取，按段落/列表/表格整理选中的文字，4000 字加省略号。从上游 `SelectionQuoteButton.tsx` 原样搬出，App 和侧边栏共用（`scripts/vendor-quotes.ts` 打进扩展的 `vendor/chat-quotes.js`） |
+| `apps/desktop/src/shared/pluginMessageQuotes.ts` | 插件任务消息里的引用：插件按 App 的 `chatQuotes` 格式写引用并去掉混进来的引用标记；桌面端只在消息确实是「开头若干条引用 + 正文」的规范形式时才保留 `quotesEncoded`。同一份代码打进扩展的 `vendor/chat-quotes.js` |
 | 上面这些文件对应的 `__tests__` | 租约规则在 `user-browser-backend.test.ts` 里通过后端的公开接口来测，所以合并时接入点被冲掉，这些测试会直接失败；`pluginTaskWaitingWiring.guard.test.ts` 检查 `register.ts` 里的等待判断接线 |
 
 ## 上游文件里的接入点
@@ -82,6 +83,9 @@
 | `maker-ipc/pluginCompanionHost.ts` | 会长期生效的允许，不放在侧边栏里直接确认 |
 | `localDb/sessionListProjection.sql.ts` | `SESSION_LIST_IM_CHANNEL_SQL` 里带 `imProject` 的插件任务算 IM 时，排除 `plugin_id` 以 `__my-browser` 结尾的（侧边栏的项目对话不是 IM 任务）；两个测试的模拟表加了 `plugin_id` 列 |
 | `renderer/i18n/locales/*/common.json` | `pluginCompanionAnswer.taskSource` 文案 |
+| `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `tasks.send` 多一个 `quotesEncoded`（只接受 `true`），能力声明多一个 `messageQuotes: true` |
+| `maker-ipc/pluginTaskService.ts` | `send` 把 `quotesEncoded` 计入请求指纹，带它时 `dispatch` 多传第 9 个参数 `{ quotesEncoded: true }`；自动起名去掉引用标记行 |
+| `maker-ipc/register.ts` | 插件任务 `dispatch` 用 `isPluginQuotedMessage` 复核后把 `quotesEncoded` 传给 `sendToSessionInternal`；`sendToSessionInternal` → `enqueueSendToSessionMessage` → `buildSessionControlInputItem` 把它写进保存的消息内容和 `chatMessage`（接线由 `pluginTaskQuotesWiring.guard.test.ts` 检查，它登记在 `scripts/test-workspaces.config.mjs` 的 guard 清单里） |
 | `renderer/components/chat/SelectionQuoteButton.tsx` | 取位、取字和长度上限改为从 `./selectionQuoteText` 导入（`getFloatingAnchor`、`getFloatingPosition`、`readQuoteText`、`limitQuoteText`、`trimQuoteNewlines`），组件里不再有这几段函数。上游改了这几段时，把改动搬进 `selectionQuoteText.ts`，再跑 `node scripts/build-vendor.mjs` |
 
 ## 已知冲突（2026-12-09 试合并上游时发现）
@@ -96,7 +100,8 @@ pnpm typecheck
 npx vitest run src/main/mcp-integrations src/main/browser-extension \
   src/main/cindy-brain/__tests__/browserExtensionSlot.test.ts src/main/cindy-brain/__tests__/taskSlot.test.ts \
   src/main/maker-ipc/__tests__/pluginTask src/main/maker-ipc/__tests__/pluginWriteAccess.test.ts \
-  src/renderer/__tests__/selectionQuoteUserMessage.test.ts
+  src/renderer/__tests__/selectionQuoteUserMessage.test.ts src/main/cindy-brain/__tests__/taskSlotQuotes.test.ts \
+  src/shared/__tests__/pluginMessageQuotes.test.ts src/main/maker-ipc/__tests__/pluginTaskQuotesWiring.guard.test.ts
 cd ../../plugins/cindy-chrome
 node tests/engine.test.mjs
 node tests/sidepanel.test.mjs   # 会先核对 extension/vendor 是否和桌面端解析源码一致

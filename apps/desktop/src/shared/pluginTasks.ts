@@ -175,6 +175,7 @@ export type PluginTaskRequest = (
       invocationId?: string;
       relay?: PluginTaskMessageRelay;
       followUps?: true;
+      quotesEncoded?: true;
     }
   | { type: 'tasks-request'; kind: 'readMedia'; taskId: string; source: string; offset?: number }
   | { type: 'tasks-request'; kind: 'callPlugin'; taskId: string; call: { plugin: string; namespace?: string; tool: string; args?: Record<string, unknown> } }

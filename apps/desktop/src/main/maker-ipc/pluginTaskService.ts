@@ -7,6 +7,7 @@ import { GHOST_ERRAND_PERMISSION_MODES, type GhostErrandPermissionMode } from '.
 import type { PluginPageTaskView, PluginImProjectOverride, PluginTaskMessageRelay, PluginTaskPermissionMode, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
 import { isPluginTaskPermissionMode, isPluginTeamPlanWithinBudget, PLUGIN_TASK_FOLLOW_UP_MS, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS, PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS } from '../../shared/pluginTasks.js';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
+import { stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
 import { readMessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
 import { withParsedPluginMessageAttachments, type PluginMessageItem } from '../cindy-media/pluginMessageAttachments.js';
@@ -206,6 +207,7 @@ export interface PluginTaskServiceDeps {
     context?: string,
     relay?: PluginTaskMessageRelay,
     contextItems?: PluginMessageItem[],
+    options?: { quotesEncoded?: true },
   ): Promise<{ ok: boolean; message?: string }>;
   inspect(
     taskId: string,
@@ -938,7 +940,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       }),
     send: async (
       pluginId: string,
-      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; context?: string; attachments?: PluginMessageAttachment[]; contextAttachments?: PluginMessageAttachment[]; invocationId?: string; relay?: PluginTaskMessageRelay; followUps?: true },
+      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; context?: string; attachments?: PluginMessageAttachment[]; contextAttachments?: PluginMessageAttachment[]; invocationId?: string; relay?: PluginTaskMessageRelay; followUps?: true; quotesEncoded?: true },
     ): Promise<PluginTaskRun> => completeOperation(() => withParsedPluginMessageAttachments(request.attachments, async (images, contextItems) => {
       const admission = await exclusive(async () => {
         const view = await ownTask(pluginId, request.taskId);
@@ -949,6 +951,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         if (request.relay) contentIdentity.push({ relay: request.relay });
         if (contextItems.length) contentIdentity.push({ contextAttachments: contextItems.map(({ hash, name }) => [hash, name]) });
         if (request.followUps === true) contentIdentity.push({ followUps: true });
+        if (request.quotesEncoded === true) contentIdentity.push({ quotesEncoded: true });
         const fingerprint = hash(request.invocationId === undefined ? contentIdentity : [...contentIdentity, request.invocationId]);
         const previous = replay(
           await deps.store.find(pluginId, 'send', request.taskId, request.requestKey),
@@ -1034,7 +1037,9 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         prepared.assertPlanCurrent();
         dispatchStarted = true;
         const { taskId, inputMessageId } = prepared.run;
-        const outcome = await (contextItems.length
+        const outcome = await (request.quotesEncoded === true
+          ? deps.dispatch(pluginId, taskId, inputMessageId, request.text, images, request.context, request.relay, contextItems, { quotesEncoded: true })
+          : contextItems.length
           ? deps.dispatch(pluginId, taskId, inputMessageId, request.text, images, request.context, request.relay, contextItems)
           : request.relay
             ? deps.dispatch(pluginId, taskId, inputMessageId, request.text, images, request.context, request.relay)
@@ -1045,7 +1050,8 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
             try { deps.acceptInvocation?.(pluginId, prepared.run.invocationId); } catch { }
           }
           if (prepared.autoTitle && request.text) {
-            try { deps.scheduleAutoTitle?.(pluginId, prepared.run.taskId, request.text, request.text); }
+            const titleText = request.quotesEncoded === true ? stripChatQuoteMarkerLines(request.text) : request.text;
+            try { deps.scheduleAutoTitle?.(pluginId, prepared.run.taskId, titleText, titleText); }
             catch { }
           }
         }

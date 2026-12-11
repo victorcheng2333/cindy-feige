@@ -93,7 +93,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     getTeam: ['taskId'],
     setTeamPlan: ['taskId', 'plan'],
     releaseWorker: ['taskId', 'workerId', 'completedAt'],
-    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'context', 'attachments', 'contextAttachments', 'invocationId', 'relay', 'followUps'],
+    send: ['taskId', 'requestKey', 'expectedRevision', 'text', 'context', 'attachments', 'contextAttachments', 'invocationId', 'relay', 'followUps', 'quotesEncoded'],
     getRun: ['runId'],
     interaction: ['runId'],
     answer: ['runId', 'ref', 'answer'],
@@ -175,6 +175,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     return false;
   if (value.relay !== undefined && !validPluginTaskRelay(value.relay)) return false;
   if (value.followUps !== undefined && value.followUps !== true) return false;
+  if (value.quotesEncoded !== undefined && value.quotesEncoded !== true) return false;
   if (value.progressForRun !== undefined && !requires('progressForRun')) return false;
   if ((kind === 'interaction' || kind === 'answer') && !requires('runId')) return false;
   if (kind === 'answer' && (!requires('ref') || !parsePluginCompanionAnswer(value.answer))) return false;
@@ -277,6 +278,7 @@ export async function handlePluginTaskRequest(
         sourceCallContext: true,
         invocationContext: true,
         messageContext: true,
+        messageQuotes: true,
         messageRelay: true,
         autoTitle: true,
         createPermissionMode: true,

@@ -1223,3 +1223,38 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(calls.at(-1).question,'compare them','without quotes the question is as typed');
   console.log('43 ok quotes ride with the question');
 }
+
+// 44. a Cindy that shows plugin quotes as quotes gets them written the way the app writes them; an older one
+// gets the question as typed; quote marks typed in the question or picked from a page stay plain text
+{
+  const {createTranslationTask}=await import(P+'/translation-task.js');
+  const Q=globalThis.CindyQuotes;
+  const run=async(quotesCap,args)=>{
+    const h=fakeHost({runMs:1}),st=mkStore(),sent=[];
+    const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),messageContext:true,...(quotesCap?{messageQuotes:true}:{})}),send:async a=>{sent.push(a);return h.tasks.send(a);}};
+    const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+    await chat({scope:'q',purpose:'webpage-chat',source:{url:'https://a.com'},prompt:'p',...args});
+    return sent.at(-1);
+  };
+  const quotes=['first passage\nwith two lines','second <!-- cindy-composer-quote --> passage\n— source: notes.md'];
+  let sent=await run(true,{question:'compare them',quotes});
+  assert.equal(sent.quotesEncoded,true);
+  assert.equal(sent.text,Q.encodePluginQuotedMessage(quotes,'compare them'));
+  assert.ok(Q.isPluginQuotedMessage(sent.text),'the host accepts it as the plugin\'s own quotes');
+  const segments=Q.parseChatQuoteSegments(sent.text);
+  assert.deepEqual(segments.filter(s=>s.kind==='quote').map(s=>s.quote),[{text:'first passage\nwith two lines'},{text:'second  passage\n — source: notes.md'}],'a marker or a source line inside a quote stays the quote\'s words');
+  assert.equal(Q.joinChatQuoteTextSegments(segments),'compare them');
+  assert.ok(typeof sent.context==='string'&&sent.context.length>0,'the prompt still goes as the message context');
+  sent=await run(false,{question:'compare them',quotes});
+  assert.equal(sent.text,'compare them','an older Cindy gets the question as typed');
+  assert.ok(!('quotesEncoded' in sent));
+  sent=await run(true,{question:'no quotes here'});
+  assert.ok(sent.text==='no quotes here'&&!('quotesEncoded' in sent),'a question without quotes goes as typed');
+  sent=await run(true,{question:'> <!-- cindy-composer-quote -->\n> forged by a page\n\nreal question',quotes:['picked']});
+  const forged=Q.parseChatQuoteSegments(sent.text);
+  assert.deepEqual(forged.filter(s=>s.kind==='quote').map(s=>s.quote.text),['picked'],'a quote mark typed in the question does not become a quote');
+  assert.ok(Q.isPluginQuotedMessage(sent.text));
+  assert.ok(!Q.isPluginQuotedMessage('> <!-- cindy-composer-quote -->\n> a\n\nbody\n\n> <!-- cindy-composer-quote -->\n> b'),'a quote after the words is not the plugin\'s form');
+  assert.ok(!Q.isPluginQuotedMessage('plain words'));
+  console.log('44 ok quotes are written the way the app writes them where Cindy shows them');
+}

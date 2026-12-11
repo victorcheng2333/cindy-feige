@@ -18,6 +18,8 @@ import { ChatSoundEffectCard } from '../components/chat/ChatSoundEffectCard';
 import { BotTaskCard } from '../features/bots/BotCollaborationCard';
 import { clearDraft, getDraft } from '@/lib/composerDraftStore';
 import { formatQuoteForSend } from '@/lib/chatQuotes';
+import { buildPluginMessage } from '../../shared/pluginMessage';
+import { encodePluginQuotedMessage } from '../../shared/pluginMessageQuotes';
 import { installRichAnswerClipboardStyles } from '../../test/vitest/rendererSelectionStyles';
 
 import { SelectionQuoteButton } from '../components/chat/SelectionQuoteButton';
@@ -191,7 +193,7 @@ describe('SelectionQuoteButton — message body selection actions', () => {
   });
 
   async function renderMessages(onAskInSideChat?: (quote: string) => Promise<boolean>, reply = assistantText, nextUser?: string,
-    userProps?: { content: string; quotesEncoded: boolean }, cards?: ReactNode, draftKey?: string) {
+    userProps?: { content: string; quotesEncoded: boolean; pastedTextRanges?: Array<{ start: number; end: number; display: string }> }, cards?: ReactNode, draftKey?: string) {
     const containerRef = createRef<HTMLDivElement>();
     await act(async () => {
       render(createElement(MemoryRouter, null,
@@ -486,6 +488,17 @@ describe('SelectionQuoteButton — message body selection actions', () => {
       expect(quote).toContain(visible);
     }
     expect(quote).not.toMatch(/0:00|0:30|bots\.collab\.status\.unknown/);
+  });
+
+  it('shows a quoted plugin question with quote chips and its attached context, without quote marks', async () => {
+    const message = buildPluginMessage(encodePluginQuotedMessage(['picked passage', 'second passage'], 'What does it mean?'), 'page context', 'Attached');
+    const stream = await renderMessages(undefined, assistantText, undefined,
+      { content: message.text, quotesEncoded: true, pastedTextRanges: message.pastedTextRanges });
+    const chips = [...stream.querySelectorAll('[data-inline-reference-chip]')].map(chip => chip.getAttribute('aria-label'));
+    expect(chips).toEqual(['picked passage', 'second passage', 'Attached']);
+    expect(screen.getByText('What does it mean?')).toBeTruthy();
+    expect(stream.textContent).not.toContain('cindy-composer-quote');
+    expect(stream.textContent).not.toContain('page context');
   });
 
   it('does not claim a selection extending beyond its message stream', async () => {
