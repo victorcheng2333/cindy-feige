@@ -14657,6 +14657,7 @@
           "groupAvatarHint": "僅顯於本群，不涉名籍或他群。復常例則用名籍頭像。",
           "groupPicture": "群頭像",
           "changeGroupPicture": "更群頭像",
+          "changeGroupName": "更群名",
           "groupPictureHint": "群眾皆可見。復常例則顯成員頭像。",
           "editProfile": "改暱稱與頭像",
           "nickname": "我於本群之暱稱",

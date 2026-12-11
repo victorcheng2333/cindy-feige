@@ -14856,6 +14856,7 @@
           "groupAvatarHint": "Solo se muestra en este grupo. Tu cuenta y los demás grupos no cambian. Restablécelo para usar el avatar de tu cuenta.",
           "groupPicture": "Foto del grupo",
           "changeGroupPicture": "Cambiar foto del grupo",
+          "changeGroupName": "Cambiar nombre del grupo",
           "groupPictureHint": "Todos los miembros del grupo la ven. Restablécela para mostrar los avatares de los miembros.",
           "editProfile": "Editar nombre y foto",
           "nickname": "Mi nombre en este grupo",

@@ -14724,6 +14724,7 @@
           "groupAvatarHint": "Hanya tampil di grup ini. Akun dan grup lain tidak terpengaruh. Setelah dipulihkan ke (Default), avatar akun akan dipakai.",
           "groupPicture": "Foto grup",
           "changeGroupPicture": "Ubah foto grup",
+          "changeGroupName": "Ubah nama grup",
           "groupPictureHint": "Terlihat oleh semua anggota grup. Setelah dipulihkan, avatar anggota akan ditampilkan.",
           "editProfile": "Ubah nama panggilan dan avatar",
           "nickname": "Nama panggilanku di grup ini",

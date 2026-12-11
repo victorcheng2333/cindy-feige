@@ -14739,6 +14739,7 @@
           "groupAvatarHint": "Only shown in this group. Your account and other groups stay unchanged. Reset to use your account avatar.",
           "groupPicture": "Group photo",
           "changeGroupPicture": "Change group photo",
+          "changeGroupName": "Change group name",
           "groupPictureHint": "Everyone in this group sees it. Reset to show members' photos.",
           "editProfile": "Edit name and photo",
           "nickname": "My name in this group",

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUpRight, Camera, ChevronDown, Folder, Reply, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, Camera, ChevronDown, Folder, Pencil, Reply, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -89,6 +89,7 @@ export function ChatGroupSettings({ group, onMentionMember }: { group: BotGroupS
   const dissolved = !!group.dissolvedAt;
   const owner = membership.owner && !dissolved;
   const manager = membership.manager && !dissolved;
+  const canRename = manager && !group.archived;
   const canLeave = membership.canLeave && !dissolved;
   const rawPage = searchParams.get(BOT_GROUP_SETTINGS_PAGE_PARAM);
   const page = resolveChatGroupSettingsPage(group, rawPage);
@@ -363,6 +364,9 @@ export function ChatGroupSettings({ group, onMentionMember }: { group: BotGroupS
     const assistantAnswers = group.supportsGroupAssistant === true && switchOn('assistantEnabled');
     body = <>
       {group.archived && <SettingsNotice>{t(key('archived'))}</SettingsNotice>}
+      <SettingsCard>
+        <SettingsRow data-testid="bot-group-rename" title={t(key('name'))} value={shown.name} chevron disabled={busy || !canRename} onClick={() => go('edit')} />
+      </SettingsCard>
       {group.supportsTopicMode && <SettingsSection title={t(key('topicModeSection'))}>
         <SettingsCard>
           <SettingsRow wrap title={t(key('topicMode'))} hint={t(key('topicModeHint'))}
@@ -510,6 +514,7 @@ export function ChatGroupSettings({ group, onMentionMember }: { group: BotGroupS
   } else {
     body = <>
       <Hero group={group} name={shown.name} me={me} invite={!dissolved && !group.archived && !!me?.actorId}
+        onEditName={canRename ? () => go('edit') : undefined}
         onEditPicture={manager && !group.archived && group.supportsGroupAvatar === true ? () => setEditingPicture(true) : undefined} />
       <SegmentedControl role="tablist" fullWidth value={tab} aria-label={t('bots.groupChat.settings.title')} onValueChange={setTab}
         options={[
@@ -607,7 +612,9 @@ export function ChatGroupSettings({ group, onMentionMember }: { group: BotGroupS
   </div>;
 }
 
-function Hero({ group, name, me, invite, onEditPicture }: { group: BotGroupSummary; name: string; me?: BotGroupMemberView; invite: boolean; onEditPicture?: () => void }) {
+function Hero({ group, name, me, invite, onEditName, onEditPicture }: {
+  group: BotGroupSummary; name: string; me?: BotGroupMemberView; invite: boolean; onEditName?: () => void; onEditPicture?: () => void;
+}) {
   const { t } = useTranslation();
   const role = me?.role === 'owner' ? t(key('youAreOwner')) : me?.role === 'admin' ? t(key('youAreAdmin')) : null;
   const picture = <BotGroupSidebarAvatar members={group.members} group={group} compact />;
@@ -621,7 +628,13 @@ function Hero({ group, name, me, invite, onEditPicture }: { group: BotGroupSumma
       : picture}
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-center gap-1.5 text-16 font-medium leading-[1.375] text-[var(--text-primary)] [overflow-wrap:anywhere]">
-        <span>{name}</span>
+        {onEditName
+          ? <button type="button" aria-label={t(key('changeGroupName'))} title={t(key('changeGroupName'))} onClick={onEditName}
+            className="group/name -mx-1 inline-flex min-w-0 items-center gap-1 rounded-md px-1 text-left outline-none transition-colors hover:bg-[var(--surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
+            <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+            <Pencil size={12} aria-hidden className="shrink-0 text-[var(--text-tertiary)] transition-colors group-hover/name:text-[var(--text-secondary)]" />
+          </button>
+          : <span>{name}</span>}
         {group.external === true && <BotGroupExternalBadge />}
       </p>
       <p className="mt-0.5 text-13 leading-[1.38] tabular-nums text-[var(--text-secondary)]">

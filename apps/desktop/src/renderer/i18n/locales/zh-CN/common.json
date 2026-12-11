@@ -14671,6 +14671,7 @@
           "groupAvatarHint": "仅在本群显示，不影响账号或其他群。恢复默认后使用账号头像。",
           "groupPicture": "群头像",
           "changeGroupPicture": "更换群头像",
+          "changeGroupName": "修改群名称",
           "groupPictureHint": "群成员都能看到。恢复默认后显示成员头像。",
           "editProfile": "修改昵称与头像",
           "nickname": "我在本群的昵称",

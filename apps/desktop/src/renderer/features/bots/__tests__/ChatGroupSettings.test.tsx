@@ -573,6 +573,36 @@ it('keeps a sole archived owner in the group and offers restoring its history', 
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const withSelfRole = (role: 'owner' | 'admin' | 'member', extra: Partial<BotGroupSummary> = {}): BotGroupSummary => {
+  const value = group();
+  return { ...value, ...extra, members: value.members.map(member => member.isSelf ? { ...member, role } : { ...member, role: 'admin' }) };
+};
+it('shows the group name edit entry in the header only to owners and admins of active groups', async () => {
+  const view = renderAt(withSelfRole('member'));
+  expect(screen.queryByRole('button', { name: key('changeGroupName') })).toBeNull();
+  view.update(withSelfRole('owner', { archived: true }));
+  expect(screen.queryByRole('button', { name: key('changeGroupName') })).toBeNull();
+  view.update(withSelfRole('admin'));
+  fireEvent.click(screen.getByRole('button', { name: key('changeGroupName') }));
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('groupSettingsPage=edit'));
+  expect(field('name').value).toBe('Team');
+});
+it('lets an owner rename the group from the management page and shows the new name right away', async () => {
+  const view = renderAt(withSelfRole('owner'), 'manage');
+  const rename = screen.getByTestId('bot-group-rename') as HTMLButtonElement;
+  expect(rename.textContent).toContain('Team');
+  fireEvent.click(rename);
+  await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('groupSettingsPage=edit'));
+  fireEvent.change(field('name'), { target: { value: '工作群' } });
+  fireEvent.submit(field('name').closest('form')!);
+  await waitFor(() => expect(mocks.manage).toHaveBeenCalledOnce());
+  expect(mocks.manage.mock.calls[0]![0]).toMatchObject({ groupId: 'room', action: { type: 'update', name: '工作群', expectedRevision: 1 } });
+  expect(await screen.findByRole('button', { name: key('changeGroupName') })).toHaveProperty('textContent', '工作群');
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+  view.update(withSelfRole('owner', { archived: true }));
+  fireEvent.click(row(key('manage')));
+  expect((screen.getByTestId('bot-group-rename') as HTMLButtonElement).disabled).toBe(true);
+});
 it('edits only this member avatar and hides editing on older servers', async () => {
   const view = renderAt(group(), 'profile');
   expect(screen.queryByRole('button', { name: key('editProfile') })).toBeNull();

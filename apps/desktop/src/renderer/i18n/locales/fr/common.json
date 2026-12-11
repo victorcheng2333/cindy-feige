@@ -14856,6 +14856,7 @@
           "groupAvatarHint": "Affiché uniquement dans ce groupe. Votre compte et les autres groupes restent inchangés. Réinitialisez pour utiliser l'avatar de votre compte.",
           "groupPicture": "Photo du groupe",
           "changeGroupPicture": "Changer la photo du groupe",
+          "changeGroupName": "Modifier le nom du groupe",
           "groupPictureHint": "Visible par tous les membres du groupe. Réinitialisez pour afficher les avatars des membres.",
           "editProfile": "Modifier le nom et la photo",
           "nickname": "Mon nom dans ce groupe",
