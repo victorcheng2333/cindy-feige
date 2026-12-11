@@ -4,6 +4,11 @@ import { REMOTE_AGENT_INVOKE_TIMEOUT_MS } from '@cindy/device-link';
 import { AgentNotAuthenticatedError, Session, toSessionDispatchOutcome, type AgentEvent, type AgentSessionHandle, type Capabilities } from '@cindy/maker-core';
 import { describe, expect, it, vi } from 'vitest';
 import { routinePermissionSnapshot } from '../../maker-host/routinePermission';
+import {
+  createBotCompactRuntimeRefreshCoordinator,
+  isBotRuntimeBusy,
+  replaceBotRuntimeAfterPreflight,
+} from '../../maker-ipc/botCompactRuntimeRefresh';
 import { createRemoteAgentHandle, type RemoteAgentHandleController, type RemoteAgentLink } from '../controller/proxyHandle';
 import { RemoteAgentRemoteError, RemoteAgentRunClient } from '../controller/runClient';
 import type { RemoteAgentPoller } from '../controller/poller';
@@ -661,6 +666,48 @@ it('resends extraDirs after an unconfirmed write finishes behind its rollback', 
     vi.useRealTimers();
     await f.session.close();
   }
+});
+
+describe('bot runtime refresh on a remote Claude Code turn', () => {
+  it('waits for the remote done event even after the remote state and status already report idle', async () => {
+    const f = fixture('claude-code');
+    const close = vi.fn(() => f.session.close());
+    const bootstrap = vi.fn(async () => 'replacement-runtime');
+    const coordinator = createBotCompactRuntimeRefreshCoordinator({
+      hasPendingInteraction: () => false,
+      refresh: async (session) => {
+        await replaceBotRuntimeAfterPreflight({
+          preflight: async () => true,
+          isCurrentOwner: () => true,
+          isIdle: () => !isBotRuntimeBusy(session, () => false),
+          close,
+          bootstrap,
+        });
+        return 'refreshed';
+      },
+    });
+    try {
+      expect(await f.session.send('update my identity')).toMatchObject({ accepted: true });
+      f.deliver({ t: 'state', state: { turnRunning: true } });
+      coordinator.noteBoundary(f.session);
+      await expect(coordinator.attempt(f.session)).resolves.toBe('deferred');
+
+      f.deliver({ t: 'state', state: { turnRunning: false } });
+      f.deliver({ t: 'event', event: { type: 'status', source: 'claude-code', data: { status: 'Done', isRunning: false } } });
+      await vi.waitFor(() => expect(f.seen.map(event => event.type)).toContain('status'));
+      expect(f.session.isTurnRunning()).toBe(false);
+      await expect(coordinator.attempt(f.session)).resolves.toBe('deferred');
+      expect(close).not.toHaveBeenCalled();
+      expect(coordinator.hasPending(f.session.id, f.session)).toBe(true);
+
+      f.deliver({ t: 'event', event: { type: 'done', source: 'claude-code', data: { result: 'identity saved' } } });
+      await vi.waitFor(() => expect(f.session.getObservedCurrentTurnTerminal()).toMatchObject({ kind: 'done' }));
+      await expect(coordinator.attempt(f.session)).resolves.toBe('refreshed');
+      expect(close).toHaveBeenCalledOnce();
+      expect(bootstrap).toHaveBeenCalledOnce();
+      expect(f.seen.filter(event => event.type === 'error')).toEqual([]);
+    } finally { await f.session.close(); }
+  });
 });
 
 describe('remote Plan execution state across proxyHandle and runHost', () => {

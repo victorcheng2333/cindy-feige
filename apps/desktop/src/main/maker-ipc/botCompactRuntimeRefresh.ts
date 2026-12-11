@@ -18,8 +18,20 @@ export interface BotCompactRuntimeSession {
   readonly id: string;
   readonly instanceId: string;
   isTurnRunning(): boolean;
+  hasUnsettledTurn(): boolean;
   listBackgroundTasks(): ReadonlyArray<unknown>;
   countPendingWakeContinuations?(): number;
+}
+
+export function isBotRuntimeBusy(
+  session: BotCompactRuntimeSession,
+  hasPendingInteraction: (sessionId: string) => boolean,
+): boolean {
+  return session.isTurnRunning()
+    || session.hasUnsettledTurn()
+    || session.listBackgroundTasks().length > 0
+    || (session.countPendingWakeContinuations?.() ?? 0) > 0
+    || hasPendingInteraction(session.id);
 }
 
 export interface BotCompactBoundary {
@@ -125,14 +137,7 @@ export function createBotCompactRuntimeRefreshCoordinator(
       await existing.operation;
       return attemptRefresh(session);
     }
-    if (
-      session.isTurnRunning()
-      || session.listBackgroundTasks().length > 0
-      || (session.countPendingWakeContinuations?.() ?? 0) > 0
-      || deps.hasPendingInteraction(session.id)
-    ) {
-      return 'deferred';
-    }
+    if (isBotRuntimeBusy(session, deps.hasPendingInteraction)) return 'deferred';
 
     const operation = (async () => deps.refresh(session, entry.boundary))()
       .then((outcome) => {
@@ -163,6 +168,7 @@ export function createBotCompactRuntimeRefreshCoordinator(
 
   function isBlockedOnlyByBackgroundTasks(session: BotCompactRuntimeSession): boolean {
     return !session.isTurnRunning()
+      && !session.hasUnsettledTurn()
       && !deps.hasPendingInteraction(session.id)
       && !inFlight.has(session.id)
       && (session.listBackgroundTasks().length > 0

@@ -984,6 +984,37 @@ describe('Orca three-Agent switching', () => {
   });
 });
 
+describe('staged switch and the turn terminal', () => {
+  it('keeps the switch staged while a runtime reports idle before its terminal event', async () => {
+    let row = makeRow();
+    let unsettled = true;
+    const pendingSwitches = createPendingAgentSwitchRegistry();
+    const { deps } = makeDeps({
+      pendingSwitches,
+      getSessionRow: vi.fn(async () => ({ ...row })),
+      getLiveSession: vi.fn(() => ({ isTurnRunning: () => false, hasUnsettledTurn: () => unsettled })),
+      applyAgentSwitchToDb: vi.fn(async (_id, patch) => {
+        row = { ...row, ...patch, providerId: patch.providerId ?? null, sdkSessionId: patch.sdkSessionId ?? null };
+      }),
+      bootstrapSwitchedSession: vi.fn(async () => { row.sdkSessionId ??= 'native-codex'; }),
+    });
+
+    await expect(performSessionAgentSwitch(deps, {
+      sessionId: 's1', targetAgentKind: 'codex', model: 'gpt-6-astra', providerId: 'openai',
+    })).resolves.toMatchObject({ deferred: true, switched: false });
+    await applyPendingAgentSwitchIfIdle(deps, 's1', { bootstrapAfterSwitch: true });
+    expect(deps.closeSession).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ agentKind: 'cc', sdkSessionId: 'sdk-old' });
+    expect(pendingSwitches.get('s1')?.targetAgentKind).toBe('codex');
+
+    unsettled = false;
+    await applyPendingAgentSwitchIfIdle(deps, 's1', { bootstrapAfterSwitch: true });
+    expect(deps.closeSession).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(row).toMatchObject({ agentKind: 'codex', model: 'gpt-6-astra', providerId: 'openai' });
+    expect(pendingSwitches.get('s1')).toBeUndefined();
+  });
+});
+
 describe('same-engine selection at send', () => {
   function selectionHarness() {
     const pending = createPendingAgentSwitchRegistry();

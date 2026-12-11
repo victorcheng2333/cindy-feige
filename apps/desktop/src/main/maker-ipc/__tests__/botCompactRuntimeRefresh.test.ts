@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createBotCompactRuntimeRefreshCoordinator,
+  isBotRuntimeBusy,
   prepareBotCapabilityEpochBeforeSend,
   refreshBotRuntimeAfterModelSelection,
   replaceBotRuntimeAfterPreflight,
@@ -55,12 +56,14 @@ describe('profile refresh after model selection', () => {
 
 function createSession(id = 'bot-session', instanceId = 'runtime-1') {
   let running = false;
+  let unsettled = false;
   let backgroundTasks = 0;
   let pendingContinuations = 0;
   const session: BotCompactRuntimeSession = {
     id,
     instanceId,
     isTurnRunning: () => running,
+    hasUnsettledTurn: () => unsettled,
     countPendingWakeContinuations: () => pendingContinuations,
     listBackgroundTasks: () => Array.from({ length: backgroundTasks }),
   };
@@ -68,9 +71,56 @@ function createSession(id = 'bot-session', instanceId = 'runtime-1') {
     session,
     setPendingContinuations: (value: number) => { pendingContinuations = value; },
     setRunning: (value: boolean) => { running = value; },
+    setUnsettled: (value: boolean) => { unsettled = value; },
     setBackgroundTasks: (value: number) => { backgroundTasks = value; },
   };
 }
+
+describe('profile refresh around the turn terminal', () => {
+  it('stays deferred after a not-running status and refreshes once the terminal event settles the turn', async () => {
+    const h = createSession();
+    const refresh = vi.fn(async () => 'refreshed' as const);
+    const coordinator = createBotCompactRuntimeRefreshCoordinator({ hasPendingInteraction: () => false, refresh });
+    h.setUnsettled(true);
+    coordinator.noteBoundary(h.session);
+    await expect(coordinator.attempt(h.session)).resolves.toBe('deferred');
+    await expect(coordinator.attempt(h.session)).resolves.toBe('deferred');
+    expect(refresh).not.toHaveBeenCalled();
+    expect(coordinator.hasPending(h.session.id, h.session)).toBe(true);
+    h.setUnsettled(false);
+    await expect(coordinator.attempt(h.session)).resolves.toBe('refreshed');
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(coordinator.hasPending(h.session.id)).toBe(false);
+  });
+
+  it('does not admit input onto the current runtime while the previous turn is still settling', async () => {
+    const h = createSession();
+    const refresh = vi.fn(async () => 'refreshed' as const);
+    const coordinator = createBotCompactRuntimeRefreshCoordinator({ hasPendingInteraction: () => false, refresh });
+    const admit = () => prepareBotCapabilityEpochBeforeSend(h.session, {
+      readSession: async () => ({ role: 'canonical', source: 'bot', status: 'active', workingDir: '/virtual/bot' }),
+      preflight: async () => true,
+      coordinator,
+    });
+    h.setUnsettled(true);
+    h.setBackgroundTasks(1);
+    await expect(admit()).resolves.toBe('deferred');
+    h.setUnsettled(false);
+    await expect(admit()).resolves.toBe('kept-current-runtime');
+    h.setBackgroundTasks(0);
+    await expect(admit()).resolves.toBe('refreshed');
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it('treats an unsettled turn as busy for the final pre-close check', () => {
+    const h = createSession();
+    expect(isBotRuntimeBusy(h.session, () => false)).toBe(false);
+    h.setUnsettled(true);
+    expect(isBotRuntimeBusy(h.session, () => false)).toBe(true);
+    h.setUnsettled(false);
+    expect(isBotRuntimeBusy(h.session, id => id === h.session.id)).toBe(true);
+  });
+});
 
 describe('Bot compact runtime refresh coordinator', () => {
   it('keeps the live runtime open when frozen resource preflight fails', async () => {

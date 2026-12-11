@@ -1016,6 +1016,7 @@ import {
   BotCapabilityRefreshDeferredError,
   botRuntimeRefreshNeedsReplacement,
   createBotCompactRuntimeRefreshCoordinator,
+  isBotRuntimeBusy,
   prepareBotCapabilityEpochBeforeSend,
   refreshBotRuntimeAfterModelSelection,
   replaceBotRuntimeAfterPreflight,
@@ -11218,10 +11219,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (row.role === 'delegation') {
         return 'not-bot';
       }
-      const isRuntimeBusy = () => expectedSession.isTurnRunning() ||
-        expectedSession.listBackgroundTasks().length > 0 ||
-        expectedSession.countPendingWakeContinuations() > 0 ||
-        hasPendingAgentInteractionForSession(expectedSession.id);
+      const isRuntimeBusy = () => isBotRuntimeBusy(expectedSession, hasPendingAgentInteractionForSession);
       if (isRuntimeBusy()) {
         await recordBotCompactRuntimeLifecycle({
           botId: row.botId,
@@ -20303,7 +20301,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
   const isSessionIdleForRouteApply = (sessionId: string): boolean => {
     const live = maker.getSession(sessionId) as WiredSession | undefined;
-    return !live?.isTurnRunning() && (live?.listBackgroundTasks().length ?? 0) === 0
+    return !live?.isTurnRunning() && !live?.hasUnsettledTurn()
+      && (live?.listBackgroundTasks().length ?? 0) === 0
       && !hasPendingAgentInteractionForSession(sessionId);
   };
 

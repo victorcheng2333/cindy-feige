@@ -993,7 +993,10 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
     },
     async applySessionRouteUnderSendLock(id, route, currentAgent, currentProvider) {
       let staged = pendingSwitches.get(id);
-      const idle = () => !deps.inputQueue.isTurnRunning(id) && maker().getSession(id)?.isTurnRunning() !== true;
+      const idle = () => {
+        const live = maker().getSession(id);
+        return !deps.inputQueue.isTurnRunning(id) && live?.isTurnRunning() !== true && live?.hasUnsettledTurn() !== true;
+      };
       try {
         if (route?.agentDeviceId) throwIpcError('UNSUPPORTED_CAPABILITY', 'Remote execution is unavailable');
         if (route) {

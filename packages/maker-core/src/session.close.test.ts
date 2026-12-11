@@ -68,6 +68,23 @@ describe('Session close lifecycle', () => {
     expect(seen.find(event => event.type === 'error')?.data).toMatchObject({ isTerminal: true, acpPlanTurnId: 'owned' });
   });
 
+  it('keeps a turn unsettled after a not-running status until its terminal event arrives', async () => {
+    const { session, queue, seen, idle } = liveTurn(false);
+    expect(session.hasUnsettledTurn()).toBe(false);
+    await session.send('work');
+    idle();
+    queue.push({ type: 'status', source: 'pi', data: { status: 'Done', isRunning: false } });
+    await vi.waitFor(() => expect(seen.map(event => event.type)).toEqual(['status']));
+    expect(session.isTurnRunning()).toBe(false);
+    expect(session.hasUnsettledTurn()).toBe(true);
+    expect(await session.closeIfIdle()).toBe(false);
+    queue.push({ type: 'done', source: 'pi', data: { status: 'completed' } });
+    await vi.waitFor(() => expect(seen.map(event => event.type)).toEqual(['status', 'done']));
+    expect(session.hasUnsettledTurn()).toBe(false);
+    await session.close();
+    expect(seen.filter(event => event.type === 'error')).toEqual([]);
+  });
+
   it('recycles unclaimed silent-stop terminals instead of inventing a Host owner', async () => {
     const { session, handle, queue, seen, idle } = liveTurn(false);
     await session.send('work');

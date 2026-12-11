@@ -314,6 +314,7 @@ export interface MakerSessionAgentSwitchHandlerDeps {
   getSessionRow(sessionId: string): Promise<AgentSwitchSessionRow | null>;
   getLiveSession(sessionId: string): {
     isTurnRunning(): boolean;
+    hasUnsettledTurn?(): boolean;
     sdkSessionId?: string;
     hasStartedClosing?(): boolean;
     canResumeAfterClose?(): boolean;
@@ -2092,7 +2093,7 @@ export function applyPendingAgentSwitchIfIdle(
     const intent = deps.pendingSwitches?.get(sessionId);
     if (!intent) return;
     const live = deps.getLiveSession(sessionId);
-    if (live?.isTurnRunning()) return;
+    if (live?.isTurnRunning() || live?.hasUnsettledTurn?.()) return;
     const preparation = new AbortController();
     const preparationTimer = setTimeout(() => preparation.abort(createIpcError('HARNESS_SWITCH_NOT_READY',
       'Model switch preparation timed out after 120 seconds without progress')), 120_000);

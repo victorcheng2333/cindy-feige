@@ -1494,7 +1494,7 @@ export class Session {
     this.finishRetirementIfSettled();
   }
 
-  private hasUnsettledTurn(): boolean {
+  hasUnsettledTurn(): boolean {
     return this.turnControlState?.generation === this.turnGeneration
       && this.terminalEventObservedGeneration !== this.turnGeneration;
   }
