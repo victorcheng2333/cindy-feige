@@ -5,6 +5,7 @@ interface PartnerShownSession {
   deviceLinkDeviceId?: string | null;
   status?: string;
   pinnedAt?: unknown;
+  workspaceKind?: string;
 }
 
 interface PartnerRowSummary {
@@ -34,8 +35,11 @@ export function isTaskShownWithPartner(
 export function omitTasksShownWithPartner<T extends PartnerShownSession>(
   sessions: readonly T[],
   shownKeys: ReadonlySet<string>,
+  options: { keepProjectTasks?: boolean } = {},
 ): readonly T[] {
   if (shownKeys.size === 0) return sessions;
-  if (!sessions.some((session) => isTaskShownWithPartner(session, shownKeys))) return sessions;
-  return sessions.filter((session) => !isTaskShownWithPartner(session, shownKeys));
+  const omitted = (session: T) => isTaskShownWithPartner(session, shownKeys)
+    && !(options.keepProjectTasks && session.workspaceKind === 'project');
+  if (!sessions.some(omitted)) return sessions;
+  return sessions.filter((session) => !omitted(session));
 }

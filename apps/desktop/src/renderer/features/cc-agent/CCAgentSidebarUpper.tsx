@@ -404,6 +404,7 @@ const log = createLogger('CCAgentSidebarUpper');
 const perfLog = createLogger('perf/session-switch');
 
 const EMPTY_DEVICE_LAMP_SESSIONS: readonly Session[] = [];
+const KEEP_PROJECT_TASKS = { keepProjectTasks: true } as const;
 
 
 function buildSearchResultTaskMenu(
@@ -1668,7 +1669,7 @@ function ExpandedView({
   }, [sidebarSessions, hideAutomations, hideIm, hideTaskCreated, creators, lastActivity, taskCreatorIndex, filter.pluginSources, tasksHideAttentionSignals]);
   const activityFilteredSessions = useMemo(
     () => dedupeNestedTasks
-      ? omitTasksShownWithPartner(baseActivityFilteredSessions, nestedTaskKeys)
+      ? omitTasksShownWithPartner(baseActivityFilteredSessions, nestedTaskKeys, KEEP_PROJECT_TASKS)
       : baseActivityFilteredSessions,
     [baseActivityFilteredSessions, nestedTaskKeys, dedupeNestedTasks],
   );
@@ -1689,7 +1690,7 @@ function ExpandedView({
     );
     const listed = filter.pluginSources === 'all' || filter.pluginSources === undefined ? tasks
       : tasks.filter(session => matchesPluginSessionSource(session, filter.pluginSources));
-    return dedupeNestedTasks ? omitTasksShownWithPartner(listed, nestedTaskKeys) : listed;
+    return dedupeNestedTasks ? omitTasksShownWithPartner(listed, nestedTaskKeys, KEEP_PROJECT_TASKS) : listed;
   }, [deviceView, selectedMachineId, activityFilteredSessions, sessions, remoteProjectSessions,
     filter.status, effectiveIncludeArchived, hiddenProjectKeys, projectKeyScope, hideAutomations,
     hideIm, hideTaskCreated, creators, lastActivity, taskCreatorIndex, filter.pluginSources, tasksHideAttentionSignals,

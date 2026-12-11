@@ -14,7 +14,12 @@ import {
 
 const NOW = Date.parse('2026-12-10T08:00:00.000Z');
 
-type Task = PartnerTaskSessionLike & { id: string; status: string; pinnedAt?: string | null };
+type Task = PartnerTaskSessionLike & {
+  id: string;
+  status: string;
+  pinnedAt?: string | null;
+  workspaceKind?: 'project' | 'dialogue';
+};
 
 function task(id: string, extra: Partial<Task> = {}): Task {
   return { id, status: 'active', ...extra };
@@ -101,6 +106,26 @@ describe('omitTasksShownWithPartner', () => {
     expect(isTaskShownWithPartner(task('t1', { deviceLinkDeviceId: 'mbp' }), shown)).toBe(true);
     expect(isTaskShownWithPartner(task('t1'), shown)).toBe(false);
     expect(isTaskShownWithPartner(task('t1', { deviceLinkDeviceId: 'mbp', status: 'archived' }), shown)).toBe(false);
+  });
+
+  it('keeps partner tasks that belong to a project in the project list when asked', () => {
+    const projectTask = task('project-task', { workspaceKind: 'project' });
+    const partnerChat = task('partner-chat', { workspaceKind: 'dialogue' });
+    const summary = partnerSummary([
+      { session: projectTask, signals: { hasUnreadCompletion: true } },
+      { session: partnerChat, signals: { isRunning: true } },
+    ]);
+    const shown = new Set(partnerShownTaskKeys([summary]));
+
+    expect(ids(omitTasksShownWithPartner([projectTask, partnerChat], shown, { keepProjectTasks: true })))
+      .toEqual(['project-task']);
+    expect(ids(omitTasksShownWithPartner([projectTask, partnerChat], shown))).toEqual([]);
+  });
+
+  it('returns the same array when only project tasks match so memoized lists stay stable', () => {
+    const list = [task('a', { workspaceKind: 'project' })];
+
+    expect(omitTasksShownWithPartner(list, new Set([':a']), { keepProjectTasks: true })).toBe(list);
   });
 
   it('returns the same array when nothing is hidden so memoized lists stay stable', () => {
