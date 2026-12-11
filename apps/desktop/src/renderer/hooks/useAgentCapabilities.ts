@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { invokeModelCatalog, isModelCatalogTargetDisconnected, MODEL_CATALOG_TARGET_OFFLINE } from '@/lib/invokeModelCatalog';
 import { parseModelCatalogKey } from '../../shared/controlledModelCatalog';
 
@@ -278,6 +278,16 @@ const inflight = new Map<CacheKey, Promise<AgentCapabilities | null>>();
 let localGen = 0;
 let localSnapshotRevision = 0;
 const localListeners = new Set<(agent: AgentKind, caps: AgentCapabilities | null) => void>();
+
+function notifyLocalCapabilities(agent: AgentKind, capabilities: AgentCapabilities | null): void {
+  for (const listener of localListeners) listener(agent, capabilities);
+}
+
+function subscribeLocalCapabilities(listener: () => void): () => void {
+  localListeners.add(listener);
+  return () => { localListeners.delete(listener); };
+}
+
 export type DeviceCapabilitiesEvent =
   | { status: 'loading'; retainDisplaySnapshot?: boolean }
   | { status: 'stale' }
@@ -409,8 +419,11 @@ async function fetchCapabilities(
         cache.set(key, caps);
         if (deviceId) displayCache.set(key, caps);
         inflight.delete(key);
-        if (deviceId)
+        if (deviceId) {
           notifyRemoteCapabilities(deviceId, agentKind, { status: 'ready', capabilities: caps });
+        } else {
+          notifyLocalCapabilities(agentKind, caps);
+        }
       } else if (!deviceId) {
         const current = cache.get(key);
         if (current) return current;
@@ -418,6 +431,7 @@ async function fetchCapabilities(
         const newer = inflight.get(key);
         if (newer) return newer;
         cache.set(key, caps);
+        notifyLocalCapabilities(agentKind, caps);
         return caps;
       }
       return caps;
@@ -615,6 +629,19 @@ export function getCachedCapabilities(
   return expiry.valid(key) ? cache.get(key) ?? null : null;
 }
 
+function getLocalWorkerHostCapabilities(): AgentCapabilities | null {
+  for (const agent of ALL_AGENT_KINDS) {
+    const capabilities = getCachedCapabilities(agent);
+    if (capabilities?.supportsOrcaWorkerProject !== undefined) return capabilities;
+  }
+  return null;
+}
+
+export function useCachedLocalWorkerHostCapabilities(enabled: boolean): AgentCapabilities | null {
+  const getSnapshot = () => enabled ? getLocalWorkerHostCapabilities() : null;
+  return useSyncExternalStore(subscribeLocalCapabilities, getSnapshot, getSnapshot);
+}
+
 export async function prefetchDeviceCapabilities(deviceId: string): Promise<void> {
   await Promise.allSettled(ALL_AGENT_KINDS.map((agent) => fetchCapabilities(agent, deviceId)));
 }
@@ -762,8 +789,8 @@ export function commitLocalCapabilitiesSnapshot(
     const caps = snapshot.get(agent) ?? null;
     if (caps) cache.set(cacheKey(agent), caps);
     else cache.delete(cacheKey(agent));
-    for (const listener of localListeners) listener(agent, caps);
   }
+  for (const agent of ALL_AGENT_KINDS) notifyLocalCapabilities(agent, snapshot.get(agent) ?? null);
   return true;
 }
 

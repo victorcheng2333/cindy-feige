@@ -129,6 +129,7 @@ const desktopGuardInclude = [
   'src/main/maker-ipc/__tests__/pluginTaskWaitingWiring.guard.test.ts',
   'src/main/maker-ipc/__tests__/pluginTaskQuotesWiring.guard.test.ts',
   'src/main/mcp-integrations/__tests__/sharedTaskDispatchWiring.guard.test.ts',
+  'src/main/plugin-market/__tests__/installManifestRead.guard.test.ts',
   'src/main/__tests__/usageCorePortWiring.guard.test.ts',
   'src/main/cindy-brain/__tests__/nodeRuntimePackaging.test.ts',
   'src/renderer/components/settings/__tests__/settingsSearchCatalog.guard.test.ts',

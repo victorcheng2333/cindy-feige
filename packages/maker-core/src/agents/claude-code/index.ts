@@ -7237,14 +7237,16 @@ export class ClaudeCodeAgent extends BaseAgent {
     return { directories, assertCurrent, storagePath: homes.length === 1 ? path.join(homes[0], 'projects') : undefined };
   }
 
-  async resetMemory(): Promise<MemoryResetResult> {
+  async resetMemory(assertCallerCurrent?: () => void): Promise<MemoryResetResult> {
     const log = this.deps.logger.child('claude-code/resetMemory');
+    assertCallerCurrent?.();
     const { directories, assertCurrent } = await this.claudeMemoryDirectories();
     let removedEntries = 0;
     let removedBytes = 0;
     for (const memoryDir of directories) {
       const stat = await statMemoryDir(memoryDir).catch(() => ({ entryCount: 0, sizeBytes: 0 }));
       assertCurrent();
+      assertCallerCurrent?.();
       try {
         await fs.rm(memoryDir, { recursive: true, force: true });
         removedEntries += stat.entryCount;

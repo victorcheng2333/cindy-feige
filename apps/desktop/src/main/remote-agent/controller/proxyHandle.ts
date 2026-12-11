@@ -1,6 +1,8 @@
+import { REMOTE_RUN_ENDED_REASON, REMOTE_RUN_MANUAL_RECOVERY_REASON } from '@cindy/maker-shared/synthetic-trigger';
 import fsp from 'node:fs/promises';
 import {
   expandMessageContentSlashInvocation,
+  isTerminalAgentErrorEvent,
   markSessionSendTerminal,
   readSessionSendTerminalStatus,
   MAIN_OWNED_SEND_CONTEXT,
@@ -25,6 +27,7 @@ import type {
   UserMessage,
 } from '@cindy/maker-core';
 
+import { isClaudeLiveAccountRejection } from '../subscriptionAccountRejection';
 import { sharedTurnRejectionDiagnostic } from '../sharedTurnRejection';
 import type { ExecutorAction } from '../executor/gate';
 import type { ExecutorConfirmation } from '../executor/executor';
@@ -283,11 +286,12 @@ export type LocalConfirmation = Omit<Extract<InteractionRequest, { kind: 'permis
 export interface RemoteAgentHandleController {
   handle: AgentSessionHandle;
   onEvent(event: unknown): void;
+  forkReadProjection(): RemoteEventProjection;
   emitLocalEvent(event: AgentEvent): void;
   onState(state: Record<string, unknown>): void;
   onRequest(request: RemoteAgentReverseRequest): Promise<RemoteAgentReply> | null;
   onClosed(reason: string, message?: string, runId?: string): void;
-  onInterrupted(close: { reason: string; runId: string }, onUnsettled?: () => void): void;
+  onInterrupted(close: { reason: string; runId: string; endedRun?: 'native' | 'manual' }, onUnsettled?: () => void): void;
   onIdleReclaimed(onDrained: (unfinished: boolean) => void): void;
   afterQueuedEvents(onDrained: () => void): void;
   hasActiveTurn(): boolean;
@@ -335,14 +339,55 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
   let terminalOwnership = new RemoteTurnTerminalOwnership();
   let sendOwnerOptions: SendOptions | undefined;
   let terminalEventDelivered = false;
-  let liveQuotaProgress: { callId: string; observed: boolean } | undefined;
+  let liveQuotaProgress: { callId: string; observed: boolean; cancelled?: true; deferredAccountError?: AgentEvent } | undefined;
   let abortRequested = false;
   let activeTurn = state.turnRunning === true;
   let interruption = 0;
-  let lastCloseDiagnostic: { reason: string; runId?: string } | null = null;
+  let lastCloseDiagnostic: { reason: string; runId?: string; recoveryReason?: string } | null = null;
 
   const hasActiveProductTurn = () => !abortRequested
     && (readSessionSendTerminalStatus(sendOwnerOptions) === 'unsettled' || activeTurn);
+
+  const claude = started.agentKind === 'claude-code';
+  const accountErrorMessage = (event?: AgentEvent): string | undefined => {
+    const message = (event?.data as { message?: unknown } | null)?.message;
+    return typeof message === 'string' ? message : undefined;
+  };
+
+  const isDeferredPreDispatchAccountError = (event: AgentEvent): boolean => {
+    if (!isTerminalAgentErrorEvent(event)) return false;
+    const data = event.data as { code?: unknown; message?: unknown } | null;
+    if (claude) {
+      const message = accountErrorMessage(event);
+      if (!message) return false;
+      const code = typeof data?.code === 'string' ? data.code : /^\[([A-Z_]+)\]/.exec(message)?.[1];
+      return code !== undefined && code !== 'SUBSCRIPTION_ACCOUNT_LIMITED' && isClaudeLiveAccountRejection({ code, message });
+    }
+    return data?.code === 'SUBSCRIPTION_ACCOUNT_UNAVAILABLE'
+      || (typeof data?.message === 'string' && data.message.startsWith('[SUBSCRIPTION_ACCOUNT_UNAVAILABLE]'));
+  };
+
+  const deliverRemoteEvent = (input: AgentEvent): void => {
+    if (disposed) return;
+    let typed = input;
+    const currentTerminal = terminalOwnership.observe(typed);
+    const productProgress = startsRemoteProductTurn(typed);
+    if (productProgress && liveQuotaProgress) liveQuotaProgress.observed = true;
+    if (terminalEventDelivered && productProgress) {
+      abortRequested = false;
+      terminalEventDelivered = false;
+      activeTurn = true;
+    }
+    if (currentTerminal) terminalEventDelivered = true;
+    if (typed.type === 'image' && typed.source === 'codex'
+      && (typed.data as { kind?: unknown } | null)?.kind === 'generation') {
+      typed = { ...typed, data: { ...(typed.data as object), pathOrigin: 'remote-agent' } };
+    }
+    if (currentTerminal) activeTurn = false;
+    if (currentTerminal && typed.type === 'done') deps.toolApproval?.done();
+    if (currentTerminal && typed.type === 'done') rewindPending = false;
+    for (const projected of projection.project(deps.mapEvent ? deps.mapEvent(typed) : typed)) queue.push(projected);
+  };
 
   const dispose = (finalEvent?: () => AgentEvent | undefined): Promise<void> => {
     if (disposal) return disposal;
@@ -500,11 +545,17 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
     } catch (error) {
       deps.toolApproval?.invalidate(true);
       const rejectedByHost = error instanceof RemoteAgentRemoteError && error.phase !== 'start';
-      const quotaRejected = rejectedByHost && error.info.code === 'SUBSCRIPTION_ACCOUNT_LIMITED'
+      const quotaRejected = rejectedByHost && (claude ? isClaudeLiveAccountRejection(error.info)
+        : error.info.code === 'SUBSCRIPTION_ACCOUNT_LIMITED' || error.info.code === 'SUBSCRIPTION_ACCOUNT_UNAVAILABLE')
         && beforeInterruption === interruption && terminalOwnership.isDispatchCurrent(callId) && !terminalEventDelivered
-        && liveQuotaProgress?.callId === callId && !liveQuotaProgress.observed
+        && liveQuotaProgress?.callId === callId && !liveQuotaProgress.observed && !liveQuotaProgress.cancelled
+        && (!claude || (!opts?.signal?.aborted && (!liveQuotaProgress.deferredAccountError
+          || accountErrorMessage(liveQuotaProgress.deferredAccountError) === error.info.message)))
         && evidence?.handedToTransport && evidence.captureLiveQuota === 'initial';
-      if (quotaRejected) evidence.liveQuotaRejection = { callId, error };
+      if (quotaRejected) {
+        if (liveQuotaProgress) liveQuotaProgress.deferredAccountError = undefined;
+        evidence.liveQuotaRejection = { callId, error };
+      }
       const rejected = quotaRejected || (error instanceof RemoteAgentRemoteError && error.info.code === 'TURN_DISPATCH_REJECTED');
       if (evidence?.handedToTransport
         && (evidence.captureLiveQuota !== 'initial' || quotaRejected || !rejectedByHost)) {
@@ -532,7 +583,11 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
         throw error;
       }
     } finally {
-      if (liveQuotaProgress?.callId === callId) liveQuotaProgress = undefined;
+      if (liveQuotaProgress?.callId === callId) {
+        const deferred = liveQuotaProgress.deferredAccountError;
+        liveQuotaProgress = undefined;
+        if (deferred && !disposed) deliverRemoteEvent(deferred);
+      }
     }
   }
 
@@ -749,6 +804,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
     steer: (message, opts) => sendLikeTracked('steer', message, opts),
     abort: async () => {
       terminalOwnership.abort();
+      if (claude && liveQuotaProgress) liveQuotaProgress.cancelled = true;
       abortRequested = true;
       activeTurn = false;
       deps.cancelPendingConfirmations?.();
@@ -767,6 +823,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       terminalEventDelivered,
       remoteCloseReason: lastCloseDiagnostic?.reason ?? null,
       remoteRunId: lastCloseDiagnostic?.runId ?? null,
+      remoteRecoveryReason: lastCloseDiagnostic?.recoveryReason ?? null,
     }),
     getUsageSnapshot: () => (state.usage && typeof state.usage === 'object'
       ? state.usage as UsageSnapshot
@@ -922,27 +979,29 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       if (disposed) return;
       queue.push(event);
     },
+    forkReadProjection: () => projection.fork(),
     onEvent(event) {
       if (disposed) return;
       if (!event || typeof event !== 'object' || typeof (event as AgentEvent).type !== 'string') return;
-      let typed = event as AgentEvent;
-      const currentTerminal = terminalOwnership.observe(typed);
-      const productProgress = startsRemoteProductTurn(typed);
-      if (productProgress && liveQuotaProgress) liveQuotaProgress.observed = true;
-      if (terminalEventDelivered && productProgress) {
-        abortRequested = false;
-        terminalEventDelivered = false;
-        activeTurn = true;
+      const typed = event as AgentEvent;
+      if (claude && typed.turnScope === 'background') {
+        deliverRemoteEvent(typed);
+        return;
       }
-      if (currentTerminal) terminalEventDelivered = true;
-      if (typed.type === 'image' && typed.source === 'codex'
-        && (typed.data as { kind?: unknown } | null)?.kind === 'generation') {
-        typed = { ...typed, data: { ...(typed.data as object), pathOrigin: 'remote-agent' } };
+      if (liveQuotaProgress && !liveQuotaProgress.observed && isDeferredPreDispatchAccountError(typed)) {
+        const deferred = liveQuotaProgress.deferredAccountError;
+        if (!deferred) {
+          liveQuotaProgress.deferredAccountError = typed;
+          return;
+        }
+        if (claude && accountErrorMessage(deferred) === accountErrorMessage(typed)) return;
       }
-      if (currentTerminal) activeTurn = false;
-      if (currentTerminal && typed.type === 'done') deps.toolApproval?.done();
-      if (currentTerminal && typed.type === 'done') rewindPending = false;
-      for (const projected of projection.project(deps.mapEvent ? deps.mapEvent(typed) : typed)) queue.push(projected);
+      if (liveQuotaProgress?.deferredAccountError) {
+        const deferred = liveQuotaProgress.deferredAccountError;
+        liveQuotaProgress.deferredAccountError = undefined;
+        deliverRemoteEvent(deferred);
+      }
+      deliverRemoteEvent(typed);
     },
     onState(next) {
       if (disposed) return;
@@ -1063,7 +1122,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
         return [];
       });
     },
-    onInterrupted({ reason, runId }, onUnsettled) {
+    onInterrupted({ reason, runId, endedRun }, onUnsettled) {
       deps.toolApproval?.invalidate(true);
       if (disposed) return;
       const ownerOptions = sendOwnerOptions;
@@ -1074,6 +1133,9 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       activeTurn = false;
       state = { ...state, turnRunning: false, preparing: false };
       if (!running) return;
+      const interruptionReason = endedRun === 'native' ? REMOTE_RUN_ENDED_REASON
+        : endedRun === 'manual' ? REMOTE_RUN_MANUAL_RECOVERY_REASON : 'remote_agent_restarted';
+      if (endedRun) lastCloseDiagnostic = { reason, runId, recoveryReason: interruptionReason };
       interruption += 1;
       for (const projected of projection.flush()) queue.push(projected);
       queue.push(() => {
@@ -1084,16 +1146,20 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
         onUnsettled?.();
         if (sendOwnerOptions === ownerOptions) terminalEventDelivered = true;
         return [markSessionSendTerminal(ownerOptions, { type: 'error', source: eventSource, data: {
-          message: '[REMOTE_AGENT_UNAVAILABLE] The remote run is no longer available; reconnecting to the original conversation.',
-          reason: 'remote_agent_restarted', isTerminal: true,
+          message: endedRun === 'manual'
+            ? '[REMOTE_AGENT_UNAVAILABLE] The remote run has ended. Continue the conversation when the other computer is reachable.'
+            : '[REMOTE_AGENT_UNAVAILABLE] The remote run is no longer available; reconnecting to the original conversation.',
+          reason: interruptionReason, isTerminal: true,
           remoteCloseReason: reason, remoteRunId: runId,
           sdkError: `Remote agent stream closed (${reason}); runId: ${runId}`,
-        } }), { type: 'done', source: eventSource, data: { reason: 'remote_agent_restarted' } }];
+        } }), { type: 'done', source: eventSource, data: { reason: interruptionReason } }];
       });
     },
     onClosed(reason, message, runId = deps.client?.runId) {
       if (disposed) return;
       lastCloseDiagnostic = { reason, ...(runId ? { runId } : {}) };
+      const pendingAccountMessage = claude && !liveQuotaProgress?.cancelled && !liveQuotaProgress?.observed
+        ? accountErrorMessage(liveQuotaProgress?.deferredAccountError) : undefined;
       for (const projected of projection.flush()) queue.push(projected);
       if (!teardownRequested && hasActiveProductTurn()) interruption += 1;
       const ownerOptions = sendOwnerOptions;
@@ -1113,7 +1179,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
           return markSessionSendTerminal(ownerOptions, {
             type: 'error',
             data: {
-              message: message ?? `[REMOTE_AGENT_UNAVAILABLE] The agent on the other computer stopped (${reason}).`,
+              message: pendingAccountMessage ?? message ?? `[REMOTE_AGENT_UNAVAILABLE] The agent on the other computer stopped (${reason}).`,
               isTerminal: true,
               remoteCloseReason: reason,
               ...(runId ? { remoteRunId: runId } : {}),

@@ -95,6 +95,7 @@ export interface BrowserExtensionClientInfo {
   protocolVersion: string;
   connected: boolean;
   trusted: boolean;
+  authenticationPending?: boolean;
   identitySupported: boolean;
   nativeBindingRequired: boolean;
   origin: string;
@@ -154,6 +155,7 @@ interface Client {
   version: string;
   installedVersion: string | null;
   seen: number;
+  handshakeStartedAt: number;
   publicKey: string | null;
   authenticated: boolean;
   provenFamily?: Client['browser'];
@@ -403,6 +405,10 @@ export class BrowserExtensionBridge {
   }
 
   private publicClient(c: Client): BrowserExtensionClientInfo {
+    const bound = this.boundCredential(c);
+    const nativeBindingRequired = this.official(c) && !bound;
+    const awaitingNativeBind = nativeBindingRequired && !!this.options.nativeToken &&
+      this.now() - c.handshakeStartedAt < 1_500;
     return {
       id: c.id,
       browser: c.browser,
@@ -410,8 +416,10 @@ export class BrowserExtensionBridge {
       protocolVersion: c.version,
       connected: this.sessionReady(c) && this.live(c) && this.compatible(c.version),
       trusted: this.sessionReady(c),
+      authenticationPending: c.version === BROWSER_EXTENSION_WIRE_VERSION && !!c.publicKey &&
+        ((bound && !c.authenticated) || awaitingNativeBind),
       identitySupported: this.approved(c),
-      nativeBindingRequired: this.official(c) && !this.boundCredential(c),
+      nativeBindingRequired,
       origin: c.origin,
       extensionId: c.extensionId,
       ...(c.publicKey ? { publicKey: c.publicKey } : {}),
@@ -763,6 +771,7 @@ export class BrowserExtensionBridge {
           version: '',
           installedVersion,
           seen: this.now(),
+          handshakeStartedAt: this.now(),
           publicKey: null,
           authenticated: false,
           challenge: null,
@@ -771,6 +780,7 @@ export class BrowserExtensionBridge {
           capabilities: [],
         };
       }
+      if (!this.live(client)) client.handshakeStartedAt = this.now();
       if (this.clients.has(clientId)) this.observeConnection(client);
       client.browser = family ?? client.browser;
       client.version = String(this.header(req, 'x-my-browser-version') || '').slice(0, 30);
@@ -787,6 +797,7 @@ export class BrowserExtensionBridge {
       client.installedVersion = installedVersion;
       client.seen = this.now();
       if (keyHeader !== undefined && publicKey !== client.publicKey) {
+        client.handshakeStartedAt = client.seen;
         this.closeClientSocket(client.id, 4409, 'SESSION_CHANGED');
         this.clientTaskIds.delete(client.id);
         client.publicKey = publicKey;

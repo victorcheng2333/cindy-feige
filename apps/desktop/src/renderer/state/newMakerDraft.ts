@@ -1,6 +1,7 @@
 import {
   markRemoteDraftEngineManuallySelected, persistedDraftVendor, resetRemoteDraftEngineFollow, vendorAfterRemotePreferenceWrite,
 } from '@/features/cc-agent/remoteDraftEngineFollow';
+import { readNewTaskTeamDraft, type NewTaskTeamDraft } from '@/features/cc-agent/newTaskTeamDraft';
 
 import { isSharedTaskPeer } from '@cindy/device-link';
 import {
@@ -35,13 +36,18 @@ import { normalizeWorkingDirForStorage } from '../../shared/workingDir';
 import { getManagedWorktreeBasePath } from '../../shared/managedWorktreePaths';
 
 const STORAGE_KEY = 'xdt:newMakerDraft:v1';
+const TEAM_STORAGE_KEY = 'xdt:newMakerTeamDraft:v1';
 let activeDataOwnerId: string | null = null;
 const agentLocationByVendor = new Map<MakerVendor, {
   agentDeviceId: string | null; agentDeviceName: string | null;
 }>();
 
+function ownerStorageKey(key: string): string {
+  return activeDataOwnerId ? `${key}:${encodeURIComponent(activeDataOwnerId)}` : key;
+}
+
 function storageKey(): string {
-  return activeDataOwnerId ? `${STORAGE_KEY}:${encodeURIComponent(activeDataOwnerId)}` : STORAGE_KEY;
+  return ownerStorageKey(STORAGE_KEY);
 }
 
 export interface VendorPrefs {
@@ -76,6 +82,7 @@ export interface CollabDraft {
   enabled: boolean;
   worker: 'cc' | 'codex' | 'pi' | 'antigravity' | 'acp';
   workerConfig?: CollabWorkerConfig;
+  team?: NewTaskTeamDraft;
 }
 
 export interface NewMakerDraft {
@@ -351,7 +358,7 @@ function sanitize(raw: unknown): NewMakerDraft {
   const collabWorker: CollabDraft['worker'] =
     collabRaw?.worker === 'cc' || collabRaw?.worker === 'pi' || collabRaw?.worker === 'acp'
       ? collabRaw.worker : 'codex';
-  const collabEnabled = collabRaw?.enabled === true;
+  const collabEnabled = collabRaw?.enabled === true && collabRaw.team === undefined;
   const workerConfig: CollabWorkerConfig | undefined = (() => {
     const wc = collabRaw?.workerConfig;
     if (!wc || typeof wc !== 'object') return undefined;
@@ -588,18 +595,36 @@ function sanitizePluginModel(value: unknown): NewMakerDraft['pluginModel'] {
     : null;
 }
 
-function loadFromStorage(): NewMakerDraft {
-  if (typeof window === 'undefined') return makeDefault();
+type StoredDraftRecord = Record<string, unknown>;
+
+function readStoredTeamCollab(): CollabDraft | undefined {
+  if (typeof window === 'undefined') return undefined;
   try {
-    const raw = window.localStorage.getItem(storageKey());
-    if (!raw) return makeDefault();
-    return sanitize(JSON.parse(raw));
+    const raw = window.localStorage.getItem(ownerStorageKey(TEAM_STORAGE_KEY));
+    if (raw === null) return undefined;
+    const record = JSON.parse(raw) as { team?: unknown; enabled?: unknown } | null;
+    const team = readNewTaskTeamDraft(record?.team);
+    return team ? { enabled: record?.enabled === true, worker: 'codex', team } : undefined;
   } catch {
-    return makeDefault();
+    return undefined;
   }
 }
 
-type StoredDraftRecord = Record<string, unknown>;
+function withStoredTeam(draft: NewMakerDraft): NewMakerDraft {
+  const collab = readStoredTeamCollab();
+  return collab ? { ...draft, collab } : draft;
+}
+
+function loadFromStorage(): NewMakerDraft {
+  const stored = readStoredDraftRecord();
+  return withStoredTeam(stored ? sanitize(stored) : makeDefault());
+}
+
+function writeLegacyDraft(record: StoredDraftRecord | NewMakerDraft) {
+  const collab = record.collab as Partial<CollabDraft> | undefined;
+  const legacy = collab?.team || readStoredTeamCollab() ? { ...record, collab: defaultCollab() } : record;
+  window.localStorage.setItem(storageKey(), JSON.stringify(legacy));
+}
 
 const unpersistedProviderDeletions = new Map<MakerVendor, {
   ownerStamp: DataOwnerPushStamp;
@@ -827,6 +852,7 @@ function scheduleWrite(
   options: {
     preserveStoredWorktreePreference?: boolean;
     preserveStoredDefaultTuplePreference?: boolean;
+    persistTeam?: boolean;
   } = {},
 ): void {
   if (typeof window === 'undefined') return;
@@ -849,10 +875,11 @@ function scheduleWrite(
   }
   try {
     const { remoteTargetSourcePinned: _windowLocalPinned, ...persistedDraft } = currentDraft;
-    window.localStorage.setItem(
-      storageKey(),
-      JSON.stringify({ ...persistedDraft, vendor: persistedDraftVendor(activeDataOwnerId, currentDraft.vendor) }),
-    );
+    const { enabled, team } = currentDraft.collab;
+    const teamKey = ownerStorageKey(TEAM_STORAGE_KEY);
+    if (options.persistTeam && !team) window.localStorage.removeItem(teamKey);
+    writeLegacyDraft({ ...persistedDraft, vendor: persistedDraftVendor(activeDataOwnerId, currentDraft.vendor) });
+    if (options.persistTeam && team) window.localStorage.setItem(teamKey, JSON.stringify({ enabled, team }));
     preferenceSyncFallback = null;
   } catch {
     preferenceSyncFallback = 'full-draft';
@@ -869,8 +896,16 @@ function emit() {
 const removeStorageListener = (() => {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return null;
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== storageKey()) return;
     if (event.storageArea && event.storageArea !== window.localStorage) return;
+    if (event.key === ownerStorageKey(TEAM_STORAGE_KEY)) {
+      const team = readStoredTeamCollab();
+      if (team || currentDraft.collab.team) {
+        currentDraft = { ...currentDraft, collab: team ?? sanitize(readStoredDraftRecord() ?? {}).collab };
+        emit();
+      }
+      return;
+    }
+    if (event.key !== storageKey()) return;
     const liveWorktreePreference = readStoredWorktreePreference();
     const nextWorktreePreference =
       liveWorktreePreference ??
@@ -933,7 +968,7 @@ export function getDraft(): NewMakerDraft {
 export function getDraftForPreferenceSync(): NewMakerDraft {
   const stored = readStoredDraftRecord();
   if (!stored || preferenceSyncFallback === 'full-draft') return { ...currentDraft, vendor: persistedDraftVendor(activeDataOwnerId, currentDraft.vendor) };
-  const persistedDraft = sanitize(stored);
+  const persistedDraft = withStoredTeam(sanitize(stored));
   return preferenceSyncFallback === 'worktree-only'
     ? {
         ...persistedDraft,
@@ -971,14 +1006,7 @@ export function setWorktreePreference(enabled: boolean): void {
       || stored?.worktreePreferenceCustomized !== worktreePreferenceCustomized
     ) {
       try {
-        window.localStorage.setItem(
-          storageKey(),
-          JSON.stringify({
-            ...base,
-            worktreeEnabled,
-            worktreePreferenceCustomized,
-          }),
-        );
+        writeLegacyDraft({ ...base, worktreeEnabled, worktreePreferenceCustomized });
         preferenceSyncFallback = null;
       } catch {
         preferenceSyncFallback = 'worktree-only';
@@ -1017,13 +1045,7 @@ export function setProjectWorktreePreference(repoOrCwd: string, enabled: boolean
   if (typeof window !== 'undefined') {
     const base = stored ?? { ...currentDraft, vendor: persistedDraftVendor(activeDataOwnerId, currentDraft.vendor) };
     try {
-      window.localStorage.setItem(
-        storageKey(),
-        JSON.stringify({
-          ...base,
-          worktreeEnabledByProject: mergedMap,
-        }),
-      );
+      writeLegacyDraft({ ...base, worktreeEnabledByProject: mergedMap });
       preferenceSyncFallback = null;
     } catch {
       preferenceSyncFallback = 'worktree-only';
@@ -1202,8 +1224,9 @@ export function patchDraft(patch: Partial<NewMakerDraft>): void {
   }
   if (currentDraft.deviceLinkDeviceId !== next.deviceLinkDeviceId ||
       currentDraft.remoteHostId !== next.remoteHostId) agentLocationByVendor.clear();
+  const persistTeam = 'collab' in normalizedPatch && Boolean(currentDraft.collab.team || next.collab.team);
   currentDraft = next;
-  scheduleWrite({ preserveStoredWorktreePreference: true, preserveStoredDefaultTuplePreference: false });
+  scheduleWrite({ preserveStoredWorktreePreference: true, preserveStoredDefaultTuplePreference: false, persistTeam });
   emit();
 }
 
@@ -1341,7 +1364,7 @@ export function resetDraftWorkspaceTargets(
     explicitNoProject,
     extraDirs: [],
     writableDirs: [],
-    collab: { ...currentDraft.collab, enabled: false },
+    collab: { ...currentDraft.collab, enabled: false, team: undefined },
   });
 }
 
@@ -1487,7 +1510,7 @@ export function prepareAppDefaultProviderDeletion(providerId: string, ownerStamp
       lastByVendor: nextLastByVendor,
     };
     try {
-      window.localStorage.setItem(storageKey(), JSON.stringify(next));
+      writeLegacyDraft(next);
     } catch (error) {
       for (const slotVendor of changedVendors) {
         unpersistedProviderDeletions.set(slotVendor, { ownerStamp, providerId });
@@ -1616,7 +1639,7 @@ export function applyAppDefaultModelSelection(selection: AppDefaultModelSelectio
     };
   }
   try {
-    window.localStorage.setItem(storageKey(), JSON.stringify(next));
+    writeLegacyDraft(next);
   } catch { return false; }
   if (route.harness !== 'acp' && !route.agentDeviceId) {
     unpersistedProviderDeletions.delete(next.vendor);
@@ -2174,6 +2197,7 @@ export function clearDraft(): void {
   scheduleWrite({
     preserveStoredWorktreePreference: false,
     preserveStoredDefaultTuplePreference: false,
+    persistTeam: true,
   });
   emit();
 }
@@ -2219,6 +2243,7 @@ export function __resetForTest(): void {
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(TEAM_STORAGE_KEY);
     } catch {
     }
   }

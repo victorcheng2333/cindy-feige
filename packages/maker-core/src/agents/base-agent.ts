@@ -919,6 +919,7 @@ export interface AgentDeps {
     reasoningEffort?: Effort | '';
   }) => void;
 
+  getCodexBudgetRequestId?: (sessionId: string, threadId: string, turnId: string) => string | undefined;
   hasCodexUpstreamServerError?: (sessionId: string, threadId: string, turnId: string) => boolean;
   getRejectedCodexDownshiftModel?: (sessionId: string, threadId: string, turnId: string) => CodexDownshiftModelRejection | undefined;
 
@@ -1846,7 +1847,7 @@ export abstract class BaseAgent {
     return this.throwNotSupported('memory:set', 'not-implemented');
   }
 
-  async resetMemory(): Promise<MemoryResetResult> {
+  async resetMemory(_assertCurrent?: () => void): Promise<MemoryResetResult> {
     return this.throwNotSupported('memory:reset', 'not-implemented');
   }
 

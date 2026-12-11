@@ -274,6 +274,7 @@ export interface SessionItemProps {
   navigationActions?: readonly ReactElement[];
   registerPrInfo?: boolean;
   sharedTaskRole?: 'owned' | 'joined';
+  scrollAnchorKey?: string;
   session: Session;
   isActive: boolean;
   isNavigationActive?: boolean;
@@ -341,6 +342,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
   navigationActions,
   registerPrInfo = true,
   sharedTaskRole,
+  scrollAnchorKey,
 }: SessionItemProps & SidebarNavigationProps) {
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
@@ -381,6 +383,9 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
     showRemoteIcon,
     showTaskOriginMark,
   } = rowIdentity;
+  const visibleFollowers = showTeammate
+    ? followers
+    : followers.filter((bot) => bot.taskRelation === 'created' || bot.taskRelation === 'owned');
   const { registerPrConsumer } = usePrActions();
   const wantsPrInfo = registerPrInfo && taskInfoFields.includes('pr');
   const remoteDeviceId = session.deviceLinkDeviceId;
@@ -904,6 +909,7 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
       ref={rowRef}
       data-session-id={session.id}
       data-sidebar-session-row={navigationOnly ? undefined : 'true'}
+      data-scroll-key={scrollAnchorKey ?? (navigationOnly ? undefined : `t:${session.id}`)}
       data-sidebar-navigation-row={navigationOnly ? 'true' : undefined}
       data-split-group-drag-source={splitDragEnabled ? 'true' : undefined}
       draggable={splitDragEnabled && (dragContainerState.nativeSortable || !needsSplitDragHandle)}
@@ -1059,12 +1065,12 @@ export const SessionItem = withSidebarNavigation<SessionItemProps>(function Sess
             {titleContent}
           </SidebarTitleMarquee>
           <TaskTagDots tags={session.tags} />
-          {showTeammate && <BotFollowMark followers={followers} />}
+          {visibleFollowers.length > 0 && <BotFollowMark followers={visibleFollowers} />}
           {showTaskOriginMark && (
             <SessionOriginMark
               session={session}
               isActive={isActive}
-              suppressTaskOrigin={showTeammate && followers.length > 0 && Boolean(session.createdBySession?.botId)}
+              suppressTaskOrigin={visibleFollowers.length > 0 && Boolean(session.createdBySession?.botId)}
             />
           )}
           {showRemoteIcon && remoteIconKind && (

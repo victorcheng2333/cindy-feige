@@ -178,7 +178,6 @@ const host: IMHost = {
   createLogger,
 };
 
-
 export const feishuIm: FeishuIM = createFeishuIM(host, {
   shouldAnnounceLifecycle: shouldAnnounceFeishuLifecycle,
   guests: (chatId) => personalChatMembersAllowed('feishu', feishuIm.getBotAppId() ?? '', chatId),

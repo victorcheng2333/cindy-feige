@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { hasSamePoolReplacement } from './sessionAccountReplacement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClaudeCliLoginStatus } from '../maker-host/claude-native-cli-status.js';
 import { readClaudeHistoryHome } from '../maker-host/claude-history-home.js';
@@ -1523,6 +1524,23 @@ export function hasCreatedOpenAiImageAuth(providerId: string): boolean {
   });
 }
 
+function codexCreditsAvailable(credits: Usage['codexCredits']): boolean {
+  if (!credits) return false;
+  if (credits.unlimited) return true;
+  if (!credits.hasCredits) return false;
+  const balance = credits.balance === null ? Number.NaN : Number(credits.balance);
+  return !Number.isFinite(balance) || balance > 0;
+}
+
+export function readSubscriptionAccountCreditsAvailable(providerId: string, accountId: string): boolean {
+  const state = runtime;
+  if (!state || !isCurrentRuntime(state)) return false;
+  const found = poolFor(providerId);
+  if (found?.kind !== 'openai' || found.off || apiKeyPoolMember(accountId)) return false;
+  return accountProfilePeers(state, 'openai', accountId)
+    .some((id) => codexCreditsAvailable(state.cache.get(keyOf('openai', id))?.usage?.codexCredits));
+}
+
 export function subscriptionAccountSignInEvidence(kind: SubscriptionProvider, accountId: string): 'signed-in' | 'signed-out' | 'unknown' {
   return signInEvidenceOf(currentRuntime().cache.get(keyOf(kind, accountId)));
 }
@@ -2516,12 +2534,7 @@ export async function canSwitchHostedSubscriptionAccount(
   const view = await readSubscriptionSessionAccount(ref.kind, {
     sessionId, model, routeProviderId: providerId,
   }, { remote: true });
-  if (view.state === 'bound') {
-    return (view.account.blocked === true || view.account.paused === true)
-      && view.account.switchAvailable === true
-      && (!view.replacementProviderId || view.replacementProviderId === providerId);
-  }
-  return view.state === 'unavailable' && view.replacementProviderId === providerId;
+  return hasSamePoolReplacement(view, providerId);
 }
 
 export async function readSubscriptionPoolUsage(

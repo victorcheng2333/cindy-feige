@@ -1,10 +1,6 @@
 # Cindy 客户端仓：Agent 入口
 
-本仓负责 `apps/desktop`、`apps/mobile`、`apps/host`、`apps/cindy-headless`、`apps/remote-daemon` 与共享 `packages/*`（服务端另仓，勿擅自跨仓改；模块与入口见 [repo-map.md](docs/dev-rules/repo-map.md)）。
-
-## 本 fork
-
-同步、打包、多机替换与「猫猫」等约定见 [fork-maintenance.md](docs/dev-rules/fork-maintenance.md)。
+本仓含 `apps/desktop`、`apps/mobile`、`apps/host`、`apps/cindy-headless`、`apps/remote-daemon` 与 `packages/*`（服务端另仓，勿跨仓改；见 [repo-map.md](docs/dev-rules/repo-map.md)）。本 fork 同步/打包/多机替换/猫猫见 [fork-maintenance.md](docs/dev-rules/fork-maintenance.md)。
 
 ## 产品方向
 

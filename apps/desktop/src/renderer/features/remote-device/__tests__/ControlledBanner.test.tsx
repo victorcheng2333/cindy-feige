@@ -24,7 +24,9 @@ vi.mock('@/components/ui/confirm-dialog-provider', () => ({
 vi.mock('@/components/ui/tooltip', () => ({
   Tip: ({ children }: { children: ReactElement }) => children,
 }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({
+  toast: { loading: vi.fn(), dismiss: vi.fn(), success: vi.fn(), error: vi.fn() },
+}));
 vi.mock('@/lib/logger', () => ({ createLogger: () => ({ warn: vi.fn() }) }));
 
 const phone = { deviceId: 'iphone', name: 'iPhone' };

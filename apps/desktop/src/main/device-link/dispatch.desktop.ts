@@ -1,5 +1,6 @@
 import { readAgyAccountUsage } from '../maker-host/antigravity-accounts.js';
 import { registerJPushPeer } from './jpush.js';
+import { captureMemberWrite } from './memberWriteFence.js';
 import type { readUsageWidgetSnapshot } from '../quota-overview/service.js';
 import { configureStandbyGuestCleanup } from './providerShareAvailabilityGuests.js';
 import { prepareShareAvailability } from './providerShareAvailability.js';
@@ -14,7 +15,9 @@ import { app } from 'electron';
 import { remoteDesktop, requestRemoteDesktop } from '../remote-desktop';
 import { remoteCredentialHost } from '../remote-desktop/credentialHost';
 import { readDeviceLinkSettings } from './settings-store.desktop';
-import { noteControllerAccessAllowed, noteControllerAccessDenied, syncRemoteControlAccessGeneration } from './remoteControlAccess.js';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
+import { isAppSessionBoundaryPending } from '../appSessionState.js';
+import { deviceAccessGeneration, remoteControlAccessGeneration, isControllerAccessAllowed, noteControllerAccessAllowed, noteControllerAccessDenied, syncRemoteControlAccessGeneration } from './remoteControlAccess.js';
 import { requestPluginOauth, invalidatePluginOauth } from '../plugin-oauth/runtime.js';
 import { dispatchLocalInvoke } from './invoke-registry';
 import {
@@ -125,6 +128,22 @@ export const {
   remoteAgentLimitUsage
 } = createInboundDispatch({
   registerJPushPeer,
+  captureMemberNotification() {
+    const db = getCurrentDbClientSnapshot();
+    const scope = broadcastTap.captureDataOwnerBroadcastScope();
+    return { scope, current: () => !!db && db === getCurrentDbClientSnapshot() && broadcastTap.isDataOwnerBroadcastScopeCurrent(scope) };
+  },
+  captureMemberAccess(peer, write) {
+    const owner = getCurrentDbClientSnapshot();
+    const globalGeneration = remoteControlAccessGeneration();
+    const deviceGeneration = deviceAccessGeneration(peer);
+    const check = () => {
+      if (!owner || owner !== getCurrentDbClientSnapshot() || isAppSessionBoundaryPending() ||
+        globalGeneration !== remoteControlAccessGeneration() || deviceGeneration !== deviceAccessGeneration(peer) ||
+        !isControllerAccessAllowed(peer)) throw new Error('[PERMISSION_DENIED] Member authority changed');
+    };
+    return write ? captureMemberWrite(peer, check, readDeviceLinkSettings) : check;
+  },
   readUsageWidgetSnapshot: () => {
     if (!usageWidgetReader) throw new Error('Usage overview is not initialized');
     return usageWidgetReader();

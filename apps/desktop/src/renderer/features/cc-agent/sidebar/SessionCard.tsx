@@ -172,6 +172,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
   navigationActions,
   registerPrInfo = true,
   sharedTaskRole,
+  scrollAnchorKey,
 }: SessionCardProps & SidebarNavigationProps) {
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
@@ -346,7 +347,10 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
     : null;
   const listPreview = awaitingText ?? preparationText ?? runningDetail ?? bodyPreview;
   const cardPreview = awaitingText ?? preparationText ?? bodyPreview;
-  const hasTitleMarks = !!session.tags?.length || (showTeammate && followers.length > 0);
+  const visibleFollowers = showTeammate
+    ? followers
+    : followers.filter((bot) => bot.taskRelation === 'created' || bot.taskRelation === 'owned');
+  const hasTitleMarks = !!session.tags?.length || visibleFollowers.length > 0;
   const cardPrRefs = usePrRefsForSession(session.id);
   const cardInfoPrRef = taskInfoFields.includes('pr') ? cardPrRefs[0] : undefined;
   const cardInfoWorktree = useTaskInfoWorktree(session, taskInfoFields.includes('worktree'));
@@ -752,6 +756,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
       ref={cardRef}
       data-session-id={session.id}
       data-sidebar-session-row={navigationOnly ? undefined : 'true'}
+      data-scroll-key={scrollAnchorKey ?? (navigationOnly ? undefined : `t:${session.id}`)}
       data-sidebar-navigation-row={navigationOnly ? 'true' : undefined}
       data-split-group-drag-source={splitDragEnabled ? 'true' : undefined}
       draggable={splitDragEnabled && (dragContainerState.nativeSortable || !needsSplitDragHandle)}
@@ -908,12 +913,12 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                       : displayTitle}
                   </SidebarTitleMarquee>
                   <TaskTagDots tags={session.tags} />
-                  {showTeammate && <BotFollowMark followers={followers} />}
+                  {visibleFollowers.length > 0 && <BotFollowMark followers={visibleFollowers} />}
                   {showTaskOriginMark && (
                     <SessionOriginMark
                       session={session}
                       isActive={isActive}
-                      suppressTaskOrigin={showTeammate && followers.length > 0 && Boolean(session.createdBySession?.botId)}
+                      suppressTaskOrigin={visibleFollowers.length > 0 && Boolean(session.createdBySession?.botId)}
                     />
                   )}
                   {showRemoteIcon && remoteIconKind && (
@@ -1145,7 +1150,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
             {!isEditing && hasTitleMarks ? (
               <span className="flex h-[1.22em] shrink-0 items-center gap-1.5 text-12">
                 <TaskTagDots tags={session.tags} />
-                {showTeammate && <BotFollowMark followers={followers} />}
+                {visibleFollowers.length > 0 && <BotFollowMark followers={visibleFollowers} />}
               </span>
             ) : null}
             {!isEditing && canQuickArchive && archivePending ? (
@@ -1221,7 +1226,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
                 session={session}
                 isActive={isActive}
                 size={11}
-                suppressTaskOrigin={showTeammate && followers.length > 0 && Boolean(session.createdBySession?.botId)}
+                suppressTaskOrigin={visibleFollowers.length > 0 && Boolean(session.createdBySession?.botId)}
               />
             )}
             {showRemoteIcon && remoteIconKind && (

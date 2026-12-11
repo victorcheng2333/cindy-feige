@@ -25,6 +25,7 @@ export function SelectionQuoteButton({
   sessionId,
   draftKey = sessionId,
   containerRef,
+  dismissOnCopy = false,
   sourcePath,
   getQuoteText,
   getQuoteMetadata,
@@ -33,6 +34,7 @@ export function SelectionQuoteButton({
   onAskInSideChat?: (quote: string) => Promise<boolean>;
   sessionId: string;
   draftKey?: string;
+  dismissOnCopy?: boolean;
   sourcePath?: string;
   getQuoteText?: () => string | null;
   getQuoteMetadata?: () => Pick<ChatQuote, 'startLine' | 'endLine'> | null;
@@ -82,8 +84,14 @@ export function SelectionQuoteButton({
       return { text, ...floatingAnchor };
     };
 
+    let selectionFrame = 0;
     const onMouseUp = () => {
-      requestAnimationFrame(() => setAnchor(readSelectionInStream()));
+      cancelAnimationFrame(selectionFrame);
+      selectionFrame = requestAnimationFrame(() => setAnchor(readSelectionInStream()));
+    };
+    const onCopy = () => {
+      cancelAnimationFrame(selectionFrame);
+      setAnchor(null);
     };
     const onSelectionChange = () => {
       const sel = window.getSelection();
@@ -94,6 +102,7 @@ export function SelectionQuoteButton({
     };
     const container = containerRef.current;
     if (container) container.dataset.selectionQuoteContext = '';
+    if (dismissOnCopy) container?.addEventListener('copy', onCopy);
     const unsubscribeAddToChat = window.electronAPI.onSelectionContextMenuAddToChat(() => {
       const currentSelection = readSelectionInStream();
       if (currentSelection) commitQuote(currentSelection);
@@ -103,6 +112,8 @@ export function SelectionQuoteButton({
     document.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
     return () => {
+      cancelAnimationFrame(selectionFrame);
+      if (dismissOnCopy) container?.removeEventListener('copy', onCopy);
       document.removeEventListener('mouseup', onMouseUp);
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('scroll', onScrollOrResize, true);
@@ -112,7 +123,7 @@ export function SelectionQuoteButton({
         delete container.dataset.selectionQuoteContext;
       }
     };
-  }, [commitQuote, containerRef, getQuoteText]);
+  }, [commitQuote, containerRef, dismissOnCopy, getQuoteText]);
 
   if (!anchor) return null;
 

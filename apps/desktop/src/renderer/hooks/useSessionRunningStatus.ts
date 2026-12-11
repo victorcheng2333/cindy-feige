@@ -180,7 +180,7 @@ export function useSessionRunningStatus(
         if (makerChatStore.wasLastStopGroupLane(sessionId)) continue;
         if (hasError) {
           if (!isTerminalErrorViewed(sessionId, makerChatStore.getSnapshot(sessionId).errorPersistId)) {
-            addSessionAttention(sessionId, 'error');
+            addSessionAttention(sessionId, 'error', undefined, { occurredAtMs: Date.now() });
             liveErrorMarkedRef.current.add(sessionId);
           }
           if (!notificationOwnedByScheduler) {

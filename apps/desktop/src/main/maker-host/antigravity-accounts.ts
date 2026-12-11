@@ -79,8 +79,9 @@ export function configureAgyAccounts(next: AgyAccountsHost): void {
     prepare: migrateEarlierAccounts,
     readStatus: readAgyAccountStatus,
     readUsage: async (dir, options) => {
+      const startedAtMs = Date.now();
       const usage = await readAgyAccountPoolUsage(dir, options?.force === true);
-      if (usage) options?.onProbeResult?.(usage);
+      if (usage) options?.onProbeResult?.(usage, startedAtMs);
       return usage;
     },
     invalidateUsage: (dir) => {

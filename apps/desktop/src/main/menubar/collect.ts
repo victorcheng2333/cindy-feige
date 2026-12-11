@@ -178,7 +178,6 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
     ['command-code', deps.readPlanUsage, commandCodeSource],
   ] as const;
   if (balance) sources.push(balanceSource(balance));
-  let hasBailianPersonalSource = false;
   const subscriptionReads = providers.map(async (provider): Promise<MenubarSourceInput | MenubarSourceInput[] | null> => {
     if (!provider.connected || provider.suspended || provider.removed) return null;
     if (isBuiltinAgyProviderId(provider.id) && provider.subscriptionPoolAlias) return null;
@@ -249,9 +248,7 @@ export async function collectMenubarInputs(deps: MenubarCollectDeps): Promise<Me
       ? PROVIDER_ACCOUNT_USAGE_AGENTS.find(agent => isBailianPersonalUsageRoute(provider.routing?.[agent]))
       : undefined;
     if (bailianPersonalAgent) {
-      if (hasBailianPersonalSource) return withQianfan(displayedPlan ?? null);
-      hasBailianPersonalSource = true;
-      const result = await safe('bailian-personal', () => deps.readBailianPersonal!(provider.id, bailianPersonalAgent), null);
+      const result = await safe(`bailian-personal:${provider.id}`, () => deps.readBailianPersonal!(provider.id, bailianPersonalAgent), null);
       return withQianfan(bailianPersonalSource(provider, result, deps.nowMs) ?? displayedPlan ?? null);
     }
     if (displayedPlan || qianfan) return withQianfan(displayedPlan ?? null);
@@ -559,6 +556,7 @@ export function codexSource(
   provider: ProviderView,
   payload: CodexAccountUsagePayload | RateLimitSnapshot | null,
   nowMs: number,
+  modelId?: string,
 ): MenubarSubscriptionInput {
   const full = payload as CodexAccountUsagePayload | null;
   const appBuckets =
@@ -567,14 +565,14 @@ export function codexSource(
       : full && (full.primary || full.secondary) && full.source !== 'openai-web'
         ? { [full.limitId ?? 'codex']: full }
         : null;
-  const own = matchCodexBucketForModel(appBuckets, undefined, nowMs);
+  const own = matchCodexBucketForModel(appBuckets, modelId, nowMs);
   const bucket = own ?? full?.webSnapshot ?? null;
   const windows = codexWindows(bucket, nowMs);
   const live = Object.entries(appBuckets ?? {}).filter(([, item]) => !isCodexBucketStale(item, nowMs));
   const codexBuckets = live.some(([, item]) => item !== own)
     ? Object.fromEntries(live.map(([id, item]): [string, MenubarCodexBucketInput] => [id, {
         limitName: item.limitName ?? null,
-        ...(item === own ? {} : { windows: codexWindows(item, nowMs) }),
+        ...(item === own ? {} : { windows: codexWindows(item, nowMs), updatedAtMs: item.updatedAt ?? null }),
       }]))
     : null;
   const credits = bucket?.credits ?? full?.credits ?? null;
@@ -622,6 +620,7 @@ export function subscriptionAccountUsageWindows(
   kind: 'anthropic' | 'openai',
   usage: SubscriptionAccountUsage | null | undefined,
   nowMs: number,
+  modelId?: string,
 ): MenubarWindowInput[] {
   if (!usage) return [];
   if (kind === 'openai') {
@@ -629,7 +628,7 @@ export function subscriptionAccountUsageWindows(
     const appBuckets = payload?.appServerBuckets && Object.keys(payload.appServerBuckets).length > 0
       ? payload.appServerBuckets
       : null;
-    const bucket = matchCodexBucketForModel(appBuckets, undefined, nowMs) ?? null;
+    const bucket = matchCodexBucketForModel(appBuckets, modelId, nowMs) ?? null;
     return [bucket?.primary, bucket?.secondary]
       .map((window) => windowFromCodex(window, nowMs))
       .filter((window): window is MenubarWindowInput => window !== null)
@@ -717,7 +716,7 @@ export function subscriptionPoolSources(provider: ProviderView, pool: Subscripti
   });
 }
 
-function codexPoolPayload(usage: SubscriptionAccountUsage['codex']): CodexAccountUsagePayload | null {
+export function codexPoolPayload(usage: SubscriptionAccountUsage['codex']): CodexAccountUsagePayload | null {
   if (!usage) return null;
   const window = (value: NonNullable<SubscriptionAccountUsage['codex']>['buckets'][string]['primary']): RateLimitWindow | null =>
     value && typeof value.usedPercent === 'number' && Number.isFinite(value.usedPercent)
@@ -1825,7 +1824,7 @@ export function bailianPersonalSource(provider: ProviderView, result: ProviderAc
   if (quota.resetsAt !== null && quota.resetsAt <= nowMs) return null;
   return {
     kind: 'subscription', id: provider.id, providerId: provider.id, family: 'bailian-personal',
-    logoSvg: familyLogo('bailian-personal'), brand: 'Bailian Token Plan', account: null, plan: null,
+    logoSvg: familyLogo('bailian-personal'), brand: 'Bailian Token Plan', label: provider.name, account: null, plan: null,
     windows: [{ kind: 'period', label: 'monthly', usedPercent: quota.usedPercent, resetsAtMs: quota.resetsAt, windowMinutes: 0 }],
     credits: null, creditsUnlimited: false, prepaidUsd: null, updatedAtMs: quota.fetchedAt,
   };
@@ -1866,10 +1865,16 @@ function commandCodeSource(provider: ProviderView, result: ProviderAccountUsageR
 
 export function stepFunPlanSource(provider: ProviderView, result: ProviderAccountUsageResult | null, nowMs: number): MenubarSubscriptionInput {
   const snapshot = result?.status === 'ready' && !result.stale && result.snapshot.kind === 'stepfun-plan-quota' ? result.snapshot : null;
+  const buckets = currentStepFunPlanBuckets(snapshot, nowMs);
   return {
     kind: 'subscription', id: provider.id, providerId: provider.id, family: 'stepfun-plan',
     logoSvg: familyLogo('stepfun-plan'), brand: provider.name || 'Step Plan', account: null, plan: null,
-    windows: currentStepFunPlanBuckets(snapshot, nowMs).map(bucket => ({
+    quotaFacts: { balances: buckets.flatMap(bucket => {
+      const remaining = Number(bucket.remaining), total = Number(bucket.total);
+      return Number.isSafeInteger(remaining) && Number.isSafeInteger(total)
+        ? [{ currency: 'credits', remaining, total, resetsAt: bucket.resetsAt ?? bucket.expiresAt }] : [];
+    }) },
+    windows: buckets.map(bucket => ({
       kind: 'custom', label: 'Step Plan', usedPercent: bucket.usedPercent,
       resetsAtMs: bucket.resetsAt, windowMinutes: 0,
       ...(bucket.resetsAt === null ? { expiresAtMs: bucket.expiresAt } : {}),
@@ -1890,6 +1895,13 @@ export function copilotSource(provider: ProviderView, result: ProviderAccountUsa
     brand: provider.name || 'GitHub Copilot',
     account: null,
     plan: raw?.plan.replace(/[_-]/g, ' ') ?? null,
+    ...(active ? { quotaFacts: {
+      unlimited: active.state === 'unlimited',
+      ...(active.unit && active.remaining !== null ? { balances: [{
+        currency: active.unit, remaining: active.remaining,
+        total: active.used === null ? null : active.used + active.remaining, resetsAt: active.resetsAt,
+      }] } : {}),
+    } } : {}),
     windows: active?.percentRemaining == null ? [] : [{
       kind: 'period',
       label: 'plan_cycle',
@@ -1916,6 +1928,11 @@ export function mimoTokenPlanSource(provider: ProviderView, result: ProviderAcco
     brand: provider.name || 'MiMo Token Plan',
     account: null,
     plan: active?.planCode ? active.planCode.toUpperCase() : null,
+    ...(active ? { quotaFacts: {
+      ...(active.periodStartAt !== null && active.resetsAt !== null && active.resetsAt > active.periodStartAt
+        ? { windowMinutes: (active.resetsAt - active.periodStartAt) / 60000 } : {}),
+      balances: [{ currency: 'credits', remaining: active.remainingCredits, total: active.totalCredits, resetsAt: active.resetsAt }],
+    } } : {}),
     windows: active
       ? [{
           kind: 'period',
