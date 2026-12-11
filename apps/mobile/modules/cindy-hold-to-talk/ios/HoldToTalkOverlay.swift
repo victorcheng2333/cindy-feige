@@ -89,6 +89,10 @@ private struct HoldToTalkColors {
   let accent: Color
   let onAccent: Color
   let danger: Color
+  let record: Color
+  let onRecord: Color
+  let cancel: Color
+  let onCancel: Color
   let dark: Bool
 
   init(_ palette: HoldToTalkPalette) {
@@ -102,7 +106,18 @@ private struct HoldToTalkColors {
     onAccent = Color(uiColor: palette.onAccent)
     danger = Color(uiColor: palette.danger)
     dark = palette.dark
+    record = Color(uiColor: dark ? Self.recordDark : Self.recordLight)
+    onRecord = Color(uiColor: dark ? Self.onRecordDark : Self.onRecordLight)
+    cancel = dark ? Color(uiColor: Self.cancelDark) : danger
+    onCancel = dark ? Color(uiColor: Self.onCancelDark) : onAccent
   }
+
+  static let recordLight = UIColor(red: 0x07 / 255, green: 0xC1 / 255, blue: 0x60 / 255, alpha: 1)
+  static let onRecordLight = UIColor(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1)
+  static let recordDark = UIColor(red: 0x0F / 255, green: 0x7F / 255, blue: 0x47 / 255, alpha: 1)
+  static let onRecordDark = UIColor.white
+  static let cancelDark = UIColor(red: 0xC0 / 255, green: 0x41 / 255, blue: 0x3F / 255, alpha: 1)
+  static let onCancelDark = UIColor.white
 
   var shadow: Color { .black.opacity(dark ? 0.4 : 0.14) }
   var softShadow: Color { .black.opacity(dark ? 0.3 : 0.06) }
@@ -140,14 +155,14 @@ struct HoldToTalkOverlay: View {
           .scaleEffect(settledIn ? 1 : 0.82, anchor: .bottom)
           .opacity(settledIn ? 1 : 0)
         HStack(alignment: .bottom) {
-          HoldToTalkZoneButton(title: strings.cancel, symbol: "xmark", lit: zone == .cancel ? colors.danger : nil,
+          HoldToTalkZoneButton(title: strings.cancel, symbol: "xmark", lit: zone == .cancel ? colors.cancel : nil, ink: colors.onCancel,
                                tapMode: interactiveTap, colors: colors) {
             controller.choose(.cancel)
           }
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.cancelFrame = $0 }
           .accessibilityIdentifier("holdToTalk.cancel")
           Spacer()
-          HoldToTalkZoneButton(title: strings.edit, symbol: "pencil", lit: zone == .edit ? colors.accent : nil,
+          HoldToTalkZoneButton(title: strings.edit, symbol: "pencil", lit: zone == .edit ? colors.accent : nil, ink: colors.onAccent,
                                tapMode: interactiveTap, colors: colors) {
             controller.choose(.edit)
           }
@@ -211,8 +226,8 @@ private struct HoldToTalkBubble: View {
   @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 18
 
   private var empty: Bool { settled.isEmpty && pending.isEmpty }
-  private var fill: Color { cancelling ? colors.danger : colors.accent }
-  private var ink: Color { colors.onAccent }
+  private var fill: Color { cancelling ? colors.cancel : colors.record }
+  private var ink: Color { cancelling ? colors.onCancel : colors.onRecord }
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -230,7 +245,7 @@ private struct HoldToTalkBubble: View {
       } else {
         VStack(alignment: .leading, spacing: 12) {
           ScrollView {
-            Text("\(Text(settled).foregroundStyle(ink))\(Text(pending).foregroundStyle(ink.opacity(0.6)))")
+            Text("\(Text(settled).foregroundStyle(ink))\(Text(pending).foregroundStyle(ink.opacity(0.7)))")
               .font(.system(size: textSize, weight: .medium))
               .lineSpacing(7)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -319,6 +334,7 @@ private struct HoldToTalkZoneButton: View {
   let title: String
   let symbol: String
   let lit: Color?
+  let ink: Color
   let tapMode: Bool
   let colors: HoldToTalkColors
   let action: () -> Void
@@ -330,7 +346,7 @@ private struct HoldToTalkZoneButton: View {
     let label = VStack(spacing: 12) {
       Image(systemName: symbol)
         .font(.system(size: size * 0.34, weight: .semibold))
-        .foregroundStyle(active ? colors.onAccent : colors.secondary)
+        .foregroundStyle(active ? ink : colors.secondary)
         .frame(width: size, height: size)
         .background(lit ?? colors.raised, in: Circle())
         .overlay(Circle().strokeBorder(colors.border, lineWidth: active ? 0 : 0.5))
@@ -338,7 +354,7 @@ private struct HoldToTalkZoneButton: View {
         .scaleEffect(active ? 1.2 : 1)
       Text(title)
         .font(.footnote.weight(.semibold))
-        .foregroundStyle(active ? (lit ?? colors.text) : colors.tertiary)
+        .foregroundStyle(active ? colors.text : colors.tertiary)
         .offset(y: active ? 6 : 0)
     }
     if tapMode {
@@ -361,8 +377,8 @@ private struct HoldToTalkSendArc: View {
     GeometryReader { proxy in
       let width = proxy.size.width
       Ellipse()
-        .fill(active ? colors.raised : colors.background)
-        .overlay(Ellipse().strokeBorder(colors.border, lineWidth: 0.5))
+        .fill(active ? colors.record : colors.background)
+        .overlay(Ellipse().strokeBorder(colors.border, lineWidth: active ? 0 : 0.5))
         .shadow(color: active ? colors.shadow : colors.softShadow, radius: 28, y: -4)
         .frame(width: width * 1.9, height: proxy.size.height * 2.3)
         .position(x: width / 2, y: proxy.size.height * 1.15)
@@ -375,11 +391,11 @@ private struct HoldToTalkSendArc: View {
                 Text(strings.send)
                   .font(.footnote.weight(.medium))
               }
-              .foregroundStyle(colors.text)
+              .foregroundStyle(colors.onRecord)
             } else {
               Image(systemName: "waveform")
                 .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(active ? colors.text : colors.tertiary)
+                .foregroundStyle(active ? colors.onRecord : colors.tertiary)
                 .scaleEffect(active ? 1 : 0.9)
             }
           }
