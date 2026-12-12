@@ -5,6 +5,8 @@
   function create({chrome,owned,calls}){
     const {tabs,windows}=chrome;
     const opening=new Map();
+    const activeByWindow=new Map();
+    const foregroundClosed=Symbol('foregroundClosed');
     const currentCalls=()=>[...calls()].filter(c=>!c.cancelled&&Object.hasOwn(c,'panelTabId'));
     function observe(payload,taskId){
       if(!taskId||payload.guard!==true||payload.own===true||!validId(payload.tabId))return;
@@ -22,9 +24,29 @@
     }
     const find=id=>opening.get(id)||[...owned.values()].find(r=>r.id===id&&r.panelWindow!=null);
     const unchanged=(r,t)=>!!t&&!r.claimed&&t.windowId===r.panelWindow&&!t.pinned&&t.groupId===r.panelGroup;
+    function removed(id,{windowId,isWindowClosing}={}){
+      opening.delete(id);
+      if(!activeByWindow.has(windowId))return;
+      const remaining=r=>r.id!==id&&r.panelWindow===windowId&&r.temporaryRead&&!r.claimed;
+      if(isWindowClosing!==false||![...opening.values(),...owned.values()].some(remaining))activeByWindow.delete(windowId);
+      else if(activeByWindow.get(windowId)===id)activeByWindow.set(windowId,foregroundClosed);
+    }
+    function detached(id,windowId){
+      if(activeByWindow.get(windowId)===id)activeByWindow.delete(windowId);
+    }
+    function autoSelected(id,windowId){
+      if(!activeByWindow.has(windowId))return false;
+      const closed=activeByWindow.get(windowId)===foregroundClosed;
+      activeByWindow.set(windowId,id);
+      if(!closed)return false;
+      const r=find(id);
+      return r?.temporaryRead===true&&r.panelWindow===windowId;
+    }
     function protectedTab(tab){
       const r=find(tab.id);
-      return !!r&&(tab.active||!unchanged(r,tab));
+      if(!r)return false;
+      if(tab.active||!unchanged(r,tab))return true;
+      return r.temporaryRead===true&&(!!tab.pendingUrl||(!!r.actualUrl&&tab.url!==r.actualUrl));
     }
     async function discardLoadError(tab,remove){
       const r=opening.get(tab.id);
@@ -105,8 +127,15 @@
       if(!origin||origin.incognito||!validId(origin.windowId))return null;
       const win=await windows.get(origin.windowId).catch(()=>null);
       if(win?.type!=='normal')return null;
-      const tab=await tabs.create({windowId:win.id,active:false,url:payload.url});
-      const placement={id:tab.id,panelWindow:win.id,panelGroup:tab.groupId,claimed:!!tab.active};
+      let tab;
+      try{tab=await tabs.create({windowId:win.id,active:false,url:payload.url});}
+      catch(error){
+        if(error?.message===`No window with id: ${win.id}.`)return null;
+        throw error;
+      }
+      const temporaryRead=payload.temporaryRead===true;
+      if(temporaryRead&&!activeByWindow.has(win.id))activeByWindow.set(win.id,origin.active?origin.id:undefined);
+      const placement={id:tab.id,panelWindow:win.id,panelGroup:tab.groupId,claimed:!!tab.active,temporaryRead};
       opening.set(tab.id,placement);
       if(mode!=='background')await group(placement).catch(()=>{});
       return tab;
@@ -116,7 +145,7 @@
       opening.delete(id);
       return placement;
     }
-    return {open,observe,claim,take,protectedTab,discardLoadError,styleExisting,upgradeGroups};
+    return {open,observe,claim,take,removed,detached,autoSelected,protectedTab,discardLoadError,styleExisting,upgradeGroups};
   }
   globalThis.CindyAgentTabs={create};
 })();

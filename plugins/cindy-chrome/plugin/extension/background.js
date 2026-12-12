@@ -891,20 +891,26 @@ async function cleanup() {
     else await closeOwned(url);
   }
 }
-chrome.tabs.onRemoved.addListener(id => {
-  panelWork.take(id);
+chrome.tabs.onRemoved.addListener((id,info) => {
+  panelWork.removed(id,info);
   restore.then(() => release(id));
   loadKeepAliveTab().then(keepId => { if (id === keepId) return setKeepAliveTab(null); }).catch(() => {});
   loadAgentTabs().then(set => { if (set.delete(id)) return saveAgentTabs(); }).catch(() => {});
 });
-chrome.tabs.onDetached?.addListener(id=>{restore.then(()=>{if(panelWork.claim(id))return userTookOver(id);}).catch(()=>{});});
-chrome.tabs.onActivated.addListener(({tabId,windowId}) => { restore.then(async () => {
-  if(panelWork.claim(tabId)){await userTookOver(tabId);return;}
-  // Switching tabs inside Cindy's own window is the agent's doing, not the user claiming a page.
-  if (windowId != null && windowId === await agentWindow()) return;
-  for (const rec of owned.values()) if (rec.id === tabId) rec.claimed = true;
-  await remember();
-}); });
+chrome.tabs.onDetached?.addListener((id,info)=>{
+  panelWork.detached(id,info?.oldWindowId);
+  restore.then(()=>{if(panelWork.claim(id))return userTookOver(id);}).catch(()=>{});
+});
+chrome.tabs.onActivated.addListener(({tabId,windowId}) => {
+  if(panelWork.autoSelected(tabId,windowId))return;
+  restore.then(async () => {
+    if(panelWork.claim(tabId)){await userTookOver(tabId);return;}
+    const records=[...owned.values()].filter(rec=>rec.id===tabId&&!rec.claimed);
+    if(!records.length||windowId!=null&&windowId===await agentWindow())return;
+    for(const rec of records)rec.claimed=true;
+    await remember();
+  }).catch(()=>{});
+});
 async function waitForLoad(id) {
   const end = Date.now()+25000;
   while (Date.now()<end) {
@@ -1682,7 +1688,7 @@ async function tabAction(job,tab,policy) {
     return {ok:true,execution:'executed',tabId:tab.id,handoff:true};
   }
   if (job.action === 'close') {
-    const removed=await removeTabSafely(tab,current=>!panelWork.protectedTab(current));
+    const removed=!panelWork.protectedTab(tab)&&await removeTabSafely(tab,current=>!panelWork.protectedTab(current));
     if(!removed)return fail('USER_WINDOW','The tab was closed or taken over by the user. Do not close it again.');
     await release(tab.id);
     return {ok:true,execution:'executed',tabId:tab.id};

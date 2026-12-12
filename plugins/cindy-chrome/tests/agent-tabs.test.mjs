@@ -127,6 +127,58 @@ test('a missing or unsuitable source does not target an arbitrary window',async(
   assert.equal(await f.open(),null);assert.equal(f.events.length,0);
 });
 
+test('only a definitively missing target window can retry a rejected create elsewhere',async()=>{
+  for(const message of ['No window with id: 10.','No window with id: 99.','Permission denied','Timed out']){
+    const f=fixture();
+    let attempts=0;
+    f.chrome.tabs.create=async()=>{attempts++;throw Error(message);};
+    if(message==='No window with id: 10.')assert.equal(await f.open(),null);
+    else await assert.rejects(f.open(),error=>error.message===message);
+    assert.equal(attempts,1);
+    assert.equal(f.owned.size,0);
+  }
+});
+
+test('only the first automatic selection after a known foreground closure is exempt from takeover',async()=>{
+  for(const mode of ['group','background']){
+    const f=fixture({mode});
+    const tab=await f.open({...request,temporaryRead:true});
+    const removed=id=>f.router.removed(id,{windowId:10,isWindowClosing:false});
+    removed(99);
+    assert.equal(f.router.autoSelected(tab.id,10),false);
+    assert.equal(f.router.autoSelected(1,10),false);
+    removed(1);
+    assert.equal(f.router.autoSelected(2,20),false);
+    assert.equal(f.router.autoSelected(tab.id,10),true);
+    assert.equal(f.router.protectedTab({...tab,active:true}),true);
+    assert.equal(f.router.autoSelected(3,10),false);
+    assert.equal(f.router.protectedTab(tab),false);
+    assert.equal(f.router.autoSelected(tab.id,10),false);
+    f.router.claim(tab.id);
+    assert.equal(f.router.protectedTab(tab),true);
+  }
+});
+
+test('uncertain activations and ordinary tabs keep the normal takeover protection',async()=>{
+  for(const scenario of ['window-closing','missing-info','unknown-active','another-activation','detached','ordinary']){
+    const f=fixture();
+    if(scenario==='unknown-active')f.tabs.get(1).active=false;
+    const tab=await f.open({...request,temporaryRead:scenario!=='ordinary'});
+    if(scenario==='detached')f.router.detached(1,10);
+    f.router.removed(1,scenario==='missing-info'?{windowId:10}:{windowId:10,isWindowClosing:scenario==='window-closing'});
+    if(scenario==='another-activation')assert.equal(f.router.autoSelected(3,10),false);
+    assert.equal(f.router.autoSelected(tab.id,10),false,scenario);
+  }
+});
+
+test('a temporary page that started navigating cannot be closed as the original page',async()=>{
+  const f=fixture(),tab=await f.open({...request,temporaryRead:true});
+  f.owned.get(tab.id).actualUrl=tab.url;
+  assert.equal(f.router.protectedTab({...tab,pendingUrl:url+'/next'}),true);
+  assert.equal(f.router.protectedTab({...tab,url:url+'/next'}),true);
+  assert.equal(f.router.protectedTab(tab),false);
+});
+
 test('lost groups recover without a second open, and a group failure leaves the page intact',async()=>{
   const f=fixture();
   const a=await f.open();f.groups.delete(a.groupId);

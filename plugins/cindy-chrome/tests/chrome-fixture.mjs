@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 const { chromium } = createRequire(new URL('../../../apps/desktop/package.json', import.meta.url))('playwright-core');
 const source = join(import.meta.dirname, '../plugin/extension');
 
-export async function launchTabFixture(t, styled = false) {
+export async function launchTabFixture(t, styled = false, { withContent = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'feige-tabs-'));
   const server = createServer((request, response) => {
     if (request.url.startsWith('/offline')) return request.socket.destroy();
@@ -29,7 +29,7 @@ export async function launchTabFixture(t, styled = false) {
   const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
   manifest.permissions = manifest.permissions.filter(name => !['nativeMessaging', 'dns'].includes(name));
   manifest.host_permissions = ['http://127.0.0.1/*'];
-  manifest.content_scripts = [];
+  manifest.content_scripts = withContent ? [{ ...manifest.content_scripts[0], matches: manifest.host_permissions }] : [];
   if (styled) {
     manifest.permissions.push('tabGroups');
     manifest.optional_permissions = [];
@@ -47,6 +47,11 @@ export async function launchTabFixture(t, styled = false) {
     'self.runFixtureJob = (action, payload, taskId="fixture") => handle({action, payload, taskId, id:crypto.randomUUID()}, MyBrowserPolicy.defaults(), {base:"https://fixture.test"});',
     'self.panelSource = tabId => learningCalls.set("fixture", {panelTabId:tabId});',
     'self.upgradeFeige = async previous => panelWork.upgradeGroups(previous, await loadAgentTabs());',
+    'self.runIdleCleanup = async id => {',
+    '  const record = [...owned.values()].find(entry => entry.id === id);',
+    '  record.used = Date.now() - 600001;',
+    '  await cleanup();',
+    '};',
   ].join('\n'));
   context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     channel: 'chromium', headless: true, ignoreDefaultArgs: ['--disable-extensions'],
@@ -54,5 +59,5 @@ export async function launchTabFixture(t, styled = false) {
   });
   await context.pages()[0].goto(baseUrl + '/ask');
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 10000 });
-  return { dir, worker, baseUrl };
+  return { dir, worker, baseUrl, context };
 }
