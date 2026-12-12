@@ -184,10 +184,15 @@ footer{flex:none;padding:0 12px 10px}
 .segmented{display:flex;flex:none;gap:2px;padding:2px;border-radius:999px;background:var(--sp-chip)}
 .segmented button{height:26px;padding:0 12px;border-radius:999px;color:var(--sp-secondary);font-size:13px;line-height:18px;white-space:nowrap}
 .segmented button[aria-checked=true]{background:var(--sp-elevated);color:var(--sp-text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.tab-placement{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:5px}
+.tab-placement .setting-text{display:contents}
+.tab-placement .setting-select{grid-column:2;grid-row:1;max-width:100%;min-width:0}
+.tab-placement small{grid-column:1/-1}
 .setting-art{padding:0 14px 14px;container-type:inline-size}
 .setting-art .cta-cindy{color:var(--sp-secondary)}
-@container (max-width:325px){.setting-art .cta-cindy span{display:none}.setting-art .cta-tab{padding-inline:6px}.setting-art .cta-chip{padding-inline:6px}}
-@container (max-width:255px){.setting-art .cta-cindy{display:none}.setting-art .cta-strip{gap:4px;padding-inline:4px}}
+@container (max-width:325px){.setting-art .cta-tab,.setting-art .cta-chip,.setting-art .cta-cindy{padding-inline:6px}}
+@container (max-width:260px){.setting-art .cta-cindy span{display:none}.setting-art .cta-strip{gap:4px;padding-inline:4px}}
+@container (max-width:200px){.setting-art .cta-cindy{display:none}}
 .setting-action{display:inline-flex;align-items:center;gap:4px;flex:none;color:var(--sp-secondary);font-size:13px}
 @media(max-width:350px){
   .setting-row:has(.segmented,.setting-action,.setting-model){flex-wrap:wrap;row-gap:6px}

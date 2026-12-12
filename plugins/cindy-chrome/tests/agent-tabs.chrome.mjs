@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { launchTabFixture } from './chrome-fixture.mjs';
+
+for (const styled of [false, true]) {
+  test('side panel and desktop tab placement in Chrome with tabGroups ' + (styled ? 'granted' : 'optional'), async t => {
+    const { worker, baseUrl } = await launchTabFixture(t, styled);
+    const result = await worker.evaluate(async base => {
+      const tabs = chrome.tabs, windows = chrome.windows;
+      const [origin] = await tabs.query({ url: base + '/ask' });
+      const openedWindows = [], switches = [], groups = new Set(), pending = [];
+      windows.onCreated.addListener(win => openedWindows.push(win.id));
+      tabs.onActivated.addListener(info => { if (info.windowId === origin.windowId) switches.push(info.tabId); });
+      const open = async (i, extra) => {
+        const result = await self.runFixtureJob('open', { url: base + '/page-' + i, ...extra });
+        if (!result.ok || result.title !== 'Channel') throw Error('open failed ' + (result.error || result.title));
+        return tabs.get(result.tabId);
+      };
+      const close = tab => self.runFixtureJob('close', { url: tab.url, tabId: tab.id, guard: true, own: true });
+      const fromPanel = { guard: true, sourceTabId: origin.id };
+      self.panelSource(origin.id);
+      let max = 0, initialStyle = null;
+      for (let i = 0; i < 16; i++) {
+        if (pending.length === 3 && !(await close(pending.shift())).ok) throw Error('temporary tab not closed');
+        const tab = await open(i, i < 8 ? { guard: true } : { ...fromPanel, temporaryRead: true });
+        if (tab.windowId !== origin.windowId || tab.active) throw Error('changed window or selection');
+        groups.add(tab.groupId);
+        pending.push(tab);
+        max = Math.max(max, (await tabs.query({ windowId: origin.windowId })).length - 1);
+        if (i === 0 && chrome.tabGroups) {
+          initialStyle = await chrome.tabGroups.get(tab.groupId);
+          await chrome.tabGroups.update(tab.groupId, { collapsed: false });
+        }
+      }
+      const observed = {
+        groups: groups.size, grouped: !groups.has(-1), max, openedWindows: openedWindows.length,
+        switches: switches.length, originalActive: (await tabs.get(origin.id)).active,
+        initialStyle: initialStyle && [initialStyle.title, initialStyle.color, initialStyle.collapsed],
+        leftExpanded: !chrome.tabGroups || !(await chrome.tabGroups.get(pending[0].groupId)).collapsed,
+      };
+      if (chrome.tabGroups) {
+        const id = pending[0].groupId;
+        await chrome.tabGroups.update(id, { title: 'Cindy · Feige', color: 'red' });
+        await self.upgradeFeige('0.4.188');
+        const group = await chrome.tabGroups.get(id);
+        observed.upgraded = [group.title, group.color, group.collapsed];
+      }
+      const taken = pending.shift();
+      const only = await self.runFixtureJob('tabs', { tabId: taken.id, host: '127.0.0.1' });
+      observed.targeted = only.tabs.length === 1 && only.tabs[0].id === taken.id && only.tabs[0].title === 'Channel';
+      const failed = await self.runFixtureJob('open', { ...fromPanel, url: base + '/offline', temporaryRead: true });
+      observed.failedRemoved = !failed.ok && failed.error === 'PAGE_LOAD_FAILED' && (await tabs.query({url: base + '/offline'})).length === 0;
+      const kept = await self.runFixtureJob('open', { ...fromPanel, url: base + '/offline' });
+      observed.keptError = kept.ok && !!await tabs.get(kept.tabId);
+      await tabs.remove(kept.tabId);
+      await tabs.update(taken.id, { active: true });
+      await tabs.update(origin.id, { active: true });
+      const protectedClose = await close(taken);
+      observed.kept = !protectedClose.ok && !!await tabs.get(taken.id);
+      for (const tab of pending) if (!(await close(tab)).ok) throw Error('failed to release a temporary tab');
+      await tabs.remove(taken.id);
+      observed.remaining = (await tabs.query({ windowId: origin.windowId })).length;
+      await chrome.storage.local.set({ cindyReadingPreferences: { panelTabMode: 'background' } });
+      const plain = await open('plain', fromPanel);
+      observed.plain = plain.windowId === origin.windowId && plain.groupId === -1 && !plain.active;
+      await close(plain);
+      await chrome.storage.local.set({ cindyReadingPreferences: { panelTabMode: 'group' } });
+      const detached = await open('desktop', {});
+      observed.detached = detached.windowId !== origin.windowId;
+      await chrome.storage.local.set({ cindyReadingPreferences: { panelTabMode: 'window' } });
+      const separate = await open('separate', fromPanel);
+      observed.reusedDetached = separate.windowId === detached.windowId;
+      return observed;
+    }, baseUrl);
+    assert.deepEqual(result, {
+      groups: 1, grouped: true, max: 3, openedWindows: 0, switches: 0, originalActive: true,
+      targeted: true, failedRemoved: true, keptError: true,
+      initialStyle: styled ? ['Cindy', 'green', true] : null, leftExpanded: true,
+      ...(styled ? { upgraded: ['Cindy', 'green', false] } : {}),
+      kept: true, remaining: 1, plain: true, detached: true, reusedDetached: true,
+    });
+  });
+}

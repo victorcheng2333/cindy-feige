@@ -1,9 +1,6 @@
 'use strict';
 // One policy implementation shared by the sandbox, Node bridge and extension.
 (function (root) {
-  // Parity with Cindy's dedicated browser: the user picks which browser the agent uses, so the
-  // user's own browser offers the same actions. What it must not do is disturb the user's own
-  // browsing: new pages open in a separate background window and nothing steals focus.
   const READ = ['tabs', 'navigate', 'open', 'snapshot', 'extract', 'text', 'content', 'screenshot', 'console', 'requests', 'responseBody', 'wait', 'pdf', 'debuggerAccess', 'unmark'];
   const INTERACT = ['click', 'type', 'press', 'select', 'hover', 'scroll', 'focus', 'close', 'upload', 'evaluate', 'clickCoords', 'drag', 'dialog', 'resize', 'cdp'];
   // Actions that address no page: listing tabs, and checking or granting the on-demand debugger.
@@ -81,6 +78,10 @@
     if (!UNADDRESSED.includes(action) && (typeof payload.url !== 'string' || payload.url.length > 8192)) throw new Error('Provide a full URL of at most 8192 characters.');
     if (payload.browser != null && (typeof payload.browser !== 'string' || payload.browser.length > 128)) throw new Error('Invalid browser connection id.');
     if (payload.guard != null && payload.guard !== true) throw new Error('Invalid guard.');
+    if (payload.sourceTabId != null && (action !== 'open' || payload.guard !== true ||
+        !Number.isSafeInteger(payload.sourceTabId) || payload.sourceTabId < 0)) throw new Error('Invalid source tab.');
+    if (payload.temporaryRead !== undefined && (action !== 'open' || payload.guard !== true || payload.temporaryRead !== true))
+      throw new Error('Invalid temporary read.');
     if (payload.confirm != null && (typeof payload.confirm !== 'string' || payload.confirm.length > 300)) throw new Error('Invalid confirm.');
     if (payload.access != null && !['full','review'].includes(payload.access)) throw new Error('Invalid access.');
     if (payload.own != null && payload.own !== true) throw new Error('Invalid own.');

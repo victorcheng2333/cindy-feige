@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js','extension-update.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js','agent-tabs.js','extension-update.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;
@@ -46,6 +46,7 @@ const authReady = () => authPromise ||= (async () => {
 })();
 // Requested-URL aliases survive redirects, failed loads and user focus. Only created tabs consume the opening budget.
 const owned = new Map();
+const panelWork=globalThis.CindyAgentTabs.create({chrome,owned,calls:()=>learningCalls.values()});
 const canonical = url => new URL(url).href;
 // Safari versions without session storage keep the ledger in memory; never persist tab ids across restarts.
 const memory = {};
@@ -59,8 +60,6 @@ const restore = Promise.all([
 const sleep = ms => new Promise(r => setTimeout(r,ms));
 const fail = (error,message,execution = 'not_executed') => ({ok:false,error,message,execution});
 async function remember() { await sessionStore.set({ownedTabs:[...owned]}); }
-// Pages the agent opens live in one separate window of the user's browser, created without focus, so
-// the user's own windows never gain tabs, switch tabs or lose focus. Remembered for the session.
 let agentWindowId = null;
 let keepAliveTabId = null;
 // Cindy's window must survive an extension reload or update (session storage does not), but window and
@@ -183,17 +182,17 @@ async function openInAgentWindow(url) {
 const PAGE_ACCESS = {allowLocal:true};
 
 // ── Showing the user what the agent works on ─────────────────────────────────────────────────
-// Pages the agent opens sit in a "Cindy" tab group in Cindy's window. Any page the agent acts on,
-// including the user's own tabs, shows a glow and label for a few seconds (drawn by the content
-// script) and a badge on the toolbar icon for that tab.
 let agentGroupId = null, uiLocale = null;
 const AGENT_GROUP_TITLES = new Set(['Cindy automation', 'Cindy 自动操作', 'Cindy 自動操作']);
 const groupTitle = () => uiLocale === 'zh-CN' ? 'Cindy 自动操作' : uiLocale === 'zh-TW' ? 'Cindy 自動操作' : 'Cindy automation';
 // Turning tab groups on from the options page groups the pages already in Cindy's window too.
 chrome.permissions?.onAdded?.addListener(async added => {
   if (!added.permissions?.includes('tabGroups')) return;
+  await restore;
+  await panelWork.styleExisting();
   const windowId = await agentWindow();
-  if (windowId != null) for (const tab of await chrome.tabs.query({windowId})) await groupAgentTab(tab);
+  const marked=await loadAgentTabs();
+  if (windowId != null) for (const tab of await chrome.tabs.query({windowId})) if(marked.has(tab.id))await groupAgentTab(tab);
 });
 async function groupAgentTab(tab) {
   if (!chrome.tabGroups || !chrome.tabs.group || !tab?.id) return;
@@ -228,7 +227,8 @@ async function markAgentOpened(tabId) {
   sendMarkMessage(tabId,() => agentTabs.has(tabId) && {type:'cindy-agent-mark',opened:true});
 }
 async function userTookOver(tabId) {
-  if (!(await loadAgentTabs()).delete(tabId)) return;
+  const claimed=panelWork.claim(tabId);
+  if (!(await loadAgentTabs()).delete(tabId)&&!claimed) return;
   await saveAgentTabs();
   for (const rec of owned.values()) if (rec.id === tabId) rec.claimed = true;
   await remember();
@@ -857,6 +857,7 @@ async function getTab(id) {
   }
 }
 async function canCloseIdleTab(tab) {
+  if (tab.pinned||panelWork.protectedTab(tab)) return false;
   if (!tab.active) return true;
   // In Cindy's minimized background window, the newest/last tab is always active even when
   // nobody is viewing it. Keep active tabs protected in any visible or user-owned window.
@@ -891,11 +892,14 @@ async function cleanup() {
   }
 }
 chrome.tabs.onRemoved.addListener(id => {
+  panelWork.take(id);
   restore.then(() => release(id));
   loadKeepAliveTab().then(keepId => { if (id === keepId) return setKeepAliveTab(null); }).catch(() => {});
   loadAgentTabs().then(set => { if (set.delete(id)) return saveAgentTabs(); }).catch(() => {});
 });
+chrome.tabs.onDetached?.addListener(id=>{restore.then(()=>{if(panelWork.claim(id))return userTookOver(id);}).catch(()=>{});});
 chrome.tabs.onActivated.addListener(({tabId,windowId}) => { restore.then(async () => {
+  if(panelWork.claim(tabId)){await userTookOver(tabId);return;}
   // Switching tabs inside Cindy's own window is the agent's doing, not the user claiming a page.
   if (windowId != null && windowId === await agentWindow()) return;
   for (const rec of owned.values()) if (rec.id === tabId) rec.claimed = true;
@@ -1678,7 +1682,9 @@ async function tabAction(job,tab,policy) {
     return {ok:true,execution:'executed',tabId:tab.id,handoff:true};
   }
   if (job.action === 'close') {
-    await removeTabSafely(tab); await release(tab.id);
+    const removed=await removeTabSafely(tab,current=>!panelWork.protectedTab(current));
+    if(!removed)return fail('USER_WINDOW','The tab was closed or taken over by the user. Do not close it again.');
+    await release(tab.id);
     return {ok:true,execution:'executed',tabId:tab.id};
   }
   if (job.action === 'resize') {
@@ -1896,12 +1902,14 @@ async function handle(job,policy,target) {
   if (!gate.ok) return gate;
   if (job.action === 'debuggerAccess') return debuggerAccess();
   const jobTaskId = normalizeJobTaskId(job.taskId);
+  panelWork.observe(job.payload,jobTaskId);
   // The agent's task stopped: end its mark on this tab now instead of waiting for it to fade.
   if (job.action === 'unmark') { await markAgentTab(job.payload.tabId,'clear',jobTaskId); return {ok:true,execution:'executed',tabId:job.payload.tabId}; }
   if (job.action === 'tabs') {
     const cindyWindowId = await agentWindow();
     const hostPattern = job.payload.host ? P.normalizeHost(job.payload.host) : null;
-    const tabs = (await chrome.tabs.query({})).filter(t => /^https?:/.test(t.url || '') && (!hostPattern || (P.check(policy,'text',t.url).ok && P.matches(new URL(t.url).hostname,hostPattern))));
+    const candidates = Number.isInteger(job.payload.tabId) ? [await getTab(job.payload.tabId)] : await chrome.tabs.query({});
+    const tabs = candidates.filter(t => /^https?:/.test(t?.url || '') && (!hostPattern || (P.check(policy,'text',t.url).ok && P.matches(new URL(t.url).hostname,hostPattern))));
     const TAB_PROBE_DEADLINE_MS = 2500, TAB_PROBE_BATCH = 8;
     const probeTab = async t => {
       let metadata, diagnostic;
@@ -1941,20 +1949,25 @@ async function handle(job,policy,target) {
   const failureState = () => navigating || (injecting && P.INTERACT.includes(job.action)) ? 'unknown' : 'not_executed';
   try {
     if (job.action === 'open') {
-      // A new page always goes to Cindy's own background window, never into the user's windows.
       navigating = true;
-      const created = await openInAgentWindow(job.payload.url);
+      await restore;
+      const created = await panelWork.open(job.payload,jobTaskId) || await openInAgentWindow(job.payload.url);
       let loaded = created;
       try { loaded = await waitForLoad(created.id); } catch { loaded = await chrome.tabs.get(created.id).catch(() => null); }
       // The tab can be closed while it loads, by the user or the site; say so instead of a generic failure.
+      const discarded=loaded&&job.payload.temporaryRead===true&&await panelWork.discardLoadError(loaded,removeTabSafely);
+      const placement=panelWork.take(created.id);
+      if(discarded)return {...fail('PAGE_LOAD_FAILED','Chrome could not load the page. Its temporary tab was closed.','executed'),retryable:false};
       if (!loaded) return fail('TAB_CLOSED','The new tab was closed before it finished loading, by the user or the site. Ask the user before opening it again.','executed');
       // The ledger is keyed by URL: opening an address again must not drop the record of the earlier tab,
       // or that tab could never be reclaimed when idle.
       const ownedKey = canonical(job.payload.url), earlier = owned.get(ownedKey);
       if (earlier && earlier.id !== created.id) { owned.delete(ownedKey); owned.set(ownedKey+'#cindy-tab-'+earlier.id,earlier); }
-      owned.set(canonical(job.payload.url),{id:created.id,actualUrl:loaded.url || job.payload.url,created:true,claimed:false,loading:false,used:Date.now()}); await remember();
+      const record={id:created.id,actualUrl:loaded.url || job.payload.url,created:true,claimed:false,loading:false,used:Date.now(),...placement};
+      owned.set(ownedKey,record); await remember();
       if (loaded.url && !P.check(policy,'open',loaded.url).ok) return fail('REDIRECT_BLOCKED','The page moved to a blocked site.','executed');
-      markAgentTab(created.id,undefined,jobTaskId); await markAgentOpened(created.id);
+      markAgentTab(created.id,undefined,jobTaskId);
+      if(!record.claimed)await markAgentOpened(created.id);
       return {ok:true,execution:'executed',tabId:created.id,window:created.windowId,url:loaded.url || undefined,title:(loaded.title || '').slice(0,300),status:loaded.status};
     }
     let tab;
@@ -2277,6 +2290,7 @@ chrome.runtime.onInstalled.addListener(chain);
 // copy announces itself and the previous one leaves, so nothing runs twice.
 chrome.runtime.onInstalled.addListener(details => {
   if (!['install', 'update'].includes(details?.reason)) return;
+  if(details.reason==='update')quietly(async()=>panelWork.upgradeGroups(details.previousVersion,await loadAgentTabs()));
   const files = chrome.runtime.getManifest().content_scripts?.[0]?.js || [];
   if (!files.length) return;
   chrome.tabs.query({url: ['http://*/*', 'https://*/*']}).then(tabs => {
@@ -2385,6 +2399,7 @@ async function learningRequest(message,sender) {
         request.source={url:page.url,title:(page.title||'').slice(0,500)};
       }
       // One Cindy task per side panel chat, whichever tab or page it continues on.
+      call.panelTabId=page?.id??message.tabId??null;
       request.view='page-chat:'+message.chatId;
     }
     // "Continue in Cindy" shows that chat's own task in the app.

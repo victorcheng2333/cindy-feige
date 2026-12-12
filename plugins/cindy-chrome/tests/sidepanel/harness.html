@@ -180,6 +180,20 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     {const bubble=()=>{const n=d().querySelector('.message.user');return n&&f.contentWindow.getComputedStyle(n).backgroundColor;},plain='rgb(255, 255, 255)',sage=bubble();
     check('your bubble takes the colour chosen in Cindy',!!sage&&sage!==plain,sage);
     $('settings').click();await wait(120);const swatch=v=>d().querySelector(`#settings-view .bubble-swatch[data-value="${v}"]`);
+    const place=$('panel-tab-mode'),style=$('panel-tab-style');
+    check('sidebar pages start in a group in the same window without extra permissions',place?.value==='group'&&!style.checked&&place.closest('label').textContent.includes('当前窗口'));
+    fakeChrome.permissions.request=async()=>true;
+    style.click();await until(()=>!!d().querySelector('.setting-art .cta-chip'));
+    const chip=d().querySelector('.setting-art .cta-chip');
+    const [red,green,blue]=(chip&&f.contentWindow.getComputedStyle(chip).backgroundColor.match(/\d+/g)||[]).map(Number);
+    check('the group preview has a short green Cindy label',chip?.textContent==='Cindy'&&green>red&&green>blue&&chip.closest('[role=img]').getAttribute('aria-label').includes('「Cindy」'));
+    check('the group hint matches the preview while the extension keeps its full name',style.closest('label').textContent.includes('绿色标记「Cindy」')&&d().querySelector('.extension-version').title==='Cindy for Chrome · Feige');
+    delete fakeChrome.permissions.request;
+    const choose=async value=>{place.value=value;place.dispatchEvent(new Event('change'));await until(()=>!place.disabled);};
+    await choose('background');
+    check('opening plain background tabs persists and hides group styling',localStore.cindyReadingPreferences.panelTabMode==='background'&&style.closest('label').hidden);
+    await choose('window');
+    check('the original separate window is available on request',localStore.cindyReadingPreferences.panelTabMode==='window'&&!style.closest('label').hidden);
     const version=d().querySelector('.extension-version');
     check('settings show the running Feige version without a stale update',version?.title==='Cindy for Chrome · Feige'&&version.textContent==='Feige · v1.2.3'&&$('extension-update')?.hidden);
     service.notifyUpdate('1.2.4');await wait(25);
@@ -190,6 +204,8 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('withdrawing the update clears the notice',$('extension-update').hidden&&!$('extension-update').textContent);
     check('settings offer to follow Cindy or pick a colour',swatch('follow')?.getAttribute('aria-checked')==='true'&&!!swatch('blue')&&!!swatch('custom'),d().querySelector('#settings-view')?.innerHTML.slice(0,200));
     swatch('default')?.click();$('settings').click();await wait(120);
+    check('placement survives reopening settings',$('panel-tab-mode').value==='window');
+    $('panel-tab-mode').value='group';$('panel-tab-mode').dispatchEvent(new Event('change'));await until(()=>!$('panel-tab-mode').disabled);
     check('a colour picked here replaces Cindy\'s and is kept',localStore.cindyUserBubble==='default'&&bubble()===plain,[localStore.cindyUserBubble,bubble()].join());
     $('settings').click();await wait(120);swatch('follow')?.click();$('settings').click();await wait(120);
     check('following Cindy brings its colour back',bubble()===sage,bubble());}

@@ -5,18 +5,18 @@
 // or when it cannot be reached.
 const COPY = {
   'zh-CN': {
-    groupTitle:'在标签栏标出 Cindy 打开的页面',
-    groupIntro:'Cindy 自动操作时打开的页面都在一个单独的窗口里。开启后，这些页面会归入标签栏上一个红色的「Cindy 自动操作」标签组，一眼就能认出来。你自己的标签页不会被移动。',
+    groupTitle:'给 Cindy 的标签组命名并自动收起',
+    groupIntro:'侧栏默认在来源窗口后台分组。开启后，新组会显示为绿色的「Cindy」并自动收起。普通后台任务继续在独立窗口中分组。可在侧栏设置里更改新标签页的打开方式。',
     on:'已开启。',off:'未开启。',allow:'开启',revoke:'关闭',failed:'Chrome 没有授予权限。'
   },
   'zh-TW': {
-    groupTitle:'在分頁列標出 Cindy 開啟的頁面',
-    groupIntro:'Cindy 自動操作時開啟的頁面都在一個獨立的視窗裡。開啟後，這些頁面會歸入分頁列上一個紅色的「Cindy 自動操作」分頁群組，一眼就能認出來。你自己的分頁不會被移動。',
+    groupTitle:'為 Cindy 的分頁群組命名並自動收合',
+    groupIntro:'側欄預設在原視窗的背景將分頁分組。開啟後，新群組會顯示為綠色的「Cindy」並自動收合。一般背景工作仍在獨立視窗中分組。可在側欄設定裡變更新分頁的開啟方式。',
     on:'已開啟。',off:'未開啟。',allow:'開啟',revoke:'關閉',failed:'Chrome 沒有授予權限。'
   },
   en: {
-    groupTitle:'Mark the pages Cindy opens in the tab strip',
-    groupIntro:'Pages Cindy opens while working sit in a window of their own. When this is on, they also go into a red "Cindy automation" tab group, so you can tell them apart at a glance. Your own tabs are never moved.',
+    groupTitle:'Name and collapse Cindy tab groups',
+    groupIntro:'By default, sidebar chats group new tabs in the background of the same window. Turn this on to create green “Cindy” groups that start collapsed. Other Cindy tasks still use a separate window. You can change tab placement in the sidebar settings.',
     on:'On.',off:'Off.',allow:'Turn on',revoke:'Turn off',failed:'Chrome did not grant the permission.'
   }
 };
