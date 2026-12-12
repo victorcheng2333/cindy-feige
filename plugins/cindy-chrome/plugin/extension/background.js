@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js','extension-update.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;
@@ -788,22 +788,6 @@ function newerPlugin(a,b){
   for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0);}
   return false;
 }
-// The developer build is loaded unpacked from the installed plugin's folder, so an update of the plugin
-// replaces these files on disk while the old code keeps running. On connecting, the plugin says which
-// extension version it ships; when that is not the one running, the extension reloads once to pick up
-// the files on disk (chats and queued questions are kept in storage and come back).
-async function reloadIfUpdated(){
-  try{
-    if('update_url' in chrome.runtime.getManifest())return;
-    const bundled=(await chatConfig())?.extensionVersion;
-    const running=chrome.runtime.getManifest().version;
-    if(typeof bundled!=='string'||bundled===running)return;
-    const {reloadedFor}=await chrome.storage.local.get('reloadedFor');
-    if(reloadedFor?.version===bundled&&Date.now()-reloadedFor.at<60000)return;
-    await chrome.storage.local.set({reloadedFor:{version:bundled,at:Date.now()}});
-    chrome.runtime.reload();
-  }catch{}
-}
 function discover() {
   if(discovery)return discovery;
   discovery=discoverBridge().finally(()=>{discovery=null;});
@@ -852,8 +836,10 @@ async function discoverBridge() {
     // for this extension, not whichever took the lower port when Cindy started (2026-12-10: after a
     // restart the panel talked to the older copy until the user chose this one again in Cindy).
     const found=candidates.filter(Boolean).reduce((best,c)=>!best||newerPlugin(c.plugin,best.plugin)?c:best,null);
-    if(found)void reloadIfUpdated();
-    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});return bridge;}
+
+    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});
+      void extensionUpdate.check();
+      return bridge;}
   }
   wsCapable.clear();
   await connection({connected:false,error:diagnostic||'CINDY_DISCONNECTED'});
@@ -2283,7 +2269,7 @@ async function chain() {
   } finally { running = false; }
 }
 chrome.alarms.create('my-browser-watchdog',{periodInMinutes:0.5});
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'my-browser-watchdog') { void heartbeat(); void chain(); } });
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'my-browser-watchdog') { void heartbeat(); void chain(); void extensionUpdate.check(); } });
 chrome.runtime.onStartup.addListener(chain);
 chrome.runtime.onInstalled.addListener(chain);
 // An update or reload leaves the pages already open with the previous copy of the content
@@ -2541,9 +2527,19 @@ async function cancelLearning(id){
 }
 const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,transcript:videoTranscriptText,pdfText:pdfTabText,shrink:shrinkForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
-  cancel:cancelLearning,config:chatConfig,
+  cancel:cancelLearning,config:chatConfig,restoreTabs:globalThis.CindyExtensionUpdate.restoreTabs,
   openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
-chrome.runtime.onConnect?.addListener(port=>{if(port.sender?.id===chrome.runtime.id&&fromSidePanel(port.sender.url))chatService.connect(port);});
+const extensionUpdate=globalThis.CindyExtensionUpdate.create({
+  chrome,load:chatService.load,notify:chatService.notifyUpdate,tabs:chatService.updateTabs,idlePanelTabs:chatService.idlePanelTabs,
+  blocked:()=>pageJobActive||wsJobPending||targets.size>0||agentMarkUntil.size>0||learningCalls.size>0||chatService.updateBlocked(),
+});
+chrome.runtime.onConnect?.addListener(port=>{
+  if(port.sender?.id!==chrome.runtime.id||!fromSidePanel(port.sender.url)||port.name!=='cindy-chat')return;
+  chatService.connect(port);
+  port.onDisconnect.addListener(()=>{
+    if(extensionUpdate.pending)setTimeout(extensionUpdate.check,750);
+  });
+});
 chrome.tabs.onRemoved?.addListener(id=>{chatService.tabClosed(id).catch(()=>{});});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
@@ -2992,4 +2988,5 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
 });
 chrome.tabs.onRemoved.addListener(id=>{clearTimeout(agentMarkTimers.get(id));agentMarkTimers.delete(id);agentMarkUntil.delete(id);agentMarkHidden.delete(id);agentMarkTasks.delete(id);const key='cindy-video-'+id;if(sessionStore.remove)sessionStore.remove(key).catch(()=>{});else delete memory[key];});
 
+void extensionUpdate.check();
 chain();

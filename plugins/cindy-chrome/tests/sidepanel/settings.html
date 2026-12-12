@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Feige settings</title></head>
+<body>
+<pre id="result">RUNNING</pre>
+<script>
+'use strict';
+const checks=[],requests=[];
+const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+name+(ok?'':' '+JSON.stringify(detail)));
+let connected=true;
+window.FixtureChannel=class{
+  postMessage({id,type}){
+    requests.push(type);
+    const result=type==='status-request'?{
+      ok:true,version:'1.2.3',extension_connected:connected,extension_dir:'/test/bundled/extension',
+      clients:connected?[{id:'profile-a',browser:'chrome',connected:true,version:'2.3.4'}]:[],
+      installation:{browsers:[{browser:'chrome',installed:true,published:true,supported:true}]}
+    }:{ok:true,remoteRoutes:true};
+    queueMicrotask(()=>this.onmessage({data:{type:'response',id,result}}));
+  }
+};
+(async()=>{
+  const frame=document.createElement('iframe');
+  frame.width='390';frame.height='780';
+  try{
+    const loaded=new Promise(resolve=>{frame.onload=resolve;});
+    const html=await (await fetch('/plugin/settings.html')).text();
+    const stubs='<base href="/plugin/"><script>window.BroadcastChannel=parent.FixtureChannel;window.fetch=async path=>({ok:true,json:async()=>({context:{locale:"zh-CN"}})});<\/script>';
+    frame.srcdoc=html.replace('<head>','<head>'+stubs);
+    document.body.append(frame);await loaded;
+    const doc=frame.contentDocument,q=selector=>doc.querySelector(selector);
+    for(let i=0;i<300&&!q('#dot.ready');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    check('Feige identifies the plugin and browser versions separately',q('h1').textContent==='Cindy for Chrome · Feige'&&q('.version').textContent==='插件 v1.2.3'&&q('.profile')?.textContent.includes('扩展 v2.3.4'));
+    check('connected users are not prompted to install a second extension',!!q('#dot.ready')&&!q('#store').open&&!q('#developer').open&&!q('#store-steps').checkVisibility());
+    q('#developer > summary').click();
+    check('the independent checkout is explained before the bundled copy',q('#developer').innerText.includes('plugin/extension')&&!q('#extdir').checkVisibility());
+    q('#bundled summary').click();
+    check('the bundled path is still available on request',q('#extdir').checkVisibility()&&q('#extdir').value==='/test/bundled/extension');
+    const profile=q('.profile'),button=q('#dev-reload');
+    button.focus();
+    await frame.contentWindow.refresh({silent:true});
+    check('an unchanged poll preserves focus and the browser list',q('.profile')===profile&&doc.activeElement===button&&!!q('#dot.ready'),[profile===q('.profile'),doc.activeElement?.id,q('#dot').className,requests]);
+    connected=false;await frame.contentWindow.refresh({silent:true});
+    q('#store summary').click();
+    check('the alternative store route remains available after disconnect',!!q('#dot.waiting')&&q('#store-steps').checkVisibility()&&q('.browser-card button')?.disabled===false);
+    check('viewing setup and refreshing never starts an installation',!requests.includes('install-request'));
+  }catch(error){check('settings suite ran '+error.message,false);}
+  finally{frame.remove();}
+  document.getElementById('result').textContent='DONE\n'+checks.join('\n');
+})();
+</script>
+</body></html>

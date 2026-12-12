@@ -131,10 +131,10 @@
   // A step whose outcome never came back is not reported as done: its result is unknown.
   const settled=list=>list.map(item=>item.type==='step'&&item.status==='running'?{...item,status:'unknown'}:item);
 
-  function create({chrome,request,cancel,config,openTask,capture,transcript=null,pdfText=null,shrink=null,now=Date.now,uuid=()=>crypto.randomUUID()}){
+  function create({chrome,request,cancel,config,openTask,capture,transcript=null,pdfText=null,shrink=null,restoreTabs=null,now=Date.now,uuid=()=>crypto.randomUUID()}){
     const chats=new Map(),tabChats=new Map(),clients=new Set();
     const local=chrome.storage.local,session=chrome.storage.session;
-    let loaded=null,saveTimer=null;
+    let loaded=null,saveTimer=null,writing=0,lastSaveFailed=false;
 
     const quoteItems=list=>quoteTexts(list).map(text=>({id:uuid(),text}));
     // What goes with the next question: the quotes added, then the page's selection.
@@ -194,7 +194,7 @@
           }
         }catch{}
         try{
-          const bound=(await session?.get('cindyChatTabs'))?.cindyChatTabs;
+          const bound=(await session?.get('cindyChatTabs'))?.cindyChatTabs??await restoreTabs?.(chrome);
           for(const [tabId,chatId] of Array.isArray(bound)?bound:[]){const chat=chats.get(chatId);if(Number.isInteger(tabId)&&chat){chat.tabId=tabId;tabChats.set(tabId,chatId);}}
         }catch{}
         for(const chat of chats.values())if(chat.pending?.reattach)reattach(chat);
@@ -216,10 +216,45 @@
       const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started,...(typeof c.pending.full==='boolean'?{full:c.pending.full}:{})}]));
       // What is being asked and typed is kept where a reload or update of the extension leaves it; which
       // tab shows which chat is not, since tab numbers start again with the browser.
-      local.set({cindyChats:saved,cindyChatComposer:composer,cindyChatRunning:running}).catch(()=>{});
+      writing++;
+      local.set({cindyChats:saved,cindyChatComposer:composer,cindyChatRunning:running})
+        .then(()=>{lastSaveFailed=false;},()=>{lastSaveFailed=true;}).finally(()=>{writing--;});
       session?.set({cindyChatTabs:[...tabChats]}).catch(()=>{});
     }
-    function save(){clearTimeout(saveTimer);saveTimer=setTimeout(persist,250);}
+    function save(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>{saveTimer=null;persist();},250);}
+    function idlePanelTabs(){
+      const ids=[];
+      for(const client of clients){
+        const idle=client.updateIdle,chat=chats.get(client.chatId);
+        if(!idle||idle.version!==updateNotice?.version||now()-idle.since<30000||!chat||chat.tabId!==idle.tabId||
+           chat.draft||chat.quotes.length||chat.tabs.length||chat.queue.length||ids.includes(idle.tabId))return null;
+        ids.push(idle.tabId);
+      }
+      return ids;
+    }
+    function updateBlocked(){
+      if((clients.size&&!idlePanelTabs())||saveTimer!==null||writing||lastSaveFailed||trashed.size)return true;
+      for(const a of allowances.values())if(a.until>=now())return true;
+      for(const c of chats.values()){
+        if(c.pending||c.syncing||c.capturing||c.shots.length||c.queue.some(q=>q.shots?.length))return true;
+        if(c.approval&&now()-c.approval.at<=APPROVAL_MAX_MS)return true;
+      }
+      return false;
+    }
+    let updateNotice=null;
+    function notifyUpdate(version,manual=false){
+      const message={type:'extensionUpdate',version,...(manual?{manual:true}:{})};
+      updateNotice=version?message:null;
+      for(const client of clients){client.updateIdle=null;post(client,message);}
+    }
+    function updateTabs(){
+      const entries=[];
+      for(const [tabId,id] of tabChats){
+        const c=chats.get(id);
+        if(c&&(kept(c)||c.quotes.length||c.tabs.length||c.queue.length))entries.push([tabId,id,c.url]);
+      }
+      return entries;
+    }
 
     // The last answer stopped at a site this chat may not use yet: the user is offered to allow it.
     const widenOf=chat=>{
@@ -832,7 +867,16 @@
       if(port?.name!=='cindy-chat')return;
       const client={port,chatId:null,history:false};clients.add(client);
       port.onDisconnect.addListener(()=>clients.delete(client));
-      port.onMessage.addListener(m=>{handle(client,m).catch(()=>{});});
+      port.onMessage.addListener(m=>{
+        if(m?.type==='updateIdle'){
+          if(!updateNotice||updateNotice.manual||m.version!==updateNotice.version||!Number.isSafeInteger(m.tabId)||m.tabId<=0||
+             port.sender?.url!==chrome.runtime.getURL('sidepanel.html?tab='+m.tabId))client.updateIdle=null;
+          else client.updateIdle??={tabId:m.tabId,version:m.version,since:now()};
+          return;
+        }
+        handle(client,m).catch(()=>{});
+      });
+      if(updateNotice)post(client,updateNotice);
     }
     // A closed tab stops its unanswered question; its chat stays in history.
     async function tabClosed(tabId){
@@ -902,7 +946,7 @@
       publish(chat);
       return ask({chatId:chat.id,question:m.question,...(m.route?{route:m.route}:{}),modelName:m.modelName,approved:true});
     }
-    return {connect,tabClosed,quote,selection,load,history,busyOn,stopOn,needsApproval,allowanceFor,allowanceUsed,_chats:chats};
+    return {connect,tabClosed,quote,selection,load,history,updateBlocked,updateTabs,idlePanelTabs,notifyUpdate,busyOn,stopOn,needsApproval,allowanceFor,allowanceUsed,_chats:chats};
   }
   globalThis.CindyChatService={create,readChatPage,samePage};
 })();

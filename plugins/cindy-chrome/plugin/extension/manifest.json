@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Cindy",
+  "name": "Cindy for Chrome · Feige",
   "description": "Cindy: bilingual webpages and video subtitles, together with browser control through Cindy.",
   "version": "0.4.183",
   "minimum_chrome_version": "120",
@@ -39,7 +39,7 @@
     "128": "icons/mark-128.png"
   },
   "action": {
-    "default_title": "Cindy",
+    "default_title": "Cindy for Chrome · Feige",
     "default_icon": {
       "16": "icons/action-light-16.png",
       "24": "icons/action-light-24.png",

@@ -132,6 +132,7 @@ window.fakeChrome={
   permissions:{contains:async()=>false},
   runtime:{
     id:'test',
+    getManifest:()=>({name:'Cindy for Chrome · Feige',version:'1.2.3'}),
     connect:({name})=>{const [panel,background]=portPair(name);service.connect(background);panelPorts.push(panel);return panel;},
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{
@@ -179,6 +180,14 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     {const bubble=()=>{const n=d().querySelector('.message.user');return n&&f.contentWindow.getComputedStyle(n).backgroundColor;},plain='rgb(255, 255, 255)',sage=bubble();
     check('your bubble takes the colour chosen in Cindy',!!sage&&sage!==plain,sage);
     $('settings').click();await wait(120);const swatch=v=>d().querySelector(`#settings-view .bubble-swatch[data-value="${v}"]`);
+    const version=d().querySelector('.extension-version');
+    check('settings show the running Feige version without a stale update',version?.title==='Cindy for Chrome · Feige'&&version.textContent==='Feige · v1.2.3'&&$('extension-update')?.hidden);
+    service.notifyUpdate('1.2.4');await wait(25);
+    check('settings explain when an upgrade will start and keep the stream alive',!$('extension-update').hidden&&$('extension-update').textContent.includes('1.2.4')&&$('extension-update').textContent.includes('侧栏')&&!$('stop').hidden);
+    service.notifyUpdate('1.2.4',true);await wait(25);
+    check('an unsuccessful reload points to Feige in Chrome without interrupting the answer',$('extension-update').textContent.includes('重新加载 Feige')&&!$('stop').hidden);
+    service.notifyUpdate(null);await wait(25);
+    check('withdrawing the update clears the notice',$('extension-update').hidden&&!$('extension-update').textContent);
     check('settings offer to follow Cindy or pick a colour',swatch('follow')?.getAttribute('aria-checked')==='true'&&!!swatch('blue')&&!!swatch('custom'),d().querySelector('#settings-view')?.innerHTML.slice(0,200));
     swatch('default')?.click();$('settings').click();await wait(120);
     check('a colour picked here replaces Cindy\'s and is kept',localStore.cindyUserBubble==='default'&&bubble()===plain,[localStore.cindyUserBubble,bubble()].join());
