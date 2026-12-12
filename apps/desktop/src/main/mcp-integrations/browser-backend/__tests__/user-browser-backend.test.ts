@@ -1818,6 +1818,21 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     expect(await side({ action: 'navigate', url: 'https://shop.test/wiki/Alan_Turing#Early_life' })).toMatchObject({ ok: true });
   });
 
+  it('limits lease checks to the expected tab without narrowing a requested list', async () => {
+    const { side, sent } = leased({ lease: { url: 'https://www.shop.test/cart' } });
+    const opened = await side({ action: 'open', url: 'https://shop.test/help', temporaryRead: true });
+    expect(opened.ok).toBe(true);
+    expect(sent('open')[0]).toMatchObject({ temporaryRead: true, guard: true, sourceTabId: 7 });
+    expect(sent('tabs').at(-1)).toMatchObject({ tabId: 7, host: 'shop.test' });
+    const targetId = (opened.data as { targetId: string }).targetId;
+    expect((await side({ action: 'snapshot', targetId })).ok).toBe(true);
+    expect(sent('tabs').at(-1)).toMatchObject({ tabId: 42, host: 'shop.test' });
+    expect(tabsOf(await side({ action: 'tabs' }))).toHaveLength(2);
+    expect(sent('tabs').at(-1)).not.toHaveProperty('tabId');
+    await side({ action: 'open', url: 'https://shop.test/keep' });
+    expect(sent('open').at(-1)).not.toHaveProperty('temporaryRead');
+  });
+
   it('marks every page action of a leased task with guard and the lease site, and leaves reads unguarded', async () => {
     const { side, sent, optionsOf } = leased();
     await side({ action: 'tabs' });
@@ -1828,6 +1843,9 @@ describe('UserBrowserBackend · page the user is looking at (tab lease)', () => 
     await side({ action: 'open', url: 'https://shop.test/help' });
 
     for (const action of ['click', 'press', 'navigate', 'open']) expect(sent(action)[0]).toMatchObject({ guard: true });
+    expect(sent('open')[0]).toMatchObject({ sourceTabId: 7 });
+    expect(sent('open')[0]).not.toHaveProperty('tabId');
+    expect(sent('navigate')[0]).not.toHaveProperty('sourceTabId');
     expect(sent('navigate')[0]).toMatchObject({ tabId: 7 });
     expect('guard' in sent('snapshot')[0]).toBe(false);
     expect('guard' in sent('tabs')[0]).toBe(false);

@@ -2189,6 +2189,56 @@ describe('browser · batch, cdp and target-tailored rules', () => {
     } finally { await h.cleanup(); }
   });
 
+  it('shares three temporary tabs across simultaneous sidebar reads and returns each batch in order', async () => {
+    const scope = {};
+    const pages = Array.from({ length: 16 }, (_, i) => 'https://example.test/channel-' + i);
+    let live = 0, peak = 0;
+    const h = await scripted(site(Object.fromEntries(pages.map(url => [url, long])), request => {
+      if (request.action === 'open') peak = Math.max(peak, ++live);
+      if (request.action === 'close') live--;
+      return undefined;
+    }), { getSidebarReadScope: () => scope });
+    try {
+      const batches = await Promise.all([pages.slice(0, 8), pages.slice(8)].map(urls => h.invoke({ action: 'read', pages: urls, maxChars: 200 })));
+      expect(batches.flatMap(r => r.body.pages.map((page: { url: string }) => page.url))).toEqual(pages);
+      expect(batches.every(r => r.body.ok && !r.isError)).toBe(true);
+      expect(peak).toBe(3);
+      expect(live).toBe(0);
+      expect(h.calls.filter(r => r.action === 'open' && r.temporaryRead === true)).toHaveLength(16);
+      expect(h.calls.filter(r => r.action === 'close')).toHaveLength(16);
+    } finally { await h.cleanup(); }
+  });
+
+  it('releases a slot after a failed open and leaves deliberately kept tabs alone', async () => {
+    const pages = Array.from({ length: 5 }, (_, i) => 'https://example.test/' + i);
+    const scope = {};
+    const h = await scripted(site(Object.fromEntries(pages.map(url => [url, long]))), { getSidebarReadScope: () => scope });
+    try {
+      const failed = await h.invoke({ action: 'read', pages: ['https://gone.test/', ...pages] });
+      expect(failed.body.failed).toBe(1);
+      expect(failed.body.pages.at(-1).url).toBe(pages.at(-1));
+      expect(h.calls.filter(r => r.action === 'close')).toHaveLength(5);
+      const kept = await h.invoke({ action: 'read', pages, keep: true });
+      expect(kept.body.pages.every((p: { targetId: string }) => p.targetId)).toBe(true);
+      expect(h.calls.filter(r => r.action === 'open').slice(-5).every(r => !('temporaryRead' in r))).toBe(true);
+      expect(h.calls.filter(r => r.action === 'close')).toHaveLength(5);
+    } finally { await h.cleanup(); }
+  });
+
+  it('does not dispatch queued reads to another browser after the sidebar lease ends', async () => {
+    let scope: object | undefined = {};
+    const pages = Array.from({ length: 5 }, (_, i) => 'https://example.test/' + i);
+    const h = await scripted(site(Object.fromEntries(pages.map(url => [url, long])), request => {
+      if (request.action === 'close') scope = undefined;
+      return undefined;
+    }), { getSidebarReadScope: () => scope });
+    try {
+      const result = await h.invoke({ action: 'read', pages });
+      expect(h.calls.filter(r => r.action === 'open')).toHaveLength(3);
+      expect(result.body.pages.slice(3)).toMatchObject([{ ok: false }, { ok: false }]);
+    } finally { await h.cleanup(); }
+  });
+
   it('read opens every address before reading any, returns their text and closes its tabs', async () => {
     const h = await scripted(site({ 'https://a.test/': `A ${long}`, 'https://b.test/': `B ${long}` }));
     try {
@@ -2200,6 +2250,7 @@ describe('browser · batch, cdp and target-tailored rules', () => {
       ] });
       expect(body.pages[0]).not.toHaveProperty('targetId');
       expect(order(h.calls)).toEqual(['open', 'open', 'text', 'text', 'text', 'text', 'close', 'close']);
+      expect(h.calls.filter(r => r.action === 'open').every(r => !('temporaryRead' in r))).toBe(true);
       expect(h.calls.filter((request) => request.action === 'close').map((request) => request.targetId)).toEqual(['tab-1', 'tab-2']);
     } finally { await h.cleanup(); }
   });

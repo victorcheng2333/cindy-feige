@@ -509,6 +509,7 @@ export interface BrowserMcpDeps {
   getRuntime(): BrowserControlRuntime;
   resolveProfile?(profile?: string): string | undefined;
   getBackendScope?(): { lifecycle: object; backend: object };
+  getSidebarReadScope?(sessionId?: string): object | undefined;
   getBackendKind?(): BrowserBackendKind;
   resolveScreenshot?(
     result: BrowserControlResult,

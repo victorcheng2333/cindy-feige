@@ -174,6 +174,8 @@ export interface BrowserExtensionJobPayload {
   multiple?: boolean;
   submit?: boolean;
   tabId?: number;
+  sourceTabId?: number;
+  temporaryRead?: true;
   guard?: true;
   [key: string]: unknown;
 }
@@ -189,6 +191,11 @@ function validateParityPayload(action: string, payload: BrowserExtensionJobPaylo
   const str = (v: unknown, max: number) => typeof v === 'string' && v.length <= max;
   if (payload.tabId != null && (!Number.isInteger(payload.tabId) || (payload.tabId as number) < 0))
     throw new Error('Invalid tab id.');
+  if (payload.sourceTabId != null && (action !== 'open' || payload.guard !== true ||
+      !Number.isSafeInteger(payload.sourceTabId) || payload.sourceTabId < 0))
+    throw new Error('Source tab is only valid for a guarded open.');
+  if (payload.temporaryRead !== undefined && (action !== 'open' || payload.guard !== true || payload.temporaryRead !== true))
+    throw new Error('Temporary read is only valid for a guarded open.');
   if (TAB_ADDRESSED_ACTIONS.includes(action) && payload.tabId == null)
     throw new Error('This action needs the tab id from tabs or open.');
   if (

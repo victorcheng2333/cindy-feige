@@ -13,6 +13,7 @@
 | 文件 | 内容 |
 | --- | --- |
 | `plugins/cindy-chrome/**` | 插件、扩展、侧边栏，以及它们的测试 |
+| `packages/lizi-mcps/src/browser/sidebar-page-reads.ts` | 将同一份侧栏浏览器授权内的临时读取限制在三页，按请求顺序释放等待者 |
 | `apps/desktop/src/main/mcp-integrations/browser-backend/user-browser-leases.ts` | 侧边栏对话借用用户当前标签页之后的规则：网站范围、越站拦截、禁用的读取方式、有实际后果的步骤怎么提示 |
 | `apps/desktop/src/main/browser-extension/side-panel-relay.ts` | 侧边栏进度（步骤、时间线、等用户回答）、扩展能力声明、等用户的时间不计入超时 |
 | `apps/desktop/src/main/browser-extension/tab-leases.ts` | 标签页借用记录，以及当前任务的权限模式 |
@@ -43,7 +44,7 @@
 | snapshot / act / tab 操作 / upload 调用 `locate` 的地方 | 第 5 个参数传 `this.leases.of(req)` |
 | status 的 `note` | `this.leases.statusNote(req) ??` 加原文案 |
 | `handleTabs()` | 开头调用 `this.leases.tabs(req, gate.control)` |
-| `handleOpen()` | `this.leases.openTarget`；`pickClient` 参数里加 `?? leased?.clientId`；`guardUnsupported`；登记新页面后调用 `this.leases.opened` |
+| `handleOpen()` | `this.leases.openTarget`、仅对有授权的临时读取传递 `temporaryRead`；`pickClient` 参数里加 `?? leased?.clientId`；`guardUnsupported`；登记新页面后调用 `this.leases.opened` |
 | `handleAct()` | 定位到页面后调用 `this.leases.userTabGuard`；`confirmExtra = this.leases.confirm(...)`，并在两处展开 |
 | `handleTabAction()` | 调用 `this.leases.userTabGuard`；截图结果里展开 `screenshotViewport(...)` |
 
@@ -65,8 +66,10 @@
 | 文件 | 接入内容 |
 | --- | --- |
 | `browser-extension/relay-protocol.ts` | 等用户的时长 `waitForUser`、`answer` 操作、图片、步骤/时间线/等待项的解析，以及 `unknown` + `STEP_HALTED`（上游很少改这个文件） |
-| `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite` |
-| `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它 |
+| `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite`。仅为受保护的 `open` 接受可选的 `sourceTabId` 和 `temporaryRead`。前者只选窗口，后者标识临时读取 |
+| `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它。用 `getSidebarReadScope` 提供当前授权给临时读取队列 |
+| `packages/browser-control-runtime/src/types.ts` | `BrowserControlRequest.temporaryRead` 仅用于传递内部临时读取标记，普通打开和保留页面不携带 |
+| `packages/lizi-mcps/src/types.ts`、`providers.ts`、`browser/tools.ts` | 通过绑定的会话获得侧栏读取范围，仅在有授权且无需保留新页时使用 `withSidebarReadSlot`。读取途中更换授权时停止向其他后端派发 |
 | `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab`（可以不带 `tabId`：没有网页的对话只借用户的浏览器）/ `releaseTab`；插件停用时释放租约 |
 | `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线 |
 | `maker-ipc/pluginTaskService.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `setNotificationsMuted`、`interaction`、`answer` 三个任务操作的定义和校验 |

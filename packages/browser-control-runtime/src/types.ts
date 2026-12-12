@@ -96,6 +96,7 @@ export interface BrowserControlRequest {
   targetUrl?: string;
   url?: string;
   background?: boolean;
+  temporaryRead?: true;
   targetId?: string;
   label?: string;
   limit?: number;

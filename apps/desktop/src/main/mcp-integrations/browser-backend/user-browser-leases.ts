@@ -363,6 +363,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     return {
       ...payload,
       guard: true,
+      ...(kind === 'open' && scope?.lease.tabId != null ? { sourceTabId: scope.lease.tabId } : {}),
       access: taskId && options.getTaskPermission?.(taskId) === 'bypassPermissions' ? 'full' : 'review',
       ...(own ? { own: true } : {}),
     };
@@ -492,6 +493,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     control: UserBrowserPageControl,
     clientId: string,
     site: string | undefined,
+    tabId?: number,
   ): Promise<{ ok: true; tabs: Array<Record<string, unknown>> } | { ok: false; result: BackendResult }> {
     let host: string | undefined;
     try {
@@ -499,7 +501,9 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     } catch {
       host = undefined;
     }
-    const listed = await control.bridge.act('tabs', { browser: clientId, limit: 100, ...(host ? { host } : {}) });
+    const listed = await control.bridge.act('tabs', {
+      browser: clientId, limit: 100, ...(host ? { host } : {}), ...(tabId != null ? { tabId } : {}),
+    });
     if (!listed.ok) return { ok: false, result: this.host.failureResult(action, listed) };
     return { ok: true, tabs: (Array.isArray(listed.tabs) ? listed.tabs : []) as Array<Record<string, unknown>> };
   }
@@ -531,7 +535,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
       return { ok: false, result: actionFailed(action, this.host.disconnectedMessage, 'BROWSER_RUNTIME_UNAVAILABLE') };
     const hits: Array<{ clientId: string; tab: Record<string, unknown>; tabs: Array<Record<string, unknown>> }> = [];
     for (const client of clients) {
-      const listed = await this.siteTabs(action, control, client.id, scope.site);
+      const listed = await this.siteTabs(action, control, client.id, scope.site, action === 'tabs' ? undefined : leasedTab);
       if (!listed.ok) return listed;
       const tab = listed.tabs.find((t) => t.id === scope.lease.tabId);
       if (tab) hits.push({ clientId: client.id, tab, tabs: listed.tabs });
@@ -568,7 +572,7 @@ export class UserBrowserLeases<T extends LeaseTarget> {
     record: T,
   ): Promise<Located<T>> {
     const recorded = browserExtensionSite(record.url);
-    const listed = await this.siteTabs(action, control, record.clientId, inScope(scope, recorded) && recorded ? recorded : scope.site);
+    const listed = await this.siteTabs(action, control, record.clientId, inScope(scope, recorded) && recorded ? recorded : scope.site, record.tabId);
     if (!listed.ok) return listed;
     const tab = listed.tabs.find((t) => t.id === record.tabId);
     if (!tab || (!scope.site && !tabless(scope)) || !inScope(scope, browserExtensionSite(tab.url))) {

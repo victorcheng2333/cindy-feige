@@ -106,6 +106,9 @@ export function createLiziMcpProviders(
       const baseDeps = opts.browser!;
       return {
         ...baseDeps,
+        getSidebarReadScope: baseDeps.getSidebarReadScope
+          ? () => baseDeps.getSidebarReadScope!(resolveLiziMcpSessionContext(ctx).sessionId)
+          : undefined,
         recipeFiles: baseDeps.recipeFiles
           ? () => baseDeps.recipeFiles!(resolveLiziMcpSessionContext(ctx).sessionId)
           : undefined,

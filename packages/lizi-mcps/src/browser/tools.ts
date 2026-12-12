@@ -38,6 +38,7 @@ import { runRecipe, findUnsafeEvaluateInterpolations } from './recipe-runner.js'
 import { isHttpUrl } from './url-guard.js';
 import { BrowserExperienceRecorder, suggestRecipes, type ExperienceAction } from './experience.js';
 import { BrowserResultCache, lintBrowserOutput } from './result-cache.js';
+import { withSidebarReadSlot } from './sidebar-page-reads.js';
 import recipeAuthorRules from './prompts/rules/recipe-author.md?raw';
 
 let recipeCache: { map: Map<string, MergedRecipe>; version: string } | null = null;
@@ -965,7 +966,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
           };
         }
         const scope = syncBackendScope();
-        const scopeIsCurrent = () => syncBackendScope() === scope;
+        const sidebar = args.action === 'read' && !args.keep && (args.pages?.length || args.url)
+          ? deps.getSidebarReadScope?.() : undefined;
+        const scopeIsCurrent = () => syncBackendScope() === scope && (!sidebar || deps.getSidebarReadScope?.() === sidebar);
         const profile = deps.resolveProfile?.(args.profile);
         if (profile !== undefined) args = { ...args, profile };
         if (args.action === 'readResult') {
@@ -1428,27 +1431,43 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
             out.push({ targetId: args.targetId, ...await readTab(args.targetId, false, true) });
             if (args.targetId) onTarget?.(args.targetId);
           } else {
-            const opened: Array<{ url: string; targetId?: string; message?: string }> = [];
-            for (const address of addresses) {
-              const tab = await runtime.call({ action: 'open', profile: args.profile, url: address, ...(args.label ? { label: args.label } : {}) })
+            type OpenedPage = { url: string; targetId?: string; message?: string };
+            const openPage = async (address: string): Promise<OpenedPage> => {
+              const tab = await runtime.call({
+                action: 'open', profile: args.profile, url: address,
+                ...(sidebar ? { temporaryRead: true } : {}),
+                ...(args.label ? { label: args.label } : {}),
+              })
                 .catch((err: unknown) => ({ ok: false, message: err instanceof Error ? err.message : String(err) }) as BrowserControlResult);
               const targetId = tab.ok ? readTargetId(tab) : undefined;
-              opened.push(targetId ? { url: address, targetId } : { url: address, message: tab.message ?? 'the page could not be opened' });
-            }
-            try {
-              out.push(...await Promise.all(opened.map(async (tab): Promise<ReadPage> => {
-                if (!tab.targetId) return { ok: false, requested: tab.url, message: tab.message };
-                const page = await readTab(tab.targetId, true, args.keep === true)
-                  .catch((err: unknown): ReadPage => ({ ok: false, message: err instanceof Error ? err.message : String(err) }));
-                return { requested: tab.url, ...(args.keep ? { targetId: tab.targetId, ...(args.label ? { label: args.label } : {}) } : {}), ...page };
-              })));
-            } finally {
-              if (args.keep) {
-                const last = opened.findLast((tab) => tab.targetId)?.targetId;
-                if (last) onTarget?.(last);
-              } else {
-                for (const tab of opened) {
-                  if (tab.targetId) await runtime.call({ action: 'close', profile: args.profile, targetId: tab.targetId }).catch(() => undefined);
+              return targetId ? { url: address, targetId } : { url: address, message: tab.message ?? 'the page could not be opened' };
+            };
+            const readOpened = async (tab: OpenedPage): Promise<ReadPage> => {
+              if (!tab.targetId) return { ok: false, requested: tab.url, message: tab.message };
+              const page = await readTab(tab.targetId, true, args.keep === true)
+                .catch((err: unknown): ReadPage => ({ ok: false, message: err instanceof Error ? err.message : String(err) }));
+              return { requested: tab.url, ...(args.keep ? { targetId: tab.targetId, ...(args.label ? { label: args.label } : {}) } : {}), ...page };
+            };
+            const closePage = async (tab: OpenedPage) => {
+              if (tab.targetId) await runtime.call({ action: 'close', profile: args.profile, targetId: tab.targetId }).catch(() => undefined);
+            };
+            if (sidebar) {
+              out.push(...await Promise.all(addresses.map(address => withSidebarReadSlot(sidebar, async () => {
+                const tab = await openPage(address);
+                try { return await readOpened(tab); }
+                finally { await closePage(tab); }
+              }))));
+            } else {
+              const opened: OpenedPage[] = [];
+              try {
+                for (const address of addresses) opened.push(await openPage(address));
+                out.push(...await Promise.all(opened.map(readOpened)));
+              } finally {
+                if (args.keep) {
+                  const last = opened.findLast((tab) => tab.targetId)?.targetId;
+                  if (last) onTarget?.(last);
+                } else {
+                  for (const tab of opened) await closePage(tab);
                 }
               }
             }

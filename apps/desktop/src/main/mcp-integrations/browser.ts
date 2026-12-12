@@ -463,6 +463,7 @@ function getBrowserMcpDeps(): {
   getRuntime(): BrowserControlRuntime;
   resolveProfile: NonNullable<BrowserMcpDeps['resolveProfile']>;
   getBackendScope: NonNullable<BrowserMcpDeps['getBackendScope']>;
+  getSidebarReadScope: NonNullable<BrowserMcpDeps['getSidebarReadScope']>;
   getBackendKind: NonNullable<BrowserMcpDeps['getBackendKind']>;
   resolveScreenshot: NonNullable<BrowserMcpDeps['resolveScreenshot']>;
   compressInlineImage: NonNullable<BrowserMcpDeps['compressInlineImage']>;
@@ -502,6 +503,7 @@ function getBrowserMcpDeps(): {
     resolveProfile: (profile) => resolveBackendProfile(backendController.kind, profile, () =>
       activeManagedProfileName(readBrowserBackendSettings().useRealProfile)),
     getBackendScope: () => backendController.getBackendScope(),
+    getSidebarReadScope: (sessionId) => browserTabLeases.get(sessionId),
     getBackendKind: () => backendController.getCurrentBackendKind(),
     resolveScreenshot: (result) =>
       resolveBrowserScreenshot(result, {

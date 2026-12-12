@@ -294,6 +294,24 @@ describe('policy · 地址校验与 URL 脱敏', () => {
     expect(() => validateBrowserExtensionJob('click', { ...base, selector: 'button', guard: false })).toThrow(/guard/);
   });
 
+  it('accepts a source tab only as a placement hint for guarded opens', () => {
+    const base = { url: 'https://example.test', guard: true, sourceTabId: 71 };
+    expect(validateBrowserExtensionJob('open', base)).toMatchObject({ sourceTabId: 71 });
+    expect(() => validateBrowserExtensionJob('navigate', { ...base, tabId: 42 })).toThrow(/Source tab/);
+    expect(() => validateBrowserExtensionJob('open', { ...base, guard: undefined })).toThrow(/Source tab/);
+    for (const sourceTabId of [-1, 2.2, '1', Number.MAX_SAFE_INTEGER + 1])
+      expect(() => validateBrowserExtensionJob('open', { ...base, sourceTabId })).toThrow(/Source tab/);
+  });
+
+  it('permits temporary reads only for new guarded tabs', () => {
+    const base = { url: 'https://example.test', guard: true, temporaryRead: true };
+    expect(validateBrowserExtensionJob('open', base)).toMatchObject({ temporaryRead: true });
+    expect(() => validateBrowserExtensionJob('open', { ...base, guard: undefined })).toThrow(/Temporary read/);
+    expect(() => validateBrowserExtensionJob('close', { ...base, tabId: 7 })).toThrow(/Temporary read/);
+    for (const temporaryRead of [false, null, 'true', 1])
+      expect(() => validateBrowserExtensionJob('open', { ...base, temporaryRead })).toThrow(/Temporary read/);
+  });
+
   it('validates the pieces of a large upload before they are queued', () => {
     const base = { url: 'https://example.test', tabId: 1, selector: 'input' };
     for (const payload of [

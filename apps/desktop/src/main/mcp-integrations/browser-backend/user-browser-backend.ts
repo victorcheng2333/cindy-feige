@@ -1100,7 +1100,10 @@ export class UserBrowserBackend implements BrowserBackend {
       const job =
         existing && existing.clientId === picked.clientId
           ? await this.pageJob(gate.control, existing, 'navigate', { url }, taskId)
-          : await this.actWithTask(gate.control, 'open', { url, browser: picked.clientId }, taskId);
+          : await this.actWithTask(gate.control, 'open', {
+              url, browser: picked.clientId,
+              ...(leased && req.temporaryRead === true ? { temporaryRead: true } : {}),
+            }, taskId);
       if (!job.ok) return this.failureResult(req.action, job);
       if (typeof job.tabId !== 'number')
         return actionFailed(req.action, '扩展没有返回标签页;用 tabs 重新选择 targetId');
