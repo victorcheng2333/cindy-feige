@@ -23,6 +23,26 @@
   const AUDIO=/\.(mp3|wav|ogg|m4a|aac|flac)(?:$|[?#])/i,VIDEO=/\.(mp4|webm|mov|m4v)(?:$|[?#])/i;
   const playableKind=(href,hint)=>hint==='audio'||/^xdt-audio:/i.test(href)||AUDIO.test(href)?'audio':hint==='video'||/^xdt-video:/i.test(href)||VIDEO.test(href)?'video':null;
   const media=new Map(),requested=new Set(),progress=new Map();
+  let mediaVersion=0,deferred=false;
+  function releaseMedia(item){
+    if(item?.url?.startsWith('blob:'))URL.revokeObjectURL(item.url);
+  }
+  function configure(values){
+    if(Object.hasOwn(values,'mediaScope')&&values.mediaScope!==config.mediaScope){
+      mediaVersion++;deferred=false;
+      for(const item of media.values())releaseMedia(item);
+      media.clear();requested.clear();progress.clear();
+      for(const dialog of document.querySelectorAll('dialog.md-lightbox,dialog.rich-answer-dialog'))dialog.close();
+    }
+    Object.assign(config,values);
+    if(deferred&&!config.mediaPaused){
+      deferred=false;
+      queueMicrotask(()=>{
+        for(const node of document.querySelectorAll('.md-media[data-kind=host]'))requestMedia(node.dataset.src);
+        rich?.repaint();
+      });
+    }
+  }
   const imageHtml=(src,alt)=>`<img class="md-image" src="${escape(src)}" alt="${escape(alt)}" referrerpolicy="no-referrer">`;
   function mediaBody(kind,src,alt){
     const t=words(),state=media.get(src);
@@ -48,16 +68,33 @@
     config.changed?.();
   }
   function requestMedia(src,play=false){
-    if(requested.has(src)||media.has(src)||!config.loadMedia)return;requested.add(src);if(play)repaintMedia(src);
-    Promise.resolve(config.loadMedia(src,percent=>{progress.set(src,percent);if(play)repaintMedia(src);}))
-      .then(found=>{if(found===undefined)return;media.set(src,found&&typeof found.url==='string'?{url:found.url,autoplay:play}:null);},()=>media.set(src,null))
-      .finally(()=>{requested.delete(src);progress.delete(src);repaintMedia(src);});
+    if(requested.has(src)||media.has(src)||!config.loadMedia)return;
+    if(config.mediaPaused&&!play){deferred=true;return;}
+    const version=mediaVersion;
+    requested.add(src);if(play)repaintMedia(src);
+    const report=percent=>{
+      if(version!==mediaVersion||progress.get(src)===percent)return;
+      progress.set(src,percent);if(play)repaintMedia(src);
+    };
+    Promise.resolve(config.loadMedia(src,report))
+      .then(found=>{
+        if(version!==mediaVersion){releaseMedia(found);return;}
+        if(found!==undefined)media.set(src,typeof found?.url==='string'?{url:found.url,autoplay:play}:null);
+      },()=>{if(version===mediaVersion)media.set(src,null);})
+      .finally(()=>{
+        if(version!==mediaVersion)return;
+        requested.delete(src);progress.delete(src);repaintMedia(src);
+      });
+  }
+  function queueMedia(src){
+    const version=mediaVersion;
+    queueMicrotask(()=>{if(version===mediaVersion)requestMedia(src);});
   }
   const pictureFor=src=>{
     if(/^https?:\/\//i.test(src)||isInlineImage(src))return src;
     if(!isHostImage(src))return null;
     const found=media.get(src);if(found)return found.url;if(found===null)return null;
-    queueMicrotask(()=>requestMedia(src));return undefined;
+    queueMedia(src);return undefined;
   };
   const playerFor=(src,name,hint)=>/^https?:\/\//i.test(src)||isHostImage(src)?mediaHtml(playableKind(src,hint)||'video',src,name):escape(name);
 
@@ -210,7 +247,7 @@
   function hydrate(root,options){
     decorate(root,options);
     for(const node of root.querySelectorAll('.md-mermaid'))paintDiagram(node);
-    for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))queueMicrotask(()=>requestMedia(node.dataset.src));
+    for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))queueMedia(node.dataset.src);
   }
   function mountRich(box,options,blocks,offset){
     if(!rich)return;
@@ -231,7 +268,10 @@
   }
   // While an answer streams, blocks that are already complete keep their nodes: only the block being
   // written is rebuilt, so the reader can select and copy earlier text mid-answer.
+  const streamSnapshots=new WeakMap();
   function update(box,text,options={}){
+    const previous=streamSnapshots.get(box);
+    if(previous?.text===text&&previous.stateKey===options.stateKey&&previous.locale===options.locale&&box.classList.contains('md-live'))return box;
     box.classList.add('md','md-live');
     const tokens=withOptions({...options,blocks:[]},()=>parser.lexer(prepare(text))),blocks=tokens.filter(t=>t.type!=='space');
     const nodes=[...box.children];let i=0;
@@ -245,6 +285,7 @@
       wrap.append(template.content);box.append(wrap);hydrate(wrap,options);
       mountRich(wrap,options,found,richBefore);richBefore+=found.length;
     }
+    streamSnapshots.set(box,{text,stateKey:options.stateKey,locale:options.locale});
     return box;
   }
   function zoom(content){
@@ -270,5 +311,5 @@
     const url=safeHref(node.dataset.src),name=escape(node.dataset.alt||words().picture);
     node.innerHTML=url?`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name;
   },true);
-  globalThis.CindyMarkdown={render,update,configure:values=>Object.assign(config,values)};
+  globalThis.CindyMarkdown={render,update,configure};
 })();

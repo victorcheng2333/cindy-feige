@@ -27,6 +27,7 @@ const checks=[],check=(n,ok,d='')=>checks.push((ok?'ok ':'FAIL ')+n+(ok?'':' :: 
 const tabsOf=()=>[...document.querySelectorAll('.mp-engine-tab')].map(n=>(n.classList.contains('active')?'*':'')+n.textContent);
 const layout=()=>[...document.querySelectorAll('.mp-list > .mp-section')].map(n=>n.querySelector('.mp-section-title').textContent+(n.querySelector('.mp-section-device')?'@'+n.querySelector('.mp-section-device').textContent:'')).join('|');
 const sections=layout;
+const key=(node,value)=>node.dispatchEvent(new KeyboardEvent('keydown',{key:value,bubbles:true,cancelable:true}));
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 (async()=>{
   try{
@@ -36,6 +37,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
     }else if(params.get('sel')==='remote'){
       check('opens on the selected model\'s engine',tabsOf().join(',')==='*Claude,Codex',tabsOf().join(','));
       const sel=document.querySelector('.mp-row.selected');
+      check('a remote model identifies its computer on the closed trigger',document.querySelector('#model .trigger-device')?.textContent==='M3Air');
       check('selected remote model is marked in its computer section',!!sel&&sel.textContent.includes('Sonnet 5.5')&&!!sel.querySelector('svg:last-child'),sel?.textContent||'none');
       let prev=sel;while(prev&&!prev.classList.contains('mp-section'))prev=prev.previousElementSibling;
       check('…in the group named for M3Air',prev?.querySelector('.mp-section-device')?.textContent==='M3Air',prev?.textContent);
@@ -45,9 +47,22 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
       check('this computer first, then each remote computer, no separate computer rows',layout()==='Anthropic|Anthropic@硅谷|Anthropic@M3Air'&&!document.querySelector('.mp-device'),layout());
       check('no search box and no Default row',!document.querySelector('.mp-search')&&![...document.querySelectorAll('.mp-row')].some(r=>r.textContent==='默认模型'),'still there');
       check('remote section names its computer',document.querySelector('.mp-section-device')?.textContent==='硅谷',document.querySelector('.mp-section-device')?.textContent);
+      const firstTab=document.querySelector('.mp-engine-tab');
+      firstTab.focus();key(firstTab,'ArrowRight');
+      check('keyboard engine navigation switches to Codex and keeps focus on the active tab',document.activeElement===document.querySelector('.mp-engine-tab.active')&&document.activeElement.textContent==='Codex');
       document.querySelectorAll('.mp-engine-tab')[1].click();await wait(50);
       check('Codex shows only Codex models',layout()==='OpenAI|OpenAI@硅谷',layout());
       document.querySelectorAll('.mp-engine-tab')[0].click();await wait(50);
+      const first=document.querySelector('.mp-row');first.focus();key(first,'ArrowDown');
+      check('arrows reach the next model without selecting it',document.activeElement===document.querySelectorAll('.mp-row')[1]&&!selection);
+      key(document.activeElement,'End');
+      check('End skips headers and reaches the last remote model',document.activeElement===[...document.querySelectorAll('.mp-row')].at(-1));
+      picker.refresh();
+      check('a catalog refresh keeps keyboard focus on the same model',document.activeElement===[...document.querySelectorAll('.mp-row')].at(-1));
+      key(document.activeElement,'Home');key(document.activeElement,'ArrowLeft');
+      check('a model can be customized from the keyboard',!!document.querySelector('.mp-flyout')&&document.activeElement.matches('.mf-thumb'));
+      key(document.activeElement,'Escape');
+      check('Escape closes just the customization dialog',picker.isOpen&&!document.querySelector('.mp-flyout')&&document.activeElement===document.querySelector('.mp-row'));
       [...document.querySelectorAll('.mp-row')].find(r=>r.textContent.startsWith('Opus 5.5')).click();await wait(50);
       check('picking a row selects it on the chosen engine',selection?.agent==='cc'&&selection?.modelId==='claude-opus-5-5'&&selection?.providerId==='anthropic',JSON.stringify(selection));
       picker.paintTrigger();

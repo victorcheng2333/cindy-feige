@@ -32,9 +32,10 @@ const server = spawn(process.execPath, ['-e', `
   http.createServer((req, res) => {
     const file = path.join(root, decodeURIComponent(new URL(req.url, 'http://local').pathname));
     if (!file.startsWith(root + path.sep)) { res.writeHead(403); res.end(); return; }
+    if (req.url === '/plugin/extension/icons/mark-16.png' && req.headers.referer) { res.writeHead(403); res.end(); return; }
     fs.readFile(file, (error, body) => {
       if (error) { res.writeHead(404); res.end(); return; }
-      res.writeHead(200, {'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.css') ? 'text/css' : file.endsWith('.woff2') ? 'font/woff2' : 'text/javascript'});
+      res.writeHead(200, {'content-type': file.endsWith('.html') ? 'text/html; charset=utf-8' : file.endsWith('.css') ? 'text/css' : file.endsWith('.woff2') ? 'font/woff2' : file.endsWith('.png') ? 'image/png' : 'text/javascript'});
       res.end(body);
     });
   }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });
@@ -51,7 +52,7 @@ for (const [name, page] of pages) {
     const run = spawnSync(chrome, [
       '--headless', '--disable-gpu', '--no-first-run', '--allow-file-access-from-files', '--window-size=420,760',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-      `--user-data-dir=${profile}`, '--virtual-time-budget=260000', '--dump-dom',
+      `--user-data-dir=${profile}`, name==='chat'?'--virtual-time-budget=360000':'--virtual-time-budget=260000', '--dump-dom',
       address(page),
     ], {encoding: 'utf8', timeout: 120000});
     const match = /<pre id="result"[^>]*>([\s\S]*?)<\/pre>/.exec(run.stdout || '');

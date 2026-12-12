@@ -12,12 +12,13 @@ const make=(id,kind,parent,props)=>({op:'create',id,kind,...(parent?{parent}:{})
 const show=(text,key)=>{const box=CindyMarkdown.render(text,options(key));const row=document.createElement('div');row.className='message assistant';row.append(box);document.getElementById('messages').append(row);return box;};
 const set=(el,value,type='input')=>{if(el.type==='checkbox')el.checked=value;else el.value=value;el.dispatchEvent(new Event(type,{bubbles:true}));};
 
+const testImage=new URL('/plugin/extension/icons/mark-16.png',location.origin).href;
 const prose=[
   '行内公式 $E=mc^2$，价格 $5 和 $10 不是公式，另一种 \\(a+b\\)。','','$$','\\int_0^1 x^2 dx = \\frac{1}{3}','$$','',
   '```ts','const x: number = 1;','```','','```diff','- old line','+ new line',' same','```','','```mermaid','graph TD; A[开始] --> B[结束]','```','',
   '| 模块 | 状态 | 负责人 | 数量 |','|---|:---:|---|---:|','| 首页推荐 | 进行中 | 这是一段很长很长很长很长很长很长的备注说明 | 12 |','',
   '- [x] 完成','- [ ] 未完成','','脚注[^1]和来源citeturn0search1结束。','','[^1]: 脚注内容 **加粗**','',
-  '![网络图](https://example.com/a.png) ![本机图](/Users/me/shot.png) ![丢失](cindy-media://blobs/gone.png)','',
+  '![网络图](https://example.com/a.png) ![测试图片]('+testImage+') ![本机图](/Users/me/shot.png) ![丢失](cindy-media://blobs/gone.png)','',
   '[报告](/Users/me/report.html) [网页](https://example.com) [危险](javascript:alert(1))','','<img src=x onerror="window.pwned=1"><script>window.pwned=2</script>',
 ].join('\n');
 
@@ -48,6 +49,7 @@ const form=ops([
 (async()=>{
   try{
     const box=show(prose,'a:1');
+    check('a web picture loads with the answer, without a referrer',box.querySelector('img[src="https://example.com/a.png"]')?.referrerPolicy==='no-referrer');
     check('inline math renders, money stays text',box.querySelectorAll('.katex').length===3&&box.textContent.includes('$5 和 $10'),box.querySelectorAll('.katex').length);
     check('block math is a display formula',!!box.querySelector('.md-math .katex-display'));
     check('code is highlighted',!!box.querySelector('code[data-lang=ts] .hljs-keyword'));
@@ -59,7 +61,9 @@ const form=ops([
     check('task list has no bullet beside the box',[...box.querySelectorAll('input[type=checkbox]')].every(i=>getComputedStyle(i.closest('li')).listStyleType==='none'));
     check('footnote and its text show',!!box.querySelector('sup.md-fnref')&&box.querySelector('.md-footnote strong')?.textContent==='加粗');
     check('search citation marks are removed',!box.textContent.includes('turn0search1'));
-    check('a web picture loads with the answer, without a referrer',box.querySelector('img[src="https://example.com/a.png"]')?.referrerPolicy==='no-referrer');
+    const image=box.querySelector('img[src="'+testImage+'"]');
+    check('the browser actually fetches the test image without a Referer header',await until(()=>image?.complete)&&image.naturalWidth===16);
+    check('an inaccessible remote image falls back to a link',await until(()=>box.querySelector('a[href="https://example.com/a.png"]')));
     check('pictures on Cindy\'s computer are read through it',await until(()=>box.querySelector('.md-media[data-kind=host] img.md-image'))&&asked.includes('/Users/me/shot.png'),asked.join());
     check('a picture that cannot be read offers Cindy',await until(()=>box.querySelector('.md-media[data-src$="gone.png"] [data-open-cindy]')));
     box.querySelector('.md-file').click();
@@ -128,6 +132,24 @@ const form=ops([
     check('a half written block shows what it has',live.textContent.includes('进行中')&&!live.textContent.includes('"op"')&&!live.textContent.includes('部分内容'),live.textContent);
     CindyMarkdown.update(live,'开头\n\n```cindy-ui\n{"version":1,"seq":1,"op":"create","id":"s","kind":"stat","props":{"label":"进行中","value":"2"}}\n```\n\n结尾 $x$',options('a:live'));
     check('the finished block replaces it',live.querySelectorAll('.rich-answer-stat').length===1&&live.querySelector('output').textContent==='2'&&!!live.querySelector('.katex'));
+    const previousClip=media.querySelector('video').src,revoked=[];
+    const release=URL.revokeObjectURL;
+    URL.revokeObjectURL=url=>{revoked.push(url);release.call(URL,url);};
+    let late;
+    try{
+      document.getElementById('messages').replaceChildren();
+      CindyMarkdown.configure({mediaScope:'one',loadMedia:()=>new Promise(resolve=>{late=resolve;})});
+      check('switching away releases the previous video',revoked.includes(previousClip));
+      const first=show('![old](/same.png)','old');
+      await until(()=>late);
+      first.remove();
+      CindyMarkdown.configure({mediaScope:'two',loadMedia:async()=>null});
+      const next=show('![new](/same.png)','new');
+      await until(()=>next.querySelector('[data-open-cindy]'));
+      late({url:PNG});
+      await Promise.resolve();await Promise.resolve();await Promise.resolve();
+      check('a late picture from a previous chat cannot replace the current result',!!next.querySelector('[data-open-cindy]')&&!next.querySelector('img'));
+    }finally{URL.revokeObjectURL=release;}
     check('nothing was blocked by the extension CSP',!violations.length,violations.join());
   }catch(error){check('suite ran',false,error.stack||error.message);}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');

@@ -2,7 +2,7 @@
 <html><head><meta charset="utf-8"><title>sidepanel harness</title></head>
 <body>
 <pre id="result">RUNNING</pre>
-<script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
+<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
 let projectsOn=false;
@@ -171,6 +171,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
     check('the page goes with questions without a page chip above the box',!d().querySelector('.chip')&&$('context').hidden&&$('question').placeholder.includes('网页'),d().getElementById('context').textContent);
     check('an empty box keeps its resting height however narrow the panel was when it opened',(()=>{const q=$('question');const before=q.offsetHeight;f.style.width='24px';q.dispatchEvent(new Event('input'));const narrow=q.style.height;f.style.width='400px';return before<=60&&(narrow===''||narrow==='auto');})(),$('question').style.height+' '+$('question').offsetHeight);
+    check('the empty panel identifies the page that will go with the question',d().querySelector('.empty-lead')?.textContent===tabs[1].title);
     check('privacy note only in the empty state, not under the box',!!d().querySelector('.empty .privacy')&&!d().querySelector('footer .privacy'),'');
     await submit(f,'What is page A about?');
     {const opening=JSON.parse(requests.at(-1)?.request.context||'{}');check('the first question of a chat carries no earlier beginning or requests',!('first' in opening)&&!('asked' in opening)&&!('earlier' in opening),JSON.stringify(opening).slice(0,300));}
@@ -240,7 +241,9 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('continue opens the chat task',opened.length===1&&opened[0].startsWith('task-of-')&&requests.at(-1).reveal===true,JSON.stringify(opened));
     // History: start a new chat, then go back to the old one.
     const oldChat=[...service._chats.values()].find(c=>c.messages.length>4)?.id;
+    await type(f,'just before New chat');
     $('new-chat').click();await wait(200);
+    check('a new chat saves even the last keystrokes in the old one',service._chats.get(oldChat)?.draft==='just before New chat'&&!$('question').value);
     check('new chat starts empty',!!d().querySelector('.empty'),JSON.stringify(texts(f)));
     check('the empty panel shows the shortcut that opens Cindy',d().querySelector('.empty .shortcut-hint kbd')?.textContent==='⌥⇧C'&&d().querySelector('.empty .shortcut-hint').textContent.includes('打开或关闭'),d().querySelector('.empty')?.textContent.slice(-60));
     $('history').click();await wait(200);
@@ -272,13 +275,16 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     }else check('a second chat exists for the final-delete check',false,order());
     rows[0].querySelector('.history-open').click();await wait(200);
     check('opening a history chat shows it',texts(f).length>=6&&service._chats.get(oldChat)?.tabId===1,JSON.stringify(texts(f)));
+    check('history brings the last unfinished draft back',$('question').value==='just before New chat');
     // Enter while answering queues the next question; it is sent when the answer is done.
     await submit(f,'One more');const before=requests.length;
     await type(f,'typed while answering');
     check('send stays available next to stop while answering',!$('send').hidden&&!$('stop').hidden&&$('send').dataset.glyph==='clock',$('send').dataset.glyph);
     $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
     check('Enter queues while answering',requests.length===before&&$('question').value===''&&d().querySelector('.queued-text')?.textContent==='typed while answering',String(requests.length-before)+' '+$('question').value);
+    await type(f,'newer draft after queuing');
     await wait(answerDelay+300);
+    check('advancing the queue leaves a newer draft in storage and in the box',service._chats.get(oldChat)?.draft==='newer draft after queuing'&&$('question').value==='newer draft after queuing');
     check('the queued question is sent after the answer',requests.at(-1).request.instruction==='typed while answering'&&!d().querySelector('.queued'),requests.at(-1).request.instruction);
     await type(f,'queued then stopped');$('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));await wait(80);
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
@@ -477,6 +483,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       sentPill.dispatchEvent(new PointerEvent('pointerleave'));await wait(150);
       check('the chat keeps the quotes of a question',JSON.stringify(localStore.cindyChats.find(c=>c.messages.some(m=>m.text==='Compare these'))?.messages.find(m=>m.text==='Compare these')?.quotes)===JSON.stringify([acrossFull,pickedText]),'');
       await wait(answerDelay+200);
+      check('finishing an answer keeps the sent quote and the previous answer in place',sentPill.isConnected&&answerText.isConnected);
+      sentPill.focus({preventScroll:true});
+      check('the keyboard can preview a sent quote',d().activeElement===sentPill&&!tipNode().hidden&&tipNode().textContent==='“'+acrossFull+'”');
+      sentPill.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      check('Escape dismisses the preview',tipNode().hidden);
       // Regenerating asks with the same quotes; editing brings them back to the box.
       [...d().querySelectorAll('.message.assistant')].at(-1).querySelector('.meta .icon-button:nth-child(2)').click();await wait(100);
       check('regenerating sends the same quotes',JSON.stringify(sentQuotes(requests.at(-1).request)?.list)===JSON.stringify([acrossFull,pickedText])&&JSON.parse(requests.at(-1).request.context).regenerate===true,requests.at(-1).request.text.slice(0,200));
@@ -558,9 +569,24 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // A picture that cannot be made keeps its question back instead of sending it without it.
     const broken=new DataTransfer();broken.items.add(new File([new Uint8Array([1,2,3,4])],'broken.png',{type:'image/png'}));
     const sentBefore=requests.length;
+    const decode=f.contentWindow.createImageBitmap;
+    let releaseDecode;
+    const decoding=new Promise(resolve=>{releaseDecode=resolve;});
+    f.contentWindow.createImageBitmap=async file=>{await decoding;return decode.call(f.contentWindow,file);};
     $('question').dispatchEvent(new ClipboardEvent('paste',{clipboardData:broken,bubbles:true,cancelable:true}));
-    await submit(f,'Asked with a broken picture');await until(()=>$('status').textContent.includes('没能添加'));await wait(80);
+    await submit(f,'Asked with a broken picture');
+    releaseDecode();f.contentWindow.createImageBitmap=decode;
+    await until(()=>$('status').textContent.includes('没能添加'));await wait(80);
     check('a picture that fails keeps its question in the box, unsent',requests.length===sentBefore&&$('question').value==='Asked with a broken picture'&&$('status').textContent.includes('没能添加'),JSON.stringify({sent:requests.length-sentBefore,box:$('question').value,status:$('status').textContent}));
+    await type(f,'');
+    $('question').dispatchEvent(new ClipboardEvent('paste',{clipboardData:broken,bubbles:true,cancelable:true}));
+    await until(()=>$('status').textContent.includes('没能添加')&&!$('status').textContent.includes('未发送'));
+    await submit(f,'Failure before sending');
+    check('a picture that failed before submission holds the question and explains how to continue',requests.length===sentBefore&&$('question').value==='Failure before sending'&&$('status').textContent.includes('再次发送'));
+    $('composer').requestSubmit();
+    await until(()=>requests.at(-1)?.request.instruction==='Failure before sending');
+    check('a second deliberate send continues without that picture',requests.length===sentBefore+1&&!requests.at(-1)?.request.image&&!requests.at(-1)?.request.images);
+    await until(()=>!d().querySelector('.assistant-live'));
     await type(f,'');
     // A note about an added picture stays while an answer runs, until its question is sent.
     const usualDelay=answerDelay;answerDelay=120000;await submit(f,'Long answer first');await wait(100);
@@ -650,11 +676,16 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a picture in an answer is read through Cindy for this chat',!!d().querySelector('.assistant img.md-image[src^="data:image/png;base64,"]')&&mediaAsked.length===1&&mediaAsked[0].media===true&&JSON.parse(mediaAsked[0].request.context).url==='/work/shot.png',JSON.stringify(mediaAsked[0]?.request));
     d().querySelector('.assistant [data-a=call]')?.click();await wait(900);
     check('a plugin button runs through Cindy for this chat and says so',callsAsked.length===1&&callsAsked[0].media===true&&JSON.parse(callsAsked[0].request.translation).tool==='send'&&JSON.parse(callsAsked[0].request.translation).args.to==='team'&&!d().querySelector('.assistant [data-a=call]')?.hasAttribute('aria-busy'),JSON.stringify([callsAsked[0]?.request,d().querySelector('.assistant [data-a=call]')?.outerHTML]));
+    const keptPicture=d().querySelector('.assistant img.md-image');
     // A question asked in Cindy with quotes shows them as pills, as the app wrote them.
     syncReply={ok:true,turns:[{id:'c2',question:'> <!-- cindy-composer-quote -->\n> quoted in Cindy\n> on two lines\n\nWhat about this?',answer:'Sure',at:askedAt+2,answeredAt:askedAt+3}],cursor:'k3'};
     await wait(5300);
     {const row=[...d().querySelectorAll('.turn.user')].at(-1);
     check('a question asked in Cindy with a quote shows the quote as a pill',JSON.stringify([...row.querySelectorAll('.user-quotes .quote-chip-text')].map(n=>n.textContent))==='["quoted in Cindy on two lines"]'&&row.querySelector('.user-text')?.textContent==='What about this?',row?.innerHTML.slice(0,300));}
+    check('later turns keep the previous answer and its loaded picture mounted',keptPicture?.isConnected&&d().querySelector('.assistant img.md-image')===keptPicture);
+    syncReply={ok:true,turns:[{id:'c2',question:'What about this?',answer:'Done',at:askedAt+2,answeredAt:askedAt+3}],cursor:'k4'};
+    await until(()=>lastAnswer()?.querySelector('.md')?.textContent.trim()==='Done',600);
+    check('a correction from Cindy is shown even when the answer length stays the same',lastAnswer()?.querySelector('.md')?.textContent.trim()==='Done');
     syncReply={ok:true,turns:[],cursor:'k2'};
     // What is typed while an answer runs is kept, and comes back when the panel opens again.
     await submit(f,'Long draft answer');await wait(100);
@@ -736,6 +767,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await until(()=>syncs.length>syncedBefore,800);
     check('what is asked there joins the chat',syncs.length>syncedBefore&&JSON.parse(syncs.at(-1).request.context).cursor==='c-quiet'&&quietChat.messages.some(m=>m.text==='Asked in Cindy'&&m.inCindy),JSON.stringify({syncs:syncs.length-syncedBefore,ctx:syncs.at(-1)?.request.context,msgs:quietChat?.messages.slice(-3).map(m=>m.text)}));
     syncReply={ok:true,turns:[],cursor:null};
+    const syncCount=syncs.length;
+    $('history').click();await wait(5000);
+    check('browsing history suspends polling the conversation underneath',syncs.length===syncCount);
+    $('history').click();await until(()=>syncs.length>syncCount,25);
+    check('returning to the conversation catches up immediately',syncs.length===syncCount+1);
     d().getElementById('act').click();await wait(40);[...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(60);
     check('auto-review can be chosen again',!fullOn()&&d().querySelector('#act .act-label')?.textContent==='自动审批');
     await wait(answerDelay+200);
@@ -1066,6 +1102,9 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // Streaming keeps finished blocks in place so a selection survives.
     const box=f.contentDocument.createElement('div');const M=f.contentWindow.CindyMarkdown;
     M.update(box,'First para.\n\nSecond');const first=box.firstElementChild;
+    const writing=box.lastElementChild;
+    M.update(box,'First para.\n\nSecond');
+    check('a repeated stream snapshot preserves the last block too',box.lastElementChild===writing);
     M.update(box,'First para.\n\nSecond para grows');
     check('finished blocks keep their nodes while streaming',box.firstElementChild===first&&box.children.length===2&&box.textContent.includes('grows'),box.innerHTML);
     // A panel Chrome opened for one tab stays on that tab, whichever tab is active in its window.
@@ -1096,6 +1135,58 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     [...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(100);
     await submit(f,'Back to chats');await until(()=>requests.at(-1)?.request.instruction==='Back to chats');
     check('choosing Chats sends no project',localStore.cindyProject===null&&!('project' in JSON.parse(requests.at(-1)?.request.context||'{}')),requests.at(-1)?.request.context?.slice(0,200));
+    await until(()=>!d().querySelector('.assistant-live'));
+    const beforeMedia=mediaAsked.length;
+    await submit(f,'My first image ![a](/work/shared.png)');
+    await until(()=>d().querySelector('.md-media[data-src="/work/shared.png"] img'));
+    $('new-chat').click();await until(()=>d().querySelector('.empty'));
+    await type(f,'a draft before a suggestion');
+    const firstSuggestion=d().querySelector('.suggestion');
+    firstSuggestion.click();
+    await until(()=>d().querySelector('.message.assistant'));
+    const withSuggestion=[...service._chats.values()].find(c=>c.messages[0]?.text===firstSuggestion.querySelector('.suggestion-text').textContent&&c.tabId===1);
+    check('a suggested question does not overwrite an unfinished draft',withSuggestion?.draft==='a draft before a suggestion'&&$('question').value===withSuggestion.draft);
+    await submit(f,'Another image ![b](/work/shared.png)');
+    await until(()=>d().querySelector('.md-media[data-src="/work/shared.png"] img'));
+    check('a new chat reads its own picture even if the previous chat used exactly the same path',mediaAsked.length===beforeMedia+2&&mediaAsked.at(-1).chatId!==mediaAsked.at(-2).chatId);
+    await submit(f,'Give a detailed answer\n\n'+'One more paragraph to read.\n\n'.repeat(24));
+    await until(()=>!d().querySelector('.assistant-live'));
+    answerDelay=30000;
+    await submit(f,'Answer while I read earlier messages');
+    const list=$('messages'),firstTurn=list.querySelector('.user-text');
+    list.scrollTop=0;
+    const range=d().createRange();range.selectNodeContents(firstTurn);d().getSelection().removeAllRanges();d().getSelection().addRange(range);
+    const activeRun=[...service._chats.values()].find(c=>c.pending?.question==='Answer while I read earlier messages');
+    live.get(activeRun.pending.id)({ok:true,text:'Done reading',model:'test-model'});
+    await until(()=>!d().querySelector('.assistant-live'));
+    check('finishing does not disturb an earlier selection or pull a reader to the bottom',list.scrollHeight>list.clientHeight+160&&list.scrollTop===0&&firstTurn.isConnected&&d().getSelection().toString()===firstTurn.textContent,JSON.stringify([list.scrollHeight,list.clientHeight,list.scrollTop,firstTurn.isConnected,d().getSelection().toString(),firstTurn.textContent]));
+    check('the jump to latest control has an accessible name',!$('to-bottom').hidden&&!!$('to-bottom').getAttribute('aria-label'));
+    d().getSelection().removeAllRanges();
+    f.style.width='320px';f.style.height='520px';
+    await submit(f,'Busy in a compact window');
+    check('sending a new question goes to the latest message',list.scrollHeight-list.scrollTop-list.clientHeight<48);
+    for(let n=1;n<=5;n++)await submit(f,'Question '+n);
+    for(let n=1;n<=8;n++)await service.quote(tabs[1],'A long paragraph selected from this page '+n);
+    await until(()=>chips(f).length===8);
+    await type(f,'long question '.repeat(265));
+    const visible=id=>{const r=$(id).getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=320&&r.top>=0&&r.bottom<=520;};
+    check('all composer actions stay reachable with five waiting questions, eight quotes and a long draft',chips(f).length===8&&d().querySelectorAll('.queued').length===5&&['question','attach','act','project','count','model','send','stop'].every(visible)&&d().documentElement.scrollHeight<=520);
+    check('the compact composer leaves room to read and scrolls each list separately',list.clientHeight>=130&&$('question').clientHeight>44&&['context','queue'].every(id=>$(id).scrollHeight>$(id).clientHeight&&f.contentWindow.getComputedStyle($(id)).overflowY==='auto'));
+    const escape=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    $('history').click();await until(()=>d().querySelector('.history-search')&&!$('history-view').hidden);
+    const filter=d().querySelector('.history-search');
+    check('history is ready to search when opened',d().activeElement===filter);
+    filter.value='nonsense';filter.dispatchEvent(new Event('input'));escape(filter);
+    check('Escape clears the search before leaving history',!filter.value&&!$('history-view').hidden);
+    escape(filter);await wait(40);
+    check('Escape leaves history without stopping the run',$('history-view').hidden&&d().activeElement===$('question')&&!$('stop').hidden);
+    $('settings').click();await until(()=>!$('settings-view').hidden);
+    escape(d().querySelector('#settings-view button'));await wait(40);
+    check('Escape leaves settings without stopping the run',$('settings-view').hidden&&!$('stop').hidden);
+    $('act').click();const previousMode=localStore.cindyAgentMode;
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
+    $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+    check('Tab leaves the permission menu without committing the highlighted mode',$('menu').hidden&&localStore.cindyAgentMode===previousMode);
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 })();

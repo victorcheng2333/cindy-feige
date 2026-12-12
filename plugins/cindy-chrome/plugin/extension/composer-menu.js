@@ -8,7 +8,7 @@
   function create({host,anchor,input,onClose=()=>{}}){
     // The button that opened the list counts as part of it: pressing it again closes the list instead of
     // the outside press closing it and the click opening it again.
-    let items=[],active=-1,title='',open=false,emptyText='',trigger=anchor;
+    let items=[],active=-1,title='',open=false,emptyText='',trigger=anchor,revision=0,completeOnTab=false;
     function paint(){
       host.replaceChildren();
       if(title){const t=el('div','menu-title',title);t.setAttribute('role','presentation');host.append(t);}
@@ -39,26 +39,30 @@
     }
     const selectable=()=>items.map((item,index)=>item.heading||item.disabled?-1:index).filter(i=>i>=0);
     function show(next){
+      revision++;completeOnTab=next.completeOnTab===true;
       if(trigger!==(next.trigger||anchor))trigger?.setAttribute('aria-expanded','false');
       items=next.items||[];title=next.title||'';emptyText=next.empty||'';open=true;trigger=next.trigger||anchor;
       host.classList.toggle('compact',next.compact===true);
       const list=selectable();active=list.includes(next.active)?next.active:list[0]??-1;
       trigger?.setAttribute('aria-expanded','true');paint();
+      host.scrollTop=0;
+      if(active>0)host.querySelector('.menu-item.active')?.scrollIntoView({block:'nearest'});
     }
-    function close(){if(!open)return;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();trigger?.setAttribute('aria-expanded','false');announce();onClose();}
+    function close(){if(!open)return;revision++;open=false;items=[];active=-1;host.hidden=true;host.replaceChildren();trigger?.setAttribute('aria-expanded','false');announce();onClose();}
     function move(step){const list=selectable();if(!list.length)return;const at=list.indexOf(active);active=list[(at+step+list.length)%list.length];markActive();}
     function choose(index=active){const item=items[index];if(!item||item.heading||item.disabled)return false;item.run();return true;}
     // Keys from the text box while the list is open; true means the key was used.
     function key(event){
-      if(!open)return false;
+      if(!open||event.isComposing||event.keyCode===229)return false;
+      if(event.key==='Tab'&&(event.shiftKey||!completeOnTab)){close();return false;}
       if(event.key==='ArrowDown'){move(1);return true;}
       if(event.key==='ArrowUp'){move(-1);return true;}
       if(event.key==='Escape'){close();return true;}
-      if((event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&event.keyCode!==229)||event.key==='Tab')return choose();
+      if((event.key==='Enter'&&!event.shiftKey)||event.key==='Tab')return choose();
       return false;
     }
     document.addEventListener('pointerdown',e=>{if(open&&!host.contains(e.target)&&!trigger?.contains(e.target))close();},true);
-    return {show,close,key,get isOpen(){return open;}};
+    return {show,close,key,get isOpen(){return open;},get revision(){return revision;}};
   }
   globalThis.CindyComposerMenu={create};
 })();

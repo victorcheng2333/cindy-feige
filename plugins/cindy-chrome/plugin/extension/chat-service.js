@@ -101,7 +101,7 @@
   const shotsOf=m=>(Array.isArray(m?.shots)?m.shots:m?.shot?[m.shot]:[]).map(shotOf).filter(Boolean).slice(0,MAX_IMAGES);
   // A link to a #section of the same page stays in the same chat: a plain anchor (#History, #cite_note-1)
   // is not part of the page. Anything else after # (#/inbox, #inbox/FMfcg…, #@user) is an app's own page.
-  const pageOf=url=>{const s=String(url||''),i=s.indexOf('#');return i<0||!/^#([A-Za-z_%][\w\-.:%()~]*)?$/.test(s.slice(i))?s:s.slice(0,i);};
+  const pageOf=globalThis.CindyLearning.chatPageKey;
   const samePage=(a,b)=>pageOf(a)===pageOf(b);
   const shotView=shot=>({thumb:shot.thumb,...(uploaded(shot)?{kind:'upload'}:{})});
   const sameShots=(a,b)=>a?.length>0&&a.length===b?.length&&a.every((x,i)=>x.thumb===b[i].thumb);
@@ -211,13 +211,12 @@
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
       const saved=list.map(c=>({id:c.id,url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,syncCursor:c.syncCursor||null,...(c.syncTask?{syncTask:c.syncTask}:{})}:{}),
         messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quotes?.length?{quotes:m.quotes}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.transcript?{transcript:true}:{}),...(m.limited==='review'||m.limited==='ask'?{limited:m.limited,...(m.unasked&&m.limited==='ask'?{unasked:m.unasked}:{})}:{}),...(m.stopped?{stopped:true}:{}),...(m.truncated?{truncated:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{}),...(m.waiting?{waiting:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
-      local.set({cindyChats:saved}).catch(()=>{});
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(c=>c.quotes.length||c.live||c.tabs.length||c.queue.length)
         .map(c=>[c.id,{quotes:c.quotes.map(q=>q.text),...(c.live?{live:c.live}:{}),tabs:c.tabs,queue:c.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.tabs?.length?{tabs:q.tabs}:{}),...(q.route?{route:q.route}:{}),...(q.modelName?{modelName:q.modelName}:{}),...(q.page?{page:q.page}:{}),...(q.shots?.length||q.lostImages?{lostImages:(q.shots?.length||0)+(q.lostImages||0)}:{})})),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
       const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started,...(typeof c.pending.full==='boolean'?{full:c.pending.full}:{})}]));
       // What is being asked and typed is kept where a reload or update of the extension leaves it; which
       // tab shows which chat is not, since tab numbers start again with the browser.
-      local.set({cindyChatComposer:composer,cindyChatRunning:running}).catch(()=>{});
+      local.set({cindyChats:saved,cindyChatComposer:composer,cindyChatRunning:running}).catch(()=>{});
       session?.set({cindyChatTabs:[...tabChats]}).catch(()=>{});
     }
     function save(){clearTimeout(saveTimer);saveTimer=setTimeout(persist,250);}
@@ -236,10 +235,13 @@
     const trashed=new Map();
     const allowances=new Map();
     function history(){
-      return [...chats.values()].filter(c=>c.messages.length).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
-        .map(c=>({id:c.id,title:c.title||c.site||c.url,site:c.site,updated:c.updated,count:c.messages.length,preview:str(c.messages.find(m=>m.role==='user')?.text,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
+      return [...chats.values()].filter(kept).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
+        .map(c=>({id:c.id,title:c.title||c.site||c.url,site:c.site,updated:c.updated,count:c.messages.length,preview:str(c.messages.find(m=>m.role==='user')?.text||c.title||c.site,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
     }
-    function historyChanged(){for(const c of clients)if(c.history)post(c,{type:'history',items:history()});}
+    function historyChanged(){
+      let items;
+      for(const c of clients)if(c.history)post(c,{type:'history',items:items??=history()});
+    }
     function publish(chat,{except}={}){for(const c of clients)if(c.chatId===chat.id&&c!==except)post(c,{type:'chat',chat:view(chat)});historyChanged();}
     function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',stopping:!!p?.stopping,steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
 
@@ -350,7 +352,9 @@
         // A queue that had emptied starts afresh, not paused.
         if(!chat.queue.length)chat.queuePaused=null;
         chat.queue.push({id:uuid(),question,quotes:boxQuotes(chat),tabs:chat.tabs,shots:chat.shots,route:m.route,modelName:m.modelName,...(chat.url?{page:{url:chat.url,title:chat.title}}:{})});
-        chat.quotes=[];chat.live=null;chat.tabs=[];chat.shots=[];chat.draft='';chat.draftClearedAt=now();publish(chat);save();return;
+        chat.quotes=[];chat.live=null;chat.tabs=[];chat.shots=[];
+        if(!m.keepDraft){chat.draft='';chat.draftClearedAt=now();}
+        publish(chat);save();return;
       }
       const last=chat.messages.at(-1),regenerate=m.regenerate===true&&last?.role==='assistant'&&chat.messages.at(-2)?.role==='user';
       // An answer is regenerated only on the page its question was asked on.
@@ -362,7 +366,8 @@
       // Continuing a request that failed partway: the agent is told what it was, to finish only what is missing.
       const resumeOf=m.resume===true?str(chat.messages.slice(0,-1).findLast(x=>x.role==='user'&&!x.resume)?.text,1500):'';
       if(m.resume===true&&!regenerate){const asked=chat.messages.at(-1);if(asked?.role==='user')asked.resume=true;}
-      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],timeline:[],waiting:false};chat.draft='';chat.draftClearedAt=now();chat.notice=null;chat.updated=now();chat.revised=false;
+      chat.pending={id,text:'',stage:'',model:modelName,question,regenerate,started:now(),steps:[],timeline:[],waiting:false};chat.notice=null;chat.updated=now();chat.revised=false;
+      if(!m.queued&&!regenerate&&!m.resume&&!m.approved&&!m.keepDraft){chat.draft='';chat.draftClearedAt=now();}
       if(!m.queued&&!regenerate){chat.quotes=[];chat.live=null;chat.tabs=[];chat.shots=[];}
       if(shots.length)chat.lastShots=shots;
       publish(chat);save();
@@ -669,7 +674,14 @@
         }
         // What is being typed is kept while an answer runs too; a draft typed before the box was last
         // emptied (a question sent or queued) does not come back.
-        case 'draft':if(chat&&!(Number(m.at)<(chat.draftClearedAt||0))){chat.draft=str(m.draft,QUESTION_MAX);if(chat.draft)chat.updated=Math.max(chat.updated,now());save();}return;
+        case 'draft':{
+          if(!chat||Number(m.at)<(chat.draftClearedAt||0))return;
+          const draft=str(m.draft,QUESTION_MAX);
+          if(chat.draft===draft)return;
+          chat.draft=draft;
+          if(draft)chat.updated=Math.max(chat.updated,now());
+          save();historyChanged();return;
+        }
         // Questions paused in the queue go on: the next one is asked now, about the page as it is.
         // The user answers the offer to work on another site. Allowed, the site joins this chat's sites
         // and the work goes on there; declined, what was done stays as it is.
@@ -681,7 +693,7 @@
           if(allow)chat.sites=[...(chat.sites||[]).filter(s=>s!==site),site].slice(-MAX_SITES);
           chat.updated=now();publish(chat);save();
           const question=str(m.question,QUESTION_MAX).trim();
-          if(allow&&question)return ask({chatId:chat.id,question,route:m.route,modelName:m.modelName});
+          if(allow&&question)return ask({chatId:chat.id,question,route:m.route,modelName:m.modelName,keepDraft:true});
           return;
         }
         case 'sync':if(chat)await syncFromCindy(chat);return;
@@ -690,7 +702,7 @@
           const offset=Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0;
           const r=await request({request:{op:'task',id:uuid(),text:'media',context:JSON.stringify({url:m.url,...(offset?{offset}:{})}),source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
           const valid=r?.ok&&typeof r.data==='string'&&/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(r.mimeType);
-          post(client,{type:'media',url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null})});
+          post(client,{type:'media',id:m.id,url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null})});
           return;
         }
         case 'call':{

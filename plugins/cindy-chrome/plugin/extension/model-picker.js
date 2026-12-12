@@ -15,9 +15,9 @@
   // Pi is left out of the side panel for now; plugin (ACP) engines cannot run side panel chats.
   const HIDDEN_ENGINES=new Set(['pi','acp']);
   const COPY={
-    en:{engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
+    en:{effort:'Reasoning effort',engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
       efforts:{none:'Off',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum',ultra:'Ultra'},compact:{xhigh:'Extra',max:'Max'}},
-    'zh-CN':{engine:'引擎',noEngineModels:'这个引擎下还没有可用的模型。',search:'搜索模型…',recent:'最近',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
+    'zh-CN':{effort:'推理强度',engine:'引擎',noEngineModels:'这个引擎下还没有可用的模型。',search:'搜索模型…',recent:'最近',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
       efforts:{none:'关闭',minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高',ultra:'极致'},compact:{}},
   };
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -82,7 +82,7 @@
   // Engines in the order the app's engine bar shows them.
   const ENGINE_ORDER=['cc','codex','antigravity'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
-    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',query='',rows=[];
+    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',rows=[];
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
     const engines=()=>{const all=new Set(rows.filter(r=>r.visible).flatMap(r=>r.engines.map(e=>e.agent)));return [...ENGINE_ORDER.filter(a=>all.has(a)),...[...all].filter(a=>!ENGINE_ORDER.includes(a))];};
     const isPicked=(row,sel=selected())=>!!sel&&sel.agent===engine&&sel.providerId===row.providerId&&sel.modelId===row.modelId;
@@ -103,32 +103,38 @@
       if(sel&&row){
         const {engine:e,effort}=label(sel,row);
         const em=el('span','trigger-engine');em.style.color=ENGINE[e.agent]?.color||'';em.append(engineMark(e.agent,12));box.append(em,el('span','trigger-name',row.name));
+        if(row.remote)box.append(el('span','trigger-device',row.remote.device));
         if(effort)box.append(el('span','trigger-effort',effortText(effort)));
         if(sel.fast){const z=el('span','trigger-bolt');z.append(lucide('zap',13,{fill:true,stroke:1.5}));box.append(z);}
-        box.title=[ENGINE[e.agent]?.title,row.name,row.remote?.device].filter(Boolean).join(' · ');
-      }else box.append(el('span','trigger-name',sel?.label||status.defaultLabel()));
+        box.title=[ENGINE[e.agent]?.title,row.name,row.remote?.device,effort&&effortText(effort),sel.fast&&copy.fast].filter(Boolean).join(' · ');
+      }else{
+        box.title=sel?.label||status.defaultLabel();
+        box.append(el('span','trigger-name',box.title));
+      }
+      box.setAttribute('aria-label',box.title);
+      box.setAttribute('aria-haspopup','dialog');
       const chev=el('span','trigger-chevron');chev.append(lucide('down',14));box.append(chev);
       box.setAttribute('aria-expanded',String(!!host));
     }
 
     // ---- Panel: engine bar, one list (this computer, then each remote computer), configure ----
     function open(){
-      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;query='';rows=catalog(data().models);
+      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;rows=catalog(data().models);
       const sel=selected(),available=engines();engine=sel&&available.includes(sel.agent)?sel.agent:(available.includes('cc')?'cc':available[0]||'cc');
-      host=el('div','mp-host');host.setAttribute('role','dialog');panel=el('div','mp-panel');inner=el('div','mp-inner');
+      host=el('div','mp-host');host.setAttribute('role','dialog');host.setAttribute('aria-label',copy.list);panel=el('div','mp-panel');inner=el('div','mp-inner');
       bar=el('div','mp-engines');bar.setAttribute('role','tablist');bar.setAttribute('aria-label',copy.engine);
       list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
       footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
       inner.append(bar,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
       paintTrigger();draw();place(true);
-      document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
+      document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
     }
     function place(initial){
-      const t=trigger.getBoundingClientRect(),vw=innerWidth,vh=innerHeight,edge=(trigger.closest('form')||trigger).getBoundingClientRect().right;
+      const t=trigger.getBoundingClientRect(),vw=innerWidth,edge=(trigger.closest('form')||trigger).getBoundingClientRect().right;
       const width=Math.max(Math.min(Math.max(300,Math.min(420,vw-24)),vw-16,edge-8),t.width);
-      const bottom=vh-t.top+6,right=Math.max(8,vw-edge);
+      const right=Math.max(8,vw-edge);
       panel.style.width=width+'px';const height=fit();
-      Object.assign(host.style,{right:right+'px',bottom:bottom+'px'});
+      host.style.right=right+'px';
       if(!initial||matchMedia('(prefers-reduced-motion: reduce)').matches){Object.assign(panel.style,{width:width+'px',height:height+'px'});panel.classList.add('settled');settle();return;}
       const p=panel;
       Object.assign(p.style,{width:t.width+'px',height:t.height+'px',borderRadius:t.height/2+'px',transform:`translateY(${t.height+6}px)`});
@@ -139,21 +145,47 @@
       const t=trigger.getBoundingClientRect();list.style.height='auto';
       list.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+'px';
       const gaps=[bar,list].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
-      return Math.min(Math.min(bar.offsetHeight+list.offsetHeight+footer.offsetHeight+gaps,560,innerHeight-120)+2,t.top-6-8);
+      const above=t.top-14,below=innerHeight-t.bottom-14;
+      const height=Math.min(bar.offsetHeight+parseFloat(list.style.height)+footer.offsetHeight+gaps+2,560,Math.max(above,below));
+      host.style.bottom=(above>=height?innerHeight-t.top+6:below-height+8)+'px';
+      return height;
     }
-    function settle(){(list.querySelector('.mp-row.selected')||bar.querySelector('.mp-engine-tab.active'))?.focus({preventScroll:true});scrollToSelected();}
+    function settle(){
+      if(host.contains(document.activeElement))return;
+      (list.querySelector('.mp-row.selected')||bar.querySelector('.mp-engine-tab.active')||list.querySelector('button')||footer.querySelector('button'))?.focus({preventScroll:true});
+      scrollToSelected();
+    }
     function close(){
       if(!host)return;closeFlyout();
-      document.removeEventListener('pointerdown',outside,true);document.removeEventListener('keydown',keys,true);window.removeEventListener('resize',close);
-      const h=host,p=panel,t=trigger.getBoundingClientRect();host=panel=null;
+      document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',outside,true);document.removeEventListener('keydown',keys,true);window.removeEventListener('resize',close);
+      const h=host,p=panel,t=trigger.getBoundingClientRect();
+      h.inert=true;h.style.pointerEvents='none';
+      host=panel=inner=list=bar=footer=glide=glideRow=null;
       p.classList.remove('settled');p.classList.add('closing');Object.assign(p.style,{width:t.width+'px',height:t.height+'px',borderRadius:t.height/2+'px',transform:`translateY(${t.height+6}px)`});
       setTimeout(()=>{h.remove();},matchMedia('(prefers-reduced-motion: reduce)').matches?0:240);
       paintTrigger();
     }
     function outside(e){if(!host)return;if(host.contains(e.target)||trigger.contains(e.target)||flyout?.contains(e.target))return;close();}
     function keys(e){
+      if(e.isComposing||e.keyCode===229)return;
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(flyout){const row=flyout.row;closeFlyout();row?.focus();}else{close();trigger.focus();}return;}
-      const row=e.target.closest?.('.mp-row');if(!row||e.target!==row)return;
+      if(flyout||e.metaKey||e.ctrlKey||e.altKey)return;
+      const tab=e.target.closest?.('.mp-engine-tab');
+      const row=e.target.closest?.('.mp-row');
+      if(!tab&&(!row||e.target!==row))return;
+      if(tab&&e.key==='ArrowDown'){
+        e.preventDefault();(list.querySelector('.mp-row.selected')||list.querySelector('.mp-row'))?.focus();return;
+      }
+      const forward=tab?'ArrowRight':'ArrowDown',backward=tab?'ArrowLeft':'ArrowUp';
+      if([forward,backward,'Home','End'].includes(e.key)){
+        e.preventDefault();
+        const options=Array.from(tab?bar.children:list.querySelectorAll('.mp-row'));
+        const at=options.indexOf(tab||row),step=e.key===forward?1:-1;
+        const index=e.key==='Home'?0:e.key==='End'?options.length-1:(at+step+options.length)%options.length;
+        if(tab)options[index].click();else options[index].focus();
+        return;
+      }
+      if(!row)return;
       if(e.key==='Enter'||e.key===' '){e.preventDefault();row.click();}
       else if(e.key==='ArrowLeft'){e.preventDefault();row.querySelector('.mp-customize')?.click();}
     }
@@ -162,21 +194,24 @@
     function drawBar(){
       bar.replaceChildren();
       for(const a of engines()){
-        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.title||a;
+        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.tabIndex=on?0:-1;b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.title||a;
         const m=el('span','mp-engine-mark');m.append(engineMark(a,13));b.append(m,el('span','mp-engine-label',ENGINE[a]?.label||a));
-        b.onclick=()=>{if(engine===a)return;engine=a;closeFlyout();draw();list.scrollTop=0;scrollToSelected();};bar.append(b);
+        b.onclick=()=>{if(engine===a)return;engine=a;closeFlyout();draw();panel.style.height=fit()+'px';list.scrollTop=0;scrollToSelected();bar.querySelector('.active')?.focus({preventScroll:true});};bar.append(b);
       }
     }
 
     // ---- List ----
-    function matches(row){if(!query.trim())return true;const hay=[row.modelId,row.name,row.description,row.provider].join(' ').toLowerCase().replace(/\s+/g,'');return query.toLowerCase().split(/\s+/).filter(Boolean).every(w=>hay.includes(w));}
     function draw(){
-      if(!host)return;drawBar();list.replaceChildren();glide=null;
-      const d=data(),searching=!!query.trim();
+      if(!host)return;
+      const focus=document.activeElement,anchor=focus.closest('.mp-row')?.dataset.anchor;
+      const onTab=bar.contains(focus),onList=list.contains(focus);
+      const d=data(),available=engines();
+      if(!available.includes(engine))engine=available[0]||'cc';
+      drawBar();list.replaceChildren();glide=glideRow=null;
       if(d.state==='loading'){const n=el('div','mp-empty');n.append(el('span','mp-spinner'),el('span',undefined,copy.loading));list.append(n);return;}
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
-      const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine)&&matches(r));
+      const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine));
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
       // Like the Mac picker: no separate computer heading, each group names its provider and, on the right, its computer.
       const group=items=>{
@@ -187,30 +222,45 @@
       };
       byProvider(shown.filter(r=>!r.remote)).forEach(group);
       byProvider(shown.filter(r=>r.remote)).forEach(group);
-      if(!shown.length)list.append(el('div','mp-empty',searching?copy.noMatch:copy.noEngineModels));
+      if(!shown.length)list.append(el('div','mp-empty',copy.noEngineModels));
       const hl=el('span','mp-glide');list.prepend(hl);glide=hl;
-      if(flyout?.anchor){flyout.row=[...list.querySelectorAll('.mp-row')].find(r=>r.dataset.anchor===flyout.anchor)||null;if(flyout.row)moveGlide(flyout.row);}
-      list.onpointermove=e=>{const rs=[...list.querySelectorAll('.mp-row')];let best=null,dist=1e9;for(const r of rs){const b=r.getBoundingClientRect(),dd=e.clientY<b.top?b.top-e.clientY:e.clientY>b.bottom?e.clientY-b.bottom:0;if(dd<dist){dist=dd;best=r;}}moveGlide(best);};
+      const choices=Array.from(list.querySelectorAll('.mp-row'));
+      const active=choices.find(r=>r.dataset.anchor===anchor)||list.querySelector('.mp-row.selected')||choices[0];
+      if(active)active.tabIndex=0;
+      if(flyout?.anchor){
+        flyout.row=choices.find(r=>r.dataset.anchor===flyout.anchor);
+        if(flyout.row)moveGlide(flyout.row);else closeFlyout();
+      }
+      list.onpointerover=e=>moveGlide(e.target.closest('.mp-row')||flyout?.row||null);
       list.onpointerleave=()=>moveGlide(flyout?.row||null);
-      list.onfocusin=e=>{const r=e.target.closest('.mp-row');if(r&&r.matches(':focus-visible'))moveGlide(r);};
+      list.onfocusin=e=>{
+        const r=e.target.closest('.mp-row');if(!r)return;
+        const current=list.querySelector('.mp-row[tabindex="0"]');
+        if(current!==r){if(current)current.tabIndex=-1;r.tabIndex=0;}
+        if(r.matches(':focus-visible'))moveGlide(r);
+      };
+      if(onList&&active)active.focus({preventScroll:true});
+      else if(onTab||onList)bar.querySelector('.active')?.focus({preventScroll:true});
     }
     let glide=null,glideRow=null;
     function moveGlide(row){
-      if(!glide)return;if(glideRow&&glideRow!==row)glideRow.classList.remove('glided');glideRow=row;
+      if(!glide||glideRow===row)return;
+      glideRow?.classList.remove('glided');glideRow=row;
       if(!row){glide.classList.remove('on');return;}
       row.classList.add('glided');glide.style.transform=`translateY(${row.offsetTop}px)`;glide.style.height=row.offsetHeight+'px';glide.style.left=row.offsetLeft+'px';glide.style.width=row.offsetWidth+'px';glide.classList.add('on');
     }
-    function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r&&list.clientHeight>=r.offsetHeight*3)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
+    function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
 
     function rowEl(row){
       const cfg=rowConfig(row),picked=isPicked(row),e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
-      const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=0;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=row.key;
+      const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=-1;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=row.key;
+      r.setAttribute('aria-label',[row.name,row.remote?.device||row.provider,effort&&effortText(effort)].filter(Boolean).join(' · '));
       const line=el('div','mp-line'),icon=el('span','mp-icon');icon.append(modelMark(row,13));
       const name=el('span','mp-name',row.name);name.title=row.name;line.append(icon,name);
       if(effort){const t=el('span','mp-effort',effortText(effort));t.title=copy.efforts[effort]||effort;line.append(t);}
       if(cfg.fast){const z=el('span','mp-fast');z.append(lucide('zap',12,{fill:true,stroke:1.5}));line.append(z);}
       line.append(el('span','mp-fill'));
-      if(e.efforts.length>=2||e.supportsFastMode){const c=el('button','mp-customize');c.type='button';c.title=copy.customize;c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=ev=>{ev.stopPropagation();openFlyout(r,{kind:'model',cfg,row});};line.append(c);}
+      if(e.efforts.length>=2||e.supportsFastMode){const c=el('button','mp-customize');c.type='button';c.title=copy.customize;r.setAttribute('aria-keyshortcuts','ArrowLeft');c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=ev=>{ev.stopPropagation();openFlyout(r,{kind:'model',cfg,row});};line.append(c);}
       if(picked)line.append(lucide('check',14));
       r.append(line);
       r.onclick=()=>{select(cfg);close();status.done();};
@@ -249,17 +299,18 @@
         else if(recommended)bar.append(el('span',undefined,copy.recommendedSetup));
         else{bar.append(el('span',undefined,copy.customized+' · '));const a=el('button','mp-link',copy.reset);a.type='button';a.onclick=()=>{memory.delete(row.key);apply({providerId:row.providerId,modelId:row.modelId,agent:cfg.agent});memory.delete(row.key);};bar.append(a);}
         card.append(bar);
-        if(!card.contains(document.activeElement))card.querySelector('.mf-thumb,.mf-fast,button')?.focus({preventScroll:true});
+        if(card.isConnected)focusControl();
       }
+      const focusControl=()=> (card.querySelector('.mf-thumb')||card.querySelector('.mf-fast')||card.querySelector('button'))?.focus({preventScroll:true});
       paint();host.append(card);
       const p=panel.getBoundingClientRect(),r=rowNode.getBoundingClientRect(),w=Math.min(264,p.width-16);
       card.style.width=w+'px';card.style.left=Math.max(8,p.left+8)+'px';
       card.style.top=Math.min(Math.max(p.top+8,r.top-12),Math.max(8,p.bottom-card.offsetHeight-8))+'px';
-      moveGlide(rowNode);(card.querySelector('.mf-thumb,.mf-fast,button'))?.focus();
+      moveGlide(rowNode);focusControl();
     }
     function slider(engine,value,onCommit){
       const levels=engine.efforts,box=el('div','mf-slider'),track=el('div','mf-track'),fill=el('div','mf-fill'),thumb=el('div','mf-thumb'),bubble=el('div','mf-bubble');
-      thumb.tabIndex=0;thumb.setAttribute('role','slider');thumb.setAttribute('aria-valuemin','0');thumb.setAttribute('aria-valuemax',String(levels.length-1));
+      thumb.tabIndex=0;thumb.setAttribute('role','slider');thumb.setAttribute('aria-label',copy.effort);thumb.setAttribute('aria-valuemin','0');thumb.setAttribute('aria-valuemax',String(levels.length-1));
       let index=Math.max(0,levels.indexOf(value));
       const ends=el('div','mf-ends');ends.append(el('span',undefined,copy.faster),el('span',undefined,copy.smarter));
       for(let i=1;i<levels.length-1;i++){const dot=el('span','mf-dot');dot.style.left=`calc(${i/(levels.length-1)*100}% )`;track.append(dot);}
@@ -274,7 +325,17 @@
     }
     trigger.addEventListener('mousedown',e=>e.preventDefault());
     trigger.addEventListener('click',()=>host?close():open());
-    return {open,close,refresh(){const was=list?.querySelector('.mp-row');rows=catalog(data().models);paintTrigger();if(host){draw();if(!was&&list.querySelector('.mp-row')&&panel.classList.contains('settled'))panel.style.height=fit()+'px';}},paintTrigger,get isOpen(){return !!host;},resolveName(cfg){const row=cfg&&resolve(cfg);return row?.name;},catalog:()=>rows};
+    function refresh(){
+      rows=catalog(data().models);paintTrigger();
+      if(!host)return;
+      const wasEmpty=!list.querySelector('.mp-row'),top=list.scrollTop;
+      draw();
+      if(panel.classList.contains('settled')){
+        panel.style.height=fit()+'px';
+        if(wasEmpty)settle();else list.scrollTop=top;
+      }
+    }
+    return {open,close,refresh,paintTrigger,get isOpen(){return !!host;},resolveName(cfg){const row=cfg&&resolve(cfg);return row?.name;},catalog:()=>rows};
   }
   globalThis.CindyModelPicker={create,catalog};
 })();
