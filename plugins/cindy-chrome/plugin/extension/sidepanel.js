@@ -1440,7 +1440,7 @@
     const range=sel.getRangeAt(0);if(!list.contains(range.startContainer)||!list.contains(range.endContainer))return null;
     const raw=Q.readQuoteText(sel,range);if(!raw.trim())return null;
     const anchor=Q.getFloatingAnchor(sel,range,quoteBounds());
-    return anchor&&{text:Q.trimQuoteNewlines(raw),...anchor};
+    return anchor&&{text:Q.trimQuoteNewlines(raw),...anchor,listTop:list.scrollTop,listLeft:list.scrollLeft};
   }
   function hidePicked(){picked=null;quoteBar.hidden=true;}
   function showPicked(next){
@@ -1454,7 +1454,10 @@
   // Read once the events of this release are done, so a click that clears the selection comes first.
   document.addEventListener('mouseup',()=>setTimeout(()=>showPicked(readPicked()),0));
   document.addEventListener('selectionchange',()=>{const sel=document.getSelection();if(picked&&(!sel||sel.isCollapsed))hidePicked();});
-  document.addEventListener('scroll',event=>{if(picked)hidePicked();if(tipFor&&event.target.contains(tipFor)&&tipFor.getBoundingClientRect().top!==tipAnchorTop)hideTip();},true);
+  document.addEventListener('scroll',({target})=>{
+    if(picked&&(target!==$('messages')||target.scrollTop!==picked.listTop||target.scrollLeft!==picked.listLeft))hidePicked();
+    if(tipFor&&target.contains(tipFor)&&tipFor.getBoundingClientRect().top!==tipAnchorTop)hideTip();
+  },true);
   addEventListener('resize',()=>{if(picked)hidePicked();if(!tip.hidden)hideTip();});
   quoteBar.addEventListener('mousedown',event=>event.preventDefault());
   addButton.onclick=()=>{if(!picked)return;const text=Q.limitQuoteText(picked.text);document.getSelection()?.removeAllRanges();hidePicked();addQuote(text);};

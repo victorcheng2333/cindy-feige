@@ -457,8 +457,13 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       check('letting go offers "Add to chat" like the app',shown()&&bar().textContent==='添加到对话'&&!!bar().querySelector('svg'),bar()?.outerHTML.slice(0,200));
       {const b=bar().getBoundingClientRect(),end=pick.getClientRects(),edge=end[end.length-1],list=$('messages').getBoundingClientRect(),foot=d().querySelector('footer').getBoundingClientRect();
       check('the button sits where the pick ends, inside the chat and clear of the box',Math.abs((b.left+b.right)/2-Math.min(Math.max(edge.right,b.width/2+8),400-b.width/2-8))<2&&b.top>=list.top&&b.bottom<=foot.top&&(b.bottom<=edge.top||b.top>=edge.bottom),JSON.stringify({b,edge,top:list.top,foot:foot.top}));}
-      $('messages').dispatchEvent(new Event('scroll'));
-      check('scrolling hides the button',!shown(),'');
+      const scroller=$('messages'),atPick=scroller.scrollTop;
+      scroller.dispatchEvent(new Event('scroll'));
+      check('a delayed scroll event at the same position keeps the selection action',shown()&&d().getSelection().toString().length>0);
+      scroller.scrollTop=atPick>0?atPick-1:1;
+      scroller.dispatchEvent(new Event('scroll'));
+      check('scrolling hides the button',scroller.scrollTop!==atPick&&!shown(),'');
+      scroller.scrollTop=atPick;
       await letGo();f.contentWindow.dispatchEvent(new Event('resize'));
       check('resizing hides the button',!shown(),'');
       await letGo();d().getSelection().removeAllRanges();await wait(20);
@@ -523,7 +528,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
       $('question').value='';await submit(f,'L'.repeat(3995));await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: LLL'));await wait(100);
       const longMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1),longRange=d().createRange();longRange.selectNodeContents(longMd);
-      d().getSelection().removeAllRanges();d().getSelection().addRange(longRange);await letGo();bar().querySelector('button').click();await wait(80);
+      d().getSelection().removeAllRanges();d().getSelection().addRange(longRange);await letGo();
+      scroller.dispatchEvent(new Event('scroll'));
+      check('the long quote can still be added after layout settles',shown()&&longMd.isConnected);
+      bar().querySelector('button').click();await wait(80);
       const longQuote=service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1)).quotes[0]?.text||'';
       check('a long pick keeps 4000 characters and an ellipsis',longQuote.length===4001&&longQuote.endsWith('…')&&longQuote.startsWith('Answer to: LLL'),longQuote.length+' '+longQuote.slice(-5));
       for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
