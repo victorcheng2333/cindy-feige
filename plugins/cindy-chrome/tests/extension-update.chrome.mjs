@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 const { chromium } = createRequire(new URL('../../../apps/desktop/package.json', import.meta.url))('playwright-core');
 
-test('a tab-specific Chrome panel defers updates on screen and can update after switching away', { timeout: 25000 }, async t => {
+test('Chrome defers updates on screen, reloads once when idle and restores the same chat', { timeout: 25000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'feige-update-'));
   let context;
   t.after(async () => {
@@ -28,13 +28,12 @@ test('a tab-specific Chrome panel defers updates on screen and can update after 
     'const localFetch = self.fetch.bind(self), clock = Date.now;',
     'self.fetch = (u,o) => String(u).startsWith("chrome-extension://") ? localFetch(u,o) : Promise.reject(Error("offline"));',
     'self.elapsed = 0; Date.now = () => clock() + self.elapsed;',
-    'self.reloads = 0; chrome.runtime.reload = () => { self.reloads++; };',
-    'self.saved = new Promise(resolve => chrome.storage.onChanged.addListener(changes => { if(changes.cindyChats) resolve(); }));',
     'self.hidden = new Promise(resolve => chrome.runtime.onConnect.addListener(p => p.onMessage.addListener(m => {',
     '  if(m.type === "updateIdle" && m.tabId) resolve(m.tabId);',
     '})));',
     'importScripts("background.js");',
-    'self.checkUpdate = async () => { await extensionUpdate.check(); return [extensionUpdate.pending, self.reloads]; };',
+    'self.checkUpdate = async () => { await extensionUpdate.check(); return extensionUpdate.pending; };',
+    'self.bindings = async () => { await chatService.load(); return chatService.updateTabs(); };',
   ].join('\n'));
   writeFileSync(join(extension, 'control.html'), '<button>Show panel</button><script src="control.js"></script>');
   writeFileSync(join(extension, 'control.js'), [
@@ -49,11 +48,20 @@ test('a tab-specific Chrome panel defers updates on screen and can update after 
     args: ['--load-extension=' + extension, '--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'],
   });
   const source = context.pages()[0];
+  await source.goto('chrome://extensions/');
+  const developerMode = source.locator('extensions-toolbar #devMode');
+  if (await developerMode.getAttribute('aria-checked') === 'false') await developerMode.click();
+  assert.equal(await developerMode.getAttribute('aria-checked'), 'true');
   await context.route('https://fixture.test/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Source</title>' }));
   await source.goto('https://fixture.test/ask');
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 10000 });
   const { url, tabId } = await worker.evaluate(async () => {
     const [tab] = await chrome.tabs.query({ url: 'https://fixture.test/ask' });
+    const id = 'existing-chat';
+    const messages = [{ role: 'user', text: 'Saved question' }, { role: 'assistant', text: 'Saved answer' }];
+    await chrome.storage.local.set({ cindyChats: [{ id, url: tab.url, messages }] });
+    await chrome.storage.session.set({ cindyChatTabs: [[tab.id, id]] });
+    self.saved = new Promise(resolve => chrome.storage.onChanged.addListener(changes => { if (changes.cindyChats) resolve(); }));
     return { url: chrome.runtime.getURL('control.html'), tabId: tab.id };
   });
   const control = await context.newPage();
@@ -63,12 +71,30 @@ test('a tab-specific Chrome panel defers updates on screen and can update after 
   await source.bringToFront();
   await source.waitForFunction(() => !document.hidden);
   await worker.evaluate(() => self.saved);
+  const bindings = [[tabId, 'existing-chat', 'https://fixture.test/ask']];
+  assert.deepEqual(await worker.evaluate(() => self.bindings()), bindings);
+  const replacements = [];
+  context.on('serviceworker', next => replacements.push(next));
   writeFileSync(path, JSON.stringify({ ...manifest, version: '0.4.2' }));
-  const check = (elapsed = 0) => worker.evaluate(ms => { self.elapsed += ms; return self.checkUpdate(); }, elapsed);
+  const check = async (elapsed = 0) => [
+    await worker.evaluate(ms => { self.elapsed += ms; return self.checkUpdate(); }, elapsed), replacements.length,
+  ];
   assert.deepEqual(await check(), ['0.4.2', 0]);
   assert.deepEqual(await check(31000), ['0.4.2', 0]);
   await control.bringToFront();
   assert.equal(await worker.evaluate(() => self.hidden), tabId);
   assert.deepEqual(await check(), ['0.4.2', 0]);
-  assert.deepEqual(await check(31000), ['0.4.2', 1]);
+  const replacement = context.waitForEvent('serviceworker', { timeout: 8000 });
+  await worker.evaluate(() => { self.elapsed += 31000; void self.checkUpdate(); });
+  const updated = await replacement;
+  assert.equal(updated.url(), worker.url());
+  assert.equal(await updated.evaluate(() => chrome.runtime.getManifest().version), '0.4.2');
+  assert.deepEqual(await updated.evaluate(() => self.bindings()), bindings);
+  assert.deepEqual(await updated.evaluate(async () => {
+    const { cindyChats } = await chrome.storage.local.get('cindyChats');
+    return cindyChats.find(chat => chat.id === 'existing-chat').messages.map(message => message.text);
+  }), ['Saved question', 'Saved answer']);
+  assert.equal(await updated.evaluate(() => self.checkUpdate()), null);
+  assert.equal(replacements.length, 1);
+  assert.equal(await source.title(), 'Source');
 });
