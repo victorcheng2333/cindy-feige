@@ -2,12 +2,21 @@
 (()=>{
   const groupStyle={title:'Cindy',color:'green'};
   const validId=id=>Number.isSafeInteger(id)&&id>=0;
-  function create({chrome,owned,calls}){
+  const previewLimit=15000;
+  function create({chrome,owned,calls,now=Date.now}){
     const {tabs,windows}=chrome;
     const opening=new Map();
     const activeByWindow=new Map();
     const foregroundClosed=Symbol('foregroundClosed');
     const currentCalls=()=>[...calls()].filter(c=>!c.cancelled&&Object.hasOwn(c,'panelTabId'));
+    function readingCall(sourceId,taskId){
+      const candidates=currentCalls().filter(c=>c.panelTabId===sourceId);
+      const bound=taskId?candidates.filter(c=>c.panelTaskId===taskId):[];
+      if(bound.length===1)return bound[0];
+      if(candidates.length!==1||candidates[0].panelTaskId&&candidates[0].panelTaskId!==taskId)return null;
+      if(taskId)candidates[0].panelTaskId=taskId;
+      return candidates[0];
+    }
     function observe(payload,taskId){
       if(!taskId||payload.guard!==true||payload.own===true||!validId(payload.tabId))return;
       const matches=currentCalls().filter(c=>c.panelTabId===payload.tabId);
@@ -34,6 +43,11 @@
     function detached(id,windowId){
       if(activeByWindow.get(windowId)===id)activeByWindow.delete(windowId);
     }
+    function rearranged(id,change){
+      if(!change.pinned&&change.groupId===undefined)return false;
+      const r=find(id);
+      return !!r?.temporaryRead&&!!r.created&&!r.claimed&&(change.pinned===true||change.groupId!==r.panelGroup);
+    }
     function autoSelected(id,windowId){
       if(!activeByWindow.has(windowId))return false;
       const closed=activeByWindow.get(windowId)===foregroundClosed;
@@ -42,11 +56,63 @@
       const r=find(id);
       return r?.temporaryRead===true&&r.panelWindow===windowId;
     }
+    function observing(id,documentId,url){
+      const r=find(id);
+      if(!r?.temporaryRead||!documentId||r.claimed||!r.actualUrl||url!==r.actualUrl)return;
+      if(r.panelDocument&&r.panelDocument!==documentId)return;
+      r.panelDocument=documentId;
+      r.observed=true;
+    }
+    function activate(id,windowId){
+      const old=activeByWindow.get(windowId);
+      const previous=validId(old)&&old!==id?find(old):null;
+      const auto=autoSelected(id,windowId),time=now();
+      let left=null;
+      if(previous?.previewAt!=null){
+        const duration=time-previous.previewAt;
+        delete previous.previewAt;
+        if(duration<0||duration>=previewLimit)previous.claimed=true;
+        left=previous;
+      }
+      const r=find(id);
+      const preview=r?.temporaryRead===true&&!r.claimed&&r.panelWindow===windowId&&r.observed===true;
+      if(preview){
+        activeByWindow.set(windowId,id);
+        r.previewAt??=time;
+        r.previewed=true;
+      }
+      return {skipClaim:auto||preview,preview,left};
+    }
+    function defer(tab){
+      const r=find(tab.id);
+      if(!r?.temporaryRead||r.previewAt==null||!tab.active||!unchanged(r,tab))return false;
+      r.closeWhenHidden=true;
+      return true;
+    }
+    function remaining(call){
+      if(!call?.readTabs?.size)return [];
+      return [...owned.values()].filter(r=>call.readTabs.has(r.id)&&r.temporaryRead&&r.created&&!r.claimed&&r.panelDocument);
+    }
     function protectedTab(tab){
       const r=find(tab.id);
       if(!r)return false;
-      if(tab.active||!unchanged(r,tab))return true;
+      if(tab.active||r.previewAt!=null||!unchanged(r,tab))return true;
       return r.temporaryRead===true&&(!!tab.pendingUrl||(!!r.actualUrl&&tab.url!==r.actualUrl));
+    }
+    async function canRelease(tab,expected){
+      const r=find(tab.id);
+      if((expected&&r!==expected)||protectedTab(tab))return false;
+      if(!r?.temporaryRead)return !expected;
+      if(!r.panelDocument)return !expected&&!r.previewed;
+      if(tab.status!=='complete'||!chrome.webNavigation?.getFrame)return false;
+      const frame=await chrome.webNavigation.getFrame({tabId:tab.id,frameId:0}).catch(()=>null);
+      if(frame?.documentId!==r.panelDocument||frame.url!==r.actualUrl||frame.errorOccurred)return false;
+      if(r.previewed){
+        const state=await tabs.sendMessage(tab.id,{type:'cindy-preview-check'},{documentId:r.panelDocument}).catch(()=>null);
+        if(state?.untouched!==true)return false;
+      }
+      const current=await tabs.get(tab.id).catch(()=>null);
+      return !!current&&current.status==='complete'&&find(tab.id)===r&&!protectedTab(current);
     }
     async function discardLoadError(tab,remove){
       const r=opening.get(tab.id);
@@ -54,6 +120,7 @@
       const safe=t=>!!t&&opening.get(t.id)===r&&unchanged(r,t)&&!t.active&&t.status==='complete'&&!t.pendingUrl&&t.url===tab.url;
       const failedDocument=async()=>{
         const frame=await chrome.webNavigation.getFrame({tabId:tab.id,frameId:0}).catch(()=>null);
+        if(frame?.url===tab.url&&frame.documentId)r.panelDocument??=frame.documentId;
         return frame?.errorOccurred&&frame.url===tab.url?frame.documentId:null;
       };
       if(!safe(tab))return false;
@@ -66,7 +133,11 @@
     }
     function claim(id){
       const r=find(id);
-      if(r)r.claimed=true;
+      if(r){
+        r.claimed=true;
+        delete r.previewAt;
+        delete r.closeWhenHidden;
+      }
       return !!r;
     }
     async function liveGroup(windowId){
@@ -127,13 +198,18 @@
       if(!origin||origin.incognito||!validId(origin.windowId))return null;
       const win=await windows.get(origin.windowId).catch(()=>null);
       if(win?.type!=='normal')return null;
+      const temporaryRead=payload.temporaryRead===true;
+      const call=temporaryRead?readingCall(sourceId,taskId):null;
       let tab;
       try{tab=await tabs.create({windowId:win.id,active:false,url:payload.url});}
       catch(error){
         if(error?.message===`No window with id: ${win.id}.`)return null;
         throw error;
       }
-      const temporaryRead=payload.temporaryRead===true;
+      if(call){
+        (call.readTabs??=new Set()).add(tab.id);
+        try{call.onTabOpened?.(call.readTabs.size);}catch{}
+      }
       if(temporaryRead&&!activeByWindow.has(win.id))activeByWindow.set(win.id,origin.active?origin.id:undefined);
       const placement={id:tab.id,panelWindow:win.id,panelGroup:tab.groupId,claimed:!!tab.active,temporaryRead};
       opening.set(tab.id,placement);
@@ -145,7 +221,7 @@
       opening.delete(id);
       return placement;
     }
-    return {open,observe,claim,take,removed,detached,autoSelected,protectedTab,discardLoadError,styleExisting,upgradeGroups};
+    return {open,observe,claim,take,removed,detached,rearranged,autoSelected,observing,activate,defer,remaining,canRelease,protectedTab,discardLoadError,styleExisting,upgradeGroups};
   }
   globalThis.CindyAgentTabs={create};
 })();

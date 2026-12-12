@@ -958,18 +958,23 @@
     if(markedTitle!==undefined&&document.title===markedTitle)document.title=originalTitle;
     originalTitle=markedTitle=undefined;
   }
-  const takeoverEvents=['pointerdown','keydown','wheel'];
-  function tookOver(e){
-    if(!e.isTrusted||!openedByCindy||e.target===agentMark)return;
+  const takeoverEvents=['pointerdown','keydown','wheel','beforeinput','input'];
+  function keepTab(){
     userClaimed=true;clearOpenedTitle();openedMark?.remove();openedMark=null;
     for(const type of takeoverEvents)document.removeEventListener(type,tookOver,true);
+  }
+  function tookOver(e){
+    if(!e.isTrusted||!openedByCindy||e.target===agentMark)return;
+    keepTab();
     sendMessage({type:'cindy-user-took-over'}).catch(()=>{});
   }
   async function showOpenedMark(){
     if(disposed||userClaimed)return;
+    const first=!openedByCindy;
     openedByCindy=true;updateOpenedTitle();
     if(!openedTitleObserver&&document.head){openedTitleObserver=new MutationObserver(updateOpenedTitle);openedTitleObserver.observe(document.head,{subtree:true,childList:true,characterData:true});}
     for(const type of takeoverEvents)document.addEventListener(type,tookOver,{capture:true,passive:true,signal:lifecycle.signal});
+    if(first&&!inFrame)sendMessage({type:'cindy-observing-tab'}).catch(()=>{});
     const copy=await agentStrings();
     if(disposed||userClaimed||openedMark?.isConnected)return;
     openedMark=el('div');openedMark.setAttribute('data-cindy-agent-tab','');
@@ -1041,6 +1046,8 @@
   }
   globalThis.CindyAgentCursor={go:cursorGo};
   function onRuntimeMessage(m,_sender,reply){if(!runtimeReady())return;if(m?.type==='cindy-agent-mark'&&_sender.id===api.runtime.id){markAgent(m.hidden===true,m.clear===true,m.opened===true,m.ms).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}if(m?.type==='cindy-learning-progress'){if(_sender.id===api.runtime.id)progressHandlers.get(m.id)?.(m.progress);return;}// Side panel page commands use their own type: older page scripts open their panel for any unknown cindy-ui action.
+    if(m?.type==='cindy-tab-kept'&&_sender.id===api.runtime.id&&!inFrame){keepTab();reply({ok:true});return;}
+    if(m?.type==='cindy-preview-check'&&_sender.id===api.runtime.id&&!inFrame){reply({untouched:openedByCindy&&!userClaimed&&!disposed&&document.activeElement?.tagName!=='IFRAME'});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='selection'){selectionFollowed=true;reportedSelection=pageSelectionText();reply({text:reportedSelection});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='unwatch'){selectionFollowed=false;clearTimeout(selectionReportTimer);reportedSelection='';reply({ok:true});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&['state','translate'].includes(m.action)){pageCommand(m.action).then(r=>{if(!disposed)reply(r);},e=>{if(!disposed)reply({ok:false,error:e?.message||String(e)});});return true;}

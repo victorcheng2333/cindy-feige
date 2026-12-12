@@ -226,9 +226,10 @@ async function markAgentOpened(tabId) {
   quietly(() => chrome.action.setBadgeText({tabId,text:'AI'}));
   sendMarkMessage(tabId,() => agentTabs.has(tabId) && {type:'cindy-agent-mark',opened:true});
 }
-async function userTookOver(tabId) {
+async function userTookOver(tabId,fromPage=false) {
   const claimed=panelWork.claim(tabId);
   if (!(await loadAgentTabs()).delete(tabId)&&!claimed) return;
+  if(claimed&&!fromPage)quietly(()=>chrome.tabs.sendMessage(tabId,{type:'cindy-tab-kept'},TOP_FRAME));
   await saveAgentTabs();
   for (const rec of owned.values()) if (rec.id === tabId) rec.claimed = true;
   await remember();
@@ -865,6 +866,15 @@ async function canCloseIdleTab(tab) {
   const win = await chrome.windows.get(tab.windowId).catch(() => null);
   return win?.state === 'minimized';
 }
+async function releaseTemporaryRead(record){
+  if(!record?.temporaryRead||record.claimed||!record.created)return;
+  const tab=await getTab(record.id);
+  if(!tab||panelWork.defer(tab)||panelWork.protectedTab(tab))return;
+  if(await removeTabSafely(tab,current=>panelWork.canRelease(current,record)))await release(record.id);
+}
+async function finishPanelReads(call){
+  for(const record of panelWork.remaining(call))await quietly(()=>releaseTemporaryRead(record));
+}
 async function closeOwned(url) {
   if (pageJobActive) return false;
   const rec = owned.get(url); if (!rec) return true;
@@ -878,7 +888,7 @@ async function closeOwned(url) {
     try {
       const removed = await removeTabSafely(tab, async current =>
         !pageJobActive && owned.get(url) === rec && Date.now()-rec.used > 600000 &&
-        rec.created && !rec.claimed && current.url === rec.actualUrl && await canCloseIdleTab(current));
+        rec.created && !rec.claimed && current.url === rec.actualUrl && await canCloseIdleTab(current) && await panelWork.canRelease(current));
       if (!removed) return false;
     } catch {return false;}
   }
@@ -902,7 +912,11 @@ chrome.tabs.onDetached?.addListener((id,info)=>{
   restore.then(()=>{if(panelWork.claim(id))return userTookOver(id);}).catch(()=>{});
 });
 chrome.tabs.onActivated.addListener(({tabId,windowId}) => {
-  if(panelWork.autoSelected(tabId,windowId))return;
+  const {skipClaim,preview,left}=panelWork.activate(tabId,windowId);
+  if(left?.claimed)quietly(()=>userTookOver(left.id));
+  else if(left?.closeWhenHidden)quietly(()=>releaseTemporaryRead(left));
+  if(preview||left)quietly(remember);
+  if(skipClaim)return;
   restore.then(async () => {
     if(panelWork.claim(tabId)){await userTookOver(tabId);return;}
     const records=[...owned.values()].filter(rec=>rec.id===tabId&&!rec.claimed);
@@ -1688,8 +1702,11 @@ async function tabAction(job,tab,policy) {
     return {ok:true,execution:'executed',tabId:tab.id,handoff:true};
   }
   if (job.action === 'close') {
-    const removed=!panelWork.protectedTab(tab)&&await removeTabSafely(tab,current=>!panelWork.protectedTab(current));
-    if(!removed)return fail('USER_WINDOW','The tab was closed or taken over by the user. Do not close it again.');
+    const removed=!panelWork.protectedTab(tab)&&await removeTabSafely(tab,current=>panelWork.canRelease(current));
+    if(!removed){
+      if(panelWork.defer(tab))return fail('USER_WINDOW','The page is visible. It can close automatically after a brief preview. Do not retry.');
+      return fail('USER_WINDOW','The tab could not be safely closed. It may have been used, moved, pinned, regrouped or changed. Do not retry.');
+    }
     await release(tab.id);
     return {ok:true,execution:'executed',tabId:tab.id};
   }
@@ -2406,6 +2423,7 @@ async function learningRequest(message,sender) {
       }
       // One Cindy task per side panel chat, whichever tab or page it continues on.
       call.panelTabId=page?.id??message.tabId??null;
+      if(typeof message.onTabOpened==='function')call.onTabOpened=message.onTabOpened;
       request.view='page-chat:'+message.chatId;
     }
     // "Continue in Cindy" shows that chat's own task in the app.
@@ -2458,7 +2476,10 @@ async function learningRequest(message,sender) {
       await checkCurrent();
       let result;
       try{result=await learningFetch(target,'/learning/result',{id},()=>checkCurrent(),deadline);}catch(error){await renew(error);continue;}
-      if(result.done)return result.result;
+      if(result.done){
+        if(call.readTabs?.size)quietly(()=>finishPanelReads(call));
+        return result.result;
+      }
       // While the run waits for the user's answer, this request waits too without using up its time,
       // for as long as the task itself allows (half an hour).
       {const at=Date.now();if(result.progress?.waiting===true&&waited<30*60*1000){deadline+=at-tick;waited+=at-tick;}tick=at;}
@@ -2590,8 +2611,12 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.type==='cindy-agent-tab'&&sender.tab?.id!=null) {
     loadAgentTabs().then(set=>reply({opened:set.has(sender.tab.id)}),()=>reply({opened:false}));return true;
   }
+  if(message?.type==='cindy-observing-tab'&&sender.frameId===0&&sender.tab?.id!=null){
+    panelWork.observing(sender.tab.id,sender.documentId,sender.url);
+    reply({ok:true});return;
+  }
   if(message?.type==='cindy-user-took-over'&&sender.tab?.id!=null) {
-    userTookOver(sender.tab.id).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
+    userTookOver(sender.tab.id,true).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;
   }
   if(message?.type==='cindy-open-agent-task'&&sender.frameId===0&&sender.tab?.id!=null) {
     openAgentTask(sender.tab.id).then(reply,()=>reply({ok:false,error:'OPEN_TASK_FAILED'}));return true;
@@ -2632,6 +2657,7 @@ async function openOnTab(tabId,action='open') {
   } finally {chrome.tabs.onUpdated?.removeListener(navigated);}
 }
 chrome.tabs.onUpdated?.addListener((tabId,change)=>{
+  if(panelWork.rearranged(tabId,change))quietly(()=>userTookOver(tabId));
   if(change.status==='complete')remarkLoadedTab(tabId);
   if(change.status==='loading'||change.url) {
     // Navigation/refresh replaces the document that could not receive the click. Cindy's own badge stays.

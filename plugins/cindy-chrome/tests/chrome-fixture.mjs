@@ -11,7 +11,7 @@ export async function launchTabFixture(t, styled = false, { withContent = false 
   const dir = mkdtempSync(join(tmpdir(), 'feige-tabs-'));
   const server = createServer((request, response) => {
     if (request.url.startsWith('/offline')) return request.socket.destroy();
-    response.writeHead(200, { 'Content-Type': 'text/html' });
+    response.writeHead(request.url.startsWith('/missing') ? 404 : 200, { 'Content-Type': 'text/html' });
     response.end('<title>Channel</title><p>Channel ' + (request.url.match(/^\/channel-(\d+)$/)?.[1] || 'index') + '</p><p>' + 'Fixture '.repeat(42) + '</p>');
   });
   let context;
@@ -45,7 +45,13 @@ export async function launchTabFixture(t, styled = false, { withContent = false 
     '};',
     'importScripts("background.js");',
     'self.runFixtureJob = (action, payload, taskId="fixture") => handle({action, payload, taskId, id:crypto.randomUUID()}, MyBrowserPolicy.defaults(), {base:"https://fixture.test"});',
-    'self.panelSource = tabId => learningCalls.set("fixture", {panelTabId:tabId});',
+    'self.openEvents = [];',
+    'self.panelSource = (tabId, key="fixture") => { learningCalls.set(key, {panelTabId:tabId,onTabOpened:n=>self.openEvents.push([key,n])}); };',
+    'self.endFixtureTurn = async (key="fixture") => {',
+    '  const call = learningCalls.get(key);',
+    '  learningCalls.delete(key);',
+    '  await finishPanelReads(call);',
+    '};',
     'self.upgradeFeige = async previous => panelWork.upgradeGroups(previous, await loadAgentTabs());',
     'self.runIdleCleanup = async id => {',
     '  const record = [...owned.values()].find(entry => entry.id === id);',

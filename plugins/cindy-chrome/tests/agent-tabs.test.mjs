@@ -7,7 +7,7 @@ const policy=createRequire(import.meta.url)('../plugin/extension/policy.js');
 const url='https://example.test/article';
 const request={guard:true,sourceTabId:1,url};
 
-function fixture({mode,permission=true,calls=[]}={}){
+function fixture({mode,permission=true,calls=[],now}={}){
   const owned=new Map(),tabs=new Map(),groups=new Map(),events=[];
   let groupId=100;
   for(const id of [1,2])tabs.set(id,{id,windowId:id*10,active:true,groupId:-1});
@@ -37,7 +37,7 @@ function fixture({mode,permission=true,calls=[]}={}){
       update:async(id,update)=>{Object.assign(groups.get(id),update);events.push(['update',id]);},
     }:undefined,
   };
-  const router=CindyAgentTabs.create({chrome,owned,calls:()=>calls});
+  const router=CindyAgentTabs.create({chrome,owned,calls:()=>calls,now});
   async function open(payload=request,task='a'){
     const tab=await router.open(payload,task);
     if(!tab)return null;
@@ -177,6 +177,65 @@ test('a temporary page that started navigating cannot be closed as the original 
   assert.equal(f.router.protectedTab({...tab,pendingUrl:url+'/next'}),true);
   assert.equal(f.router.protectedTab({...tab,url:url+'/next'}),true);
   assert.equal(f.router.protectedTab(tab),false);
+});
+
+test('brief previews release only observed temporary reads and keep a longer look',async()=>{
+  for(const ms of [0,14999,15000,60000,-1]){
+    let time=1000;
+    const f=fixture({now:()=>time});
+    const tab=await f.open({...request,temporaryRead:true});
+    const record=f.owned.get(tab.id);
+    Object.assign(record,{actualUrl:url,created:true});
+    f.router.observing(tab.id,'first',url);
+    const began=f.router.activate(tab.id,10);
+    assert.equal(began.preview,true);
+    assert.equal(f.router.protectedTab({...tab,active:true}),true);
+    assert.equal(f.router.defer({...tab,active:true}),true);
+    time+=ms;
+    const {left}=f.router.activate(1,10);
+    assert.equal(left,record);
+    assert.equal(left.closeWhenHidden,true);
+    assert.equal(f.router.protectedTab(tab),ms<0||ms>=15000,String(ms));
+  }
+});
+
+test('preview cleanup verifies the same document, tab, interaction state and final focus',async()=>{
+  for(const which of ['safe','document','no-observer','clicked','focus','replaced','unknown','request']){
+    const f=fixture(),tab=await f.open({...request,temporaryRead:true}),record=f.owned.get(tab.id);
+    Object.assign(record,{actualUrl:url,created:true});
+    tab.status='complete';
+    f.router.observing(tab.id,'first',url);
+    f.router.activate(tab.id,10);f.router.activate(1,10);
+    f.chrome.webNavigation={getFrame:async()=>({documentId:which==='document'?'second':'first',url})};
+    f.chrome.tabs.sendMessage=async(id,message,options)=>{
+      assert.equal(id,tab.id);
+      assert.deepEqual(options,{documentId:'first'});
+      if(which==='no-observer')throw Error('closed');
+      if(which==='clicked')f.router.claim(id);
+      if(which==='focus')tab.active=true;
+      if(which==='replaced')f.owned.delete(id);
+      return {untouched:which!=='unknown'};
+    };
+    assert.equal(await f.router.canRelease(tab,which==='request'?{...record}:record),which==='safe',which);
+  }
+});
+
+test('end-of-turn cleanup and page counts are isolated even when conversations share a source',async()=>{
+  const counts=[],first={panelTabId:1,panelTaskId:'a',onTabOpened:n=>counts.push(n)},second={panelTabId:1,panelTaskId:'b'};
+  const f=fixture({calls:[first,second]});
+  const open=async task=>{
+    const tab=await f.open({...request,temporaryRead:true},task);
+    Object.assign(f.owned.get(tab.id),{actualUrl:url,created:true,panelDocument:'doc'+tab.id});
+    return tab.id;
+  };
+  const a=await open('a'),b=await open('b'),a2=await open('a');
+  await open('unrelated');await f.open();
+  assert.deepEqual(counts,[1,2]);
+  assert.deepEqual(f.router.remaining(first).map(r=>r.id),[a,a2]);
+  assert.deepEqual(f.router.remaining(second).map(r=>r.id),[b]);
+  f.router.claim(a2);f.owned.delete(a);
+  assert.deepEqual(f.router.remaining(first),[]);
+  assert.deepEqual(f.router.remaining(second).map(r=>r.id),[b]);
 });
 
 test('lost groups recover without a second open, and a group failure leaves the page intact',async()=>{
