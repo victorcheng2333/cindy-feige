@@ -4,14 +4,16 @@
 <pre id="result">RUNNING</pre>
 <script>
 'use strict';
-const checks=[],requests=[];
+const checks=[],requests=[],installs=[];
 const check=(name,ok,detail='')=>checks.push((ok?'ok ':'FAIL ')+name+(ok?'':' '+JSON.stringify(detail)));
 let connected=true;
+const directory='/test/Library/Application Support/Cindy/local-plugins/my-browser/extension';
 window.FixtureChannel=class{
-  postMessage({id,type}){
+  postMessage({id,type,browser,mode}){
     requests.push(type);
+    if(type==='install-request')installs.push({browser,mode});
     const result=type==='status-request'?{
-      ok:true,version:'1.2.3',extension_connected:connected,extension_dir:'/test/bundled/extension',
+      ok:true,version:'1.2.3',extension_connected:connected,extension_dir:directory,
       clients:connected?[{id:'profile-a',browser:'chrome',connected:true,version:'2.3.4'}]:[],
       installation:{browsers:[{browser:'chrome',installed:true,published:true,supported:true}]}
     }:{ok:true,remoteRoutes:true};
@@ -24,18 +26,23 @@ window.FixtureChannel=class{
   try{
     const loaded=new Promise(resolve=>{frame.onload=resolve;});
     const html=await (await fetch('/plugin/settings.html')).text();
-    const stubs='<base href="/plugin/"><script>window.BroadcastChannel=parent.FixtureChannel;window.fetch=async path=>({ok:true,json:async()=>({context:{locale:"zh-CN"}})});<\/script>';
-    frame.srcdoc=html.replace('<head>','<head>'+stubs);
+    const stubs='<base href="/plugin/"><script>window.BroadcastChannel=parent.FixtureChannel;Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{parent.copiedPath=text;}}});window.fetch=async path=>({ok:true,json:async()=>({context:{locale:"zh-CN"}})});<\/script>';
+    const settings=html.replace('<head>','<head>'+stubs);
+    frame.srcdoc=settings;
     document.body.append(frame);await loaded;
     const doc=frame.contentDocument,q=selector=>doc.querySelector(selector);
     for(let i=0;i<300&&!q('#dot.ready');i++)await new Promise(resolve=>setTimeout(resolve,20));
     check('Feige identifies the plugin and browser versions separately',q('h1').textContent==='Cindy for Chrome · Feige'&&q('.version').textContent==='插件 v1.2.3'&&q('.profile')?.textContent.includes('扩展 v2.3.4'));
     check('connected users are not prompted to install a second extension',!!q('#dot.ready')&&!q('#store').open&&!q('#developer').open&&!q('#store-steps').checkVisibility());
     q('#developer > summary').click();
-    check('the independent checkout is explained before the bundled copy',q('#developer').innerText.includes('plugin/extension')&&!q('#extdir').checkVisibility());
-    q('#bundled summary').click();
-    check('the bundled path is still available on request',q('#extdir').checkVisibility()&&q('#extdir').value==='/test/bundled/extension');
-    const profile=q('.profile'),button=q('#dev-reload');
+    check('Feige directs everyday users to the installed copy',q('#developer').innerText.includes('随插件安装')&&!q('#developer').innerText.includes('plugin/extension'));
+    check('the installed folder can be copied without a second disclosure',q('#extdir').checkVisibility()&&q('#extdir').value===directory&&q('label[for=extdir]')&&!q('#copy').disabled);
+    const field=q('#extdir');
+    check('the complete directory stays readable at 390px',field.scrollWidth<=field.clientWidth+1&&field.scrollHeight<=field.clientHeight+1);
+    q('#copy').click();await Promise.resolve();
+    check('copy uses the exact installed path and gives feedback beside it',window.copiedPath===directory&&q('#copy-hint').textContent==='已复制');
+    const profile=q('.profile'),button=q('#dev-open');
+    check('there is one action to open extension management and the bundled folder',q('#developer').querySelectorAll('button:not(#copy)').length===1&&button.textContent.includes('目录'));
     button.focus();
     await frame.contentWindow.refresh({silent:true});
     check('an unchanged poll preserves focus and the browser list',q('.profile')===profile&&doc.activeElement===button&&!!q('#dot.ready'),[profile===q('.profile'),doc.activeElement?.id,q('#dot').className,requests]);
@@ -43,6 +50,17 @@ window.FixtureChannel=class{
     q('#store summary').click();
     check('the alternative store route remains available after disconnect',!!q('#dot.waiting')&&q('#store-steps').checkVisibility()&&q('.browser-card button')?.disabled===false);
     check('viewing setup and refreshing never starts an installation',!requests.includes('install-request'));
+    q('#store summary').click();
+    button.click();
+    for(let i=0;i<100&&!q('#install-hint').textContent;i++)await new Promise(resolve=>setTimeout(resolve,10));
+    check('the local action only opens the selected browser and the installed copy',installs.length===1&&installs[0].mode==='developer'&&installs[0].browser==='chrome');
+    check('local setup feedback is visible when the store route is closed',q('#install-hint').checkVisibility()&&q('#install-hint').textContent.includes('无需重新安装'));
+    const reloaded=new Promise(resolve=>{frame.onload=resolve;});
+    frame.srcdoc=settings;
+    await reloaded;
+    for(let i=0;i<300&&!frame.contentDocument.querySelector('#dot.waiting');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    const fresh=frame.contentDocument;
+    check('a disconnected first visit shows the local path and leaves the store closed',fresh.getElementById('developer').open&&fresh.getElementById('extdir').checkVisibility()&&!fresh.getElementById('store').open&&installs.length===1);
   }catch(error){check('settings suite ran '+error.message,false);}
   finally{frame.remove();}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');

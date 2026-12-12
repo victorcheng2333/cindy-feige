@@ -43,7 +43,9 @@ The on-demand workflow manual is `manual/browser/MANUAL.md`. Parameter names and
 | Edge | Shared Chromium extension, separate store artifact and profile routing | Protocol and Windows launcher tests; no real Windows/Edge device verification yet. |
 | Safari | WebExtension adapter + generated macOS container app | Universal arm64/x86_64 Release build and identity-pairing tests; no signed consumer installation or real Safari extension execution yet. |
 
-For independent updates, load the trusted Feige checkout’s `plugin/extension` folder in Chrome. A bundled copy is available in the plugin settings and follows plugin updates. The official store installation is a separate option. Check the running version in the side panel settings. An update can load after the panel closes or after all its tabs have been inactive for at least 30 seconds. Active work, unsent content and pending approvals defer automatic updates.
+For everyday use, keep the extension installed with the local Forge plugin. In the plugin settings, choose **Set up Feige → Open extensions and folder**. Load that folder once in Chrome. Keep only one extension enabled in each browser profile. The side panel settings show the running version. When the loaded folder receives an update, close the panel or leave its tabs in the background for at least 30 seconds. Active work, unsent content and pending approvals delay the reload.
+
+Use a separate test profile for a development checkout. A freshly opened panel can pick up edited files while the previous background worker is still running. Changes in the repository do not update the installed copy.
 
 Safari still requires a store release or signed/notarized app, neither configured yet. Chrome Web Store installation uses the published extension identity and receives browser-managed updates. Official extension identities connect automatically after their key challenge succeeds; no connection button or pairing dialog is required. Existing custom identity bindings remain usable; new unknown identities are not automatically trusted. Developer installations remain separate and should keep only one copy.
 
