@@ -28,6 +28,7 @@ import { UsageWidgetBridge } from '@/widgets/UsageWidgetBridge';
 import { AgentActivityBridge } from '@/widgets/AgentActivityBridge';
 import { ShortcutsForegroundBridge, ShortcutsRuntimeBridge } from '@/shortcuts/ShortcutsBridge';
 import { HandheldModeBridge } from '@/handheld/HandheldModeBridge';
+import { DeferredStartupMount } from '@/session/useDeferredStartupMount';
 import {
   DarkTheme as NavigationDarkTheme,
   DefaultTheme as NavigationLightTheme,
@@ -331,7 +332,9 @@ function NavigationGate() {
   return (
     <NavigationThemeProvider value={navigationTheme}>
       <IncomingShareBridge />
-      <ShortcutsForegroundBridge />
+      <DeferredStartupMount waitForSplash={false}>
+        <ShortcutsForegroundBridge />
+      </DeferredStartupMount>
       {Platform.OS === 'android' ? (
         <StatusBar style={statusBarStyle} />
       ) : null}
@@ -473,6 +476,20 @@ function PrecreatedWorktreeRecoveryBridge() {
   return null;
 }
 
+function DeferredStartupBridges() {
+  return (
+    <DeferredStartupMount>
+      <CarPlayCompanionBridge />
+      <WatchVoiceBridge />
+      <RemoteHistoryPrefetchBridge />
+      <UsageWidgetBridge />
+      <AgentActivityBridge />
+      <ShortcutsRuntimeBridge />
+      <HandheldModeBridge />
+    </DeferredStartupMount>
+  );
+}
+
 function RootAfterUpdateChannel({ channel }: { channel: UpdateChannel }) {
   const otaReady = useStartupOtaGate(channel);
   const credentialsReadable = useLockedLaunchGate();
@@ -496,18 +513,12 @@ function RootAfterUpdateChannel({ channel }: { channel: UpdateChannel }) {
       <DeviceLinkProvider>
         <JPushDeviceBridge />
         <NotificationActionBridge />
-        <CarPlayCompanionBridge />
-        <WatchVoiceBridge />
         <TaskBadgeBridge />
         <PeerFileTransport />
         <PrecreatedWorktreeRecoveryBridge />
         <MobileOutboxBridge />
-        <RemoteHistoryPrefetchBridge />
-        <UsageWidgetBridge />
-        <AgentActivityBridge />
-        <ShortcutsRuntimeBridge />
         <StructuredDiagnosticsBridge />
-        <HandheldModeBridge />
+        <DeferredStartupBridges />
         <RootErrorBoundary fallback={renderErrorFallback}>
           <NavigationGate />
         </RootErrorBoundary>

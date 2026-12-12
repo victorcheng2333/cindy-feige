@@ -1,3 +1,4 @@
+import { isHandledImTask } from '@cindy/maker-shared/live-task-priority';
 import { useRemoteProjectKeyScope } from '@/features/device-link/remoteProjectAliases';
 import { readBindingActionState } from './lib/sessionBindingAction';
 import { projectKeyForDeepLink } from '../../../shared/projectKeys';
@@ -73,7 +74,7 @@ import { SidebarRailNavigation, SidebarTopNav } from '@/components/sidebar/Sideb
 import { SidebarFilterPopover, type SidebarPluginHarness } from './sidebar/SidebarFilterPopover';
 import { PluginSessionCatalog } from './sidebar/PluginSessionIcon';
 import { matchesPluginSessionSource } from '@cindy/maker-shared/mcp-apps';
-import { useAgentIslandActivity, useAgentIslandActivityMap } from '@/state/agentIslandActivity';
+import { useAgentIslandActivity, useUnreadPluginPageIds } from '@/state/agentIslandActivity';
 import { MainListScopeHeader } from './sidebar/MainListScopeHeader';
 import { aggregateDeviceLamps } from './sidebar/deviceChips';
 import { DeviceLampsContext } from './sidebar/deviceLampsContext';
@@ -738,12 +739,13 @@ export function CCAgentSidebarUpper() {
     [searchProjectSessions, hiddenProjectKeys, projectKeyScope],
   );
   const chatAttentionNotifications = useSessionAttentionSnapshot();
-  const activityBySession = useAgentIslandActivityMap();
-  const rawAttentionNotifications = useMemo(() => {
-    const unread = allSessionsForAttention.filter(session =>
-      session.source === 'plugin-page' && activityBySession.get(session.id)?.attention).map(session => session.id);
-    return unread.length ? new Set([...chatAttentionNotifications, ...unread]) : chatAttentionNotifications;
-  }, [activityBySession, allSessionsForAttention, chatAttentionNotifications]);
+  const unreadPluginPageIds = useUnreadPluginPageIds(allSessionsForAttention);
+  const rawAttentionNotifications = useMemo(
+    () => unreadPluginPageIds.length
+      ? new Set([...chatAttentionNotifications, ...unreadPluginPageIds])
+      : chatAttentionNotifications,
+    [unreadPluginPageIds, chatAttentionNotifications],
+  );
   const orcaLeadWorkerAttention = useOrcaLeadWorkerAttention();
   const attentionNotifications = useMemo(
     () => mergeOrcaLeadNotifications(rawAttentionNotifications, orcaLeadWorkerAttention),
@@ -967,6 +969,7 @@ export function CCAgentSidebarUpper() {
               <ExpandedView
                 sessionsHook={sessionsHook}
                 allSessionsForAttention={allSessionsForAttention}
+                unreadPluginPageIds={unreadPluginPageIds}
                 allSessionsForNotification={allSessionsForAttentionRaw}
                 remoteSessionsForNotification={remoteProjectSessionsRaw}
                 navigate={navigate}
@@ -1021,6 +1024,7 @@ type SessionsHook = ReturnType<typeof useCCSessions>;
 interface ExpandedProps {
   sessionsHook: SessionsHook;
   allSessionsForAttention: Session[];
+  unreadPluginPageIds: readonly string[];
   allSessionsForNotification: Session[];
   remoteSessionsForNotification: Session[];
   navigate: ReturnType<typeof useNavigate>;
@@ -1065,6 +1069,7 @@ const CONFIRM_INITIAL: ConfirmState = {
 function ExpandedView({
   sessionsHook,
   allSessionsForAttention,
+  unreadPluginPageIds,
   allSessionsForNotification,
   remoteSessionsForNotification,
   navigate,
@@ -1405,15 +1410,12 @@ function ExpandedView({
         : new Map([...remoteScheduleIndex, ...scheduleSessionIndex]),
     [scheduleSessionIndex, remoteScheduleIndex],
   );
-  const activityBySession = useAgentIslandActivityMap();
   const sidebarNotifications = useMemo(() => {
     const withOrcaLeads = mergeOrcaLeadNotifications(notifications, orcaLeadWorkerAttention);
-    const unreadPages = allSessionsForAttention.filter(session =>
-      session.source === 'plugin-page' && activityBySession.get(session.id)?.attention).map(session => session.id);
-    if (unreadScheduleSessionIds.size === 0 && !unreadPages.length) return withOrcaLeads;
-    return new Set([...withOrcaLeads, ...unreadScheduleSessionIds, ...unreadPages]);
-  }, [notifications, orcaLeadWorkerAttention, unreadScheduleSessionIds, activityBySession, allSessionsForAttention]);
-  const remoteActivityRevision = useRemoteSessionActivityRevision();
+    if (unreadScheduleSessionIds.size === 0 && !unreadPluginPageIds.length) return withOrcaLeads;
+    return new Set([...withOrcaLeads, ...unreadScheduleSessionIds, ...unreadPluginPageIds]);
+  }, [notifications, orcaLeadWorkerAttention, unreadScheduleSessionIds, unreadPluginPageIds]);
+  const remoteActivityRevision = useRemoteSessionActivityRevision('phase');
 
   const markAutomationSessionRunsRead = useStableCallback((sessionId: string) => {
       const info =
@@ -2604,7 +2606,7 @@ function ExpandedView({
     return () => window.removeEventListener('focus', handler);
   }, [viewedSessionId, viewingOrdinarySession, markAutomationSessionRunsRead]);
 
-  const activeLocalIslandActivity = useAgentIslandActivity(viewedSessionId ?? '');
+  const activeLocalIslandActivity = useAgentIslandActivity(viewedSessionId ?? '', 'completed');
   const activeLocalUnreadCompletion =
     activeLocalIslandActivity?.phase === 'completed' && activeLocalIslandActivity.attention === true
       ? activeLocalIslandActivity.completionToken ?? String(activeLocalIslandActivity.lastActivityAtMs ?? '')
@@ -3085,6 +3087,11 @@ function ExpandedView({
         Boolean(offlineDeviceId) &&
         isRemoteSessionWriteBlocked(session) &&
         !isSharedTaskPeer(offlineDeviceId ?? '');
+      if (action === 'unarchive' && session && isHandledImTask(session)) {
+        if (await markCompletedTaskHandled(sessionId, session, true)) return 'handled' as const;
+        toast.error(t('ccAgent.sidebar.unarchiveFailed'));
+        return;
+      }
       if (action === 'archive' || action === 'archive-now' || action === 'unarchive') {
         return handleInboxArchive({
           sessionId, action, session, statusWriteTarget,
@@ -4454,7 +4461,7 @@ function RailPanels({
     },
   );
 
-  const remoteActivityRevision = useRemoteSessionActivityRevision();
+  const remoteActivityRevision = useRemoteSessionActivityRevision('phase');
   const cindyMakeSessions = useMemo(() => {
     const running = new Set(runningSessionIds);
     const attention = new Set(notifications);

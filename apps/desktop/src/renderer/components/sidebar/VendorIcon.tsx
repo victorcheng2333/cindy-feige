@@ -39,6 +39,7 @@ interface VendorIconProps {
   colorClassName?: string;
   remote?: boolean;
   title?: string;
+  accessibleName?: string;
   iconDataUrl?: string;
 }
 
@@ -113,6 +114,7 @@ export function VendorIcon({
   colorClassName,
   remote = false,
   title,
+  accessibleName,
   iconDataUrl,
 }: VendorIconProps) {
   const anchor = REMOTE_SIGNAL_ANCHOR[vendor];
@@ -125,7 +127,8 @@ export function VendorIcon({
   );
 
   return (
-    <span className={wrapperClassName} title={title}>
+    <span className={wrapperClassName} title={title ?? accessibleName}
+      role={accessibleName ? 'img' : undefined} aria-label={accessibleName}>
       {vendor === 'acp' ? (
         iconDataUrl === ANTIGRAVITY_MARK_DATA_URL ? (
           <PluginEngineIcon size={size} iconDataUrl={iconDataUrl} />

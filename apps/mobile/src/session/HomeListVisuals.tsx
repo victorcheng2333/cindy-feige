@@ -383,7 +383,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.sm,
-    height: 26,
+    minHeight: lineHeight.listTitle,
   },
   sessionStatusMark: {
     alignItems: 'center',
@@ -424,7 +424,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.sm,
-    height: lineHeight.caption,
+    minHeight: lineHeight.caption,
   },
   sessionPreview: {
     color: colors.textSecondary,
