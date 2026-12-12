@@ -5,18 +5,18 @@
 // or when it cannot be reached.
 const COPY = {
   'zh-CN': {
-    groupTitle:'给 Cindy 的标签组命名并自动收起',
-    groupIntro:'侧栏默认在来源窗口后台分组。开启后，新组会显示为绿色的「Cindy」并自动收起。普通后台任务继续在独立窗口中分组。可在侧栏设置里更改新标签页的打开方式。',
+    groupTitle:'用绿色标记「Cindy」标签组',
+    groupIntro:'侧栏在当前窗口后台打开网页，新组默认展开。开启后，组名会显示为绿色的「Cindy」。点击组名即可收起，添加新页时会保持收起。其他后台任务仍使用独立窗口。',
     on:'已开启。',off:'未开启。',allow:'开启',revoke:'关闭',failed:'Chrome 没有授予权限。'
   },
   'zh-TW': {
-    groupTitle:'為 Cindy 的分頁群組命名並自動收合',
-    groupIntro:'側欄預設在原視窗的背景將分頁分組。開啟後，新群組會顯示為綠色的「Cindy」並自動收合。一般背景工作仍在獨立視窗中分組。可在側欄設定裡變更新分頁的開啟方式。',
+    groupTitle:'用綠色標示「Cindy」分頁群組',
+    groupIntro:'側欄會在目前視窗的背景開啟網頁，新群組預設展開。開啟後，群組名稱會顯示為綠色的「Cindy」。點選群組名稱即可收合，加入新分頁時會保持收合。其他背景工作仍使用獨立視窗。',
     on:'已開啟。',off:'未開啟。',allow:'開啟',revoke:'關閉',failed:'Chrome 沒有授予權限。'
   },
   en: {
-    groupTitle:'Name and collapse Cindy tab groups',
-    groupIntro:'By default, sidebar chats group new tabs in the background of the same window. Turn this on to create green “Cindy” groups that start collapsed. Other Cindy tasks still use a separate window. You can change tab placement in the sidebar settings.',
+    groupTitle:'Label tab groups in green as “Cindy”',
+    groupIntro:'Sidebar chats open tabs in the background of this window. New groups start expanded. Turn this on to give them a green “Cindy” label. Click the label to collapse a group. It stays collapsed as tabs join. Other background tasks still use a separate window.',
     on:'On.',off:'Off.',allow:'Turn on',revoke:'Turn off',failed:'Chrome did not grant the permission.'
   }
 };

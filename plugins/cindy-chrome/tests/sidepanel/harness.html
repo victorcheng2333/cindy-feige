@@ -183,12 +183,15 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     $('settings').click();await wait(120);const swatch=v=>d().querySelector(`#settings-view .bubble-swatch[data-value="${v}"]`);
     const place=$('panel-tab-mode'),style=$('panel-tab-style');
     check('sidebar pages start in a group in the same window without extra permissions',place?.value==='group'&&!style.checked&&place.closest('label').textContent.includes('当前窗口'));
+    const placementHint=place.closest('label').querySelector('small').textContent;
+    check('default expansion and manual collapse are explained without requiring group access',placementHint.includes('默认展开')&&placementHint.includes('保持收起'));
     fakeChrome.permissions.request=async()=>true;
     style.click();await until(()=>!!d().querySelector('.setting-art .cta-chip'));
     const chip=d().querySelector('.setting-art .cta-chip');
     const [red,green,blue]=(chip&&f.contentWindow.getComputedStyle(chip).backgroundColor.match(/\d+/g)||[]).map(Number);
     check('the group preview has a short green Cindy label',chip?.textContent==='Cindy'&&green>red&&green>blue&&chip.closest('[role=img]').getAttribute('aria-label').includes('「Cindy」'));
     check('the group hint matches the preview while the extension keeps its full name',style.closest('label').textContent.includes('绿色标记「Cindy」')&&d().querySelector('.extension-version').title==='Cindy for Chrome · Feige');
+    check('the optional label explains how to toggle the group without changing its default',style.closest('label').textContent.includes('点击组名')&&!style.closest('label').textContent.includes('自动收起')&&place.closest('label').querySelector('small').textContent===placementHint);
     delete fakeChrome.permissions.request;
     const choose=async value=>{place.value=value;place.dispatchEvent(new Event('change'));await until(()=>!place.disabled);};
     await choose('background');

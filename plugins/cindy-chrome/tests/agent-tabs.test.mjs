@@ -25,7 +25,7 @@ function fixture({mode,permission=true,calls=[],now}={}){
         const tab=tabs.get(options.tabIds[0]);
         assert.equal(tab.active,false);assert.equal(options.tabIds.length,1);
         const id=options.groupId??++groupId;
-        if(!options.groupId)groups.set(id,{id,windowId:options.createProperties.windowId});
+        if(!options.groupId)groups.set(id,{id,windowId:options.createProperties.windowId,collapsed:false});
         if(!groups.has(id))throw Error('closed group');
         assert.equal(groups.get(id).windowId,tab.windowId);
         tab.groupId=id;events.push(['group',id]);return id;
@@ -57,13 +57,33 @@ test('two batches share a live group in the source window and never touch other 
   assert.equal(f.tabs.get(1).groupId,10);
   assert.equal(f.events.filter(([kind])=>kind==='update').length,1);
   const group=f.groups.get(opened[0].groupId);
-  assert.equal(group.collapsed,true);
+  assert.equal(group.collapsed,false);
   assert.equal(group.color,'green');
   assert.equal(group.title,'Cindy');
   assert.deepEqual(f.groups.get(10),{id:10,title:'Cindy',color:'green',windowId:10});
   group.collapsed=false;group.title='My research';
   const next=await f.open();
   assert.equal(next.groupId,group.id);assert.equal(group.collapsed,false);assert.equal(group.title,'My research');
+});
+
+test('naming a group after permission is granted preserves a manual collapse and later expansion',async()=>{
+  const f=fixture(),access=f.chrome.tabGroups;
+  f.chrome.tabGroups=undefined;
+  const first=await f.open(),group=f.groups.get(first.groupId);
+  assert.equal(group.collapsed,false);
+  group.collapsed=true;
+  f.chrome.tabGroups=access;
+  await f.router.styleExisting();
+  assert.equal(group.title,'Cindy');
+  assert.equal(group.color,'green');
+  assert.equal(group.collapsed,true);
+  for(const collapsed of [true,false,true]){
+    group.collapsed=collapsed;
+    const next=await f.open({...request,temporaryRead:true});
+    assert.equal(next.groupId,group.id);
+    assert.equal(group.collapsed,collapsed);
+  }
+  assert.equal(f.events.filter(([kind])=>kind==='update').length,1);
 });
 
 test('upgrading only restyles legacy groups still entirely managed by the extension',async()=>{

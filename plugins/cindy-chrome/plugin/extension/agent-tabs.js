@@ -157,7 +157,7 @@
         const r=find(t.id);
         return !r||!unchanged(r,t)||t.active;
       }))return;
-      await chrome.tabGroups.update(groupId,{...groupStyle,collapsed:true}).catch(()=>{});
+      await chrome.tabGroups.update(groupId,groupStyle).catch(()=>{});
     }
     async function upgradeGroups(previousVersion,marked){
       if(!['0.4.186','0.4.187','0.4.188','0.4.189'].includes(previousVersion)||!marked.size||!chrome.tabGroups?.query)return;

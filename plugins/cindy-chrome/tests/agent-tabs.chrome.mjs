@@ -20,6 +20,7 @@ for (const styled of [false, true]) {
       const fromPanel = { guard: true, sourceTabId: origin.id };
       self.panelSource(origin.id);
       let max = 0, initialStyle = null;
+      const collapsedWhileAdding = [];
       for (let i = 0; i < 16; i++) {
         if (pending.length === 3 && !(await close(pending.shift())).ok) throw Error('temporary tab not closed');
         const tab = await open(i, i < 8 ? { guard: true } : { ...fromPanel, temporaryRead: true });
@@ -27,13 +28,15 @@ for (const styled of [false, true]) {
         groups.add(tab.groupId);
         pending.push(tab);
         max = Math.max(max, (await tabs.query({ windowId: origin.windowId })).length - 1);
-        if (i === 0 && chrome.tabGroups) {
-          initialStyle = await chrome.tabGroups.get(tab.groupId);
-          await chrome.tabGroups.update(tab.groupId, { collapsed: false });
+        if (chrome.tabGroups) {
+          const group = await chrome.tabGroups.get(tab.groupId);
+          if (i === 0) initialStyle = group;
+          collapsedWhileAdding.push(group.collapsed);
+          if (i === 1 || i === 9) await chrome.tabGroups.update(tab.groupId, { collapsed: i === 1 });
         }
       }
       const observed = {
-        groups: groups.size, grouped: !groups.has(-1), max, openedWindows: openedWindows.length,
+        groups: groups.size, grouped: !groups.has(-1), max, openedWindows: openedWindows.length, collapsedWhileAdding,
         switches: switches.length, originalActive: (await tabs.get(origin.id)).active,
         initialStyle: initialStyle && [initialStyle.title, initialStyle.color, initialStyle.collapsed],
         leftExpanded: !chrome.tabGroups || !(await chrome.tabGroups.get(pending[0].groupId)).collapsed,
@@ -75,9 +78,33 @@ for (const styled of [false, true]) {
     assert.deepEqual(result, {
       groups: 1, grouped: true, max: 3, openedWindows: 0, switches: 0, originalActive: true,
       targeted: true, failedRemoved: true, keptError: true,
-      initialStyle: styled ? ['Cindy', 'green', true] : null, leftExpanded: true,
+      initialStyle: styled ? ['Cindy', 'green', false] : null, leftExpanded: true,
+      collapsedWhileAdding: styled ? Array.from({ length: 16 }, (_, i) => i >= 2 && i <= 9) : [],
       ...(styled ? { upgraded: ['Cindy', 'green', false] } : {}),
       kept: true, remaining: 1, plain: true, detached: true, reusedDetached: true,
     });
   });
 }
+
+test('a new group starts expanded after the previous collapsed group was released', async t => {
+  const { worker, baseUrl } = await launchTabFixture(t, true);
+  const result = await worker.evaluate(async base => {
+    const [source] = await chrome.tabs.query({ url: base + '/ask' });
+    const open = async suffix => {
+      const result = await self.runFixtureJob('open', { url: base + suffix, guard: true, sourceTabId: source.id, temporaryRead: true });
+      if (!result.ok) throw Error(result.error);
+      return chrome.tabs.get(result.tabId);
+    };
+    const first = await open('/old');
+    await chrome.tabGroups.update(first.groupId, { collapsed: true });
+    const close = await self.runFixtureJob('close', { url: first.url, guard: true, own: true, tabId: first.id });
+    const remaining = await chrome.tabGroups.query({ windowId: source.windowId });
+    const next = await open('/new');
+    const group = await chrome.tabGroups.get(next.groupId);
+    return {
+      closed: close.ok, remaining: remaining.length, sameWindow: next.windowId === source.windowId,
+      focused: (await chrome.tabs.get(source.id)).active, style: [group.title, group.color, group.collapsed],
+    };
+  }, baseUrl);
+  assert.deepEqual(result, { closed: true, remaining: 0, sameWindow: true, focused: true, style: ['Cindy', 'green', false] });
+});

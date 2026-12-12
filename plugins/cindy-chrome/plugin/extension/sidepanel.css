@@ -184,7 +184,7 @@ footer{flex:none;padding:0 12px 10px}
 .tab-placement{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:5px}
 .tab-placement .setting-text{display:contents}
 .tab-placement .setting-select{grid-column:2;grid-row:1;max-width:100%;min-width:0}
-.tab-placement small{grid-column:1/-1}
+.tab-placement small{grid-column:1/-1;text-wrap:balance}
 .setting-art{padding:0 14px 14px;container-type:inline-size}
 .setting-art .cta-cindy{color:var(--sp-secondary)}
 @container (max-width:325px){.setting-art .cta-tab,.setting-art .cta-chip,.setting-art .cta-cindy{padding-inline:6px}}
