@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Page lifecycle</title></head>
+<body>
+<p id="excerpt">A passage from this tab</p>
+<pre id="result" hidden>RUNNING</pre>
+<script>
+'use strict';
+const results=[],messages=[];
+const check=(label,pass)=>results.push((pass?'ok ':'FAIL ')+label);
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let receive,reads=0,scans=0,hidden=false;
+Object.defineProperty(document,'hidden',{get:()=>hidden});
+const visibility=value=>{hidden=value;document.dispatchEvent(new Event('visibilitychange'));};
+const query=document.querySelector.bind(document);
+document.querySelector=selector=>{if(selector==='video')scans++;return query(selector);};
+window.chrome={
+  runtime:{id:'test',getURL:file=>file,sendMessage:async m=>{messages.push(m);return {};},
+    onMessage:{addListener:fn=>{receive=fn;},removeListener:()=>{receive=null;}}},
+  storage:{local:{get:async()=>{reads++;return {};}}}
+};
+const watch=action=>receive({type:'cindy-page',action},{id:'test'},()=>{});
+const reports=()=>messages.filter(m=>m.type==='cindy-selection');
+const select=()=>{
+  const range=document.createRange();range.selectNodeContents(document.getElementById('excerpt'));
+  getSelection().removeAllRanges();getSelection().addRange(range);
+  document.dispatchEvent(new Event('selectionchange'));
+};
+</script>
+<script src="../../plugin/extension/learning-core.js"></script>
+<script src="../../plugin/extension/subtitle-playback.js"></script>
+<script src="../../plugin/extension/ui.js"></script>
+<script src="../../plugin/extension/reading-ui.js"></script>
+<script src="../../plugin/extension/content.js"></script>
+<script>
+(async()=>{
+  try{
+    await wait(0);
+    const initial=scans;
+    await wait(2200);
+    check('an ordinary idle document does not scan for a player every second',scans===initial);
+    watch('selection');select();watch('unwatch');await wait(450);
+    check('a queued selection is not sent after the panel stops watching',reports().length===0);
+    getSelection().removeAllRanges();watch('selection');select();await wait(450);
+    check('a watched selection is sent exactly once',reports().length===1&&reports()[0].text==='A passage from this tab');
+    const player=document.createElement('div');player.id='movie_player';
+    player.innerHTML='<video></video><div class="ytp-right-controls"></div>';
+    document.body.append(player);
+    player.querySelector('video').dispatchEvent(new Event('loadedmetadata'));await wait(0);
+    check('a player added later gets its subtitle entry',!!player.querySelector('[data-cindy-player-entry]'));
+    visibility(true);
+    const before=scans;
+    await wait(2100);
+    check('a hidden page does no periodic player scans',scans===before);
+    visibility(false);await wait(0);
+    const previous=reads;
+    history.pushState({},'',location.pathname+'?next');
+    await wait(100);
+    check('single-page navigation checks the new page preferences promptly',reads>previous);
+    chrome.runtime.id='';document.dispatchEvent(new Event('cindy-content-script-start'));
+    check('invalidating the extension detaches its listener and player entry',!receive&&!player.querySelector('[data-cindy-player-entry]'));
+  }catch(error){check('lifecycle completed '+error.message,false);}
+  document.getElementById('result').textContent='DONE\n'+results.join('\n');
+})();
+</script>
+</body></html>

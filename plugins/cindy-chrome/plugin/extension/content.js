@@ -24,6 +24,7 @@
   const sendMessage=message=>extensionCall(()=>api.runtime.sendMessage(message));
   function dispose(){
     if(disposed)return;disposed=true;panelEpoch++;generation++;lifecycle.abort();clearInterval(navigationTimer);
+    clearTimeout(selectionReportTimer);
     requests.clear();progressHandlers.clear();stopPage();stopVideo();
     for(const rec of translations.values())unpresent(rec);translations.clear();
     for(const entry of document.querySelectorAll('[data-cindy-player-entry]'))entry.remove();
@@ -898,10 +899,11 @@
   // Only a tab the side panel is showing reports its selection; other tabs never wake the extension.
   let reportedSelection='',selectionReportTimer,selectionFollowed=false;
   if(!inFrame)document.addEventListener('selectionchange',()=>{
-    if(!selectionFollowed)return;
+    if(!selectionFollowed||document.hidden)return;
     clearTimeout(selectionReportTimer);
     selectionReportTimer=setTimeout(()=>{
-      const text=pageSelectionText();if(text===reportedSelection||!runtimeReady())return;
+      if(!selectionFollowed||document.hidden||!runtimeReady())return;
+      const text=pageSelectionText();if(text===reportedSelection)return;
       reportedSelection=text;api.runtime.sendMessage({type:'cindy-selection',text}).catch(()=>{});
     },350);
   },{passive:true,signal:lifecycle.signal});
@@ -1039,7 +1041,7 @@
   globalThis.CindyAgentCursor={go:cursorGo};
   function onRuntimeMessage(m,_sender,reply){if(!runtimeReady())return;if(m?.type==='cindy-agent-mark'&&_sender.id===api.runtime.id){markAgent(m.hidden===true,m.clear===true,m.opened===true,m.ms).then(()=>reply({ok:true}),()=>reply({ok:false}));return true;}if(m?.type==='cindy-learning-progress'){if(_sender.id===api.runtime.id)progressHandlers.get(m.id)?.(m.progress);return;}// Side panel page commands use their own type: older page scripts open their panel for any unknown cindy-ui action.
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='selection'){selectionFollowed=true;reportedSelection=pageSelectionText();reply({text:reportedSelection});return;}
-    if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='unwatch'){selectionFollowed=false;reply({ok:true});return;}
+    if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&m.action==='unwatch'){selectionFollowed=false;clearTimeout(selectionReportTimer);reportedSelection='';reply({ok:true});return;}
     if(m?.type==='cindy-page'&&_sender.id===api.runtime.id&&!inFrame&&['state','translate'].includes(m.action)){pageCommand(m.action).then(r=>{if(!disposed)reply(r);},e=>{if(!disposed)reply({ok:false,error:e?.message||String(e)});});return true;}
     if(m?.type!=='cindy-ui')return;if(inFrame?!m.frame||!allMedia().length:m.frame)return;open(m.action).then(()=>{if(!disposed)reply({ok:true});},e=>{report(e);if(!disposed)reply({ok:false,error:e.message});}).catch(()=>{});return true;}
   api.runtime.onMessage.addListener(onRuntimeMessage);
@@ -1076,7 +1078,37 @@
   sendMessage({type:'cindy-video-resume'}).then(r=>{if(r?.enabled)open('video').catch(()=>{});else autoOpen();}).catch(()=>{});
   // The toolbar icon has a light and a dark version; the page knows the browser's appearance.
   {const scheme=globalThis.matchMedia?.('(prefers-color-scheme: dark)');const tell=()=>{if(runtimeReady())sendMessage({type:'cindy-color-scheme',dark:!!scheme.matches}).catch(()=>{});};if(scheme&&window===window.top){tell();scheme.addEventListener?.('change',tell,{signal:lifecycle.signal});}}
-  let lastURL=location.href;navigationTimer=setInterval(()=>{if(!runtimeReady())return;const youtube=autoVideoSite;if(!videoSession||site?.multi)ensureVideoEntry();if(lastURL!==location.href){lastURL=location.href;restorePage();carryVideo();close();selectionButton?.remove();selected='';cues=[];autoOpen();}else if(!videoSession&&youtube&&prefs.autoVideo&&Date.now()>=nextAutoAttempt)autoOpen();resumeCarried();},1000);
+  let lastURL=location.href;
+  const navigationEvents=globalThis.navigation?.currentEntry!=null;
+  function checkPage(){
+    if(!runtimeReady()||document.hidden)return;
+    if(lastURL!==location.href){
+      lastURL=location.href;
+      restorePage();carryVideo();close();selectionButton?.remove();selected='';cues=[];
+      autoOpen();
+    }else{
+      if(!videoSession||site.multi)ensureVideoEntry();
+      if(!videoSession&&autoVideoSite&&prefs.autoVideo&&Date.now()>=nextAutoAttempt)autoOpen();
+    }
+    resumeCarried();
+  }
+  function schedulePageChecks(){
+    clearInterval(navigationTimer);
+    if(!disposed&&!document.hidden&&(site.id!=='generic'||!navigationEvents))navigationTimer=setInterval(checkPage,1000);
+  }
+  if(navigationEvents)globalThis.navigation.addEventListener('currententrychange',()=>{
+    if(lastURL!==location.href)queueMicrotask(checkPage);
+  },{signal:lifecycle.signal});
+  if(site.id==='generic'){
+    const playerReady=event=>{if(!document.hidden&&event.target instanceof HTMLVideoElement)ensureVideoEntry();};
+    for(const name of ['loadedmetadata','playing'])document.addEventListener(name,playerReady,{capture:true,signal:lifecycle.signal});
+  }
+  document.addEventListener('visibilitychange',()=>{
+    schedulePageChecks();
+    if(document.hidden)clearTimeout(selectionReportTimer);
+    else checkPage();
+  },{signal:lifecycle.signal});
+  schedulePageChecks();
   document.addEventListener('yt-navigate-finish',()=>{ensureVideoEntry();autoOpen();},{signal:lifecycle.signal});
   // Several players render their control bar on hover; do not leave the entry to the one-second timer.
   if(site.id!=='generic'&&!youtubeSite){let entryTimer;document.addEventListener('pointerover',e=>{if(!e.target.closest?.(playerSelector))return;clearTimeout(entryTimer);entryTimer=setTimeout(()=>{if(runtimeReady())ensureVideoEntry();},120);},{capture:true,passive:true,signal:lifecycle.signal});}
