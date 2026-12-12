@@ -264,7 +264,7 @@
       return [...(last.timeline||[])].reverse().find(i=>i.type==='step'&&i.error==='PAGE_OUT_OF_SCOPE'&&i.site&&i.site!==own&&!allowed.includes(i.site))?.site||null;
     };
     const view=chat=>chat&&{id:chat.id,...(chat.inCindy?{inCindy:true}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
-      pending:chat.pending&&{id:chat.pending.id,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
+      pending:chat.pending&&{id:chat.pending.id,opened:chat.pending.opened||0,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
       canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
     const trashed=new Map();
@@ -278,7 +278,13 @@
       for(const c of clients)if(c.history)post(c,{type:'history',items:items??=history()});
     }
     function publish(chat,{except}={}){for(const c of clients)if(c.chatId===chat.id&&c!==except)post(c,{type:'chat',chat:view(chat)});historyChanged();}
-    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,text:p?.text||'',stage:p?.stage||'',stopping:!!p?.stopping,steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
+    function reportOpened(chat,id,opened){
+      const p=chat.pending;
+      if(!p||p.id!==id||!Number.isSafeInteger(opened)||opened<=(p.opened||0)||p.stopping)return;
+      p.opened=opened;
+      for(const client of clients)if(client.chatId===chat.id)post(client,{type:'readActivity',chatId:chat.id,runId:id,opened});
+    }
+    function stream(chat){const p=chat.pending;for(const c of clients)if(c.chatId===chat.id)post(c,{type:'stream',chatId:chat.id,runId:p?.id,text:p?.text||'',stage:p?.stage||'',stopping:!!p?.stopping,steps:p?.steps||[],timeline:p?.timeline||[],waiting:!!p?.waiting,interaction:p?.interaction||null,answering:p?.answering||null,answered:p?.answered||null});}
 
     function fresh(tab){
       const url=str(tab?.url,8192);
@@ -512,11 +518,12 @@
         if(over>0)throw Error('REQUEST_TOO_LARGE');
         // From here the run may act on the page: what it did is kept, whatever happens next, and a restart
         // of this worker reads the same run on rather than asking again.
-        chat.pending.sent=true;persist();
+        chat.pending.sent=true;chat.pending.stage='opening-task';persist();stream(chat);
         const result=await request({
           request:payload(),
           tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,
           // Words in flight are only what Cindy reports now: once a step starts they are narration in the timeline.
+          onTabOpened:n=>reportOpened(chat,id,n),
           onProgress:p=>{if(!live())return;chat.pending.text=typeof p?.text==='string'?p.text:'';if(typeof p?.stage==='string')chat.pending.stage=p.stage;
             if(Array.isArray(p?.steps))chat.pending.steps=stepsOf(p.steps);if(Array.isArray(p?.timeline))chat.pending.timeline=timelineOf(p.timeline);chat.pending.waiting=p?.waiting===true;
             chat.pending.interaction=chat.pending.waiting?interactionOf(p?.interaction):null;stream(chat);},
@@ -574,6 +581,7 @@
       const p=chat.pending,id=p.id,live=()=>chat.pending?.id===id;
       try{
         const result=await request({attach:true,request:{op:'conversation',scenario:'webpage-chat',instruction:p.question.slice(0,QUESTION_MAX)||'-',text:'-',source:{url:'',title:''}},chatId:chat.id,pageless:true,
+          onTabOpened:n=>reportOpened(chat,id,n),
           onProgress:x=>{if(!live())return;p.text=typeof x?.text==='string'?x.text:'';if(typeof x?.stage==='string')p.stage=x.stage;if(Array.isArray(x?.steps))p.steps=stepsOf(x.steps);if(Array.isArray(x?.timeline))p.timeline=timelineOf(x.timeline);p.waiting=x?.waiting===true;p.interaction=p.waiting?interactionOf(x?.interaction):null;stream(chat);}},id);
         if(!live()||p.stopping)return;
         if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');

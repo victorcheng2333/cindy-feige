@@ -1258,3 +1258,20 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(!Q.isPluginQuotedMessage('plain words'));
   console.log('44 ok quotes are written the way the app writes them where Cindy shows them');
 }
+
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  for(const locale of ['zh-CN','en']){
+    const flow=createTimeline(locale);
+    const urls=Array.from({length:8},(_,i)=>'https://www.example.org/item-'+i+'?private=never-show');
+    const open=(id,pages)=>flow.add({role:'tool_use',createdAt:5,toolUseId:id,content:{toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'read',pages}}}});
+    open('one',urls);
+    open('two',urls.map((url,i)=>i===0?'https://other.test/foo':url));
+    assert.deepEqual(flow.items().map(s=>s.detail),locale==='en'?['example.org · 8 pages','8 pages']:['example.org · 8 页','8 页']);
+    const done=(id,count)=>flow.add({role:'tool_result',createdAt:27,toolUseId:id,content:{ok:true,action:'read',pages:urls.map((url,i)=>({url,title:'Only one title',ok:i<count}))}});
+    done('two',8);done('one',7);
+    assert.deepEqual(flow.items().map(s=>s.detail),locale==='en'?['example.org · 7/8 pages read','8/8 pages read']:['example.org · 7/8 页成功','8/8 页成功']);
+    assert.doesNotMatch(JSON.stringify(flow.items()),/private|never-show|Only one title/);
+  }
+  console.log('45 ok concurrent reads show actual batch sizes and outcomes without page data');
+}

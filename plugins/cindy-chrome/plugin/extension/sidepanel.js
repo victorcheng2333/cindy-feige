@@ -41,7 +41,7 @@
   }
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const iconButton=(cls,name,label,size=16)=>{const b=el('button',cls);b.type='button';b.title=label;b.setAttribute('aria-label',label);b.append(icon(name,size));return b;};
-  const en={project:'Project',noProject:'Chats',noProjectHint:'Not in a project: the chat goes to Chats in Cindy',projectHint:'Runs in this project folder and can use its files',projectLabel:'Project: {{name}}',projectsLoading:'Loading projects…',projectsRetry:'Try again',projectNextTurn:'The new project applies from the next question.',defaultModel:'Default model',chooseModel:'Choose model',newChat:'New chat',history:'Chats',continueInCindy:'Continue in Cindy',opening:'Opening in Cindy…',settings:'Settings',back:'Back',target:'Translate to',webMode:'Display',bilingual:'Bilingual',translationOnly:'Translation only',autoSite:'Translate this site automatically',autoSiteHint:'Applies to {{site}}',selectionButton:'Show Cindy button when selecting text',autoVideo:'Turn on subtitles automatically for videos',translationModel:'Model for translation and subtitles',translationModelHint:'Used for page translation and video subtitles',translationDefault:'Follow Cindy',translationSaved:'Saved. New translations use this model.',stagePreparing:'Preparing…',stageQueued:'Waiting for the model…',stageSending:'Sending to {{model}}…',stageThinking:'{{model}} is thinking…',changeInCindy:'Change in Cindy',panelTabs:'Sidebar tabs',tabGroup:'Group here',tabBehind:'Background tabs',tabSeparate:'Separate window',tabHereHint:'New pages open in one group in this window. The current tab stays selected.',tabBehindHint:'New pages open in this window without joining a group.',tabSeparateHint:'New pages open in Cindy’s separate background window.',tabGroups:'Name and collapse new groups',tabGroupsHint:'New groups appear in green as “Cindy”. Requires Chrome tab group access.',tabWindowGroups:'Group pages in Cindy’s window',tabWindowHint:'Mark tabs opened by background tasks with a red group.',groupDenied:'Chrome didn’t grant tab group access. Your tab placement is unchanged.',
+  const en={project:'Project',noProject:'Chats',noProjectHint:'Not in a project: the chat goes to Chats in Cindy',projectHint:'Runs in this project folder and can use its files',projectLabel:'Project: {{name}}',projectsLoading:'Loading projects…',projectsRetry:'Try again',projectNextTurn:'The new project applies from the next question.',defaultModel:'Default model',chooseModel:'Choose model',newChat:'New chat',history:'Chats',continueInCindy:'Continue in Cindy',opening:'Opening in Cindy…',settings:'Settings',back:'Back',target:'Translate to',webMode:'Display',bilingual:'Bilingual',translationOnly:'Translation only',autoSite:'Translate this site automatically',autoSiteHint:'Applies to {{site}}',selectionButton:'Show Cindy button when selecting text',autoVideo:'Turn on subtitles automatically for videos',translationModel:'Model for translation and subtitles',translationModelHint:'Used for page translation and video subtitles',translationDefault:'Follow Cindy',translationSaved:'Saved. New translations use this model.',stagePreparing:'Preparing…',stageQueued:'Waiting for the model…',stageSending:'Sending to {{model}}…',stageModel:'Waiting for {{model}}',changeInCindy:'Change in Cindy',panelTabs:'Sidebar tabs',tabGroup:'Group here',tabBehind:'Background tabs',tabSeparate:'Separate window',tabHereHint:'New pages open in one group in this window. The current tab stays selected.',tabBehindHint:'New pages open in this window without joining a group.',tabSeparateHint:'New pages open in Cindy’s separate background window.',tabGroups:'Name and collapse new groups',tabGroupsHint:'New groups appear in green as “Cindy”. Requires Chrome tab group access.',tabWindowGroups:'Group pages in Cindy’s window',tabWindowHint:'Mark tabs opened by background tasks with a red group.',groupDenied:'Chrome didn’t grant tab group access. Your tab placement is unchanged.',
     ask:'Ask about this page…',askAny:'Ask Cindy anything…',emptyTitle:'Ask about this page',emptyTitleAny:'What can I help with?',emptyBody:'Cindy reads the page you are viewing when you send.',emptyBodyAny:'No webpage is attached. Ask anything.',
     suggest:{article:['Summarize this page','List the key points','Explain the hard parts in simple words'],video:['Summarize this video','List the main points in order','What are the key takeaways?'],code:['Summarize this page','Explain the key concepts and how to use them','Show an example'],pdf:['Summarize this PDF','List the key findings','How is this document organized?']},
     privacy:'Page text is sent to your AI when you send.',partial:'Only part of this page was read.',tabMoved:'An added tab has moved to another page, so it was left out.',screenshot:'Screenshot this page',screenshotHint:'Send what you see on the page with your question',removeShot:'Remove screenshot',shotLabel:'Page screenshot',shotFailed:'Could not take a screenshot of this page. Make sure it is showing in the current window.',shotDropped:'The screenshot was left out: it shows another page, or this Cindy cannot take pictures yet.',withShot:'With a screenshot',addToChat:'Add to chat',pageQuote:'Selected on the page. It goes when you clear the selection.',quotesMax:'A question takes up to 8 quotes.',quotesCut:'The quotes were long, so some were shortened when sent.',shortcutHint:'Press {{keys}} anytime to open or close Cindy.',addImage:'Add image',addImageHint:'Send a picture from your computer with your question',imageLabel:'Image',removeImage:'Remove image',withImage:'With an image',imageFailed:'This picture could not be added. Use a PNG, JPEG, WebP or GIF image.',imagesMax:'Up to 3 pictures per question: the rest were left out.',imagesLimit:'Up to 3 pictures per question',imagesOne:'Only the first picture went with this question: update Cindy to send several at once.',imageDropped:'The picture was left out: update Cindy Chrome in Cindy to send pictures.',dropImage:'Drop to add the picture',queueFull:'Up to 5 questions can wait. Send this one after an answer finishes.',noText:'This page has no readable text; Cindy looks at the page itself.',upgrade:'Update Cindy Chrome in Cindy to use webpage chat.',stopped:'Stopped',stopping:'Stopping…',permissionLimited:'Cindy ran this answer with auto-review: the plugin\'s AI settings in Cindy do not allow full access.',ranReviewed:'Ran with auto-review',ranAsking:'Ran asking you step by step',permissionAsking:'Cindy ran this answer with its default permission, asking you before steps with consequences: the plugin\'s AI settings in Cindy do not allow the chosen one, or you did not allow it there.',permissionUnasked:'Cindy could not ask you for the chosen permission this time (another request may be open, or Cindy was busy), so this answer ran with its default permission, asking you before steps with consequences. Your next question tries again.',permissionRetryInCindy:'An earlier request for the chosen permission did not finish, so this answer ran with Cindy\'s default permission, asking you before steps with consequences. Open this chat in Cindy to ask for it again there.',stageReconnecting:'Picking the answer up again…',stopUnconfirmed:'Stopped waiting, but Cindy did not confirm the stop: the step under way may still have taken effect. Check the page.',unfinished:'Not finished',resume:'Finish the rest',resumeAsk:'Finish what is left of my last request.',widenTitle:'To go on, Cindy needs to work on {{site}}.',widenHint:'Only for this chat. You can take it back any time.',widenAllow:'Allow and continue',widenDecline:'Not now',widenAsk:'I allowed this chat to work on {{site}}. Go on with the task.',widenAllowed:'Allowed on {{site}}',widenDeclined:'Not allowed on {{site}}; what was done is kept',scopeSite:'Also works on {{site}}',inCindy:'In Cindy',inCindyRunning:'Still answering in Cindy…',inCindyOpen:'Open in Cindy',scopeStopped:'The site was taken back, so this answer was stopped.',scopeRemove:'Stop working on {{site}} in this chat',queuePaused:{stopped:'Stopped: the questions below wait until you go on.',failed:'The last question did not finish: the questions below wait until you go on.',restored:'Cindy Chrome restarted: the questions below were kept and wait for you.',pageChanged:'The page changed: the questions below were asked about the page before.'},queueResume:'Go on',queueResumeHere:'Ask about this page',queueFor:'About: {{title}}',queueImagesLost:'Pictures not kept',send:'Send',stop:'Stop',thinking:'Reading the page…',copy:'Copy',copied:'Copied',bubbleColor:'My message bubble',bubbleFollow:'Same as Cindy',bubbleCustom:'Custom colour',bubbleNames:{default:'Default',peach:'Peach',yellow:'Yellow',sage:'Sage',blue:'Blue',lavender:'Lavender',red:'Red'},truncated:'This answer is too long to show in full. Continue in Cindy to read the rest.',waitingInCindy:'Cindy is waiting for your OK before it goes on.',regenerate:'Regenerate',removeQuote:'Remove quote',historyEmpty:'No chats yet.',deleteChat:'Delete chat',deletedChat:'Deleted “{{title}}”',undo:'Undo',answering:'Answering…',noTask:'Ask something first, then continue in Cindy.',openFailed:'Could not open this chat in Cindy. Check that Cindy is running.',justNow:'just now',chatFailed:'Cindy ran into a problem answering this question. Try again or pick another model.',
@@ -49,7 +49,7 @@
     verbs:{search:'Searched',fetch:'Opened',run:'Ran',read:'Read',find:'Looked for',edit:'Edited',browse:'Browser',agent:'Delegated',tool:'Used',page:'Read page',click:'Clicked',type:'Typed in',key:'Pressed',choose:'Chose',hover:'Pointed at',drag:'Dragged',scroll:'Scrolled',open:'Opened',tabs:'Checked tabs',shot:'Took a screenshot',wait:'Waited for',close:'Closed',upload:'Uploaded'},thought:'Thought for {{duration}}',moreSteps:'{{n}} more steps',workOverview:'{{n}} steps',workLooked:'{{n}} looked',workActed:'{{n}} acted',workFailed:'{{n}} failed',stepStates:{running:'In progress',done:'Done',failed:'Failed',skipped:'Not run',waiting:'Asked for your OK',unknown:'Outcome not confirmed'},stepErrors:{CONFIRMATION_REQUIRED:'Needs you to do it on the page',STEP_HALTED:'Pressed, but it turned into a step with consequences before the click, so the click was not sent; the page may have reacted to the press',REVIEW_REQUIRED:'Sent to Cindy\'s review first',PAGE_LEASE_FORBIDDEN:'Not available in the side panel',PAGE_LEASE_ENDED:'The page is no longer lent to Cindy',PAGE_LEASE_TAB_GONE:'The tab was closed',TAB_CLOSED:'The tab was closed',PAGE_OUT_OF_SCOPE:'Outside this site',CONTENT_NOT_READY:'The page content did not show up in time',PAGE_LOAD_TIMEOUT:'The page did not finish loading in time',STALE_REF:'The page changed; it is read again',PAGE_CHANGED:'The page changed; it is read again',ELEMENT_NOT_FOUND:'Not found on the page',ELEMENT_NOT_VISIBLE:'Not visible on the page',ELEMENT_DISABLED:'That control is turned off',SESSION_CHANGED:'The browser connection changed',TAB_ACCESS_FAILED:'Cindy cannot reach this page',PAGE_ACCESS:'Cindy cannot reach this page',PAGE_LEASE_TAB_UNREADABLE:'Cindy cannot read this page',SCREENSHOT_TIMEOUT:'Chrome did not take the screenshot in time',TAB_NOT_VISIBLE:'The tab is not showing, so no screenshot',WAIT_TIMEOUT:'Waited, and it did not happen in time',STOPPED:'You stopped Cindy on the page',INVALID_ELEMENT:'That element cannot take this step',OPTION_NOT_FOUND:'That option is not in the list',PAGE_OPERATION_FAILED:'The step was cut short; the page is checked again',SNAPSHOT_SUPERSEDED:'The page changed; it is read again',USER_WINDOW:'It would change the window you are using, so it was not done',EXTENSION_TIMEOUT:'The Chrome extension did not answer in time',REDIRECT_BLOCKED:'The page went to a site that is not allowed'},stepFailed:'This step did not work',today:'Today',yesterday:'Yesterday',earlier:'Earlier',withTabs:'{{n}} more tabs',
     updateManual:'Extension v{{version}} did not load. When tasks finish, reload Feige in Chrome’s extensions page.',updateReady:'Extension v{{version}} is ready. Close the side panel to update when work finishes. Idle panels on other tabs can update automatically.',imageNotSent:'The picture could not be added. Your question is still here. Add another picture or send again without it.',draftLabel:'Draft',reconnecting:'Reconnecting to Cindy… Your question has not been sent.',expandQuestion:'Show full question',myPrompts:'My prompts',builtinPrompts:'Built-in',noPromptMatch:'No matching prompt. Keep typing to ask it as is.',promptsSetting:'Quick prompts',promptsSettingHint:'Type / in the box to use them',promptName:'Name',promptText:'What Cindy should do',addPrompt:'Add',deletePrompt:'Delete prompt',
     builtins:[['Summarize','Summarize this page in a few short paragraphs.'],['Key points','List the key points of this page as bullets.'],['Explain simply','Explain the hard parts of this page in simple words.'],['Translate','Translate the main content of this page into Chinese, keeping its structure.'],['Action items','List the action items and decisions on this page, with who and when if stated.'],['Extract data','Extract the main data on this page into a table.']]};
-  const zh={project:'项目',noProject:'对话',noProjectHint:'不选项目：对话放在 Cindy 的「对话」里',projectHint:'在这个项目文件夹里运行，可以使用项目里的文件',projectLabel:'项目：{{name}}',projectsLoading:'正在读取项目…',projectsRetry:'重试',projectNextTurn:'新项目从下一个问题开始生效。',defaultModel:'默认模型',chooseModel:'选择模型',newChat:'新聊天',history:'历史对话',continueInCindy:'在 Cindy 中继续',opening:'正在 Cindy 中打开…',settings:'设置',back:'返回',target:'翻译为',webMode:'显示方式',bilingual:'双语',translationOnly:'仅译文',autoSite:'此网站自动翻译',autoSiteHint:'适用于 {{site}}',selectionButton:'选中文字时显示 Cindy 按钮',autoVideo:'打开视频时自动开启字幕',translationModel:'翻译和字幕使用的模型',translationModelHint:'网页翻译和视频字幕都用它',translationDefault:'跟随 Cindy',translationSaved:'已保存，之后的翻译使用这个模型。',stagePreparing:'正在准备…',stageQueued:'正在等待模型…',stageSending:'正在发送给 {{model}}…',stageThinking:'{{model}} 正在思考…',changeInCindy:'在 Cindy 中更改',panelTabs:'侧栏新开的标签页',tabGroup:'当前窗口分组',tabBehind:'当前窗口不分组',tabSeparate:'独立窗口',tabHereHint:'新页在后台加入同一组，当前页不变。',tabBehindHint:'在当前窗口后台打开，不加入标签组。',tabSeparateHint:'在 Cindy 的独立后台窗口打开，与你的标签页分开。',tabGroups:'给新组命名并自动收起',tabGroupsHint:'用绿色标记「Cindy」，需标签组权限。',tabWindowGroups:'给独立窗口的标签页分组',tabWindowHint:'用红色标签组标出 Cindy 后台任务打开的页面。',groupDenied:'Chrome 未授予标签组权限，标签页打开方式保持不变。',
+  const zh={project:'项目',noProject:'对话',noProjectHint:'不选项目：对话放在 Cindy 的「对话」里',projectHint:'在这个项目文件夹里运行，可以使用项目里的文件',projectLabel:'项目：{{name}}',projectsLoading:'正在读取项目…',projectsRetry:'重试',projectNextTurn:'新项目从下一个问题开始生效。',defaultModel:'默认模型',chooseModel:'选择模型',newChat:'新聊天',history:'历史对话',continueInCindy:'在 Cindy 中继续',opening:'正在 Cindy 中打开…',settings:'设置',back:'返回',target:'翻译为',webMode:'显示方式',bilingual:'双语',translationOnly:'仅译文',autoSite:'此网站自动翻译',autoSiteHint:'适用于 {{site}}',selectionButton:'选中文字时显示 Cindy 按钮',autoVideo:'打开视频时自动开启字幕',translationModel:'翻译和字幕使用的模型',translationModelHint:'网页翻译和视频字幕都用它',translationDefault:'跟随 Cindy',translationSaved:'已保存，之后的翻译使用这个模型。',stagePreparing:'正在准备…',stageQueued:'正在等待模型…',stageSending:'正在发送给 {{model}}…',stageModel:'等待 {{model}} 回复',changeInCindy:'在 Cindy 中更改',panelTabs:'侧栏新开的标签页',tabGroup:'当前窗口分组',tabBehind:'当前窗口不分组',tabSeparate:'独立窗口',tabHereHint:'新页在后台加入同一组，当前页不变。',tabBehindHint:'在当前窗口后台打开，不加入标签组。',tabSeparateHint:'在 Cindy 的独立后台窗口打开，与你的标签页分开。',tabGroups:'给新组命名并自动收起',tabGroupsHint:'用绿色标记「Cindy」，需标签组权限。',tabWindowGroups:'给独立窗口的标签页分组',tabWindowHint:'用红色标签组标出 Cindy 后台任务打开的页面。',groupDenied:'Chrome 未授予标签组权限，标签页打开方式保持不变。',
     ask:'问问当前网页…',askAny:'问 Cindy 任何问题…',emptyTitle:'问问这个网页',emptyTitleAny:'有什么可以帮你？',emptyBody:'发送时，Cindy 会读取你正在看的网页。',emptyBodyAny:'这次没有附带网页，直接提问即可。',
     suggest:{article:['总结这个网页','列出关键要点','用简单的话解释难懂的部分'],video:['总结这个视频','按顺序列出主要内容','有哪些关键结论？'],code:['总结这个页面','解释关键概念和用法','给一个示例'],pdf:['总结这份 PDF','列出关键结论','这份文档的结构是怎样的？']},
     privacy:'发送时会把网页文字交给你配置的 AI。',partial:'本次只读取了部分网页内容。',tabMoved:'有一个添加的标签页已经换了网页，这次没有带上它。',screenshot:'截取当前页面',screenshotHint:'把你现在看到的页面画面一起发给 Cindy',removeShot:'去掉截图',shotLabel:'页面截图',shotFailed:'没能截取这个页面，请确认它正显示在当前窗口里。',shotDropped:'这次没有带上截图：截图不是当前页面，或者这版 Cindy 还不能接收图片。',withShot:'附带页面截图',addToChat:'添加到对话',pageQuote:'网页上选中的文字，取消选中后自动去掉。',quotesMax:'一个问题最多带 8 段引用。',quotesCut:'引用的文字较多，发送时缩短了一部分。',shortcutHint:'随时按 {{keys}} 打开或关闭 Cindy。',addImage:'添加图片',addImageHint:'从电脑里选一张图片，和问题一起发送',imageLabel:'图片',removeImage:'去掉图片',withImage:'附带图片',imageFailed:'这张图片没能添加，请换一张 PNG、JPEG、WebP 或 GIF 图片。',imagesMax:'每次提问最多带 3 张图片，多出的没有添加。',imagesLimit:'每次最多带 3 张图片',imagesOne:'这次只带上了第一张图片：更新 Cindy 后可以一次发送多张。',imageDropped:'这次没有带上图片：请在 Cindy 中更新 Cindy Chrome 插件后再发送图片。',dropImage:'松开即可添加图片',queueFull:'最多排队 5 个问题，等一条回答完成后再发送这一条。',noText:'当前网页没有可读取的文字，Cindy 会自己查看页面。',upgrade:'请在 Cindy 中更新 Cindy Chrome 插件后使用网页聊天。',stopped:'已停止',stopping:'正在停止…',permissionLimited:'这次回答按「自动审批」运行：Cindy 里这个插件的 AI 设置不允许完全访问。',ranReviewed:'按自动审批运行',ranAsking:'按逐项确认运行',permissionAsking:'这次回答按 Cindy 的默认权限运行，有后果的操作逐项问你：Cindy 里这个插件的 AI 设置不允许所选的权限，或你在 Cindy 中没有允许。',permissionUnasked:'这次没能向你申请所选的权限（可能已有一个授权窗口开着，或 Cindy 正忙），先按默认权限运行，有后果的操作逐项问你；下次提问会再试。',permissionRetryInCindy:'之前申请所选权限没有完成，这次先按 Cindy 的默认权限运行，有后果的操作逐项问你。在 Cindy 中打开这个对话，可以在那里重新申请。',stageReconnecting:'正在接回这次回答…',stopUnconfirmed:'已停止等待，但 Cindy 没有确认停止：正在进行的那一步可能已经生效，请以页面为准。',unfinished:'未完成',resume:'继续完成剩下的',resumeAsk:'继续完成我上一个请求里还没做完的部分。',widenTitle:'要接着做，Cindy 需要在 {{site}} 上操作。',widenHint:'只对这个对话有效，可以随时收回。',widenAllow:'允许并继续',widenDecline:'不用了',widenAsk:'我允许这个对话在 {{site}} 上操作了，请接着完成刚才的任务。',widenAllowed:'已允许在 {{site}} 上操作',widenDeclined:'没有允许在 {{site}} 上操作，已完成的部分保留',scopeSite:'也可在 {{site}} 操作',inCindy:'在 Cindy 中',inCindyRunning:'Cindy 里还在回答…',inCindyOpen:'在 Cindy 中查看',scopeStopped:'已收回这个网站，当前回答也随之停止。',scopeRemove:'不再允许这个对话在 {{site}} 上操作',queuePaused:{stopped:'已停止：下面排队的问题等你决定再发。',failed:'上一条没有完成：下面排队的问题等你决定再发。',restored:'Cindy Chrome 重新启动过：下面排队的问题都保留着，等你决定再发。',pageChanged:'页面已经变了：下面排队的问题是针对之前的页面提的。'},queueResume:'继续发送',queueResumeHere:'按当前页面发送',queueFor:'针对：{{title}}',queueImagesLost:'图片未能保留',send:'发送',stop:'停止',thinking:'正在阅读网页…',copy:'复制',copied:'已复制',bubbleColor:'我的消息气泡颜色',bubbleFollow:'跟随 Cindy',bubbleCustom:'自定义颜色',bubbleNames:{default:'默认',peach:'蜜桃',yellow:'暖黄',sage:'鼠尾草绿',blue:'天蓝',lavender:'薰衣草紫',red:'浅红'},truncated:'回答太长，这里没有显示完。去 Cindy 里看完整内容。',waitingInCindy:'Cindy 里在等你确认，确认后才能继续。',regenerate:'重新生成',removeQuote:'去掉引用',historyEmpty:'还没有历史对话。',deleteChat:'删除对话',deletedChat:'已删除「{{title}}」',undo:'撤销',answering:'回答中…',noTask:'先问一个问题，再到 Cindy 中继续。',openFailed:'没能在 Cindy 中打开这个对话，请确认 Cindy 正在运行。',justNow:'刚刚',chatFailed:'Cindy 回答这个问题时出错了，请重试或换一个模型。',
@@ -57,6 +57,16 @@
     verbs:{search:'搜索',fetch:'访问',run:'运行',read:'读取',find:'查找',edit:'编辑',browse:'浏览器',agent:'委派',tool:'调用',page:'读取页面',click:'点击',type:'输入',key:'按键',choose:'选择',hover:'悬停',drag:'拖动',scroll:'滚动',open:'打开',tabs:'查看标签页',shot:'截图',wait:'等待',close:'关闭',upload:'上传'},thought:'思考 {{duration}}',moreSteps:'另有 {{n}} 步',workOverview:'共 {{n}} 步',workLooked:'查看 {{n}}',workActed:'操作 {{n}}',workFailed:'出错 {{n}}',stepStates:{running:'进行中',done:'已完成',failed:'失败',skipped:'未执行',waiting:'已请你确认',unknown:'结果未确认'},stepErrors:{CONFIRMATION_REQUIRED:'这一步需要你在页面上自己完成',STEP_HALTED:'已经按下，但点击前它变成了有后果的操作，所以没有点下去；页面可能已对按下有反应',REVIEW_REQUIRED:'先交给 Cindy 审批',PAGE_LEASE_FORBIDDEN:'侧边栏对话里不能用这种操作',PAGE_LEASE_ENDED:'这个页面已不再交给 Cindy 操作',PAGE_LEASE_TAB_GONE:'标签页已关闭',TAB_CLOSED:'标签页已关闭',PAGE_OUT_OF_SCOPE:'超出了当前网站',CONTENT_NOT_READY:'等了一会儿，页面内容还没出现',PAGE_LOAD_TIMEOUT:'页面没能及时加载完',STALE_REF:'页面已变化，需要重新读取',PAGE_CHANGED:'页面已变化，需要重新读取',ELEMENT_NOT_FOUND:'页面上找不到它',ELEMENT_NOT_VISIBLE:'它不在页面可见区域',ELEMENT_DISABLED:'这个控件当前不可用',SESSION_CHANGED:'浏览器连接已切换',TAB_ACCESS_FAILED:'Cindy 访问不了这个页面',PAGE_ACCESS:'Cindy 访问不了这个页面',PAGE_LEASE_TAB_UNREADABLE:'Cindy 读不了这个页面',SCREENSHOT_TIMEOUT:'Chrome 没能及时截图',TAB_NOT_VISIBLE:'标签页当前不在前面，截不了图',WAIT_TIMEOUT:'等到时限也没有出现',STOPPED:'你已在页面上停止 Cindy',INVALID_ELEMENT:'这个元素不能这样操作',OPTION_NOT_FOUND:'列表里没有这个选项',PAGE_OPERATION_FAILED:'这一步被中途打断，正在重新查看页面',SNAPSHOT_SUPERSEDED:'页面已变化，需要重新读取',USER_WINDOW:'这样会改变你正在用的窗口，没有执行',EXTENSION_TIMEOUT:'Chrome 扩展没有及时响应',REDIRECT_BLOCKED:'页面跳到了不允许的网站'},stepFailed:'这一步没有成功',today:'今天',yesterday:'昨天',earlier:'更早',withTabs:'另附 {{n}} 个标签页',
     updateManual:'扩展 v{{version}} 未能自动更新。任务结束后，请在 Chrome 扩展管理页重新加载 Feige。',updateReady:'扩展 v{{version}} 已就绪。收起侧栏后会在空闲时更新。其他标签页的侧栏没有待发内容时也能自动更新。',imageNotSent:'没能添加图片，问题尚未发送。请重新添加图片，或再次发送以略过这张图。',draftLabel:'草稿',reconnecting:'正在重新连接 Cindy，问题尚未发送。',expandQuestion:'展开完整问题',myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
     builtins:[['总结','用几段话总结这个网页。'],['要点','用列表列出这个网页的关键要点。'],['通俗解释','用简单的话解释这个网页里难懂的部分。'],['翻译','把这个网页的主要内容翻译成中文，保留原有结构。'],['行动项','列出这个网页里的待办事项和决定，写明负责人和时间（如果有）。'],['提取数据','把这个网页里的主要数据整理成表格。']]};
+  Object.assign(en,{
+    sent:'Sent',reading:'Reading pages',checkingTabs:'Checking tabs',closingTabs:'Closing temporary tabs',
+    openedPages:'{{n}} pages opened',openedOne:'1 page opened',awaitingReply:'Waiting for a reply',writing:'Writing the reply',
+    confirm:'Waiting for you',keptTab:'This tab was kept because it could not be closed safely.',
+  });
+  Object.assign(zh,{
+    sent:'已发送',reading:'正在查阅网页',checkingTabs:'正在核对标签页',closingTabs:'正在关闭临时页',
+    openedPages:'已打开 {{n}} 页',openedOne:'已打开 1 页',awaitingReply:'等待模型回复',writing:'正在回复',
+    confirm:'等你确认',keptTab:'无法确认能否安全关闭，已保留此页。',
+  });
   let locale='en',copy=en,tab=null,windowId,lookup=0,ready=false,configured=false,features=[],chat=null;
   let recall=-1,recalling=false;
   const pageable=t=>!!t&&/^https?:/.test(t.url||'');
@@ -137,7 +147,16 @@
     if(m?.type==='call'){callWaiters.get(m.id)?.(m);return;}
     if(m?.type==='bubble'){appBubble=m.userBubble||'default';paintBubble();return;}
     if(m?.type==='chat'){if(m.reset||(!m.chat&&tab)){watch();return;}applyChat(m.chat);return;}
-    if(m?.type==='stream'){if(chat?.pending&&chat.id===m.chatId){Object.assign(chat.pending,{text:m.text,stage:m.stage,stopping:m.stopping===true,steps:Array.isArray(m.steps)?m.steps:[],timeline:Array.isArray(m.timeline)?m.timeline:[],waiting:m.waiting===true,interaction:m.interaction||null,answering:m.answering||null,answered:m.answered||null});paintStream();}return;}
+    if(m?.type==='readActivity'){
+      const p=chat?.pending;
+      if(p&&chat.id===m.chatId&&p.id===m.runId&&Number.isSafeInteger(m.opened)&&m.opened>(p.opened||0)){
+        p.opened=m.opened;
+        const view=progressViews.get(streamNode);
+        if(view)paintActivity(view,p);
+      }
+      return;
+    }
+    if(m?.type==='stream'){if(chat?.pending&&chat.id===m.chatId&&(!m.runId||m.runId===chat.pending.id)){Object.assign(chat.pending,{text:m.text,stage:m.stage,stopping:m.stopping===true,steps:Array.isArray(m.steps)?m.steps:[],timeline:Array.isArray(m.timeline)?m.timeline:[],waiting:m.waiting===true,interaction:m.interaction||null,answering:m.answering||null,answered:m.answered||null});paintStream();}return;}
     if(m?.type==='history'){paintHistory(m.items||[]);return;}
     if(m?.type==='continued'){if(m.chatId!==chat?.id)return;$('continue').disabled=false;
       if(m.ok){setStatus('');chat.inCindy=true;scheduleSync(true);}else setStatus(m.error==='NO_TASK'?copy.noTask:copy.openFailed,true);}
@@ -530,14 +549,17 @@
   $('messages').addEventListener('scroll',()=>{const list=$('messages');if(!list.hidden)stuck=nearEnd(list);paintToBottom();},{passive:true});
   // Seconds since the question was sent, next to the stage, until the answer starts.
   let elapsedTimer=null,elapsedNode=null;
-  const elapsed=p=>{const s=Math.max(0,Math.floor((Date.now()-(p.started||Date.now()))/1000));return s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';};
+  const elapsed=p=>{
+    const s=Math.max(0,Math.floor((Date.now()-(p.started||Date.now()))/1000));
+    return locale==='zh-CN'?(s<60?s+' 秒':Math.floor(s/60)+' 分 '+s%60+' 秒'):s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';
+  };
   function stageLabel(p){
     const model=p.model||defaultModelName||copy.defaultModel,fill=t=>t.replace('{{model}}',model);
     if(p.stage==='opening-task')return copy.stagePreparing;
     if(p.stage==='reconnecting')return copy.stageReconnecting;
     if(p.stage==='queued')return copy.stageQueued;
     if(p.stage==='submitting-task')return fill(copy.stageSending);
-    if(['model','accepted','generating'].includes(p.stage))return fill(copy.stageThinking);
+    if(['model','accepted','generating'].includes(p.stage))return fill(copy.stageModel);
     return attached()?copy.thinking:copy.stagePreparing;
   }
   // Seconds or minutes, as the app says how long it worked.
@@ -549,48 +571,64 @@
   // each step on a rail of dots (done, live, failed, not run). Older answers only have plain steps.
   const LOOKING=new Set(['page','tabs','shot','read','find','search','fetch']);
   const timelineOf=item=>Array.isArray(item?.timeline)&&item.timeline.length?item.timeline:(Array.isArray(item?.steps)?item.steps:[]).map(s=>({type:'step',kind:s.kind,detail:s.detail,status:'done'}));
-  function workItem(item,live){
+  function workItem(item){
     if(item.type==='text'){const note=el('li','work-note');note.append(markdown(item.text));return note;}
     if(item.type==='more')return el('li','work-more',copy.moreSteps.replace('{{n}}',item.count));
     if(item.type==='think'){const row=el('li','work-step work-think');row.dataset.status='done';row.append(el('span','work-verb',copy.thought.replace('{{duration}}',duration(item.ms))));return row;}
-    const row=el('li','work-step'),status=item.status||'done';row.dataset.status=status;row.title=item.detail||'';
+    const row=el('li','work-step'),status=item.status||'done';row.dataset.status=status;row.dataset.kind=item.kind;row.title=item.detail||'';
     row.setAttribute('aria-label',[copy.verbs[item.kind]||copy.verbs.tool,item.detail,copy.stepStates[status]].filter(Boolean).join(' · '));
-    const line=el('span','work-line'+(live&&status==='running'?' thinking':''));
+    const line=el('span','work-line');
     line.append(el('span','work-verb',copy.verbs[item.kind]||copy.verbs.tool));
     if(item.detail)line.append(el('span','work-detail',item.detail));
     if(item.times>1)line.append(el('span','work-times','×'+item.times));
     row.append(line);
     // The reason in a person's words: Cindy's code prefix goes, the whole text stays on hover.
-    if((status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED')&&item.error){const known=Object.hasOwn(copy.stepErrors,item.error)?copy.stepErrors[item.error]:'',said=item.error.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,''),reason=el('div','work-error',known||(locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?copy.stepFailed:said));if(!known)reason.title=item.error;row.append(reason);}
+    if((status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED')&&item.error){const known=item.kind==='close'&&item.error==='USER_WINDOW'?copy.keptTab:Object.hasOwn(copy.stepErrors,item.error)?copy.stepErrors[item.error]:'',said=item.error.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,''),reason=el('div','work-error',known||(locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?copy.stepFailed:said));if(!known)reason.title=item.error;row.append(reason);}
     if(status==='waiting')row.append(el('div','work-held',copy.stepStates.waiting));
     // It may or may not have happened on the page: said plainly rather than shown as done.
     if(status==='unknown')row.append(el('div','work-unknown',copy.stepStates.unknown));
     return row;
   }
   // The same finished step repeated (a page read again, another wait) shows once with a count, as the app does.
-  const sameStep=(a,b)=>a?.type==='step'&&b?.type==='step'&&a.kind===b.kind&&a.detail===b.detail&&a.status==='done'&&b.status==='done';
-  function compact(items){const out=[];for(const item of items){const last=out.at(-1);if(sameStep(last,item))last.times=(last.times||1)+1;else out.push({...item});}return out;}
-  function workList(items,live){const list=el('ol','work-steps');for(const item of compact(items))list.append(workItem(item,live));return list;}
+  const sameStep=(a,b,tail)=>a?.type==='step'&&b?.type==='step'&&a.kind===b.kind&&a.detail===b.detail&&a.status===b.status&&
+    (a.status==='done'||tail&&a.status==='running'&&a.kind==='page');
+  function compact(items,tail){const out=[];for(const item of items){const last=out.at(-1);if(sameStep(last,item,tail))last.times=(last.times||1)+1;else out.push({...item});}return out;}
+  function workList(items,tail=false){const list=el('ol','work-steps');for(const item of compact(items,tail))list.append(workItem(item));return list;}
   function workGroup(items,{key,label,live=false,time=null}){
     const box=el('details','work'+(live?' live':''));box.open=workOpen.has(key)?workOpen.get(key):false;
     const summary=el('summary'),chevron=el('span','work-chevron');chevron.append(icon('down',12));
-    // Only a click (or Enter/Space) by the user counts: Chrome also fires toggle when the panel opens it.
-    summary.addEventListener('click',()=>workOpen.set(key,!box.open));
-    summary.append(el('span','work-glyph'),el('span',live?'work-label thinking':'work-label',label));
-    if(time)summary.append(time);
-    const steps=items.filter(item=>item.type==='step'||item.type==='think'),failed=items.filter(item=>item.status==='failed').length;
-    // Nothing to open yet (only words so far): no chevron and nothing to toggle.
-    if(steps.length)summary.append(chevron);else summary.addEventListener('click',event=>event.preventDefault());
+    summary.addEventListener('click',event=>{
+      if(summary.getAttribute('aria-disabled')==='true')return event.preventDefault();
+      workOpen.set(key,!box.open);
+    });
+    summary.append(el('span','work-glyph'),el('span','work-label',label));
+    if(time){
+      const note=el('span','activity-note');
+      note.hidden=true;
+      time.setAttribute('aria-hidden','true');
+      summary.append(note,time);
+    }
+    summary.append(chevron);
     box.append(summary);
-    if(steps.length){
+    updateWorkItems(box,items);
+    return box;
+  }
+  function updateWorkItems(box,items,draw=true){
+    const summary=box.querySelector('summary');
+    const hasSteps=items.some(item=>item.type==='step'||item.type==='think');
+    summary.tabIndex=hasSteps?0:-1;
+    summary.setAttribute('aria-disabled',String(!hasSteps));
+    summary.querySelector('.work-chevron').hidden=!hasSteps;
+    box.querySelector(':scope > .work-body')?.remove();
+    if(hasSteps&&draw){
+      const failed=items.filter(item=>item.status==='failed').length;
       const looked=items.filter(item=>item.type==='step'&&LOOKING.has(item.kind)).length,acted=items.filter(item=>item.type==='step'&&!LOOKING.has(item.kind)).length;
       const parts=[copy.workOverview.replace('{{n}}',items.filter(item=>item.type==='step').length+items.filter(item=>item.type==='more').reduce((n,item)=>n+item.count,0))];
       if(looked)parts.push(copy.workLooked.replace('{{n}}',looked));if(acted)parts.push(copy.workActed.replace('{{n}}',acted));
       // As in the app, what went wrong is the part of the overview that stands out.
       const overview=el('div','work-overview',parts.join(' · '));if(failed)overview.append(' · ',el('span','work-overview-failed',copy.workFailed.replace('{{n}}',failed)));
-      const body=el('div','work-body');body.append(overview,workList(items,live));box.append(body);
+      const body=el('div','work-body');body.append(overview,workList(items));box.append(body);
     }
-    return box;
   }
   // While the run goes on, its latest narration and the last few steps after it stay in view below the
   // folded group, as in the app; the text being written right now is shown as the answer, not here.
@@ -689,46 +727,104 @@
     b.onclick=()=>{if(!chat)return;b.disabled=true;setStatus(copy.opening);send({type:'continue',chatId:chat.id});setTimeout(()=>{b.disabled=false;},3000);};
     box.append(b);return box;
   }
-  // The live work group is rebuilt only when its steps or the wait change, so a click, keyboard focus
-  // or the disabled confirm button survive the many updates of a streaming answer.
+  function activityPhase(p,items){
+    if(p.stopping||p.stage==='stopping')return 'stopping';
+    if(p.waiting)return 'confirm';
+    if(p.stage==='reconnecting'||p.stage==='queued')return 'stage';
+    const running=items.findLast(item=>item.type==='step'&&item.status==='running');
+    if(running){
+      if(running.kind==='page')return 'reading';
+      if(running.kind==='tabs')return 'checkingTabs';
+      if(running.kind==='close')return 'closingTabs';
+      return 'working';
+    }
+    if(p.text)return 'writing';
+    if(items.some(item=>item.type==='step'))return 'awaitingReply';
+    return p.opened?'reading':'stage';
+  }
+  function paintActivity({work,receipt,items},p){
+    const label=work.querySelector('.work-label'),note=work.querySelector('.activity-note');
+    const phase=activityPhase(p,items);
+    const text=phase==='stage'?stageLabel(p):copy[phase];
+    const state=phase==='confirm'?'waiting':phase;
+    const detail=phase==='reading'&&p.opened?(p.opened===1?copy.openedOne:copy.openedPages.replace('{{n}}',p.opened)):'';
+    if(receipt.hidden&&['model','accepted','generating'].includes(p.stage)){
+      receipt.append(icon('check',13),document.createTextNode(copy.sent));
+      receipt.hidden=false;
+    }
+    if(work.dataset.state!==state)work.dataset.state=state;
+    if(label.textContent!==text){label.textContent=text;label.title=text;}
+    if(note.textContent!==detail){note.textContent=detail;note.hidden=!detail;}
+  }
+  const progressViews=new WeakMap();
+  function progressView(p){
+    const view=progressViews.get(streamNode);
+    if(view)return view;
+    const body=el('div','live-body'),time=el('span','elapsed',elapsed(p));
+    body.dataset.selectionQuoteBody='';
+    const work=workGroup([],{key:'p'+p.id,label:'',live:true,time});
+    const receipt=el('div','activity-receipt');
+    receipt.hidden=true;receipt.dataset.chatCopyExclude='';
+    const current={work,time,body,receipt,items:[],tail:null,card:null,waitKey:'',writing:false};
+    work.addEventListener('toggle',()=>{
+      if(work.open&&!work.querySelector('.work-body'))updateWorkItems(work,current.items);
+      refreshTail(current);
+    });
+    streamNode.replaceChildren(receipt,work,body);
+    progressViews.set(streamNode,current);
+    return current;
+  }
+  function refreshTail(view){
+    view.tail?.remove();
+    view.tail=view.work.open||view.writing?null:workTail(view.items);
+    if(view.tail)view.work.after(view.tail);
+  }
+  function paintWaiting(view,p){
+    const answerable=!!(p.interaction&&features.includes('learning-answer-v1')&&features.includes('webpage-chat-answer-v1'));
+    const key=p.waiting?JSON.stringify([answerable,p.interaction,p.answering,p.answered,answerable?null:view.items.findLast(item=>item.type==='step')]):'';
+    if(view.waitKey===key)return;
+    view.waitKey=key;
+    view.card?.remove();view.card=null;
+    if(!p.waiting)return;
+    const card=answerable?waitingCard(p):waitingNote(view.items.filter(item=>item.type==='step'));
+    view.card=card;
+    view.body.before(card);
+    if(answerable&&p.interaction.kind==='question'){
+      const active=document.activeElement,box=$('question'),idle=!active||active===document.body;
+      if(focusedAsk!==p.interaction.ref?idle||(active===box&&!box.value):idle){focusedAsk=p.interaction.ref;card.tabIndex=-1;card.focus({preventScroll:true});}
+    }
+  }
   function paintStream(follow){
     const p=chat?.pending;if(!streamNode||!p)return;const list=$('messages'),atEnd=follow??(list.hidden?stuck:nearEnd(list));
-    // The text being written right now is the answer below, not narration in the group as well.
-    const all=timelineOf(p),items=p.text&&all.at(-1)?.type==='text'?all.slice(0,-1):all,steps=items.filter(item=>item.type==='step');
-    let body=streamNode.querySelector(':scope > .live-body');
-    if(!body){body=el('div','live-body');body.dataset.selectionQuoteBody='';streamNode.replaceChildren(body);}
-    let work=streamNode.querySelector(':scope > .work'),time=null;
-    const shape=[p.id,JSON.stringify(items),p.waiting?1:0,p.text?1:0,p.stopping?1:0,JSON.stringify(p.interaction||null),p.answering||'',p.answered||''].join('|');
-    if(items.length||p.waiting){
-      if(!work||work.dataset.shape!==shape){
-        work?.remove();streamNode.querySelector(':scope > .work-tail')?.remove();streamNode.querySelector(':scope > .waiting')?.remove();
-        work=workGroup(items,{key:'p'+p.id,label:p.stopping?copy.stopping:copy.working,live:true,time:el('span','elapsed',elapsed(p))});
-        work.dataset.shape=shape;streamNode.prepend(work);
-        // Folded, the group keeps its latest narration and last steps in view; open, it shows them all.
-        const placeTail=()=>{streamNode.querySelector(':scope > .work-tail')?.remove();const tail=work.open?null:workTail(items);if(tail)work.after(tail);};
-        placeTail();work.addEventListener('toggle',placeTail);
-        if(p.waiting){
-          const answerable=p.interaction&&features.includes('learning-answer-v1')&&features.includes('webpage-chat-answer-v1');
-          const card=answerable?waitingCard(p):waitingNote(steps);(streamNode.querySelector(':scope > .work-tail')||work).after(card);
-          // As in the app, a new question takes the keyboard unless something is being typed.
-          // A card rebuilt for the same question gets back the focus its last build had.
-          if(answerable&&p.interaction.kind==='question'){
-            const active=document.activeElement,box=$('question'),idle=!active||active===document.body;
-            if(focusedAsk!==p.interaction.ref?idle||(active===box&&!box.value):idle){focusedAsk=p.interaction.ref;card.tabIndex=-1;card.focus({preventScroll:true});}
-          }
-        }
-      }
-      time=work.querySelector('.elapsed');
-    }else{work?.remove();streamNode.querySelector(':scope > .work-tail')?.remove();streamNode.querySelector(':scope > .waiting')?.remove();}
-    if(p.text){if(!body.classList.contains('md-live'))body.replaceChildren();globalThis.CindyMarkdown.update(body,p.text,markdownOptions(chat.id+':live:'+p.id));}
-    else if(steps.length||p.waiting){body.classList.remove('md','md-live');body.replaceChildren();}
-    else{body.classList.remove('md','md-live');time=el('span','elapsed',elapsed(p));body.replaceChildren(el('span','thinking',stageLabel(p)),time);}
+    const all=timelineOf(p),items=p.text&&all.at(-1)?.type==='text'?all.slice(0,-1):all;
+    const view=progressView(p),{work,time,body}=view;
+    const changed=!sameSnapshot(view.items,items),writing=!!p.text&&activityPhase(p,items)==='writing';
+    if(changed){
+      view.items=items;
+      updateWorkItems(work,items,work.open);
+    }
+    if(changed||writing!==view.writing){
+      view.writing=writing;
+      refreshTail(view);
+    }
+    paintActivity(view,p);
+    paintWaiting(view,p);
+    if(p.text)globalThis.CindyMarkdown.update(body,p.text,markdownOptions(chat.id+':live:'+p.id));
+    else if(body.childNodes.length){body.classList.remove('md','md-live');body.replaceChildren();}
     if(time!==elapsedNode){
       clearInterval(elapsedTimer);elapsedNode=time;
-      if(time)elapsedTimer=setInterval(()=>{
-        if(!time.isConnected||chat?.pending?.id!==p.id){clearInterval(elapsedTimer);return;}
+      const id=p.id;
+      const updateClock=()=>{
         const label=elapsed(chat.pending);
         if(time.textContent!==label)time.textContent=label;
+        const hidden=Date.now()-chat.pending.started<1000;
+        if(time.hidden!==hidden)time.hidden=hidden;
+      };
+      updateClock();
+      elapsedTimer=setInterval(()=>{
+        if(!time.isConnected||chat?.pending?.id!==id){clearInterval(elapsedTimer);return;}
+        if(document.hidden||list.hidden)return;
+        updateClock();
       },1000);
     }
     if(atEnd)list.scrollTop=list.scrollHeight;

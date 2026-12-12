@@ -150,7 +150,18 @@ const storedTitle=json=>{
   try{return found?JSON.parse('"'+found[1]+'"'):'';}catch{return '';}
 };
 const pageTitle=value=>{const json=unfold(value);return oneLine(json?.data?.title||json?.title||(Array.isArray(json?.pages)?json.pages.find(p=>p?.title)?.title:'')||storedTitle(json)||'',120);};
-export function createTimeline(){
+function readBatch(pages,zh){
+  if(!Array.isArray(pages)||pages.length<2)return null;
+  const total=pages.length,site=siteOfUrl(pages[0]);
+  const same=site&&pages.every(url=>siteOfUrl(url)===site);
+  const prefix=same?site+' · ':'';
+  const detail=prefix+total+(zh?' 页':' pages');
+  return {detail,result(rows){
+    if(!Array.isArray(rows)||rows.length!==total||rows.some(row=>typeof row?.ok!=='boolean'))return detail;
+    return prefix+rows.filter(row=>row.ok).length+'/'+total+(zh?' 页成功':' pages read');
+  }};
+}
+export function createTimeline(locale='en'){
   const items=[],open=[],names=new Map();let narration=0,dropped=0;
   // A long run keeps its newest items: what runs now, the last failure and a held step stay in view.
   const push=item=>{items.push(item);while(items.length>TIMELINE_MAX){const gone=items.shift();if(gone.type==='step')dropped++;else if(gone.type==='text')narration-=gone.text.length;}return item;};
@@ -190,7 +201,8 @@ export function createTimeline(){
         const site=reason==='PAGE_OUT_OF_SCOPE'&&!hidden?(typeof said?.data?.site==='string'?said.data.site:siteOfUrl(turned?.requested)||siteOfUrl(group.urls[i])):null;
         if(typeof site==='string'&&/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(site))step.site=site;
       }
-      if(group.browser&&(step.kind==='page'||step.kind==='open')){const t=pageTitle(own)||(subs?'':title);if(t)step.detail=t;}
+      if(group.batch)step.detail=group.batch.result(unfold(json)?.pages);
+      else if(group.browser&&(step.kind==='page'||step.kind==='open')){const t=pageTitle(own)||(subs?'':title);if(t)step.detail=t;}
     });
   };
   // A result is matched to its call: a browser result names its action, other results go to the oldest
@@ -229,7 +241,8 @@ export function createTimeline(){
         if(!calls.length)return;
         const given=input.args&&typeof input.args==='object'?input.args:input;
         const group={at,browser,id:typeof message.toolUseId==='string'?message.toolUseId:typeof value?.toolUseId==='string'?value.toolUseId:null,action:browser?(typeof given.action==='string'?given.action:tool.replace(/^browser_/,'')):null,steps:[],places:[],urls:[]};
-        for(const call of calls){const item=push({type:'step',kind:call.kind,detail:(call.ref&&names.get(call.ref))||call.detail||'',status:'running'});if(item){group.steps.push(item);group.places.push(call.index);group.urls.push(call.url||'');}}
+        if(group.action==='read')group.batch=readBatch(given.pages,locale.startsWith('zh'));
+        for(const call of calls){const item=push({type:'step',kind:call.kind,detail:group.batch?.detail||(call.ref&&names.get(call.ref))||call.detail||'',status:'running'});if(item){group.steps.push(item);group.places.push(call.index);group.urls.push(call.url||'');}}
         open.push(group);return;
       }
       if(message.role==='tool_result'){const result=resultOf(value),group=claim(unfold(result.json),typeof message.toolUseId==='string'?message.toolUseId:null);if(group)settle(group,result,at);}
@@ -793,7 +806,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         await active();await progress('submitting-task');attempted=true;
         try{run=await submitted(entry);}
         catch(e){if(retryable(e)){configRetries++;run=undefined;continue;}throw e;}
-        work=pageChat?{after:entry.messageCursor,seen:new Set(),timeline:createTimeline()}:null;
+        work=pageChat?{after:entry.messageCursor,seen:new Set(),timeline:createTimeline(locale())}:null;
         run=await waitForRun(entry,run,active,progress,pageChat,work,until);
         await active();
         if(run.status==='failed'&&!entry.pending.cancelRequested&&configRetries<maxConfigRetries&&
@@ -938,7 +951,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
             // Cindy names the messages this plugin sent: those ids decide. Only a host that names none is
             // matched by the words, and only against the last few questions sent.
             const ours=sent.has(item.id)||PANEL_SENT.test(userText(item.content))||(!sent.size&&marks.has(textMark(text)));
-            turn=text&&!ours?{id:cut(item.id,100),question:cut(text,SYNC_TEXT_MAX),answer:'',at:Number(item.createdAt)||0,work:createTimeline(),lastAt:0}:null;
+            turn=text&&!ours?{id:cut(item.id,100),question:cut(text,SYNC_TEXT_MAX),answer:'',at:Number(item.createdAt)||0,work:createTimeline(locale()),lastAt:0}:null;
             if(turn)turns.push(turn);
           }else if(turn&&['assistant','tool_use','tool_result','thinking'].includes(item.role)){
             turn.work.add(item);turn.lastAt=Number(item.createdAt)||turn.lastAt;

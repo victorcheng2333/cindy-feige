@@ -42,6 +42,7 @@ const service=CindyChatService.create({
     if(r.op==='answer'){answers.push(r);return new Promise(resolve=>setTimeout(()=>resolve(answerReply),answerWait));}
     return new Promise(resolve=>{
       live.set(id,resolve);
+      if(r.instruction==='Batched page activity')return;
       // A question with WORK in it makes the fake agent call tools and stop for the user's OK.
       // ASKS: the fake agent stops on a command, then on a question, and finishes once both are answered.
       if(r.instruction?.includes('BREAKS')){setTimeout(()=>resolve({ok:false,error:'WEIRD_FAILURE'}),50);return;}
@@ -809,11 +810,41 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('auto-review can be chosen again',!fullOn()&&d().querySelector('#act .act-label')?.textContent==='自动审批');
     await wait(answerDelay+200);
     // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
+    {
+      await submit(f,'Batched page activity');
+      await until(()=>requests.at(-1)?.request.instruction==='Batched page activity');
+      const request=requests.at(-1),panel=()=>d().querySelector('.assistant-live'),label=()=>panel()?.querySelector('.work-label')?.textContent;
+      const report=async state=>{request.onProgress(state);await wait(30);};
+      await report({stage:'model'});
+      const summary=panel().querySelector('summary'),clock=panel().querySelector('.elapsed');
+      check('sent questions acknowledge the handoff before the first tool',!!clock&&!!summary&&label()?.includes('等待')&&panel().textContent.includes('已发送')&&!panel().textContent.includes('is thinking'));
+      await report({stage:'model',timeline:[{type:'think',ms:8000}]});
+      check('a thinking duration never creates a second elapsed timer',panel().querySelectorAll('.elapsed').length===1);
+      const read={type:'step',kind:'page',detail:'example.org · 8 页',status:'running'};
+      await report({stage:'model',timeline:[read,read,read]});
+      request.onTabOpened?.(4);await wait(25);
+      check('real opens move the count and similar live batches share one line',label()==='正在查阅网页'&&panel().textContent.includes('已打开 4 页')&&panel().querySelectorAll('.work-tail .work-step').length===1&&panel().querySelector('.work-tail .work-times')?.textContent==='×3');
+      const disclosure=panel().querySelector('summary');
+      disclosure.focus({preventScroll:true});disclosure.click();await wait(30);
+      request.onTabOpened?.(6);request.onTabOpened?.(3);
+      await report({stage:'model',timeline:[{...read,status:'done',detail:'example.org · 7/8 页成功'},read,read]});
+      check('progress updates preserve disclosure, focus, the elapsed timer and the full batch list',summary===disclosure&&disclosure===panel().querySelector('summary')&&d().activeElement===disclosure&&panel().querySelector('details').open&&clock===panel().querySelector('.elapsed')&&panel().textContent.includes('已打开 6 页')&&panel().querySelectorAll('.work-step').length===3&&panel().textContent.includes('7/8 页成功'));
+      disclosure.click();await wait(30);
+      const completed=[{...read,status:'done'}];
+      await report({stage:'model',timeline:completed});
+      check('the label stops claiming to read when the tools finish',label()==='等待模型回复'&&!panel().querySelector('[data-status=running]'));
+      await report({stage:'generating',timeline:completed,text:'**正在回复**'});
+      check('writing keeps the same activity row and streams into the answer',label()==='正在回复'&&summary===panel().querySelector('summary')&&panel().querySelector('.live-body strong')?.textContent==='正在回复');
+      live.get(request.id)({ok:true,text:'Finished',model:'test-model',timeline:completed});
+      await until(()=>!panel());
+      request.onTabOpened?.(42);
+      check('finishing a turn retires the live indicator and ignores late open events',!panel()&&!d().querySelector('.activity-note')&&lastAnswer().querySelector('.work')?.open===false);
+    }
     const savedDelay=answerDelay;answerDelay=3200;
     await submit(f,'Please WORK on this');await wait(400);
     const work=d().querySelector('.assistant-live .work.live');
     const tail=d().querySelector('.assistant-live .work-tail');
-    check('a live run folds its work and keeps the latest narration and steps in view',!!work&&!work.open&&work.querySelector('.work-label')?.textContent==='正在工作…'&&!!work.querySelector('.elapsed')&&!work.querySelector('.work-count')
+    check('a live run folds its work and keeps the latest narration and steps in view',!!work&&!work.open&&work.querySelector('.work-label')?.textContent==='等你确认'&&work.dataset.state==='waiting'&&!!work.querySelector('.elapsed')&&!work.querySelector('.work-count')
       &&tail?.querySelector('.work-note strong')?.textContent==='运营方'&&[...tail.querySelectorAll('.work-step')].map(x=>x.dataset.status+':'+x.textContent).join('|')==='done:搜索IANA operator|running:编辑note.txt',(tail||work)?.outerHTML?.slice(0,400));
     work.querySelector('summary').click();await wait(40);
     check('opening the live run shows every step in place of the tail',work.open&&!d().querySelector('.assistant-live .work-tail')&&work.querySelectorAll('.work-step').length===2&&work.querySelector('.work-overview')?.textContent==='共 2 步 · 查看 1 · 操作 1',work.innerHTML.slice(0,300));
