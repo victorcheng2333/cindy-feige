@@ -22,6 +22,14 @@
 - `upstream`（makecindy/cindy）只读，只向 `origin` 推送，不向上游提 PR。
 - 合并上游用合并提交，标题写 `Merge upstream/main (<短哈希>) into main`。冲突要同时保留 fork 功能
   和上游改动，合并后跑类型检查、相关单测和独立审查，再推送并盯完 CI。
+- 合并前先跑 `node scripts/fork/upstream-sync.mjs setup`：冲突处会多显示合并前的原始版本（zdiff3），
+  中断后重做合并时自动套用之前的解决办法（rerere，不自动暂存，仍要逐个确认）。每台电脑跑一次即可，重复跑无副作用。
+- 冲突解决完、提交前跑 `node scripts/fork/upstream-sync.mjs preserve`，检查 fork 改过的代码有没有被冲掉。
+  「必须逐条说明」里的每一处，要么恢复 fork 的写法，要么在合并总结里写明为什么有意放弃；独立审查要逐条核对这份清单，
+  有没说明的就不推送。「仅供参考」的是看起来已改写或移走的行，抽查即可。合并提交后可用 `--merge HEAD` 复查。
+- 提交前跑 `node scripts/fork/upstream-sync.mjs tests`，跑 fork 新增或改过的全部测试，不只跑冲突文件相关的测试。
+  个人 CI 只做类型检查，CI 全绿不代表功能没坏。
+- fork 改了上游逻辑的修复，都要配一条能在被冲掉时失败的测试，上面的 `tests` 会在每次同步时自动跑到它。
 - 每个提交都带 `Signed-off-by`；Agent 参与的提交再加 `Assisted-by: Cindy (https://cindy.app)`。
 - Cindy Chrome 插件每次改动都会升版本号。推送前把同一功能的零碎提交压成一个，只保留最终版本号。
 
