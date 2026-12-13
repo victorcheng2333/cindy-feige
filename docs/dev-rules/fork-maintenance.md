@@ -27,7 +27,9 @@
 - 冲突解决完、提交前跑 `node scripts/fork/upstream-sync.mjs preserve`，检查 fork 改过的代码有没有被冲掉。
   「必须逐条说明」里的每一处，要么恢复 fork 的写法，要么在合并总结里写明为什么有意放弃；独立审查要逐条核对这份清单，
   有没说明的就不推送。「仅供参考」的是看起来已改写或移走的行，抽查即可。合并提交后可用 `--merge HEAD` 复查。
-- 提交前跑 `node scripts/fork/upstream-sync.mjs tests`，跑 fork 新增或改过的全部测试，不只跑冲突文件相关的测试。
+- 提交前跑 `node scripts/fork/upstream-sync.mjs tests`，跑 fork 新增或改过的全部测试，不只跑冲突文件相关的测试；
+  它按各测试所属的层（unit、guard、db 等，Host 和 Cindy Chrome 用 node:test）分别运行，列为「没有可自动运行的方式」的
+  要手动验证并写进总结。提示 better-sqlite3 和当前 Node 不匹配时，先用同一个 Node 跑 `node scripts/ensure-deps.mjs`。
   个人 CI 只做类型检查，CI 全绿不代表功能没坏。
 - fork 改了上游逻辑的修复，都要配一条能在被冲掉时失败的测试，上面的 `tests` 会在每次同步时自动跑到它。
 - 每个提交都带 `Signed-off-by`；Agent 参与的提交再加 `Assisted-by: Cindy (https://cindy.app)`。

@@ -6,14 +6,19 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { workspaceForFile } from '../../test-related.mjs';
+import { matchesAny } from '../../test-workspaces.mjs';
+
 import {
   checkForkPreservation,
   compareFileVersions,
   formatPreservationReport,
   groupNodeTestFiles,
+  isBlockingLoss,
   listForkTestFiles,
   parseArgs,
   parseNameStatus,
+  planForkTests,
   resolveMergeSides,
   setupGitMergeSettings,
 } from '../upstream-sync.mjs';
@@ -178,14 +183,53 @@ test('treats a fork line rewritten around a fork-only identifier as advisory', (
   assert.ok(comparison.lost[0].rewrittenWith.includes('antigravityCaps'));
 });
 
-test('does not flag a line both sides added identically', () => {
+test('keeps a line both sides added as advisory instead of hiding it', () => {
   const base = 'a();\n';
   const fork = 'a();\nregisterFeature();\n';
   const upstream = 'a();\nregisterFeature();\n';
 
   const comparison = compareFileVersions({ base, fork, upstream, result: upstream });
 
-  assert.deepEqual(comparison, { lost: [], revived: [] });
+  assert.equal(comparison.lost.length, 1);
+  assert.equal(comparison.lost[0].sharedWithUpstream, true);
+  assert.equal(isBlockingLoss(comparison.lost[0]), false);
+});
+
+test('keeps a dropped call site blocking when the fork identifier only survives in an unchanged declaration', () => {
+  const base = 'type Props = { a: number };\nrender(<View a={1} />);\n';
+  const fork = 'type Props = { a: number; allowShared?: boolean };\nrender(<View a={1} allowShared={true} />);\n';
+  const upstream = 'type Props = { a: number };\nrender(<View a={2} />);\n';
+  const result = 'type Props = { a: number; allowShared?: boolean };\nrender(<View a={2} />);\n';
+
+  const comparison = compareFileVersions({ base, fork, upstream, result });
+
+  assert.equal(comparison.lost.length, 1);
+  assert.equal(isBlockingLoss(comparison.lost[0]), true);
+});
+
+test('blocks a resolution that still contains conflict markers', (t) => {
+  const repo = createForkRepo(t, {
+    base: { 'src/Picker.tsx': PICKER_BASE },
+    fork: { 'src/Picker.tsx': PICKER_FORK },
+    upstream: { 'src/Picker.tsx': PICKER_UPSTREAM },
+  });
+  mergeWithResolution(repo, { 'src/Picker.tsx': `<<<<<<< HEAD\n${PICKER_FORK}=======\n${PICKER_UPSTREAM}>>>>>>> upstream\n` });
+
+  const report = checkForkPreservation({ repo, ...resolveMergeSides(repo) });
+
+  assert.deepEqual(report.files.map((file) => file.kind), ['conflict-markers']);
+  assert.equal(report.summary.blocking, 1);
+});
+
+test('refuses to check while conflicts are still unresolved', (t) => {
+  const repo = createForkRepo(t, {
+    base: { 'src/Picker.tsx': PICKER_BASE },
+    fork: { 'src/Picker.tsx': PICKER_FORK },
+    upstream: { 'src/Picker.tsx': PICKER_UPSTREAM },
+  });
+  spawnSync('git', ['-c', 'core.hooksPath=/dev/null', 'merge', '--no-ff', '--no-commit', 'upstream'], { cwd: repo });
+
+  assert.throws(() => checkForkPreservation({ repo, ...resolveMergeSides(repo) }), /未解决的冲突文件/);
 });
 
 test('flags a file the fork deleted that the merge brought back', (t) => {
@@ -274,4 +318,43 @@ test('routes host, Cindy Chrome and root script tests to their node:test command
       ['仓库根脚本', ['scripts/fork/__tests__/upstream-sync.test.mjs']],
     ],
   );
+});
+
+test('routes fork tests to the tier that owns them and lists the rest as unrun', () => {
+  const workspaces = [
+    {
+      cwd: 'apps/desktop',
+      tiers: {
+        unit: { status: 'required', exclude: ['**/*.e2e.test.ts', 'src/main/localDb/**', '**/*.guard.test.ts'] },
+        guard: { status: 'required', include: ['**/*.guard.test.ts'] },
+        db: { status: 'manual', include: ['src/main/localDb/**/*.test.ts'] },
+        e2e: { status: 'manual', include: ['**/*.e2e.test.ts'] },
+      },
+    },
+    { cwd: 'apps/host', tiers: { unit: { status: 'notApplicable' } } },
+  ];
+
+  const plan = planForkTests({
+    files: [
+      'apps/desktop/src/a.test.ts',
+      'apps/desktop/src/b.guard.test.ts',
+      'apps/desktop/src/main/localDb/__tests__/c.test.ts',
+      'apps/desktop/src/d.e2e.test.ts',
+      'apps/host/src/sessions.test.mjs',
+    ],
+    workspaces,
+    workspaceForFile,
+    matchesAny,
+  });
+
+  assert.deepEqual(
+    [...plan.vitestPlans].map(([tier, byCwd]) => [tier, Object.fromEntries(byCwd)]),
+    [
+      ['unit', { 'apps/desktop': ['apps/desktop/src/a.test.ts'] }],
+      ['guard', { 'apps/desktop': ['apps/desktop/src/b.guard.test.ts'] }],
+      ['db', { 'apps/desktop': ['apps/desktop/src/main/localDb/__tests__/c.test.ts'] }],
+    ],
+  );
+  assert.deepEqual([...plan.nodeGroups].map(([group, files]) => [group.name, files]), [['apps/host', ['src/sessions.test.mjs']]]);
+  assert.deepEqual(plan.unrun, ['apps/desktop/src/d.e2e.test.ts']);
 });

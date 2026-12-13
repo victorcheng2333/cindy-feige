@@ -75,9 +75,15 @@ export function compareFileVersions({ base, fork, upstream, result }) {
   for (const [key, forkCount] of f.counts) {
     const baseCount = b.counts.get(key) ?? 0;
     if (forkCount <= baseCount) continue;
-    const expected = forkCount - baseCount + Math.min(u.counts.get(key) ?? 0, baseCount);
-    const missing = expected - (r.counts.get(key) ?? 0);
-    if (missing > 0) lost.push({ key, missing, ...f.firstLine.get(key) });
+    const upstreamCount = u.counts.get(key) ?? 0;
+    const resultCount = r.counts.get(key) ?? 0;
+    const certain = forkCount - baseCount + Math.min(upstreamCount, baseCount);
+    const possible = certain + Math.max(0, upstreamCount - baseCount);
+    if (resultCount < certain) {
+      lost.push({ key, missing: certain - resultCount, ...f.firstLine.get(key) });
+    } else if (resultCount < possible) {
+      lost.push({ key, missing: possible - resultCount, sharedWithUpstream: true, ...f.firstLine.get(key) });
+    }
   }
   for (const [key, baseCount] of b.counts) {
     const forkCount = f.counts.get(key) ?? 0;
@@ -91,8 +97,14 @@ export function compareFileVersions({ base, fork, upstream, result }) {
   for (const identifier of collectIdentifiers(fork)) {
     if (!baseIdentifiers.has(identifier)) forkOnlyIdentifiers.add(identifier);
   }
-  const resultIdentifiers = collectIdentifiers(result);
+  const resultIdentifiers = new Set();
+  for (const line of result == null ? [] : result.split(/\r?\n/)) {
+    const key = normalizeLine(line);
+    if (!isSignalLine(key) || f.counts.has(key) || u.counts.has(key)) continue;
+    for (const identifier of collectIdentifiers(line)) resultIdentifiers.add(identifier);
+  }
   for (const entry of lost) {
+    if (entry.sharedWithUpstream) continue;
     const kept = [...collectIdentifiers(entry.text)].filter(
       (identifier) => forkOnlyIdentifiers.has(identifier) && resultIdentifiers.has(identifier),
     );
@@ -208,7 +220,13 @@ export function resolveMergeSides(repo, { merge } = {}) {
   return resolveMergeSides(repo, { merge: 'HEAD' });
 }
 
+const CONFLICT_MARKER = /^(<{7}|>{7}) /m;
+
 export function checkForkPreservation({ repo, fork, upstream, result }) {
+  if (!result) {
+    const unmerged = runGit(repo, ['diff', '--name-only', '--diff-filter=U']).trim();
+    if (unmerged) throw new Error(`还有未解决的冲突文件，先解决再检查：\n${unmerged}`);
+  }
   const base = runGit(repo, ['merge-base', fork, upstream]).trim();
   const forkChanges = nameStatus(repo, base, fork).filter((change) => isCheckedPath(change.path));
   const upstreamByBase = new Map();
@@ -258,6 +276,10 @@ export function checkForkPreservation({ repo, fork, upstream, result }) {
     const resultText = resultPath ? resultReader.read(resultPath, blobs) : null;
     if (resultText === forkText) continue;
     differing += 1;
+    if (resultText != null && CONFLICT_MARKER.test(resultText)) {
+      files.push({ path: resultPath, kind: 'conflict-markers', lost: [], revived: [] });
+      continue;
+    }
     const baseText = blobText(baseTree, change.basePath);
     const upstreamText = blobText(upstreamTree, upstreamPath);
     if (resultText != null && upstreamText != null && resultText === upstreamText && baseText != null) {
@@ -280,7 +302,7 @@ export function checkForkPreservation({ repo, fork, upstream, result }) {
     }
   }
 
-  annotateMovedLines({ repo, files, resultReader, upstreamChanges: [...upstreamByBase.values()] });
+  annotateMovedLines({ repo, files, resultReader, forkTree, upstreamTree, upstreamChanges: [...upstreamByBase.values()] });
 
   return {
     base,
@@ -294,7 +316,7 @@ export function checkForkPreservation({ repo, fork, upstream, result }) {
   };
 }
 
-function annotateMovedLines({ repo, files, resultReader, upstreamChanges }) {
+function annotateMovedLines({ repo, files, resultReader, forkTree, upstreamTree, upstreamChanges }) {
   const pending = files.filter((file) => file.lost.length > 0);
   if (pending.length === 0) return;
   const candidates = new Set(
@@ -302,14 +324,24 @@ function annotateMovedLines({ repo, files, resultReader, upstreamChanges }) {
   );
   for (const file of files) candidates.add(file.path);
   const candidateList = [...candidates].filter((file) => isCheckedPath(file) && resultReader.has(file));
-  const blobs = resultReader.tree ? readBlobs(repo, candidateList.map((file) => resultReader.oid(file))) : null;
+  const blobs = readBlobs(repo, [
+    ...candidateList.map((file) => resultReader.oid(file)),
+    ...candidateList.map((file) => forkTree.get(file)),
+    ...candidateList.map((file) => upstreamTree.get(file)),
+  ]);
+  const sideText = (tree, file) => (tree.has(file) ? blobs.get(tree.get(file)) ?? null : null);
   const locations = new Map();
   for (const candidate of candidateList) {
     const text = resultReader.read(candidate, blobs);
     if (text == null) continue;
+    const forkCounts = countLines(sideText(forkTree, candidate)).counts;
+    const upstreamCounts = countLines(sideText(upstreamTree, candidate)).counts;
+    const resultCounts = countLines(text).counts;
     text.split(/\r?\n/).forEach((line, index) => {
       const key = normalizeLine(line);
       if (!isSignalLine(key)) return;
+      const previous = Math.max(forkCounts.get(key) ?? 0, upstreamCounts.get(key) ?? 0);
+      if ((resultCounts.get(key) ?? 0) <= previous) return;
       if (!locations.has(key)) locations.set(key, []);
       const list = locations.get(key);
       if (list.length < 3) list.push({ path: candidate, number: index + 1 });
@@ -324,15 +356,17 @@ function annotateMovedLines({ repo, files, resultReader, upstreamChanges }) {
 }
 
 export function isBlockingLoss(entry) {
-  return !entry.movedTo && !entry.rewrittenWith;
+  return !entry.movedTo && !entry.rewrittenWith && !entry.sharedWithUpstream;
 }
+
+const WHOLE_FILE_KINDS = new Set(['revived-file', 'took-upstream', 'conflict-markers']);
 
 function summarize(files) {
   let blocking = 0;
   let advisory = 0;
   const blockingFiles = new Set();
   for (const file of files) {
-    let fileBlocking = file.kind === 'revived-file' || file.kind === 'took-upstream' ? 1 : 0;
+    let fileBlocking = WHOLE_FILE_KINDS.has(file.kind) ? 1 : 0;
     for (const entry of file.lost) {
       if (isBlockingLoss(entry)) fileBlocking += 1;
       else advisory += 1;
@@ -368,6 +402,7 @@ export function formatPreservationReport(report) {
     if (file.kind === 'revived-file') fileLines.push('  [fork 删掉的文件，合并后又回来了]');
     if (file.kind === 'took-upstream') fileLines.push('  [整个文件采用了上游版本，fork 在这个文件里的改动全部放弃]');
     if (file.kind === 'missing-file') fileLines.push('  [fork 改过的文件在合并结果里不见了]');
+    if (file.kind === 'conflict-markers') fileLines.push('  [文件里还有冲突标记 <<<<<<< 或 >>>>>>>]');
     for (const entry of file.lost.filter(isBlockingLoss)) {
       fileLines.push(`  [fork 新增，合并后丢失] fork 第 ${entry.number} 行：${entry.text}`);
     }
@@ -376,9 +411,11 @@ export function formatPreservationReport(report) {
     }
     if (fileLines.length > 0) lines.push('', `== ${file.path}`, ...fileLines);
     for (const entry of file.lost.filter((item) => !isBlockingLoss(item))) {
-      const hint = entry.movedTo
-        ? `可能移到 ${entry.movedTo.map((location) => `${location.path}:${location.number}`).join(', ')}`
-        : `fork 专有名称仍在：${entry.rewrittenWith.join(', ')}`;
+      const hint = entry.sharedWithUpstream
+        ? '上游也加了同样的行，可能是同一处改动'
+        : entry.movedTo
+          ? `合并时新写到 ${entry.movedTo.map((location) => `${location.path}:${location.number}`).join(', ')}`
+          : `合并时新写的行里仍有 fork 专有名称：${entry.rewrittenWith.join(', ')}`;
       advisoryLines.push(`  ${file.path} fork 第 ${entry.number} 行（${hint}）：${entry.text}`);
     }
   }
@@ -407,6 +444,61 @@ export function listForkTestFiles(repo, againstRef, isTestFile) {
     .sort();
 }
 
+export const ROUTED_VITEST_TIERS = Object.freeze(['unit', 'guard', 'db', 'migration', 'integration', 'git-integration']);
+
+export function routeWorkspaceTestFiles(workspace, files, matchesAny) {
+  const prefix = `${workspace.cwd}/`;
+  const byTier = new Map();
+  const unrouted = [];
+  for (const file of files) {
+    const rel = file.slice(prefix.length);
+    const tier = ROUTED_VITEST_TIERS.find((name) => {
+      const config = workspace.tiers?.[name];
+      if (!config || !['required', 'manual'].includes(config.status)) return false;
+      if (name !== 'unit' && !config.include?.length) return false;
+      const included = config.include?.length ? matchesAny(rel, config.include) : true;
+      return included && !(config.exclude?.length && matchesAny(rel, config.exclude));
+    });
+    if (!tier) {
+      unrouted.push(file);
+      continue;
+    }
+    if (!byTier.has(tier)) byTier.set(tier, []);
+    byTier.get(tier).push(file);
+  }
+  return { byTier, unrouted };
+}
+
+export function planForkTests({ files, workspaces, workspaceForFile, matchesAny }) {
+  const cwds = workspaces.map((workspace) => workspace.cwd);
+  const vitestPlans = new Map();
+  const leftovers = [];
+  const filesByWorkspace = new Map();
+  for (const file of files) {
+    const cwd = workspaceForFile(file, cwds);
+    const workspace = cwd && workspaces.find((item) => item.cwd === cwd);
+    if (!workspace?.tiers?.unit || workspace.tiers.unit.status !== 'required') {
+      leftovers.push(file);
+      continue;
+    }
+    if (!filesByWorkspace.has(workspace)) filesByWorkspace.set(workspace, []);
+    filesByWorkspace.get(workspace).push(file);
+  }
+  for (const [workspace, workspaceFiles] of filesByWorkspace) {
+    const { byTier, unrouted } = routeWorkspaceTestFiles(workspace, workspaceFiles, matchesAny);
+    for (const [tier, tierFiles] of byTier) {
+      if (!vitestPlans.has(tier)) vitestPlans.set(tier, new Map());
+      vitestPlans.get(tier).set(workspace.cwd, tierFiles);
+    }
+    leftovers.push(...unrouted);
+  }
+  const nodeGroups = groupNodeTestFiles(leftovers);
+  const nodeCovered = new Set(
+    [...nodeGroups].flatMap(([group, groupFiles]) => groupFiles.map((file) => (group.cwd ? `${group.cwd}/${file}` : file))),
+  );
+  return { vitestPlans, nodeGroups, unrun: leftovers.filter((file) => !nodeCovered.has(file)) };
+}
+
 export const NODE_TEST_GROUPS = Object.freeze([
   {
     name: 'apps/host',
@@ -430,74 +522,100 @@ export function groupNodeTestFiles(files) {
   return groups;
 }
 
-function defaultTestBaseRef(repo) {
-  return tryGit(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ? 'MERGE_HEAD' : 'upstream/main';
+export function defaultTestBaseRef(repo) {
+  if (tryGit(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) return 'MERGE_HEAD';
+  return runGit(repo, ['merge-base', 'HEAD', 'upstream/main']).trim();
+}
+
+function probeNativeSqlite() {
+  const outcome = spawnSync(
+    process.execPath,
+    ['-e', "const Database = require('better-sqlite3'); new Database(':memory:').close();"],
+    { cwd: SCRIPT_ROOT, encoding: 'utf8' },
+  );
+  return outcome.status === 0 ? null : `${outcome.stderr || outcome.stdout}`.split(/\r?\n/).slice(0, 4).join('\n');
 }
 
 async function runForkTests({ list, against }) {
   const related = await import('../test-related.mjs');
   const workspacesModule = await import('../test-workspaces.mjs');
+  const gateLock = await import('../test-gate-lock.mjs');
   const manifest = (await import('../test-workspaces.config.mjs')).default;
   const ref = against ?? defaultTestBaseRef(SCRIPT_ROOT);
   const files = listForkTestFiles(SCRIPT_ROOT, ref, related.isTestFile);
-  const plan = related.planRelatedUnitTests({
-    changedFiles: files,
+  const { vitestPlans, nodeGroups, unrun } = planForkTests({
+    files,
     workspaces: manifest.workspaces,
-    packageJsonByCwd: related.readWorkspacePackages(SCRIPT_ROOT, manifest.workspaces),
+    workspaceForFile: related.workspaceForFile,
+    matchesAny: workspacesModule.matchesAny,
   });
-  const runs = plan.mode === 'related' ? plan.runs : [];
-  const covered = new Set(runs.flatMap((run) => run.relatedFiles ?? []));
-  const nodeGroups = groupNodeTestFiles(files.filter((file) => !covered.has(file)));
-  const nodeCovered = new Set(
-    [...nodeGroups].flatMap(([group, groupFiles]) => groupFiles.map((file) => (group.cwd ? `${group.cwd}/${file}` : file))),
-  );
-  const uncovered = files.filter((file) => !covered.has(file) && !nodeCovered.has(file));
-  console.log(`fork 自有测试：对比 ${ref}，共 ${files.length} 个测试文件`);
-  if (plan.mode !== 'related') console.log(`  测试计划：${plan.mode}（${plan.reason}）`);
-  for (const run of runs) console.log(`  ${run.cwd}: ${run.relatedFiles?.length ?? '整个包'} 个`);
+  console.log(`fork 自有测试：对比 ${short(ref)}，共 ${files.length} 个测试文件`);
+  for (const [tier, byCwd] of vitestPlans) {
+    for (const [cwd, tierFiles] of byCwd) console.log(`  ${cwd}（${tier}）: ${tierFiles.length} 个`);
+  }
   for (const [group, groupFiles] of nodeGroups) console.log(`  ${group.name}（node:test）: ${groupFiles.length} 个`);
-  if (uncovered.length > 0) {
-    console.log(`  没有可用的运行方式，跳过 ${uncovered.length} 个：`);
-    for (const file of uncovered) console.log(`    ${file}`);
+  if (unrun.length > 0) {
+    console.log(`  没有可自动运行的方式（需手动验证，并在总结里列出）：${unrun.length} 个`);
+    for (const file of unrun) console.log(`    ${file}`);
   }
   if (list) {
     for (const file of files) console.log(file);
     return 0;
   }
-  const failures = [];
-  for (const [group, groupFiles] of nodeGroups) {
-    console.log(`\n== ${group.name}（node:test，${groupFiles.length} 个文件）`);
-    const outcome = spawnSync(process.execPath, [...group.args, ...groupFiles], {
-      cwd: path.join(SCRIPT_ROOT, group.cwd),
-      stdio: 'inherit',
-    });
-    if (outcome.status !== 0) failures.push(group.name);
+  const strippedEnv = workspacesModule.stripAgentEnvPollutants();
+  if (strippedEnv.length > 0) console.log(`忽略会干扰测试的环境变量：${strippedEnv.join(', ')}`);
+  const sqliteIssue = probeNativeSqlite();
+  if (sqliteIssue) {
+    console.error(`better-sqlite3 和当前 Node（${process.version}）不匹配，先用同一个 Node 运行 node scripts/ensure-deps.mjs：\n${sqliteIssue}`);
+    return 1;
   }
-  if (runs.length > 0) {
-    const issues = workspacesModule.findDependencyInstallIssues(SCRIPT_ROOT, process.env, {
-      needsElectron: workspacesModule.selectionNeedsElectron(manifest.workspaces, {
-        workspaces: runs.map((run) => run.cwd),
-        excludeWorkspaces: [],
-      }),
-    });
-    if (issues.length > 0) {
-      for (const issue of issues) console.error(`DEPENDENCY_SETUP_INCOMPLETE ${issue}`);
-      return 1;
+  const lock = gateLock.shouldUseTestGateLock({ all: true })
+    ? await gateLock.acquireTestGateLock({
+        repoRoot: SCRIPT_ROOT,
+        owner: { pid: process.pid, tier: 'fork-tests', cwd: SCRIPT_ROOT, startedAt: new Date().toISOString() },
+      })
+    : null;
+  const failures = [];
+  try {
+    for (const [group, groupFiles] of nodeGroups) {
+      console.log(`\n== ${group.name}（node:test，${groupFiles.length} 个文件）`);
+      const outcome = spawnSync(process.execPath, [...group.args, ...groupFiles], {
+        cwd: path.join(SCRIPT_ROOT, group.cwd),
+        stdio: 'inherit',
+      });
+      if (outcome.status !== 0) failures.push(group.name);
     }
-    const results = await workspacesModule.runPlannedTests({
-      root: SCRIPT_ROOT,
-      manifest,
-      tier: 'unit',
-      workspaces: runs.map((run) => run.cwd),
-      relatedFilesByWorkspace: Object.fromEntries(runs.map((run) => [run.cwd, run.relatedFiles])),
-      reporter: workspacesModule.createWorkspaceRunReporter(),
-    });
-    workspacesModule.printSummary(results, manifest);
-    for (const result of results) {
-      if (result.exitCode !== 0) failures.push(result.workspace?.cwd ?? result.name ?? 'workspace');
+    for (const [tier, byCwd] of vitestPlans) {
+      const cwdList = [...byCwd.keys()];
+      const issues = workspacesModule.findDependencyInstallIssues(SCRIPT_ROOT, process.env, {
+        needsElectron: workspacesModule.selectionNeedsElectron(manifest.workspaces, {
+          workspaces: cwdList,
+          excludeWorkspaces: [],
+        }),
+      });
+      if (issues.length > 0) {
+        for (const issue of issues) console.error(`DEPENDENCY_SETUP_INCOMPLETE ${issue}`);
+        return 1;
+      }
+      console.log(`\n== vitest ${tier}（${cwdList.join('、')}）`);
+      const results = await workspacesModule.runPlannedTests({
+        root: SCRIPT_ROOT,
+        manifest,
+        tier,
+        workspaces: cwdList,
+        relatedFilesByWorkspace: Object.fromEntries(byCwd),
+        reporter: workspacesModule.createWorkspaceRunReporter(),
+      });
+      workspacesModule.printSummary(results, manifest);
+      for (const result of results) {
+        if (result.exitCode !== 0) failures.push(`${result.workspace?.cwd ?? result.name ?? 'workspace'}（${tier}）`);
+      }
     }
+  } finally {
+    await lock?.release();
   }
   console.log(failures.length > 0 ? `\nfork 自有测试未通过：${failures.join('、')}` : '\nfork 自有测试全部通过');
+  if (unrun.length > 0) console.log(`另有 ${unrun.length} 个测试没有自动运行，见上方列表。`);
   return failures.length > 0 ? 1 : 0;
 }
 
