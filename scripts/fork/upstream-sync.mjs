@@ -407,6 +407,29 @@ export function listForkTestFiles(repo, againstRef, isTestFile) {
     .sort();
 }
 
+export const NODE_TEST_GROUPS = Object.freeze([
+  {
+    name: 'apps/host',
+    cwd: 'apps/host',
+    args: ['--import', './src/loaders/test-region.mjs', '--import', 'tsx', '--import', './src/loaders/register-raw.mjs', '--test'],
+  },
+  { name: 'plugins/cindy-chrome', cwd: 'plugins/cindy-chrome', args: ['--test'] },
+  { name: '仓库根脚本', cwd: '', args: ['--experimental-strip-types', '--test'] },
+]);
+
+export function groupNodeTestFiles(files) {
+  const groups = new Map();
+  for (const file of files) {
+    const group = NODE_TEST_GROUPS.find((item) =>
+      item.cwd ? file.startsWith(`${item.cwd}/`) : !/^(apps|packages|plugins)\//.test(file),
+    );
+    if (!group) continue;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(group.cwd ? file.slice(group.cwd.length + 1) : file);
+  }
+  return groups;
+}
+
 function defaultTestBaseRef(repo) {
   return tryGit(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']) ? 'MERGE_HEAD' : 'upstream/main';
 }
@@ -417,7 +440,6 @@ async function runForkTests({ list, against }) {
   const manifest = (await import('../test-workspaces.config.mjs')).default;
   const ref = against ?? defaultTestBaseRef(SCRIPT_ROOT);
   const files = listForkTestFiles(SCRIPT_ROOT, ref, related.isTestFile);
-  const rootFiles = files.filter((file) => !file.startsWith('apps/') && !file.startsWith('packages/') && !file.startsWith('plugins/'));
   const plan = related.planRelatedUnitTests({
     changedFiles: files,
     workspaces: manifest.workspaces,
@@ -425,25 +447,31 @@ async function runForkTests({ list, against }) {
   });
   const runs = plan.mode === 'related' ? plan.runs : [];
   const covered = new Set(runs.flatMap((run) => run.relatedFiles ?? []));
-  const uncovered = files.filter((file) => !covered.has(file) && !rootFiles.includes(file));
+  const nodeGroups = groupNodeTestFiles(files.filter((file) => !covered.has(file)));
+  const nodeCovered = new Set(
+    [...nodeGroups].flatMap(([group, groupFiles]) => groupFiles.map((file) => (group.cwd ? `${group.cwd}/${file}` : file))),
+  );
+  const uncovered = files.filter((file) => !covered.has(file) && !nodeCovered.has(file));
   console.log(`fork 自有测试：对比 ${ref}，共 ${files.length} 个测试文件`);
+  if (plan.mode !== 'related') console.log(`  测试计划：${plan.mode}（${plan.reason}）`);
   for (const run of runs) console.log(`  ${run.cwd}: ${run.relatedFiles?.length ?? '整个包'} 个`);
-  if (rootFiles.length > 0) console.log(`  仓库根脚本: ${rootFiles.length} 个`);
+  for (const [group, groupFiles] of nodeGroups) console.log(`  ${group.name}（node:test）: ${groupFiles.length} 个`);
   if (uncovered.length > 0) {
-    console.log(`  不在任何包的 unit 测试范围内，跳过 ${uncovered.length} 个：`);
+    console.log(`  没有可用的运行方式，跳过 ${uncovered.length} 个：`);
     for (const file of uncovered) console.log(`    ${file}`);
   }
   if (list) {
     for (const file of files) console.log(file);
     return 0;
   }
-  let failed = false;
-  if (rootFiles.length > 0) {
-    const outcome = spawnSync(process.execPath, ['--experimental-strip-types', '--test', ...rootFiles], {
-      cwd: SCRIPT_ROOT,
+  const failures = [];
+  for (const [group, groupFiles] of nodeGroups) {
+    console.log(`\n== ${group.name}（node:test，${groupFiles.length} 个文件）`);
+    const outcome = spawnSync(process.execPath, [...group.args, ...groupFiles], {
+      cwd: path.join(SCRIPT_ROOT, group.cwd),
       stdio: 'inherit',
     });
-    if (outcome.status !== 0) failed = true;
+    if (outcome.status !== 0) failures.push(group.name);
   }
   if (runs.length > 0) {
     const issues = workspacesModule.findDependencyInstallIssues(SCRIPT_ROOT, process.env, {
@@ -465,9 +493,12 @@ async function runForkTests({ list, against }) {
       reporter: workspacesModule.createWorkspaceRunReporter(),
     });
     workspacesModule.printSummary(results, manifest);
-    if (results.some((item) => item.exitCode !== 0)) failed = true;
+    for (const result of results) {
+      if (result.exitCode !== 0) failures.push(result.workspace?.cwd ?? result.name ?? 'workspace');
+    }
   }
-  return failed ? 1 : 0;
+  console.log(failures.length > 0 ? `\nfork 自有测试未通过：${failures.join('、')}` : '\nfork 自有测试全部通过');
+  return failures.length > 0 ? 1 : 0;
 }
 
 export function parseArgs(argv) {

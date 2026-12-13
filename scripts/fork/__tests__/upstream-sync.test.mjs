@@ -10,6 +10,7 @@ import {
   checkForkPreservation,
   compareFileVersions,
   formatPreservationReport,
+  groupNodeTestFiles,
   listForkTestFiles,
   parseArgs,
   parseNameStatus,
@@ -255,4 +256,22 @@ test('rejects unknown arguments and options without values', () => {
     list: true,
     against: 'upstream/main',
   });
+});
+
+test('routes host, Cindy Chrome and root script tests to their node:test commands', () => {
+  const groups = groupNodeTestFiles([
+    'apps/host/src/sessions.test.mjs',
+    'plugins/cindy-chrome/tests/engine.test.mjs',
+    'scripts/fork/__tests__/upstream-sync.test.mjs',
+    'apps/desktop/src/a.test.ts',
+  ]);
+
+  assert.deepEqual(
+    [...groups].map(([group, files]) => [group.name, files]),
+    [
+      ['apps/host', ['src/sessions.test.mjs']],
+      ['plugins/cindy-chrome', ['tests/engine.test.mjs']],
+      ['仓库根脚本', ['scripts/fork/__tests__/upstream-sync.test.mjs']],
+    ],
+  );
 });
