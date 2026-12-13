@@ -1,3 +1,4 @@
+import { remoteWorktreeProjectKey, type WorktreeMode } from "@cindy/maker-shared/worktree-paths";
 import {
   useCallback,
   useEffect,
@@ -41,6 +42,7 @@ export interface PendingWorktreePreferenceAuthority {
 }
 
 export interface WorktreeCreateIntentSnapshot {
+  onDemand?: true;
   applicable: boolean;
   enabled: boolean;
   target: { deviceId: string; workingDir: string };
@@ -51,6 +53,8 @@ export interface WorktreeCreateIntentSnapshot {
 }
 
 export interface NewSessionWorktreeSyncInput {
+  worktreeModeByProject?: Readonly<Record<string, WorktreeMode>>;
+  saveProjectWorktreeMode?: (key: string, mode: WorktreeMode) => void;
   selectedDeviceId: string;
   connectionEpoch: number;
   presenceVersion: number;
@@ -86,6 +90,8 @@ export interface NewSessionWorktreeSyncInput {
 
 export function useNewSessionWorktreeSync({
   selectedDeviceId,
+  worktreeModeByProject,
+  saveProjectWorktreeMode,
   connectionEpoch,
   presenceVersion,
   deviceLinkStatus,
@@ -114,14 +120,22 @@ export function useNewSessionWorktreeSync({
   const worktreePreference =
     useRemoteNewMakerWorktreePreference(selectedDeviceId);
 
-  const worktreeChoicesRef = useRef(new Map<string, boolean>());
+  const worktreeChoicesRef = useRef(new Map<string, { enabled: boolean; onDemand: boolean }>());
 
   const [, setWorktreeChoiceVersion] = useState(0);
 
-  const worktreeEnabled =
-    (selectedDeviceId
-      ? worktreeChoicesRef.current.get(selectedDeviceId)
-      : undefined) ?? worktreePreference.enabled;
+  const projectKey = draft.workspaceKind === "project" && saveProjectWorktreeMode
+    ? remoteWorktreeProjectKey(selectedDeviceId, worktreeEligibility.status === "eligible"
+      ? worktreeEligibility.baseRepo : draft.workingDir)
+    : null;
+  const projectMode = projectKey ? worktreeModeByProject?.[projectKey] : undefined;
+  const activeChoice = projectMode
+    ? { enabled: projectMode !== "main", onDemand: projectMode === "on-demand" }
+    : projectKey ? worktreePreference : worktreeChoicesRef.current.get(selectedDeviceId) ?? worktreePreference;
+  const worktreeEnabled = activeChoice.enabled;
+  const worktreeOnDemand = activeChoice.onDemand === true;
+  const worktreeOnDemandRef = useRef(worktreeOnDemand);
+  worktreeOnDemandRef.current = worktreeOnDemand;
 
   const worktreeEnabledRef = useRef(worktreeEnabled);
 
@@ -240,6 +254,7 @@ export function useNewSessionWorktreeSync({
       worktreePreference.revision <= transaction.revisionAtStart
     )
       return;
+    worktreeChoicesRef.current.delete(transaction.deviceId);
     worktreePreferenceTransactionRef.current = null;
     if (worktreePreferenceWriteTargetRef.current === transaction.deviceId) {
       worktreePreferenceWriteTargetRef.current = null;
@@ -308,6 +323,7 @@ export function useNewSessionWorktreeSync({
         applicable:
           target.deviceId.length > 0 && target.workingDir.trim().length > 0,
         enabled: worktreeEnabledRef.current,
+        ...(worktreeOnDemandRef.current ? { onDemand: true } : {}),
         target,
         eligibility,
         sourceBranch: worktreeBranchPreferenceReadyKeyRef.current !== null
@@ -434,6 +450,7 @@ export function useNewSessionWorktreeSync({
           remoteSessionStore.setNewMakerWorktreePreference(
             selectedDeviceId,
             classification.enabled,
+            defaults?.worktreeMode === "on-demand",
           );
           return;
         }
@@ -497,7 +514,7 @@ export function useNewSessionWorktreeSync({
     return () => clearTimeout(timer);
   }, [worktreePreferenceSavingDeviceId, worktreePreferenceAwaitingEcho]);
 
-  const toggleWorktree = useCallback(() => {
+  const selectWorktreeMode = useCallback((onDemand?: boolean) => {
     if (
       creatingRef.current ||
       !selectedDeviceId ||
@@ -506,9 +523,15 @@ export function useNewSessionWorktreeSync({
     )
       return;
     const targetDeviceId = selectedDeviceId;
-    const next = !worktreeEnabledRef.current;
-    worktreeChoicesRef.current.set(targetDeviceId, next);
+    const next = onDemand !== undefined || !worktreeEnabledRef.current;
+    const deferred = next && onDemand === true;
+    worktreeOnDemandRef.current = deferred;
     worktreeEnabledRef.current = next;
+    if (projectKey && saveProjectWorktreeMode) {
+      saveProjectWorktreeMode(projectKey, !next ? "main" : deferred ? "on-demand" : "immediate");
+      return;
+    }
+    worktreeChoicesRef.current.set(targetDeviceId, { enabled: next, onDemand: deferred });
     setWorktreeChoiceVersion((value) => value + 1);
     worktreeSeedSeqRef.current += 1;
     const preferenceRevisionAtStart =
@@ -584,7 +607,9 @@ export function useNewSessionWorktreeSync({
       try {
         const outcome = await applyWorktreePreferenceOnHost({
           enabled: next,
-          apply: maker.applyNewMakerWorktreePref,
+          apply: deferred
+            ? (enabled) => maker.applyNewMakerWorktreePref(enabled, "on-demand")
+            : maker.applyNewMakerWorktreePref,
           allowUnsupportedDisableFallback:
             !next && worktreeEligibility.status === "unsupported",
           mirror: (enabled) => {
@@ -595,6 +620,7 @@ export function useNewSessionWorktreeSync({
               remoteSessionStore.setNewMakerWorktreePreference(
                 targetDeviceId,
                 enabled,
+                deferred,
               );
             }
             const accepted =
@@ -626,6 +652,8 @@ export function useNewSessionWorktreeSync({
   }, [
     maker,
     selectedDeviceId,
+    projectKey,
+    saveProjectWorktreeMode,
     worktreeEnabled,
     worktreePreferenceSaving,
     worktreeEligibility.status,
@@ -660,7 +688,9 @@ export function useNewSessionWorktreeSync({
     resolveWorktreeCreateErrorKey,
     captureWorktreeCreateIntent,
     isWorktreeCreateIntentCurrent,
-    toggleWorktree,
+    toggleWorktree: () => selectWorktreeMode(),
+    selectWorktreeMode,
+    worktreeOnDemand,
     worktreePreferenceSaving,
     worktreePreferenceAuthorityUnknown,
     prepareWorktreeCreateIntent,

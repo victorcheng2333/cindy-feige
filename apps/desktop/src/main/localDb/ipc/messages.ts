@@ -309,7 +309,8 @@ export function registerMessageIpc(
     });
     if (before == null) {
       const liveKeys = historyViewLeaves(page.items)
-        .filter((item) => item.type === 'work' && item.summary.isStreaming).map((item) => item.key);
+        .filter((item) => item.type === 'work' && (item.summary.isStreaming || item.summary.hasRunningTools === true))
+        .map((item) => item.key);
       context?.historyView?.update(liveKeys, { workLines, shape });
     }
     return historyDelta && context
@@ -320,7 +321,7 @@ export function registerMessageIpc(
     if (!isDeviceLinkInvoke()) assertTrustedAppRendererEvent(event);
     requireString(sessionId, 'sessionId');
     if (!Array.isArray(refs) || refs.length > 100) throwIpcError('INVALID_PARAMS', 'Invalid expanded work groups');
-    const keys = refs.map((ref) => requireString(ref?.key, 'key').replace(/^preview-work-/, 'work-'));
+    const keys = refs.map((ref) => requireString(ref?.key, 'key').replace(/^(?:running-)?preview-work-/, 'work-'));
     getDeviceLinkInvokeContext()?.historyView?.setExpanded(keys);
   });
   ipcMain.handle('local-db:messages:work-details', async (event, sessionId: unknown, ref: unknown, opts: unknown) => {
@@ -424,6 +425,7 @@ export function registerMessageIpc(
 
       const rows = await hydrateLegacyUserTurnCosts(
         (await restoreTaskImageRows(imageDbClient, [...before.reverse(), anchor, ...after])).map(messageToCamelWithRowid),
+        { clearedAtMs, contiguousWindow: true },
       );
       return capReferenceMessageRows(rows, contentCharLimit);
     },

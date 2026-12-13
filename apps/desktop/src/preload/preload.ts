@@ -262,6 +262,9 @@ import { RESOURCE_USAGE_WINDOW_OPEN_CHANNEL } from '../shared/resourceUsageWindo
 import {
   APP_ATTENTION_COUNT_CHANNEL,
   SESSION_ATTENTION_CLEARED_CHANNEL,
+  SESSION_ATTENTION_MARKED_CHANNEL,
+  SESSION_MANUAL_UNREAD_LIST_CHANNEL,
+  type MarkSessionUnreadResult,
 } from '../shared/sessionAttention';
 import { VOICE_INPUT_POWER_STATE_CHANNEL } from '../shared/voiceInputPowerIpc';
 import { VOICE_INPUT_DICTIONARY_LEARNING_EVIDENCE_CHANNEL } from '../shared/voiceInputDictionaryLearning';
@@ -763,6 +766,7 @@ const fanOutPluginUpdateConsentHoldsChanged = createIpcFanOut(
 const fanOutPluginInstallProgress = createIpcFanOut('plugin-market:install-progress');
 const fanOutSchemaDriftWarning = createIpcFanOut('local-db:schema-drift-warning');
 const fanOutProjectAliasesChanged = createIpcFanOut('local-db:project-aliases:changed');
+const fanOutProjectImportsChanged = createIpcFanOut('sidebar-settings:project-imports-changed');
 const fanOutSessionImportProgress = createIpcFanOut('session-import:progress');
 const fanOutSidebarPinnedOrderChanged = createIpcFanOut('sidebar-settings:pinned-order-changed');
 const fanOutSidebarHiddenProjectKeysChanged = createIpcFanOut(
@@ -777,6 +781,7 @@ const fanOutFileBrowserTransfer = createIpcFanOut('maker:file-browser:transfer')
 const fanOutSearchEvent = createIpcFanOut('maker:search:event');
 const fanOutNotificationFocusSession = createIpcFanOut('notification:focus-session');
 const fanOutSessionAttentionCleared = createIpcFanOut(SESSION_ATTENTION_CLEARED_CHANNEL);
+const fanOutSessionAttentionMarked = createIpcFanOut(SESSION_ATTENTION_MARKED_CHANNEL);
 const fanOutDeepLinkNavigate = createIpcFanOut('deep-link:navigate');
 const fanOutRsbBrowserPopup = createIpcFanOut('rsb:browser-popup');
 const fanOutRsbNativePopupEvent = createIpcFanOut(RSB_NATIVE_POPUP_EVENT_CHANNEL);
@@ -3298,6 +3303,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       >
     >;
     worktreeEnabled: boolean;
+    worktreeMode?: import('@cindy/maker-shared/worktree-paths').WorktreeMode;
   }): void => ipcRenderer.send('maker:sync-new-maker-draft', snapshot),
 
   workerPermissionPreference: (request?: { kind: 'reset'; confirmedFullAccess: boolean }) =>
@@ -3424,7 +3430,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     isCustomized?: boolean;
   }> => ipcRenderer.invoke('update-channel-settings-reset'),
   relaunchForChannelChange: (): Promise<void> => ipcRenderer.invoke('update-channel-relaunch'),
-  prepareHarnessUpdate: (kind: 'claude-code' | 'codex', version: string): Promise<{ ready: true }> =>
+  prepareHarnessUpdate: (kind: 'claude-code' | 'codex', version: string): Promise<{ ready: true; applied?: boolean }> =>
     ipcRenderer.invoke('update-harness-prepare', kind, version),
   relaunchForHarnessUpdate: (kind: 'claude-code' | 'codex', preparedVersion?: string): Promise<{ accepted: true }> =>
     ipcRenderer.invoke('update-harness-relaunch', kind, preparedVersion),
@@ -4420,11 +4426,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
   ): Promise<void> => ipcRenderer.invoke(MENUBAR_DEVICE_ICON_PREFS_CHANNEL, prefs),
   notificationMarkSessionAttention: (sessionId: string): Promise<void> =>
     ipcRenderer.invoke('notification:mark-session-attention', sessionId),
+  notificationMarkSessionUnread: (sessionId: string): Promise<MarkSessionUnreadResult> =>
+    ipcRenderer.invoke('notification:mark-session-unread', sessionId),
+  notificationListManualUnread: (): Promise<string[]> =>
+    ipcRenderer.invoke(SESSION_MANUAL_UNREAD_LIST_CHANNEL),
   notificationClearSessionAttention: (
     sessionId: string,
     intent?: 'explicit' | 'passive',
-  ): Promise<void> => ipcRenderer.invoke('notification:clear-session-attention', sessionId, intent),
+    expectedCompletionToken?: string,
+  ): Promise<void> =>
+    ipcRenderer.invoke(
+      'notification:clear-session-attention',
+      sessionId,
+      intent,
+      expectedCompletionToken,
+    ),
   onSessionAttentionCleared: fanOutSessionAttentionCleared,
+  onSessionAttentionMarked: fanOutSessionAttentionMarked,
   onNotificationFocusSession: fanOutNotificationFocusSession,
 
   onRsbBrowserPopup: (
@@ -6756,6 +6774,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
       cachedIconImage: (input: { deviceId?: string | null; projectKey: string; icon: string; fetch?: boolean }): Promise<string | null> =>
         ipcRenderer.invoke('sidebar-settings:resolve-cached-project-icon-image', input),
       updateInfo: (input: unknown) => ipcRenderer.invoke('sidebar-settings:set-project-info', input),
+      listImports: (): Promise<import('@cindy/maker-shared/project-alias-sync').ProjectImportJob[]> =>
+        ipcRenderer.invoke('sidebar-settings:list-project-imports'),
+      cancelImport: (input: {
+        importId: string;
+        dataOwnerId?: string;
+        ownerGeneration?: number;
+      }): Promise<{ ok: boolean }> =>
+        ipcRenderer.invoke('sidebar-settings:cancel-project-import', input),
+      dismissImport: (input: {
+        importId: string;
+        dataOwnerId?: string;
+        ownerGeneration?: number;
+      }): Promise<{ ok: boolean }> =>
+        ipcRenderer.invoke('sidebar-settings:dismiss-project-import', input),
+      onImportsChanged: (
+        cb: (
+          payload: import('@cindy/maker-shared/project-alias-sync').ProjectImportsChangedPayload,
+          ownerStamp?: import('../shared/dataOwnerPush').DataOwnerPushStamp,
+        ) => void,
+      ) => fanOutProjectImportsChanged(cb as IpcCallback),
       list: (): Promise<unknown> => ipcRenderer.invoke('local-db:project-aliases:list'),
       set: (input: { projectKey: string; alias: string }): Promise<unknown> =>
         ipcRenderer.invoke('local-db:project-aliases:set', input),
@@ -7895,7 +7933,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         role?: string;
         label?: string;
         model?: string;
-        effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+        effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
         fast?: boolean | 'ultrafast';
         providerId?: string | null;
         workerPermissionMode?: 'auto' | 'bypassPermissions';
@@ -8672,6 +8710,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
         opts?: { expectedClearBoundaryMs?: number | null },
       ): Promise<import('../shared/agentInputQueue').AgentInputProjection> =>
         ipcRenderer.invoke('maker:input:set-expanded', sessionId, expanded, opts),
+      merge: (sessionId: string, clientIds: string[], opts?: { expectedClearBoundaryMs?: number | null }, windowOwner?: import('../shared/dataOwnerPush').DataOwnerPushStamp) =>
+        ipcRenderer.invoke('maker:input:merge', sessionId, clientIds, opts, ...(windowOwner ? [windowOwner] : [])),
       setHold: (
         sessionId: string,
         clientId: string | null,

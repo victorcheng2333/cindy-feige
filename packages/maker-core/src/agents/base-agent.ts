@@ -162,7 +162,7 @@ export type PiNativeApi =
   | 'mistral-conversations'
   | 'openai-codex-responses';
 
-export type PiNativeThinkingLevel = 'off' | Exclude<Effort, 'ultra'>;
+export type PiNativeThinkingLevel = 'off' | Exclude<Effort, 'ultra' | 'persistent'>;
 
 export interface PiNativeModelCost {
   input: number;
@@ -588,7 +588,7 @@ export interface AgentDeps {
   getManagedSkills?: () => Promise<Array<AgentSkillCommand & {
     claudeCommandName: string;
   }>>;
-  prepareCodexSkills?: (codexHome: string) => Promise<void>;
+  prepareCodexSkills?: (codexHome: string, sourceCodexHome?: string) => Promise<void>;
   turnChangeCapture?: TurnChangeCaptureHooks;
   auth: AuthAdapter;
   runtimeConfig: AgentRuntimeConfig;
@@ -777,6 +777,11 @@ export interface AgentDeps {
 
   needsCodexFastCatalog?: (providerId: string | null | undefined, modelId: string) => boolean;
 
+  resolveCodexModelSupportsAudioInput?: (
+    providerId: string | null | undefined,
+    modelId: string,
+  ) => boolean | null;
+
   resolveCodexThreadContextWindow?: (
     providerId: string | null | undefined,
     modelId: string,
@@ -907,11 +912,11 @@ export interface AgentDeps {
   getMcpToolApprovalPolicy?: (context: McpToolApprovalContext) => McpToolApprovalPolicy;
   getMcpToolApprovalEvidence?: (context: McpToolApprovalContext) => unknown;
 
-  prepareCodexResumeSession?: (threadId: string, context?: { codexHome: string; providerId?: string }) => Promise<string | void>;
+  prepareCodexResumeSession?: (threadId: string, context?: { codexHome: string; providerId?: string; sourceCodexHome?: string }) => Promise<string | void>;
   getCodexServerCompactionPreference?: () => boolean | null;
   recordCodexThreadLocation?: (threadId: string, codexHome: string, rolloutPath?: string) => Promise<void>;
   getCodexThreadHome?: () => string;
-  resolveCodexThreadStorage?: (threadId: string, options?: { readOnly?: boolean }) => Promise<{ historyHome: string; sqliteHome: string; rolloutPath?: string } | undefined>;
+  resolveCodexThreadStorage?: (threadId: string, options?: { readOnly?: boolean; skipLegacyDiscovery?: boolean }) => Promise<{ historyHome: string; sqliteHome: string; rolloutPath?: string } | undefined>;
   createCodexAuthTokenReader?: (providerId?: string) => () => Promise<import('./codex/app-server/external-auth.js').CodexChatgptTokens>;
 
   registerCodexSystemPromptForThread?: (args: {
@@ -1270,6 +1275,7 @@ export interface StartSessionOptions {
   deviceHosted?: DeviceHostedSession;
   model: string;
   contextWindowBudget?: number;
+  subscriptionReservePercent?: number;
   providerId?: string | null;
   effort?: Effort;
   fastMode?: boolean | 'ultrafast';
@@ -1304,6 +1310,13 @@ export interface StartSessionOptions {
   readOnlyTools?: true;
   imProjectQuery?: {
     requested: boolean;
+    snapshot?: {
+      commit: string;
+      activated?: boolean;
+      read(operation: string, args: Record<string, unknown>): Promise<string>;
+      document?(args: Record<string, unknown>, current: () => boolean): Promise<string>;
+      activate(signal: AbortSignal): Promise<void>;
+    };
     invoke?: (config: unknown, tool: string, input: Record<string, unknown>, isCurrent: () => boolean) => Promise<string>;
   };
   reviewReadPaths?: string[];
@@ -1679,13 +1692,16 @@ export interface AgentSessionHandle {
 
   getFastMode?(): boolean | 'ultrafast';
   getEffort?(): Effort | null;
+  getEffectiveEffort?(): Effort | null;
 
   previewRewindFiles?(userUuid: string): Promise<RewindFilesResult>;
 
+  readonly finalDispatchGuard?: boolean;
   commitRewindFiles?(
     userUuid: string,
     priorAssistantUuid: string,
     opts?: RewindCommitOptions,
+    beforeDispatch?: () => void,
   ): Promise<undefined | RewindCommitResult>;
 
   isTurnRunning?(): boolean;

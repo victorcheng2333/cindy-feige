@@ -27,7 +27,8 @@ import type {
   PreToolUseHookInput,
   Settings,
 } from '@anthropic-ai/claude-agent-sdk';
-import { permitsProjectQuery } from '../shared/project-query.js';
+import { z } from 'zod';
+import { permitsProjectQuery, SNAPSHOT_QUERY_TOOL, runProjectQuery } from '../shared/project-query.js';
 import { discoverSubagentDefinitions } from './subagent-definitions.js';
 import { ClaudeProcessExitBarrier, spawnObservedClaudeProcess } from './local-process-spawn.js';
 import { ClaudeProcessExitDiagnostics } from './process-exit-diagnostics.js';
@@ -511,7 +512,7 @@ function isLoopbackEndpoint(value: string | undefined): boolean {
 
 function clampEffortForClaude(e: Effort): ClaudeSdkEffort {
   if (e === 'minimal') return 'low';
-  if (e === 'ultra') return 'max';
+  if (e === 'ultra' || e === 'persistent') return 'max';
   return e;
 }
 
@@ -2058,7 +2059,8 @@ export class ClaudeCodeAgent extends BaseAgent {
       if (activeToolsDisabled) return denyTextOnlyTool();
       const pre = input as PreToolUseHookInput;
       const toolName = pre.tool_name;
-      if (imQuery && toolName === 'mcp__cindy_project__cindy_request_worktree') {
+      if (imQuery && (toolName === 'mcp__cindy_project__cindy_request_worktree' ||
+          (imQuery.snapshot && toolName === 'mcp__cindy_project__cindy_project_query'))) {
         return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } };
       }
       if (imQuery && permitsProjectQuery(toolName, pre.tool_input, hostMcpServerNames)) {
@@ -3360,7 +3362,19 @@ export class ClaudeCodeAgent extends BaseAgent {
         ...buildMcpServers(),
         cindy_project: createSdkMcpServer({
           name: 'cindy_project',
-          tools: [sdkTool('cindy_request_worktree',
+          tools: [
+            ...(imQuery.snapshot ? [sdkTool(SNAPSHOT_QUERY_TOOL.name, SNAPSHOT_QUERY_TOOL.description,
+              { operation: z.enum(SNAPSHOT_QUERY_TOOL.inputSchema.properties.operation.enum), arguments_json: z.string() },
+              async input => {
+                const policy = activeTurnPermissionPolicy;
+                const text = await runProjectQuery(input, {
+                  query: imQuery, deps: this.deps, policy, resolve: interactionResolver,
+                  context: buildMcpProviderContext(false), memoryEnabled: makerMemoryEnabled,
+                  isCurrent: () => !closed && !activeToolsDisabled && policy === activeTurnPermissionPolicy,
+                });
+                return { content: [{ type: 'text' as const, text: text ?? 'Project query unavailable' }], isError: !text };
+              })] : []),
+            sdkTool('cindy_request_worktree',
             'Request an isolated checkout for changes to the current project, then end this read-only turn.',
             {}, async () => {
               imQuery.requested = true;
@@ -4204,6 +4218,10 @@ export class ClaudeCodeAgent extends BaseAgent {
     function teardownDeadHandle(logLabel: string): void {
       resetClaudeGenerationTiming(runtimeState.generation);
       discardActiveContinuation(logLabel);
+      clearUpstreamResponseIdle();
+      discardDeferredResumeFailure();
+      resetToolLoopGuards();
+      continuationListeners.clear();
       turnInFlight = false;
       clearBridgeState();
       pendingToolIds.clear();
@@ -5926,6 +5944,10 @@ export class ClaudeCodeAgent extends BaseAgent {
       });
     };
     const requireNativeModel = Symbol('requireNativeModel');
+    const emptyBackgroundTasks = Object.freeze([]) as unknown as ReturnType<
+      NonNullable<AgentSessionHandle['listBackgroundTasks']>
+    >;
+
     const handle: AgentSessionHandle = {
       disabledSkillPaths: disabledSkillSnapshot,
       appliedClaudeToolSearch: opts.remoteHostId ? undefined : env.ENABLE_TOOL_SEARCH,
@@ -6681,7 +6703,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       },
 
       listBackgroundTasks() {
-        if (closed) return [];
+        if (closed || runningBackgroundTasks.size === 0) return emptyBackgroundTasks;
         return Array.from(runningBackgroundTasks, ([taskId, info]) => ({
           taskId,
           ...(info.taskType ? { taskType: info.taskType } : {}),
@@ -6733,6 +6755,9 @@ export class ClaudeCodeAgent extends BaseAgent {
         resetClaudeGenerationTiming(runtimeState.generation);
         discardActiveContinuation('session_closed');
         clearUpstreamResponseIdle();
+        discardDeferredResumeFailure();
+        resetToolLoopGuards();
+        continuationListeners.clear();
         pendingToolIds.clear();
         turnInFlight = false;
         clearBridgeState();
@@ -6766,6 +6791,9 @@ export class ClaudeCodeAgent extends BaseAgent {
               resetClaudeGenerationTiming(runtimeState.generation);
               discardActiveContinuation('session_detached', true);
               clearUpstreamResponseIdle();
+              discardDeferredResumeFailure();
+              resetToolLoopGuards();
+              continuationListeners.clear();
               pendingToolIds.clear();
               turnInFlight = false;
               clearBridgeState();
@@ -7166,6 +7194,10 @@ export class ClaudeCodeAgent extends BaseAgent {
         return mutableEffort;
       },
 
+      getEffectiveEffort() {
+        return mutableEffort ? clampEffortForClaude(mutableEffort) : null;
+      },
+
       getFastMode() {
         return mutableFastMode;
       },
@@ -7338,10 +7370,12 @@ export class ClaudeCodeAgent extends BaseAgent {
         }
       },
 
+      finalDispatchGuard: !hosted && !opts.remoteHostId,
       async commitRewindFiles(
         userUuid: string,
         priorAssistantUuid: string,
         rewindOpts?: RewindCommitOptions,
+        beforeDispatch?: () => void,
       ): Promise<undefined> {
         rewindOperationsInFlight++;
         try {
@@ -7352,10 +7386,12 @@ export class ClaudeCodeAgent extends BaseAgent {
             await rebuildCancelledContinuationQuery(undefined, { queueCompactBridge: false });
           }
           log.info('commitRewindFiles ▶', { userUuid, priorAssistantUuid, sdkSessionId });
+          beforeDispatch?.();
           try {
             await q.rewindFiles(userUuid, { dryRun: false });
             log.debug('commitRewindFiles: SDK rewindFiles ok');
           } catch (err) {
+            if (beforeDispatch) throw err;
             if (rewindOpts?.rewindsToNativeThreadStart) {
               log.warn('commitRewindFiles: rewindFiles failed on files-only rewind', {
                 error: err instanceof Error ? err.message : String(err),

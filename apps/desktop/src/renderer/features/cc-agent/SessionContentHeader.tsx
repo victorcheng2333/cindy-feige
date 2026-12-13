@@ -26,7 +26,7 @@ import {
 import { useCCSessions } from '@/hooks/useCCSessions';
 import { useTaskListMode } from '@/hooks/useTaskListMode';
 import { useProjectPickerOptions } from '@/hooks/useProjectPickerOptions';
-import { useRunningSessionIds } from '@/hooks/useSessionRunningStatus';
+import { useSessionRunningStatus } from '@/hooks/useSessionRunningStatus';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog-provider';
 import { useConfirmTaskArchive } from './hooks/useConfirmTaskArchive';
 import {
@@ -152,7 +152,7 @@ export function SessionContentHeader({
   );
   const session = routeSessionById.get(sessionProp.id) ?? sessionProp;
   const sharedGuest = isSharedTaskPeer(session.deviceLinkDeviceId ?? '');
-  const runningSessionIds = useRunningSessionIds();
+  const { runningSessionIds } = useSessionRunningStatus(session.id, { registerViewed: false });
   const { confirm: confirmDialog, confirmThree } = useConfirmDialog();
   const confirmTaskArchive = useConfirmTaskArchive();
   const { runSessionAction, unarchiveSession, queueOfflineArchive } = useSessionLifecycleActions();

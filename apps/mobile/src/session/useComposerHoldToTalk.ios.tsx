@@ -90,7 +90,7 @@ function logDiagnostic(event: NativeEvent<unknown>): void {
   if (diagnostic) mobileDebugLog(diagnostic.level, 'voice', `hold-to-talk ${diagnostic.event}`, diagnostic.detail);
 }
 
-export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
+export function useComposerHoldToTalk({ gate, onAction, onHoldStart, onHoldActiveChange, testID }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
   const { t, i18n } = useTranslation();
   const { colors, mode } = useTheme();
   const { preference: bubblePreference } = useUserBubbleAppearance();
@@ -172,28 +172,41 @@ export function useComposerHoldToTalk({ gate, onAction, onHoldStart, testID }: C
     return result;
   }, [bubblePreference, colors, mode]);
 
+  const activeHold = useRef<ComposerHoldToTalkOptions['onHoldActiveChange']>(undefined);
+  const endHold = useCallback(() => {
+    const notify = activeHold.current;
+    activeHold.current = undefined;
+    notify?.(false);
+  }, []);
   const handleHoldStart = useCallback(() => {
+    activeHold.current = onHoldActiveChange;
+    onHoldActiveChange?.(true);
     clearNotice();
     onHoldStartRef.current?.();
-  }, [clearNotice]);
+  }, [clearNotice, onHoldActiveChange]);
 
   const handleOutcome = useCallback((event: NativeEvent<unknown>) => {
-    const outcome = parseHoldToTalkOutcome(event.nativeEvent);
-    if (!outcome) return;
-    if (outcome.kind === 'failed' && outcome.reason === 'unsupported') {
-      rememberUnsupported(locale);
-      setAvailable(false);
+    try {
+      const outcome = parseHoldToTalkOutcome(event.nativeEvent);
+      if (!outcome) return;
+      if (outcome.kind === 'failed' && outcome.reason === 'unsupported') {
+        rememberUnsupported(locale);
+        setAvailable(false);
+      }
+      const action = resolveHoldToTalkAction(outcome);
+      if (action.type === 'notice') showNotice(action.notice);
+      else if (action.type !== 'none') onActionRef.current(action);
+    } finally {
+      endHold();
     }
-    const action = resolveHoldToTalkAction(outcome);
-    if (action.type === 'notice') showNotice(action.notice);
-    else if (action.type !== 'none') onActionRef.current(action);
-  }, [locale, showNotice]);
+  }, [endHold, locale, showNotice]);
 
   const usable = NativeTarget != null && available && !callActive;
   const hiddenReason = NativeTarget == null ? 'unsupported' : !available ? 'unavailable' : callActive ? 'voiceCall' : null;
   useEffect(() => {
     mobileDebugLog('debug', 'voice', 'hold-to-talk target', { mounted: hiddenReason === null, reason: hiddenReason ?? '', locale });
   }, [hiddenReason, locale]);
+  useEffect(() => usable ? endHold : undefined, [usable, endHold]);
   const element = NativeTarget && usable ? (
     <NativeTarget
       blockedReason={gate.blockedReason ?? ''}

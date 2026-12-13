@@ -1,3 +1,4 @@
+import { isRealAutomationOrigin } from '@/lib/messageAutomationOrigin';
 import { appendPendingQueueItems } from './pendingQueueItems';
 import { AttachmentCollectionContext, type AttachmentCollectionItem } from './AttachmentCollection';
 import { isSharedTaskPeer } from '@cindy/device-link';
@@ -14,10 +15,7 @@ import { MessageViewport, type MessageViewportApi } from './MessageViewport';
 import { PAGE_TEXT_NAVIGATION_EVENT } from '@/lib/pageTextAccess';
 export { botProcessItems, simplifyBotRenderItems } from '@/features/bots/botConversationPresentation';
 import { placeBotTaskCardsAfterIntroduction } from '@cindy/maker-shared/botCollaboration';
-import {
-  answeredAsyncQuestionRequestId,
-  placeAnsweredAsyncQuestionsAtReplies,
-} from '@cindy/maker-shared/interaction';
+import { placeAnsweredAskUserMessages } from './askUserMessagePlacement';
 import { describeToolUse, sourcePathCandidatesFromDescriptor } from '@cindy/maker-shared/tool-use-descriptor';
 
 import {
@@ -461,6 +459,7 @@ interface MessageStreamProps {
   activeErrorClientId?: string | null;
   retryErrorClientId?: string | null;
   onRetryError?: () => Promise<void>;
+  onReselectFailedModel?: () => void;
   activeVoiceCallId?: string | null;
   cindyMakeSessionId?: string;
   cindyMakeCompletionInComposer?: boolean;
@@ -1530,20 +1529,7 @@ export function buildRenderItems(
         : 'other';
     });
   }
-  const reorderedAsyncQuestions = placeAnsweredAsyncQuestionsAtReplies(
-    allMessages,
-    (message) => {
-      if (message.role === 'ask_user' && message.askUserStatus === 'answered' && message.askUserRequestId) {
-        return { kind: 'answered-ask', requestId: message.askUserRequestId };
-      }
-      if (message.role === 'user') {
-        const requestId = answeredAsyncQuestionRequestId(message.clientId);
-        return requestId ? { kind: 'answer-reply', requestId } : null;
-      }
-      return null;
-    },
-    (askRow, replyRow) => (replyRow?.createdAt ? { ...askRow, createdAt: replyRow.createdAt } : askRow),
-  );
+  const reorderedAsyncQuestions = placeAnsweredAskUserMessages(allMessages);
   if (reorderedAsyncQuestions !== allMessages) {
     allMessages = [...reorderedAsyncQuestions];
   }
@@ -2452,10 +2438,24 @@ export function buildMessageStreamRenderProjection({
                 : item.type === 'agent_task' && item.toolCall
                   ? [item.toolCall.clientId]
                   : [],
-          rebuild: (item, children, deferred) =>
-            item.type === 'work_group'
-              ? { ...item, children: children as WorkGroupChildItem[], deferred }
-              : item,
+          rebuild: (item, children, deferred) => {
+            if (item.type !== 'work_group') return item;
+            const nextChildren = children as WorkGroupChildItem[];
+            const foldedCount = item.key.startsWith('work-summary-')
+              ? Math.max(0, nextChildren.length - Math.max(0, item.openTail ?? 0))
+              : nextChildren.length;
+            const hasRunningTools = item.hasRunningTools === true
+              || deferred?.hasRunningTools === true
+              || nextChildren.slice(0, foldedCount).some(
+                (child) => child.type === 'work_group' && child.hasRunningTools === true,
+              );
+            return {
+              ...item,
+              children: nextChildren,
+              ...(hasRunningTools ? { hasRunningTools: true } : {}),
+              deferred,
+            };
+          },
         },
       });
       const keys = new Set<string>();
@@ -2850,6 +2850,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
         blockId: `work:${child.key.slice('work-'.length)}`,
         durationMs: child.durationMs,
         isStreaming: child.isStreaming,
+        hasRunningTools: child.hasRunningTools,
         startedAtMs: child.startedAtMs,
         deferred: child.deferred,
         childItems: child.children.map(toWorkGroupChild),
@@ -2881,6 +2882,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
       blockId={`work:${item.key.slice('work-'.length)}`}
       durationMs={item.durationMs}
       isStreaming={item.isStreaming}
+      hasRunningTools={item.hasRunningTools}
       startedAtMs={item.startedAtMs}
       childItems={childItems}
       compact={compact}
@@ -2903,6 +2905,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
       key={item.key}
       data-render-item-key={item.key}
       className="scroll-mt-20"
+      data-work-row={!companionAvatar && !startsUnread && groupTimestamp === undefined && !item.teammateJournal ? '' : undefined}
       data-message-client-ids={collectWorkGroupClientIds(item.children).join(' ')}
     >
       {startsUnread || groupTimestamp !== undefined ? (
@@ -3001,6 +3004,7 @@ export function MessageStream({
   activeErrorClientId = null,
   retryErrorClientId = null,
   onRetryError,
+  onReselectFailedModel,
   activeVoiceCallId = null,
   cindyMakeSessionId,
   cindyMakeCompletionInComposer,
@@ -3553,12 +3557,14 @@ export function MessageStream({
     : null, [renderMetadataItems, focusAnchorClientId]);
   const prevViewportEntriesRef = useRef<Array<{ key: string; retain: boolean }>>([]);
   const viewportEntries = useMemo(() => {
-    const next = visibleMetadataItems.map((item) => ({
+    const next = visibleMetadataItems.map((item, index) => ({
       key: item.key,
       retain:
         item.type !== 'message' ||
         item.message.isStreaming === true ||
         Boolean(item.message.systemCardType) ||
+        (item.message.role === 'user' && visibleMetadataItems[index + 1]?.type === 'work_group'
+          && isRealAutomationOrigin(item.message.automationOrigin)) ||
         (item.message.role !== 'user' &&
           item.message.role !== 'assistant' &&
           item.message.role !== 'thinking') ||
@@ -6771,6 +6777,8 @@ export function MessageStream({
                           continuationInFlightProjectionCapability
                         }
                         isActiveError={msg.role === 'error' && msg.clientId === activeErrorClientId}
+                        onReselectFailedModel={msg.role === 'error' && msg.clientId === messages.at(-1)?.clientId
+                          ? onReselectFailedModel : undefined}
                         onRetryError={
                           msg.role === 'error' && msg.clientId === retryErrorClientId ? onRetryError : undefined
                         }
@@ -6948,6 +6956,7 @@ const MessageItem = memo(function MessageItem({
   continuationInFlightProjectionCapability,
   isActiveError,
   onRetryError,
+  onReselectFailedModel,
   localFileRefs,
   assistantAvatar,
   simplifiedBotConversation,
@@ -6981,6 +6990,7 @@ const MessageItem = memo(function MessageItem({
   continuationInFlightProjectionCapability?: ContinuationInFlightProjectionCapability;
   isActiveError?: boolean;
   onRetryError?: () => Promise<void>;
+  onReselectFailedModel?: () => void;
   localFileRefs: readonly KnownLocalFileRef[];
   assistantAvatar?: ReactNode;
   simplifiedBotConversation?: boolean;
@@ -7191,6 +7201,7 @@ const MessageItem = memo(function MessageItem({
           canConfigureAutoReview={canConfigureAutoReview}
           onDiagnose={onDiagnoseError}
           onRetry={onRetryError}
+          onReselectFailedModel={onReselectFailedModel}
         />
       );
     case 'thinking':

@@ -45,7 +45,7 @@ interface CreateSessionParams {
   agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity';
   workingDir: string;
   model: string;
-  effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+  effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
   fastMode?: boolean | 'ultrafast';
   permissionMode?: 'ask' | 'auto' | 'bypassPermissions' | 'acceptEdits' | 'plan' | 'default';
   systemPrompt?: string;

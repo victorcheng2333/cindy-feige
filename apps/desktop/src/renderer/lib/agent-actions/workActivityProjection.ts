@@ -5,6 +5,7 @@ import {
   groupWorkActivityPhases,
   projectLiveWorkPreview as projectSharedLiveWorkPreview,
   projectRecentWorkActivities as projectRecentSharedWorkActivities,
+  projectRunningToolActivities as projectSharedRunningToolActivities,
   projectWorkActivities as projectSharedWorkActivities,
   shouldGroupWorkActivityPhases,
   type ExplorationActivity,
@@ -43,6 +44,12 @@ export function projectLiveWorkPreview(
   isStreaming: boolean,
 ): { activities: ProjectedWorkActivity[]; hasHidden: boolean } {
   return projectSharedLiveWorkPreview(childItems, isStreaming);
+}
+
+export function projectRunningToolActivities(
+  childItems: readonly ProjectableWorkChild<ChatMessage>[],
+): ProjectedToolActivity[] {
+  return projectSharedRunningToolActivities(childItems);
 }
 
 export function projectWorkActivities(

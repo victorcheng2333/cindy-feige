@@ -749,7 +749,7 @@ describe('session runtime control wiring', () => {
     const body = handlerBody(
       bootstrapSource,
       'setAppSessionCommitBoundaryHook(() => {',
-      '// ── Custom protocol registration',
+      "import started from 'electron-squirrel-startup'",
     );
     expect(body).toContain('sidebarTabWindowsController.destroyAllWindows();');
     expect(body.indexOf('clearAllSessionAttention();')).toBeGreaterThan(-1);
@@ -818,7 +818,7 @@ describe('session runtime control wiring', () => {
     const writableDirs = handlerBody(
       registerSource,
       'MAKER_INVOKE.SET_WRITABLE_DIRS',
-      '// ── Memory 控制',
+      'MAKER_INVOKE.MEMORY_GET',
     );
 
     expect(grantUpdate).toContain('withSendToSessionLock(sessionId');
@@ -1169,12 +1169,19 @@ describe('session runtime control wiring', () => {
     expect(modelSwitchGateInputSource).toContain('runtimeStatus.contextTokens >= 0');
     const persistFinalRoute = setModel.indexOf('await persistSessionFields(sessionId, patch, internalOptions.modelChoiceCommit');
     const projectFinalWindow = setModel.indexOf(
-      '// commitRebuild first projects zero usage against the still-authoritative',
+      'if (modelWindowRebuilt && targetContextWindow) {',
+      persistFinalRoute,
     );
     expect(persistFinalRoute).toBeGreaterThan(-1);
     expect(projectFinalWindow).toBeGreaterThan(persistFinalRoute);
-    expect(setModel.slice(projectFinalWindow)).toContain('contextTokens: 0,');
-    expect(setModel.slice(projectFinalWindow)).toContain('contextWindow: targetContextWindow,');
+    const projectFinalWindowBlock = setModel.slice(
+      projectFinalWindow,
+      setModel.indexOf('\n          }', projectFinalWindow),
+    );
+    expect(projectFinalWindowBlock).toContain('broadcastSessionPatched(');
+    expect(projectFinalWindowBlock).toContain('contextTokens: 0,');
+    expect(projectFinalWindowBlock).toContain('contextWindow: targetContextWindow,');
+    expect(projectFinalWindowBlock).toContain('routeProjectionOwnerScope,');
     expect(setModel).toContain(
       'const routeProjectionOwnerScope = captureDataOwnerBroadcastScope();',
     );
@@ -1303,7 +1310,11 @@ describe('session runtime control wiring', () => {
     expect(stage).toBeGreaterThan(body.indexOf('resolveSessionRuntimeAxes('));
     expect(stage).toBeLessThan(body.indexOf('prepareModelWindowSwitch('));
     expect(stage).toBeLessThan(body.indexOf('applyRuntimeSetModelChange({'));
-    const early = body.slice(body.indexOf('// A picker click'), body.indexOf('const axisPatch:'));
+    const earlyStart = body.indexOf(
+      "if (internalOptions.source === 'user' && !internalOptions.applyingUserSelectionOnSend &&",
+    );
+    expect(earlyStart).toBeGreaterThan(-1);
+    const early = body.slice(earlyStart, body.indexOf('const axisPatch:', earlyStart));
     expect(early).toContain('!internalOptions.applyingUserSelectionOnSend');
     expect(early).toContain('pendingUntilSend: true');
     expect(early).toContain('markRemoteSettingPersistedInsideHandler(response)');
@@ -1316,7 +1327,11 @@ describe('session runtime control wiring', () => {
 
   it('carries the Pi thinking intent through every staged selection replay', () => {
     const body = setModelSource();
-    const early = body.slice(body.indexOf('// A picker click'), body.indexOf('const axisPatch:'));
+    const earlyStart = body.indexOf(
+      "if (internalOptions.source === 'user' && !internalOptions.applyingUserSelectionOnSend &&",
+    );
+    expect(earlyStart).toBeGreaterThan(-1);
+    const early = body.slice(earlyStart, body.indexOf('const axisPatch:', earlyStart));
     expect(early).toContain('{ thinking: atomicSelection.thinking }');
     expect(registerWithRuntimeSelectionSource).toContain('{ thinking: intent.thinking }');
     expect(runtimeControlSettlementSource).toContain('{ thinking: pending.thinking }');

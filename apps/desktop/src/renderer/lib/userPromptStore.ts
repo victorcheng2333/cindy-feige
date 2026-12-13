@@ -1,8 +1,11 @@
+import { USER_PROMPT_MAX_LENGTH } from './userPrompt.constants';
+
 const STORAGE_KEY_PREFIX = 'userPrompt.value';
 const LEGACY_STORAGE_KEY = STORAGE_KEY_PREFIX;
 const MAIN_MIGRATION_KEY_PREFIX = 'userPrompt.mainMigrationV1';
 let activeOwnerId: string | null = null;
 let localWriteRevision = 0;
+let ownerGeneration = 0;
 
 function storageKey(): string {
   return `${STORAGE_KEY_PREFIX}.${activeOwnerId ?? 'signed-out'}`;
@@ -51,6 +54,7 @@ function writeMirror(next: string): void {
 export function setUserPromptOwner(ownerId: string | null): void {
   if (activeOwnerId === ownerId) return;
   activeOwnerId = ownerId;
+  ownerGeneration += 1;
   if (ownerId) migrateLegacyPrompt(ownerId);
   const value = getUserPrompt();
   subscribers.forEach((cb) => cb(value));
@@ -59,21 +63,36 @@ export function setUserPromptOwner(ownerId: string | null): void {
 type Subscriber = (value: string) => void;
 const subscribers = new Set<Subscriber>();
 
+export function readUserPrompt(): string {
+  return localStorage.getItem(storageKey()) ?? '';
+}
+
 export function getUserPrompt(): string {
   try {
-    const raw = localStorage.getItem(storageKey());
-    return typeof raw === 'string' ? raw : '';
+    return readUserPrompt();
   } catch {
     return '';
   }
 }
 
-export function setUserPrompt(next: string): void {
-  writeMirror(next);
-  try {
-    void window.electronAPI?.maker?.userPromptSet?.(next)?.catch(() => undefined);
-  } catch {
-  }
+export async function setUserPrompt(next: string, expected: string, isCurrent: () => boolean): Promise<'saved' | 'conflict'> {
+  if (next.length > USER_PROMPT_MAX_LENGTH) throw new Error('USER_PROMPT_TOO_LONG');
+  const key = storageKey();
+  const generation = ownerGeneration;
+  if (!navigator.locks) throw new Error('USER_PROMPT_LOCK_UNAVAILABLE');
+  return navigator.locks.request(key, async () => {
+    if (generation !== ownerGeneration || !isCurrent()) throw new Error('USER_PROMPT_REQUEST_EXPIRED');
+    if ((localStorage.getItem(key) ?? '') !== expected) return 'conflict' as const;
+    const persist = window.electronAPI?.maker?.userPromptSet;
+    const persisted = persist ? (await persist(next)).value : next;
+    if (generation !== ownerGeneration || !isCurrent()) throw new Error('USER_PROMPT_REQUEST_EXPIRED');
+    localWriteRevision += 1;
+    localStorage.setItem(key, persisted);
+    if (localStorage.getItem(key) !== persisted) throw new Error('USER_PROMPT_NOT_SAVED');
+    markMainMigrationCompleted();
+    subscribers.forEach((cb) => cb(persisted));
+    return 'saved' as const;
+  });
 }
 
 export async function saveUserPrompt(next: string): Promise<void> {

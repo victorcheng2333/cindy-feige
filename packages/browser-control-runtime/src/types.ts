@@ -157,6 +157,7 @@ export interface BrowserControlRuntime {
     request: BrowserControlRequest,
     options?: BrowserControlCallOptions,
   ): Promise<BrowserControlResult>;
+  dispose?(): void;
 }
 
 export interface BrowserControlRuntimeFactoryOptions {

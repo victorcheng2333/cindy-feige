@@ -49,6 +49,7 @@ export function RunningTokenRatePopover({
   label,
   availableRegion,
   enabled = true,
+  inline = false,
   history: managedHistory,
 }: {
   sessionKey: string;
@@ -62,6 +63,7 @@ export function RunningTokenRatePopover({
   label: string;
   availableRegion?: LayoutRect;
   enabled?: boolean;
+  inline?: boolean;
   history?: RateHistory;
 }) {
   const styles = useThemedStyles(makeStyles);
@@ -353,7 +355,7 @@ export function RunningTokenRatePopover({
     <View
       ref={anchorRef}
       collapsable={false}
-      style={styles.anchor}
+      style={[styles.anchor, inline && styles.inlineAnchor]}
       onLayout={measureAnchor}
     >
       <Pressable
@@ -412,6 +414,7 @@ export function RunningTokenRatePopover({
 
 const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
+    inlineAnchor: { flexShrink: 1, minWidth: 0 },
     anchor: { position: "relative", flexShrink: 0 },
     trigger: {
       minHeight: 44,

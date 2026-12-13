@@ -1,5 +1,9 @@
 export const SESSION_ATTENTION_CLEARED_CHANNEL = 'notification:session-attention-cleared';
 
+export const SESSION_ATTENTION_MARKED_CHANNEL = 'notification:session-attention-marked';
+
+export const SESSION_MANUAL_UNREAD_LIST_CHANNEL = 'notification:list-manual-unread';
+
 export const APP_ATTENTION_COUNT_CHANNEL = 'notification:set-app-attention-count';
 
 export interface AppAttentionSnapshot {
@@ -16,4 +20,11 @@ export interface SessionAttentionClearedPayload {
   sessionId: string;
   intent: SessionAttentionClearIntent;
   deliveredElsewhereAt?: number;
+  completionToken?: string;
+  fromRemote?: boolean;
+}
+
+export interface MarkSessionUnreadResult {
+  marked: boolean;
+  completionToken?: string;
 }

@@ -1,32 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { isSharedTaskPeer } from '@cindy/device-link';
-import { isMobilePlatform } from '@cindy/maker-shared/device-list';
-import { isWindowHidden } from '@/lib/hiddenAnimationGate';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   getDataOwnerGeneration,
   subscribeDataOwnerGeneration,
 } from '@/contexts/dataOwnerGeneration';
-import { useRemoteDevices } from '@/features/device-link/remoteProjectsStore';
 import {
   useDeviceLinkDeviceList,
   useDeviceLinkDeviceListRequestState,
 } from '@/features/device-link/useDeviceLinkDeviceList';
 import { revokedDevicesStore } from '@/features/device-link/revokedDevicesStore';
 import { unresponsiveDevicesStore } from '@/features/device-link/unresponsiveDevicesStore';
+import { useIsSecondaryWindowWaitingForAssignment } from '@/lib/secondaryWindow';
 import {
-  CHECK_FAILED,
+  CHECK_INTERRUPTED,
   getRemoteDesktopProbeHub,
   OFFLINE,
   remoteDesktopAvailabilityError,
+  remoteDesktopDirectoryBlockedReason,
   remoteDesktopProbeFingerprint,
   remoteDesktopUnavailableReason,
   RETRYABLE_PROBE_REASONS,
   type CachedRemoteDesktopCapabilities,
+  type RemoteDesktopProbeReachability,
 } from './remoteDesktopProbeCache';
 
 export { remoteDesktopAvailabilityError, remoteDesktopUnavailableReason };
-
-const AUTO_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000] as const;
 
 function subscribeInert(): () => void {
   return () => {};
@@ -40,10 +37,36 @@ function getZeroEpoch(): number {
   return 0;
 }
 
+function getReachable(): RemoteDesktopProbeReachability {
+  return 'reachable';
+}
+
+function reachabilityUnavailableReason(
+  reachability: RemoteDesktopProbeReachability,
+): string | null {
+  switch (reachability) {
+    case 'stopped':
+    case 'peer-reset':
+      return CHECK_INTERRUPTED;
+    case 'peer-offline':
+      return OFFLINE;
+    case 'peer-remote-disabled':
+      return 'remoteDesktop.remoteDisabled';
+    case 'peer-desktop-disabled':
+      return 'remoteDesktop.disabled';
+    case 'peer-control-disabled':
+      return 'remoteDesktop.shortcut.controlDisabled';
+    case 'reachable':
+    case 'hydrating':
+    case 'connecting':
+      return null;
+  }
+}
+
 export function useRemoteDesktopAvailability(deviceId: string) {
+  const waitingForAssignment = useIsSecondaryWindowWaitingForAssignment();
   const devices = useDeviceLinkDeviceList();
   const { status: directoryStatus } = useDeviceLinkDeviceListRequestState();
-  const syncedDevices = useRemoteDevices();
   const revoked = useSyncExternalStore(
     revokedDevicesStore.subscribe,
     revokedDevicesStore.getSnapshot,
@@ -52,250 +75,110 @@ export function useRemoteDesktopAvailability(deviceId: string) {
     unresponsiveDevicesStore.subscribe,
     unresponsiveDevicesStore.getSnapshot,
   );
-  const sharedTask = isSharedTaskPeer(deviceId);
   const device = devices?.find((entry) => entry.deviceId === deviceId);
-  const liveConnected =
-    !sharedTask && syncedDevices.some((entry) => entry.deviceId === deviceId && entry.connected);
-  const directoryOffline = !!device && !device.online;
-  const online = (device?.online ?? false) || liveConnected;
-  const denied = revoked.has(deviceId);
-  const blockedReason = denied
-    ? 'remoteDesktop.accessRevoked'
-    : sharedTask || (device && (device.isSelf || isMobilePlatform(device.platform)))
-      ? 'remoteDesktop.shortcut.unsupported'
-      : !device && !liveConnected
-        ? directoryStatus === 'loading'
-          ? null
-          : CHECK_FAILED
-        : !online
-          ? OFFLINE
-          : device && !device.controlEnabled
-            ? 'remoteDesktop.shortcut.controlDisabled'
-            : device && !directoryOffline && !device.remoteControlEnabled
-              ? 'remoteDesktop.remoteDisabled'
-              : device && device.remoteDesktopEnabled === false
-                ? 'remoteDesktop.disabled'
-                : unresponsive.has(deviceId)
-                  ? 'remoteDesktop.shortcut.unresponsive'
-                  : null;
-  const present = !!device || liveConnected;
+  const blockedReason = remoteDesktopDirectoryBlockedReason(deviceId, device, revoked, unresponsive, {
+    missingDeviceReason: directoryStatus === 'loading' ? null : 'remoteDesktop.shortcut.checkFailed',
+  });
   const owner = useSyncExternalStore(
     subscribeDataOwnerGeneration,
     getDataOwnerGeneration,
     getDataOwnerGeneration,
   );
   const fingerprint =
-    present && !blockedReason ? remoteDesktopProbeFingerprint(device ?? {}) : null;
+    !waitingForAssignment && device && !blockedReason ? remoteDesktopProbeFingerprint(device) : null;
   const api = typeof window !== 'undefined' ? window.electronAPI?.deviceLink : undefined;
-  const hub = useMemo(() => getRemoteDesktopProbeHub(api), [api, owner]);
+  const hub = useMemo(
+    () => (waitingForAssignment ? null : getRemoteDesktopProbeHub(api)),
+    [api, owner, waitingForAssignment],
+  );
+  const subscribeHub = hub?.subscribe ?? subscribeInert;
   const cached = useSyncExternalStore(
-    hub?.subscribe ?? subscribeInert,
+    subscribeHub,
     () => hub?.getCachedCapabilities(deviceId) ?? getNullCapabilities(),
     getNullCapabilities,
   );
   const resetEpoch = useSyncExternalStore(
-    hub?.subscribe ?? subscribeInert,
+    subscribeHub,
     () => hub?.getResetEpoch(deviceId) ?? getZeroEpoch(),
     getZeroEpoch,
   );
-  const baseScopeKey =
-    fingerprint !== null ? `${deviceId}\0${fingerprint}\0${resetEpoch}` : null;
-  const [attemptState, setAttemptState] = useState({ count: 0, background: false });
-  const autoRetryRef = useRef({ key: '', count: 0 });
-  const pendingReconnectRef = useRef(false);
-  const retriedEntryRef = useRef<CachedRemoteDesktopCapabilities | null>(null);
-  const lastFailureRef = useRef<CachedRemoteDesktopCapabilities | null>(null);
-  if (autoRetryRef.current.key !== (baseScopeKey ?? '')) {
-    autoRetryRef.current = { key: baseScopeKey ?? '', count: 0 };
-    pendingReconnectRef.current = false;
-  }
+  const reachability = useSyncExternalStore(
+    subscribeHub,
+    () => hub?.getDeviceReachability(deviceId) ?? getReachable(),
+    getReachable,
+  );
+  const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => {
-    pendingReconnectRef.current = false;
-    if (hub) hub.invalidateDevice(deviceId);
-    setAttemptState((value) => ({ count: value.count + 1, background: false }));
+    if (!hub) return;
+    const currentReachability = hub.getDeviceReachability(deviceId);
+    if (currentReachability !== 'reachable' && currentReachability !== 'peer-reset') return;
+    hub.invalidateDevice(deviceId);
+    setAttempt((value) => value + 1);
   }, [hub, deviceId]);
 
   useEffect(() => {
-    if (!hub) return;
+    if (!hub || waitingForAssignment) return;
     if (blockedReason) {
-      hub.invalidateDevice(deviceId);
+      hub.clearDeviceForBlockedReason(deviceId, blockedReason);
       return;
     }
-    if (!fingerprint) return;
+    if (reachability !== 'reachable' || !fingerprint) return;
     const currentCached = hub.getCachedCapabilities(deviceId);
-    const fresh =
-      currentCached !== null &&
+    if (
+      currentCached &&
       currentCached.fingerprint === fingerprint &&
-      currentCached.resetEpoch === hub.getResetEpoch(deviceId);
-    const backgroundRetry =
-      fresh &&
-      attemptState.background &&
-      currentCached.reason !== null &&
-      currentCached === retriedEntryRef.current;
-    if (fresh && !backgroundRetry) return;
+      currentCached.resetEpoch === hub.getResetEpoch(deviceId)
+    ) {
+      return;
+    }
     let current = true;
     void Promise.resolve().then(() => {
-      if (!current) return;
-      void hub.probeCapabilities(deviceId, fingerprint, backgroundRetry ? { force: true } : undefined);
+      if (!current || hub.getDeviceReachability(deviceId) !== 'reachable') return;
+      void hub.probeCapabilities(deviceId, fingerprint);
     });
     return () => {
       current = false;
     };
-  }, [hub, blockedReason, deviceId, fingerprint, resetEpoch, attemptState]);
+  }, [hub, waitingForAssignment, blockedReason, reachability, deviceId, fingerprint, resetEpoch, attempt]);
 
-  const freshChecked =
+  const retainedDuringRenewal =
+    !device &&
+    directoryStatus === 'loading' &&
+    !blockedReason &&
+    reachability === 'reachable' &&
+    cached !== null &&
+    cached.deviceId === deviceId &&
+    cached.resetEpoch === resetEpoch;
+  const matchedChecked =
+    reachability === 'reachable' &&
     fingerprint !== null &&
     cached !== null &&
     cached.fingerprint === fingerprint &&
     cached.resetEpoch === resetEpoch
       ? cached
-      : null;
-  if (freshChecked) {
-    if (freshChecked.reason === null) {
-      lastFailureRef.current = null;
-      if (autoRetryRef.current.count !== 0 || pendingReconnectRef.current) {
-        autoRetryRef.current = { key: baseScopeKey ?? '', count: 0 };
-        pendingReconnectRef.current = false;
-      }
-    } else {
-      lastFailureRef.current = freshChecked;
-    }
-  }
-  const retainedDuringRenewal =
-    !device &&
-    !liveConnected &&
-    directoryStatus === 'loading' &&
-    !blockedReason &&
-    cached !== null &&
-    cached.deviceId === deviceId &&
-    cached.resetEpoch === resetEpoch;
-  const lastFailure = lastFailureRef.current;
-  const keepingFailureDuringBgRetry =
-    !blockedReason &&
-    attemptState.background &&
-    freshChecked === null &&
-    lastFailure !== null &&
-    lastFailure.deviceId === deviceId &&
-    lastFailure.fingerprint === fingerprint &&
-    lastFailure.resetEpoch === resetEpoch;
-  const matchedChecked = freshChecked
-    ?? (retainedDuringRenewal ? cached : keepingFailureDuringBgRetry ? lastFailure : null);
-  const reason = blockedReason ?? matchedChecked?.reason ?? null;
-  const retryable =
-    !blockedReason &&
-    matchedChecked !== null &&
-    RETRYABLE_PROBE_REASONS.has(matchedChecked.reason ?? '');
-  const autoRetryArmed =
-    !blockedReason &&
-    freshChecked !== null &&
-    freshChecked !== retriedEntryRef.current &&
-    freshChecked.autoRetryable;
-  const reconnectListenActive = retryable && baseScopeKey !== null;
-
-  useEffect(() => {
-    if (!reconnectListenActive || !baseScopeKey) return;
-    if (autoRetryRef.current.key !== baseScopeKey) {
-      autoRetryRef.current = { key: baseScopeKey, count: 0 };
-      pendingReconnectRef.current = false;
-    }
-    let disposed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let windowHidden = isWindowHidden();
-    const isHidden = () =>
-      windowHidden || (typeof document !== 'undefined' && document.hidden);
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    const startBackgroundRetry = () => {
-      retriedEntryRef.current = hub?.getCachedCapabilities(deviceId) ?? null;
-      setAttemptState((value) => ({ count: value.count + 1, background: true }));
-    };
-    const armTimer = () => {
-      if (!autoRetryArmed || disposed || timer !== undefined) return;
-      if (autoRetryRef.current.count >= AUTO_RETRY_DELAYS_MS.length) return;
-      if (isHidden()) return;
-      const delay = AUTO_RETRY_DELAYS_MS[autoRetryRef.current.count];
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (disposed || isHidden()) return;
-        autoRetryRef.current.count += 1;
-        startBackgroundRetry();
-      }, delay);
-    };
-    const triggerReconnectRetry = () => {
-      if (disposed) return;
-      clearTimer();
-      autoRetryRef.current = { key: baseScopeKey, count: 0 };
-      if (isHidden()) {
-        pendingReconnectRef.current = true;
-        return;
-      }
-      pendingReconnectRef.current = false;
-      startBackgroundRetry();
-    };
-    const syncVisibility = () => {
-      if (disposed) return;
-      if (isHidden()) {
-        clearTimer();
-        return;
-      }
-      if (pendingReconnectRef.current) {
-        triggerReconnectRetry();
-        return;
-      }
-      armTimer();
-    };
-    if (!isHidden() && pendingReconnectRef.current) {
-      triggerReconnectRetry();
-    } else {
-      armTimer();
-    }
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', syncVisibility);
-    }
-    const offWindowHidden = window.electronAPI?.onWindowHiddenChange?.((hidden) => {
-      windowHidden = hidden;
-      syncVisibility();
-    });
-    const offStatus = window.electronAPI?.deviceLink?.onStatusChanged?.((payload) => {
-      const changedId = payload.dataPathChangedDeviceId;
-      if (changedId) {
-        if (changedId !== deviceId) return;
-        if (payload.status === 'online' || payload.directDataDeviceIds?.includes(deviceId)) {
-          triggerReconnectRetry();
-        }
-        return;
-      }
-      if (payload.status === 'online') triggerReconnectRetry();
-    });
-    const offReopened = window.electronAPI?.deviceLink?.onPeerLinkReopened?.((event) => {
-      if (event.deviceId === deviceId) triggerReconnectRetry();
-    });
-    return () => {
-      disposed = true;
-      clearTimer();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', syncVisibility);
-      }
-      offWindowHidden?.();
-      offStatus?.();
-      offReopened?.();
-    };
-  }, [reconnectListenActive, autoRetryArmed, baseScopeKey, deviceId, hub]);
-
+      : retainedDuringRenewal
+        ? cached
+        : null;
+  const reachabilityReason = reachabilityUnavailableReason(reachability);
+  const reason = blockedReason ?? reachabilityReason ?? matchedChecked?.reason ?? null;
   return {
     checking: !reason && matchedChecked === null,
-    available: !blockedReason && matchedChecked !== null && matchedChecked.reason === null,
+    available:
+      !blockedReason &&
+      reachability === 'reachable' &&
+      matchedChecked !== null &&
+      matchedChecked.reason === null,
     reason,
-    retryable,
+    retryable:
+      !blockedReason &&
+      !waitingForAssignment &&
+      (reachability === 'peer-reset' ||
+        (reachability === 'reachable' &&
+          matchedChecked !== null &&
+          RETRYABLE_PROBE_REASONS.has(matchedChecked.reason ?? ''))),
     retry,
     markUnavailable: (error: unknown) => {
       if (!hub || !matchedChecked) return;
-      if (baseScopeKey) autoRetryRef.current = { key: baseScopeKey, count: 0 };
-      pendingReconnectRef.current = false;
       hub.markCapabilitiesUnavailable(matchedChecked, error);
     },
   };

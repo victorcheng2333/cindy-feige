@@ -82,6 +82,9 @@ vi.mock('@/lib/sessionAttentionStore', () => ({
   getSessionAttentionKind: vi.fn(() => undefined),
   getSessionReplyDeliveredElsewhereAt: (sessionId: string) => storeMock.deliveredElsewhereAt.get(sessionId),
   hasSessionAttention: vi.fn(() => false),
+  isManualUnreadHeld: vi.fn(() => false),
+  registerActiveViewedSession: vi.fn(() => () => {}),
+  releaseManualUnreadHold: vi.fn(),
   subscribeSessionAttentionCleared: (listener: (sessionId: string) => void) => {
     storeMock.attentionClearedListeners.add(listener);
     return () => {
@@ -189,7 +192,7 @@ describe('useSessionRunningStatus silenced completion handling', () => {
     storeMock.deliveredElsewhereAt.set('relayed', 11_000);
     await emitSnapshot(new Map([['relayed', status(false, true)]]));
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    expect(addSessionAttention).toHaveBeenCalledWith('relayed', 'error');
+    expect(addSessionAttention).toHaveBeenCalledWith('relayed', 'error', undefined, expect.objectContaining({ occurredAtMs: 10_000 }));
   });
 
   it.each(['before-stop', 'during-debounce', 'missing-snapshot'])('keeps IM completion quiet (%s), but alerts for the next App turn and errors', async (timing) => {

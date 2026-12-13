@@ -15,6 +15,7 @@ import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { getActiveCatalog } from '../maker-host/active-catalog.js';
 import {
   accountReferencePriceQuote as providerReferencePriceQuote,
+  blocksStaticModelCostFallback,
   matchesTariffEndpoint,
   providerRegistryTariffEndedAt,
   providerSnapshotReferencePriceQuote,
@@ -104,7 +105,11 @@ export function getReferenceModelPricing(
             (pricing[provider.id] ??= {})[modelPricingKey(model.id, agentKind)] = registryQuote;
             continue;
           }
-          if (!registryQuote && providerRegistryTariffEndedAt(provider, provider.id, model.id, registry, at, agentKind)) {
+          if (
+            !registryQuote &&
+            (blocksStaticModelCostFallback(provider, model, registry, agentKind, at) ||
+              providerRegistryTariffEndedAt(provider, provider.id, model.id, registry, at, agentKind))
+          ) {
             continue;
           }
           const localQuote = modelCostQuote(provider.id, model);

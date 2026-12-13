@@ -39,8 +39,8 @@ export function createHostCodexThreadStorage(options: {
       checkAfter(() => local.classifyCodexHistoryOversized(threadId, located)),
     deps: {
       getCodexThreadHome: () => { options.check(); return path.join(options.profileDir, 'codex-home'); },
-      prepareCodexResumeSession: (threadId: string) => checkAfter(() => storage.prepareCodexResumeSession(threadId)),
-      resolveCodexThreadStorage: (threadId: string, lookup?: { readOnly?: boolean }) => checkAfter(() => storage.resolveCodexThreadStorage(threadId, lookup)),
+      prepareCodexResumeSession: (...args: Parameters<typeof storage.prepareCodexResumeSession>) => checkAfter(() => storage.prepareCodexResumeSession(...args)),
+      resolveCodexThreadStorage: (...args: Parameters<typeof storage.resolveCodexThreadStorage>) => checkAfter(() => storage.resolveCodexThreadStorage(...args)),
       recordCodexThreadLocation: (threadId: string, home: string, rolloutPath?: string) => checkAfter(() => storage.recordCodexThreadLocation(threadId, home, rolloutPath)),
     },
   };

@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import {
+  getDataOwnerGeneration,
+  isDataOwnerGenerationCurrent,
+  subscribeDataOwnerGeneration,
+} from '@/contexts/dataOwnerGeneration';
 import { invokeModelCatalog } from '@/lib/invokeModelCatalog';
 import { CONTROLLED_MODEL_CATALOG_CHANGED, parseModelCatalogKey } from '../../shared/controlledModelCatalog';
 
@@ -26,7 +31,7 @@ function refreshLocalCapabilitiesOnce(): void {
 
 function refreshRemoteCapabilitiesOnce(deviceId: string): void {
   if (remoteCapabilitiesRefreshInFlight.has(deviceId)) return;
-  evictDeviceCapabilities(deviceId);
+  evictDeviceCapabilities(deviceId, { retainDisplaySnapshot: true });
   const pending = prefetchDeviceCapabilities(deviceId).finally(() => {
     if (remoteCapabilitiesRefreshInFlight.get(deviceId) === pending) {
       remoteCapabilitiesRefreshInFlight.delete(deviceId);
@@ -87,8 +92,34 @@ const agentsCacheInvalidationScheduled = new Set<string>();
 const rosterListeners = new Map<string, Set<() => void>>();
 let localRosterSourceInstalled = false;
 let remoteRosterSourceInstalled = false;
+let ownerSubscriptionInstalled = false;
 let relayStatus: 'stopped' | 'connecting' | 'online' | null = null;
 const deviceOnline = new Map<string, boolean>();
+
+function resetAgentsCacheOnOwnerChange(): void {
+  const keys = new Set([
+    ...agentsCache.keys(),
+    ...inFlight.keys(),
+    ...agentsCacheGeneration.keys(),
+    ...rosterListeners.keys(),
+  ]);
+  for (const key of keys) {
+    agentsCacheGeneration.set(key, currentAgentsCacheGeneration(key) + 1);
+  }
+  agentsCache.clear();
+  inFlight.clear();
+  agentsCacheInvalidationScheduled.clear();
+  deviceOnline.clear();
+  for (const key of keys) {
+    for (const listener of rosterListeners.get(key) ?? []) listener();
+  }
+}
+
+function ensureOwnerSubscription(): void {
+  if (ownerSubscriptionInstalled) return;
+  ownerSubscriptionInstalled = true;
+  subscribeDataOwnerGeneration(resetAgentsCacheOnOwnerChange);
+}
 
 function currentAgentsCacheGeneration(key: string): number {
   return agentsCacheGeneration.get(key) ?? 0;
@@ -167,6 +198,7 @@ function ensureRosterSource(key: string): void {
 }
 
 function subscribeRosterChanges(key: string, listener: () => void): () => void {
+  ensureOwnerSubscription();
   const bucket = rosterListeners.get(key) ?? new Set<() => void>();
   bucket.add(listener);
   rosterListeners.set(key, bucket);
@@ -182,14 +214,16 @@ function cacheKeyOf(deviceId?: string | null): string {
 }
 
 function loadAvailableAgents(deviceId?: string | null): Promise<ReadonlySet<MakerVendor>> {
+  ensureOwnerSubscription();
   const key = cacheKeyOf(deviceId);
   const pending = inFlight.get(key);
   if (pending) return pending;
+  const owner = getDataOwnerGeneration();
   const requestGeneration = currentAgentsCacheGeneration(key);
   const promise = fetchAvailableAgents(deviceId)
     .then((agents) => {
       const vendors: ReadonlySet<MakerVendor> = new Set(agents.map(toVendor));
-      if (currentAgentsCacheGeneration(key) === requestGeneration) {
+      if (isDataOwnerGenerationCurrent(owner) && currentAgentsCacheGeneration(key) === requestGeneration) {
         agentsCache.set(key, { vendors, fetchedAt: Date.now() });
       }
       return vendors;
@@ -208,46 +242,67 @@ export interface UseAvailableAgentsResult {
 }
 
 export function useAvailableAgents(deviceId?: string | null, enabled = true): UseAvailableAgentsResult {
-  const selectedKey = cacheKeyOf(deviceId);
-  const cached = enabled ? agentsCache.get(selectedKey) : undefined;
-  const [ownerKey, setOwnerKey] = useState(selectedKey);
+  const key = cacheKeyOf(deviceId);
+  const cached = enabled ? agentsCache.get(key) : undefined;
+  const [ownerKey, setOwnerKey] = useState<string | null>(() => (enabled ? key : null));
   const [availableVendors, setAvailableVendors] = useState<ReadonlySet<MakerVendor>>(
-    () => cached?.vendors ?? new Set(),
+    () => cached?.vendors ?? EMPTY_VENDORS,
   );
   const [loaded, setLoaded] = useState(() => cached !== undefined);
   const [loading, setLoading] = useState(() => enabled && cached === undefined);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setOwnerKey(null);
+      return;
+    }
     let cancelled = false;
-    const hit = agentsCache.get(cacheKeyOf(deviceId));
-    setOwnerKey(cacheKeyOf(deviceId));
-    setAvailableVendors(hit?.vendors ?? new Set());
+    const targetKey = cacheKeyOf(deviceId);
+    const hit = agentsCache.get(targetKey);
+    setOwnerKey(targetKey);
+    setAvailableVendors(hit?.vendors ?? EMPTY_VENDORS);
     setLoaded(hit !== undefined);
-    const key = cacheKeyOf(deviceId);
+    if (hit !== undefined) {
+      setLoading(false);
+    }
     const run = (): void => {
-      const requestGeneration = currentAgentsCacheGeneration(key);
+      const owner = getDataOwnerGeneration();
+      const requestGeneration = currentAgentsCacheGeneration(targetKey);
       setLoading(true);
       loadAvailableAgents(deviceId)
         .then((vendors) => {
-          if (cancelled || currentAgentsCacheGeneration(key) !== requestGeneration) return;
+          if (
+            cancelled ||
+            !isDataOwnerGenerationCurrent(owner) ||
+            currentAgentsCacheGeneration(targetKey) !== requestGeneration
+          ) {
+            return;
+          }
           setAvailableVendors(vendors);
           setLoaded(true);
         })
         .catch((err: unknown) => {
-          if (cancelled) return;
+          if (cancelled || !isDataOwnerGenerationCurrent(owner)) return;
           log.warn('listAvailableAgents failed; not gating agent entries this cycle', {
             error: err instanceof Error ? err.message : String(err),
           });
         })
         .finally(() => {
-          if (cancelled || currentAgentsCacheGeneration(key) !== requestGeneration) return;
+          if (
+            cancelled ||
+            !isDataOwnerGenerationCurrent(owner) ||
+            currentAgentsCacheGeneration(targetKey) !== requestGeneration
+          ) {
+            return;
+          }
           setLoading(false);
         });
     };
-    run();
-    const offRosterChanged = subscribeRosterChanges(key, () => {
-      setAvailableVendors(new Set());
+    if (hit === undefined) {
+      run();
+    }
+    const offRosterChanged = subscribeRosterChanges(targetKey, () => {
+      setAvailableVendors(EMPTY_VENDORS);
       setLoaded(false);
       run();
     });
@@ -264,10 +319,11 @@ export function useAvailableAgents(deviceId?: string | null, enabled = true): Us
     };
   }, [deviceId, enabled]);
 
-  const ownsSelection = ownerKey === selectedKey;
-  const selectedVendors = ownsSelection ? availableVendors : cached?.vendors ?? EMPTY_VENDORS;
-  const selectedLoaded = ownsSelection ? loaded : cached !== undefined;
-  const selectedLoading = ownsSelection ? loading : enabled && cached === undefined;
+  const ownsSelection = ownerKey === key;
+  const syncHit = ownsSelection ? undefined : agentsCache.get(key);
+  const selectedVendors = ownsSelection ? availableVendors : (syncHit?.vendors ?? EMPTY_VENDORS);
+  const selectedLoaded = ownsSelection ? loaded : syncHit !== undefined;
+  const selectedLoading = ownsSelection ? loading : enabled && syncHit === undefined;
   const localDisabled = useLocalDisabledHarnesses();
   const effectiveVendors = useMemo<ReadonlySet<MakerVendor>>(() => {
     if (!deviceId || localDisabled.size === 0) return selectedVendors;

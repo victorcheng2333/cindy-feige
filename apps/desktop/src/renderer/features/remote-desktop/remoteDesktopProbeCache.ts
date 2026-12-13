@@ -1,4 +1,5 @@
 import { REMOTE_DESKTOP_CHANNEL, type RemoteDesktopCapabilities } from '@cindy/device-link';
+import { isMobilePlatform } from '@cindy/maker-shared/device-list';
 import {
   getDataOwnerGeneration,
   isDataOwnerGenerationCurrent,
@@ -7,19 +8,81 @@ import {
 import { isTransientRemoteError } from '@/features/device-link/refreshRemoteSessions';
 import { extractIpcError } from '@/utils/ipcError';
 
-export const CHECK_FAILED = 'remoteDesktop.shortcut.checkFailed';
 export const CHECK_INTERRUPTED = 'remoteDesktop.shortcut.checkInterrupted';
 export const OFFLINE = 'remoteDesktop.shortcut.offline';
-export const RETRYABLE_PROBE_REASONS = new Set([CHECK_FAILED, CHECK_INTERRUPTED, OFFLINE]);
+export const RETRYABLE_PROBE_REASONS = new Set([CHECK_INTERRUPTED, OFFLINE]);
+export const PERMANENT_UNAVAILABLE_REASONS = new Set([
+  'remoteDesktop.accessRevoked',
+  'remoteDesktop.shortcut.controlDisabled',
+  'remoteDesktop.remoteDisabled',
+  'remoteDesktop.upgrade',
+  'remoteDesktop.disabled',
+]);
+
+export const LIVE_SCREEN_FAILURE_BACKOFF_BASE_MS = 15_000;
+export const LIVE_SCREEN_FAILURE_BACKOFF_MAX_MS = 120_000;
 
 const MAX_CACHED_DEVICES = 128;
+const GET_STATE_HYDRATION_TIMEOUT_MS = 1_500;
+const EMPTY_DIRECT_DEVICES: ReadonlySet<string> = new Set();
+
+export type LocalLinkStatus = 'stopped' | 'connecting' | 'online';
+
+export type PeerSuspendedReason =
+  | 'peer-reset'
+  | 'peer-offline'
+  | 'peer-remote-disabled'
+  | 'peer-desktop-disabled'
+  | 'peer-control-disabled';
+
+export type RemoteDesktopProbeReachability =
+  | 'reachable'
+  | 'hydrating'
+  | 'connecting'
+  | 'stopped'
+  | PeerSuspendedReason;
+
+export function nextLiveScreenFailureDelayMs(consecutiveFailures: number): number {
+  const exponent = Math.max(0, consecutiveFailures - 1);
+  return Math.min(
+    LIVE_SCREEN_FAILURE_BACKOFF_BASE_MS * 2 ** exponent,
+    LIVE_SCREEN_FAILURE_BACKOFF_MAX_MS,
+  );
+}
+
+export function remoteDesktopDirectoryBlockedReason(
+  deviceId: string,
+  device:
+    | {
+        isSelf?: boolean;
+        platform?: string | null;
+        online: boolean;
+        controlEnabled: boolean;
+        remoteControlEnabled: boolean;
+        remoteDesktopEnabled?: boolean;
+      }
+    | undefined,
+  revoked: ReadonlySet<string>,
+  unresponsive: ReadonlySet<string>,
+  options?: { missingDeviceReason?: string | null },
+): string | null {
+  if (revoked.has(deviceId)) return 'remoteDesktop.accessRevoked';
+  if (!device) return options?.missingDeviceReason ?? null;
+  if (device.isSelf || isMobilePlatform(device.platform)) return 'remoteDesktop.shortcut.unsupported';
+  if (!device.online) return OFFLINE;
+  if (!device.controlEnabled) return 'remoteDesktop.shortcut.controlDisabled';
+  if (!device.remoteControlEnabled) return 'remoteDesktop.remoteDisabled';
+  if (device.remoteDesktopEnabled === false) return 'remoteDesktop.disabled';
+  if (unresponsive.has(deviceId)) return 'remoteDesktop.shortcut.unresponsive';
+  return null;
+}
 
 export function remoteDesktopUnavailableReason(value: unknown): string | null {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    return CHECK_FAILED;
+    return 'remoteDesktop.shortcut.checkFailed';
   const caps = value as Partial<RemoteDesktopCapabilities>;
   if (caps.version !== 1) return 'remoteDesktop.upgrade';
-  if (typeof caps.enabled !== 'boolean') return CHECK_FAILED;
+  if (typeof caps.enabled !== 'boolean') return 'remoteDesktop.shortcut.checkFailed';
   if (!caps.enabled) return 'remoteDesktop.disabled';
   if (caps.permissions?.screenRecording === 'missing')
     return 'remoteDesktop.shortcut.screenRecordingRequired';
@@ -40,38 +103,26 @@ export function remoteDesktopUnavailableReason(value: unknown): string | null {
   return null;
 }
 
-function remoteDesktopErrorCode(error: unknown): string {
+export function remoteDesktopAvailabilityError(error: unknown): string {
   const parsed = extractIpcError(error);
-  return parsed
+  const code = parsed
     ? parsed.code + ' ' + parsed.message
     : error instanceof Error
       ? error.message
       : '';
-}
-
-export function remoteDesktopAvailabilityError(error: unknown): string {
-  const code = remoteDesktopErrorCode(error);
   if (code.includes('ACCESS_REVOKED')) return 'remoteDesktop.accessRevoked';
   if (code.includes('CONTROL_DISABLED')) return 'remoteDesktop.shortcut.controlDisabled';
   if (code.includes('REMOTE_DISABLED')) return 'remoteDesktop.remoteDisabled';
   if (code.includes('CHANNEL_NOT_ALLOWED')) return 'remoteDesktop.upgrade';
-  if (code.includes('NOT_SUPPORTED')) return 'remoteDesktop.shortcut.unsupported';
-  if (code.includes('DESKTOP_DISABLED') || code.includes('DESKTOP_UNAVAILABLE'))
-    return 'remoteDesktop.disabled';
+  if (code.includes('DESKTOP_DISABLED')) return 'remoteDesktop.disabled';
   if (code.includes('PEER_OFFLINE') || code.includes('DEVICE_OFFLINE')) return OFFLINE;
   if (
     isTransientRemoteError(code) ||
-    code.includes('INVOKE_TIMEOUT') ||
     code.includes('DEVICE_UNRESPONSIVE') ||
     code.includes('DEVICE_LINK_BUSY')
   )
     return CHECK_INTERRUPTED;
-  return CHECK_FAILED;
-}
-
-function isAutoRetryableProbeFailure(reason: string | null, error?: unknown): boolean {
-  if (!RETRYABLE_PROBE_REASONS.has(reason ?? '')) return false;
-  return error === undefined || !remoteDesktopErrorCode(error).includes('DESKTOP_AUTHENTICATION_REQUIRED');
+  return 'remoteDesktop.shortcut.checkFailed';
 }
 
 export function remoteDesktopProbeFingerprint(device: {
@@ -86,13 +137,39 @@ export function remoteDesktopProbeFingerprint(device: {
   return `${version}\0${platform}\0${remoteDesktopFlag}`;
 }
 
+function fingerprintRemoteDesktopEnabled(fingerprint: string | undefined): boolean | undefined {
+  if (!fingerprint) return undefined;
+  const separator = fingerprint.lastIndexOf('\0');
+  if (separator < 0) return undefined;
+  const flag = fingerprint.slice(separator + 1);
+  if (flag === 'true') return true;
+  if (flag === 'false') return false;
+  return undefined;
+}
+
+function isLinkStatus(value: unknown): value is LocalLinkStatus {
+  return value === 'stopped' || value === 'connecting' || value === 'online';
+}
+
+function toDirectDeviceSet(ids: readonly string[] | undefined): ReadonlySet<string> {
+  if (!ids || ids.length === 0) return EMPTY_DIRECT_DEVICES;
+  return new Set(ids);
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
 export interface CachedRemoteDesktopCapabilities {
   deviceId: string;
   fingerprint: string;
   resetEpoch: number;
   capabilities: RemoteDesktopCapabilities | null;
   reason: string | null;
-  autoRetryable: boolean;
 }
 
 interface CachedRemoteDesktopScreens {
@@ -100,11 +177,30 @@ interface CachedRemoteDesktopScreens {
   fetchedAt: number;
 }
 
+interface ObservedPeerPresence {
+  online: boolean;
+  remoteControlEnabled: boolean;
+  remoteDesktopEnabled: boolean | undefined;
+}
+
 export interface RemoteDesktopProbeApi {
   invoke: (deviceId: string, channel: string, args: unknown[]) => Promise<unknown>;
-  onStatusChanged?: (cb: (payload: { status: 'stopped' | 'connecting' | 'online' }) => void) => () => void;
+  getState?: () => Promise<
+    { linkStatus?: unknown; directDataDeviceIds?: readonly string[] } | null | undefined
+  >;
+  onStatusChanged?: (
+    cb: (payload: {
+      status: LocalLinkStatus;
+      directDataDeviceIds?: readonly string[];
+      dataPathChangedDeviceId?: string;
+    }) => void,
+  ) => () => void;
   onDeviceDirectoryInvalidated?: (cb: () => void) => () => void;
-  onPeerLinkReset?: (cb: (payload: { deviceId: string }) => void) => () => void;
+  onPeerLinkReset?: (cb: (payload: { deviceId: string; offline?: boolean }) => void) => () => void;
+  onPeerLinkReopened?: (cb: (payload: { deviceId: string }) => void) => () => void;
+  onControlTargetChanged?: (
+    cb: (payload: { deviceId: string; enabled: boolean }) => void,
+  ) => () => void;
   onPresenceChanged?: (
     cb: (snapshot: {
       deviceId: string;
@@ -118,6 +214,7 @@ export interface RemoteDesktopProbeApi {
 export interface RemoteDesktopProbeHub {
   subscribe(listener: () => void): () => void;
   getResetEpoch(deviceId: string): number;
+  getDeviceReachability(deviceId: string): RemoteDesktopProbeReachability;
   getCachedCapabilities(deviceId: string): CachedRemoteDesktopCapabilities | null;
   probeCapabilities(
     deviceId: string,
@@ -126,6 +223,8 @@ export interface RemoteDesktopProbeHub {
   ): Promise<CachedRemoteDesktopCapabilities>;
   markCapabilitiesUnavailable(expected: CachedRemoteDesktopCapabilities, error: unknown): void;
   invalidateDevice(deviceId: string): void;
+  clearPeerReset(deviceId: string): void;
+  clearDeviceForBlockedReason(deviceId: string, blockedReason: string): void;
   getCachedScreens(deviceId: string, maxAgeMs: number): CachedRemoteDesktopScreens | null;
   readScreens(deviceId: string, options?: { maxAgeMs?: number }): Promise<unknown>;
 }
@@ -151,13 +250,43 @@ function createProbeHub(
   >();
   const screensByDevice = new Map<string, CachedRemoteDesktopScreens>();
   const screensInFlight = new Map<string, { epoch: number; promise: Promise<unknown> }>();
+  const observedPresence = new Map<string, ObservedPeerPresence>();
+  const peerSuspendedReason = new Map<string, PeerSuspendedReason>();
   const deviceEpochs = new Map<string, number>();
+  const hasGetState = typeof api.getState === 'function';
+  let localLinkStatus: LocalLinkStatus | null = null;
+  let directDataDeviceIds: ReadonlySet<string> = EMPTY_DIRECT_DEVICES;
+  let hydrated = false;
+  let hydrationFailed = false;
+  let statusPushSeen = false;
+  let hydrationSeq = 0;
+  let hydrationTimer: ReturnType<typeof setTimeout> | null = null;
   let globalEpoch = 0;
   const subscribers = new Set<() => void>();
   let detachListeners: (() => void) | null = null;
 
   const currentEpoch = (deviceId: string): number =>
     globalEpoch + (deviceEpochs.get(deviceId) ?? 0);
+
+  const clearHydrationTimer = (): void => {
+    if (hydrationTimer !== null) {
+      clearTimeout(hydrationTimer);
+      hydrationTimer = null;
+    }
+  };
+
+  const getDeviceReachability = (deviceId: string): RemoteDesktopProbeReachability => {
+    if (!isDataOwnerGenerationCurrent(owner)) return 'stopped';
+    if (hasGetState && !statusPushSeen && !hydrated && !hydrationFailed) return 'hydrating';
+    if (
+      localLinkStatus !== null &&
+      localLinkStatus !== 'online' &&
+      !directDataDeviceIds.has(deviceId)
+    ) {
+      return localLinkStatus;
+    }
+    return peerSuspendedReason.get(deviceId) ?? 'reachable';
+  };
 
   const settleProbe = <Pending extends { promise: Promise<unknown>; epoch: number }>(
     requests: Map<string, Pending>,
@@ -174,7 +303,7 @@ function createProbeHub(
     for (const listener of subscribers) listener();
   };
 
-  const invalidateDevice = (deviceId: string): void => {
+  const clearDeviceEntries = (deviceId: string): boolean => {
     const hadState =
       capabilitiesByDevice.has(deviceId) ||
       capabilityInFlight.has(deviceId) ||
@@ -185,58 +314,261 @@ function createProbeHub(
     capabilityInFlight.delete(deviceId);
     screensByDevice.delete(deviceId);
     screensInFlight.delete(deviceId);
-    if (hadState) notify();
+    return hadState;
   };
 
-  const invalidateAll = (): void => {
-    const hadState =
-      capabilitiesByDevice.size > 0 ||
-      capabilityInFlight.size > 0 ||
-      screensByDevice.size > 0 ||
-      screensInFlight.size > 0;
-    globalEpoch += 1;
-    capabilitiesByDevice.clear();
-    capabilityInFlight.clear();
-    screensByDevice.clear();
-    screensInFlight.clear();
-    if (hadState) notify();
+  const suspendDevice = (deviceId: string, reason: PeerSuspendedReason): void => {
+    const previous = peerSuspendedReason.get(deviceId);
+    peerSuspendedReason.set(deviceId, reason);
+    trimMap(peerSuspendedReason, MAX_CACHED_DEVICES);
+    const hadState = clearDeviceEntries(deviceId);
+    if (hadState || previous !== reason) notify();
+  };
+
+  const invalidateDevice = (deviceId: string): void => {
+    const hadSuspension = peerSuspendedReason.delete(deviceId);
+    const hadState = clearDeviceEntries(deviceId);
+    if (hadState || hadSuspension) notify();
+  };
+
+  const clearPeerReset = (deviceId: string): void => {
+    if (!isDataOwnerGenerationCurrent(owner)) return;
+    if (peerSuspendedReason.get(deviceId) !== 'peer-reset') return;
+    peerSuspendedReason.delete(deviceId);
+    clearDeviceEntries(deviceId);
+    notify();
+  };
+
+  const clearDirectPeerResets = (
+    prevDirect: ReadonlySet<string>,
+    nextDirect: ReadonlySet<string>,
+    changedDeviceId: string | undefined,
+  ): boolean => {
+    let cleared = false;
+    for (const id of nextDirect) {
+      if (peerSuspendedReason.get(id) !== 'peer-reset') continue;
+      if (!prevDirect.has(id) || changedDeviceId === id) {
+        peerSuspendedReason.delete(id);
+        clearDeviceEntries(id);
+        cleared = true;
+      }
+    }
+    return cleared;
+  };
+
+  const clearDeviceForBlockedReason = (deviceId: string, blockedReason: string): void => {
+    const suspended = peerSuspendedReason.get(deviceId);
+    const matchesSuspended =
+      suspended === 'peer-reset' ||
+      (blockedReason === OFFLINE && suspended === 'peer-offline') ||
+      (blockedReason === 'remoteDesktop.remoteDisabled' && suspended === 'peer-remote-disabled') ||
+      (blockedReason === 'remoteDesktop.disabled' && suspended === 'peer-desktop-disabled') ||
+      (blockedReason === 'remoteDesktop.shortcut.controlDisabled' &&
+        suspended === 'peer-control-disabled');
+    const hadSuspension = matchesSuspended ? peerSuspendedReason.delete(deviceId) : false;
+    const hadState = clearDeviceEntries(deviceId);
+    if (hadState || hadSuspension) notify();
+  };
+
+  const clearNonDirectState = (preservedDirect: ReadonlySet<string>): boolean => {
+    if (preservedDirect.size === 0) {
+      const hadState =
+        capabilitiesByDevice.size > 0 ||
+        capabilityInFlight.size > 0 ||
+        screensByDevice.size > 0 ||
+        screensInFlight.size > 0 ||
+        peerSuspendedReason.size > 0;
+      globalEpoch += 1;
+      capabilitiesByDevice.clear();
+      capabilityInFlight.clear();
+      screensByDevice.clear();
+      screensInFlight.clear();
+      observedPresence.clear();
+      peerSuspendedReason.clear();
+      return hadState;
+    }
+    const candidateIds = new Set<string>();
+    for (const id of capabilitiesByDevice.keys()) candidateIds.add(id);
+    for (const id of capabilityInFlight.keys()) candidateIds.add(id);
+    for (const id of screensByDevice.keys()) candidateIds.add(id);
+    for (const id of screensInFlight.keys()) candidateIds.add(id);
+    for (const id of observedPresence.keys()) candidateIds.add(id);
+    for (const id of peerSuspendedReason.keys()) candidateIds.add(id);
+    let changed = false;
+    for (const id of candidateIds) {
+      if (preservedDirect.has(id)) continue;
+      if (clearDeviceEntries(id)) changed = true;
+      if (peerSuspendedReason.delete(id)) changed = true;
+      observedPresence.delete(id);
+    }
+    return changed;
+  };
+
+  const startHydration = (): void => {
+    if (!hasGetState || statusPushSeen || hydrated || hydrationFailed) return;
+    clearHydrationTimer();
+    const seq = ++hydrationSeq;
+    hydrationTimer = setTimeout(() => {
+      if (seq !== hydrationSeq || statusPushSeen || !isDataOwnerGenerationCurrent(owner)) return;
+      hydrationTimer = null;
+      hydrationSeq += 1;
+      hydrationFailed = true;
+      notify();
+    }, GET_STATE_HYDRATION_TIMEOUT_MS);
+    void Promise.resolve(api.getState!())
+      .then((state) => {
+        if (seq !== hydrationSeq || statusPushSeen || !isDataOwnerGenerationCurrent(owner)) return;
+        clearHydrationTimer();
+        if (!state || !isLinkStatus(state.linkStatus)) {
+          hydrationFailed = true;
+          notify();
+          return;
+        }
+        hydrated = true;
+        localLinkStatus = state.linkStatus;
+        directDataDeviceIds = toDirectDeviceSet(state.directDataDeviceIds);
+        if (localLinkStatus !== 'online') clearNonDirectState(directDataDeviceIds);
+        notify();
+      })
+      .catch(() => {
+        if (seq !== hydrationSeq || statusPushSeen || !isDataOwnerGenerationCurrent(owner)) return;
+        clearHydrationTimer();
+        hydrationFailed = true;
+        notify();
+      });
   };
 
   const ensureListeners = (): void => {
     if (detachListeners) return;
-    const offStatus = api.onStatusChanged?.(({ status }) => {
-      if (!isDataOwnerGenerationCurrent(owner)) return;
-      if (status !== 'online') invalidateAll();
+    const offStatus = api.onStatusChanged?.((payload) => {
+      if (!isDataOwnerGenerationCurrent(owner) || !isLinkStatus(payload.status)) return;
+      clearHydrationTimer();
+      const prevStatus = localLinkStatus;
+      const prevDirect = directDataDeviceIds;
+      const nextDirect = toDirectDeviceSet(payload.directDataDeviceIds);
+      const wasHydrating = hasGetState && !statusPushSeen && !hydrated && !hydrationFailed;
+      statusPushSeen = true;
+      hydrated = true;
+      hydrationFailed = false;
+      localLinkStatus = payload.status;
+      directDataDeviceIds = nextDirect;
+      const statusChanged = prevStatus !== payload.status;
+      const directChanged = !sameStringSet(prevDirect, nextDirect);
+      const clearedDirectPeerReset = clearDirectPeerResets(
+        prevDirect,
+        nextDirect,
+        payload.dataPathChangedDeviceId,
+      );
+      if (payload.status !== 'online') {
+        const cleared = clearNonDirectState(nextDirect);
+        if (wasHydrating || statusChanged || directChanged || cleared || clearedDirectPeerReset) {
+          notify();
+        }
+        return;
+      }
+      if (
+        wasHydrating ||
+        (prevStatus !== null && prevStatus !== 'online') ||
+        clearedDirectPeerReset
+      ) {
+        notify();
+      }
     });
     const offInvalidated = api.onDeviceDirectoryInvalidated?.(() => {
       if (!isDataOwnerGenerationCurrent(owner)) return;
-      invalidateAll();
+      if (clearNonDirectState(EMPTY_DIRECT_DEVICES)) notify();
     });
-    const offPeerReset = api.onPeerLinkReset?.(({ deviceId }) => {
+    const offPeerReset = api.onPeerLinkReset?.(({ deviceId, offline }) => {
       if (!isDataOwnerGenerationCurrent(owner)) return;
-      invalidateDevice(deviceId);
+      suspendDevice(deviceId, offline === true ? 'peer-offline' : 'peer-reset');
+    });
+    const offPeerReopened = api.onPeerLinkReopened?.(({ deviceId }) => {
+      if (!isDataOwnerGenerationCurrent(owner)) return;
+      const suspended = peerSuspendedReason.get(deviceId);
+      const hadSuspension =
+        suspended === 'peer-reset' || suspended === 'peer-offline'
+          ? peerSuspendedReason.delete(deviceId)
+          : false;
+      const hadState = clearDeviceEntries(deviceId);
+      if (hadState || hadSuspension) notify();
+    });
+    const offControlTarget = api.onControlTargetChanged?.(({ deviceId, enabled }) => {
+      if (!isDataOwnerGenerationCurrent(owner)) return;
+      if (enabled === false) {
+        suspendDevice(deviceId, 'peer-control-disabled');
+        return;
+      }
+      if (enabled === true) {
+        const hadSuspension =
+          peerSuspendedReason.get(deviceId) === 'peer-control-disabled'
+            ? peerSuspendedReason.delete(deviceId)
+            : false;
+        const hadState = clearDeviceEntries(deviceId);
+        if (hadState || hadSuspension) notify();
+      }
     });
     const offPresence = api.onPresenceChanged?.((snapshot) => {
       if (!isDataOwnerGenerationCurrent(owner)) return;
+      const prevPresence = observedPresence.get(snapshot.deviceId);
+      const suspended = peerSuspendedReason.get(snapshot.deviceId);
       const existing = capabilitiesByDevice.get(snapshot.deviceId);
-      if (
-        !snapshot.online ||
-        !snapshot.remoteControlEnabled ||
-        snapshot.remoteDesktopEnabled === false ||
+      observedPresence.set(snapshot.deviceId, {
+        online: snapshot.online,
+        remoteControlEnabled: snapshot.remoteControlEnabled,
+        remoteDesktopEnabled: snapshot.remoteDesktopEnabled,
+      });
+      trimMap(observedPresence, MAX_CACHED_DEVICES);
+      if (!snapshot.online) {
+        suspendDevice(snapshot.deviceId, 'peer-offline');
+        return;
+      }
+      if (!snapshot.remoteControlEnabled) {
+        suspendDevice(snapshot.deviceId, 'peer-remote-disabled');
+        return;
+      }
+      if (snapshot.remoteDesktopEnabled === false) {
+        suspendDevice(snapshot.deviceId, 'peer-desktop-disabled');
+        return;
+      }
+      const prevRemoteDesktopEnabled =
+        prevPresence?.remoteDesktopEnabled !== undefined
+          ? prevPresence.remoteDesktopEnabled
+          : fingerprintRemoteDesktopEnabled(existing?.fingerprint);
+      const recoveredFromOffline = suspended === 'peer-offline' || prevPresence?.online === false;
+      const recoveredFromRemoteDisabled =
+        suspended === 'peer-remote-disabled' || prevPresence?.remoteControlEnabled === false;
+      const recoveredFromDesktopDisabled =
+        suspended === 'peer-desktop-disabled' ||
         (snapshot.remoteDesktopEnabled === true &&
-          existing !== undefined &&
-          existing.reason !== null)
-      ) {
-        invalidateDevice(snapshot.deviceId);
+          (prevRemoteDesktopEnabled === false ||
+            (prevRemoteDesktopEnabled === undefined &&
+              existing?.reason === 'remoteDesktop.disabled')));
+      if (recoveredFromOffline || recoveredFromRemoteDisabled || recoveredFromDesktopDisabled) {
+        const hadSuspension =
+          suspended !== 'peer-control-disabled'
+            ? peerSuspendedReason.delete(snapshot.deviceId)
+            : false;
+        const hadState = clearDeviceEntries(snapshot.deviceId);
+        if (hadState || hadSuspension) notify();
       }
     });
+    startHydration();
     detachListeners = () => {
+      clearHydrationTimer();
+      hydrationSeq += 1;
+      hydrated = false;
+      hydrationFailed = false;
+      statusPushSeen = false;
+      localLinkStatus = null;
+      directDataDeviceIds = EMPTY_DIRECT_DEVICES;
       offStatus?.();
       offInvalidated?.();
       offPeerReset?.();
+      offPeerReopened?.();
+      offControlTarget?.();
       offPresence?.();
       detachListeners = null;
-      invalidateAll();
+      clearNonDirectState(EMPTY_DIRECT_DEVICES);
     };
   };
 
@@ -268,27 +600,21 @@ function createProbeHub(
           value && typeof value === 'object' && !Array.isArray(value)
             ? (value as RemoteDesktopCapabilities)
             : null;
-        const reason = remoteDesktopUnavailableReason(value);
         return {
           deviceId,
           fingerprint,
           resetEpoch: requestEpoch,
           capabilities,
-          reason,
-          autoRetryable: isAutoRetryableProbeFailure(reason),
+          reason: remoteDesktopUnavailableReason(value),
         };
       })
-      .catch((error: unknown): CachedRemoteDesktopCapabilities => {
-        const reason = remoteDesktopAvailabilityError(error);
-        return {
-          deviceId,
-          fingerprint,
-          resetEpoch: requestEpoch,
-          capabilities: null,
-          reason,
-          autoRetryable: isAutoRetryableProbeFailure(reason, error),
-        };
-      })
+      .catch((error: unknown): CachedRemoteDesktopCapabilities => ({
+        deviceId,
+        fingerprint,
+        resetEpoch: requestEpoch,
+        capabilities: null,
+        reason: remoteDesktopAvailabilityError(error),
+      }))
       .then((result) => {
         if (settleProbe(capabilityInFlight, deviceId, promise)) {
           capabilitiesByDevice.set(deviceId, result);
@@ -347,6 +673,7 @@ function createProbeHub(
       };
     },
     getResetEpoch: currentEpoch,
+    getDeviceReachability,
     getCachedCapabilities(deviceId) {
       if (!isDataOwnerGenerationCurrent(owner)) return null;
       return capabilitiesByDevice.get(deviceId) ?? null;
@@ -359,18 +686,18 @@ function createProbeHub(
         capabilitiesByDevice.get(deviceId) !== expected ||
         capabilityInFlight.has(deviceId)
       ) return;
-      const reason = remoteDesktopAvailabilityError(error);
       const next: CachedRemoteDesktopCapabilities = {
         ...expected,
         capabilities: null,
-        reason,
-        autoRetryable: isAutoRetryableProbeFailure(reason, error),
+        reason: remoteDesktopAvailabilityError(error),
       };
       capabilitiesByDevice.set(deviceId, next);
       trimMap(capabilitiesByDevice, MAX_CACHED_DEVICES);
       notify();
     },
     invalidateDevice,
+    clearPeerReset,
+    clearDeviceForBlockedReason,
     getCachedScreens(deviceId, maxAgeMs) {
       if (!isDataOwnerGenerationCurrent(owner)) return null;
       const cached = screensByDevice.get(deviceId);

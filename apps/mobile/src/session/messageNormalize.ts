@@ -156,6 +156,8 @@ export interface NormalizedRemoteMessage {
   askUserCard?: {
     requestId?: string;
     classification: AskUserCardClassification;
+    status: 'answered' | 'expired';
+    answerImageCount?: number;
   };
   companion?: { kind: 'task'; meta: BotCollaborationMeta } | { kind: 'direct'; meta: BotDirectMessageMeta };
   botStartedTasks?: readonly MobileBotStartedTask[];
@@ -1004,6 +1006,9 @@ function normalizeAskUser(
     askUserCard: {
       ...(requestId ? { requestId } : {}),
       classification,
+      status: effectiveStatus,
+      ...(effectiveStatus === 'answered' && Array.isArray(content.images)
+        ? { answerImageCount: readImageAttachments(content.images).length } : {}),
     },
     align: 'agent',
     createdAt: createdAtOverride ?? message.createdAt,
