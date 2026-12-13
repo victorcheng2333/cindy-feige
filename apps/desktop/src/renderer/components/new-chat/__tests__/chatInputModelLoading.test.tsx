@@ -11,7 +11,7 @@ import type { UnifiedCommand } from '@/lib/slashCommands';
 import { BUNDLED_CATALOG, buildUserProvider, type ProviderView } from '@cindy/model-providers';
 import { getProviderModelThinking, setProviderModelThinking } from '@/state/providerModelMemory';
 import { COMPOSER_DRAFT_CHANGED_CHANNEL, COMPOSER_DRAFT_NEW_SESSION_KEY, sharedTaskHostPeer } from '@cindy/device-link';
-import { sshNativeCodexProvider, sshModel } from '@/features/cc-agent/__tests__/sshModelFixtures';
+import { sshNativeCodexProvider, sshModel, sshProvider } from '@/features/cc-agent/__tests__/sshModelFixtures';
 import { useSshCodexDraftSelection } from '@/features/cc-agent/useSshCodexDraftSelection';
 import type { AgentCapabilities } from '@/hooks/useAgentCapabilities';
 import { ChatInput } from '../ChatInput';
@@ -173,6 +173,10 @@ vi.mock('@/hooks/useDeviceProviders', () => ({
   useDeviceProviders: () => ({ providers: h.deviceProviders, loading: false, unsupported: false }),
   prefetchDeviceProviders: vi.fn(),
 }));
+vi.mock('@/hooks/useDevicesProviders', () => ({
+  useDevicesProviders: (keys: readonly string[]) =>
+    new Map(keys.map(key => [key, { providers: h.deviceProviders, loading: false, unsupported: false }])),
+}));
 vi.mock('@/hooks/useModelAccessStatus', () => ({ useModelAccessStatus: () => ({ accountTier: null }) }));
 vi.mock('@/hooks/useConnectedSource', () => ({ useConnectedSource: () => ({ hasConnectedSource: true, loading: false }) }));
 vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: () => ({
@@ -229,6 +233,33 @@ const props = {
   vendorKey: 'codex' as const, deviceLinkDeviceId: 'test-host', attachmentState: attachments,
   hideRuntimeControls: true, showFolderPicker: false, disableAutofocus: true,
 };
+
+it('selects a shared Claude model in a local draft without local Claude providers', async () => {
+  const device = { deviceId: 'remote-mac', name: 'Remote Mac' };
+  const model = sshModel('claude-opus-5-5', { name: 'Remote Opus' });
+  const onUnifiedDraftSelect = vi.fn();
+  h.deviceProviders = [{ ...sshProvider('anthropic', [model], 'claude-code'), remoteInvocationEnabled: true }];
+  h.deviceCapabilities = { availableModels: [], hasFastMode: false, effortLevels: [], permissionModes: [] };
+  h.renderRealModelSelector = true;
+  try {
+    render(<ChatInput {...props} sessionId={undefined} runtimeAgentKind={undefined} vendorKey="cc"
+      deviceLinkDeviceId={null} hideRuntimeControls={false} draftEngineTabs remoteAgentDevices={[device]}
+      onUnifiedDraftSelect={onUnifiedDraftSelect} modelPickerRequest={1} onSend={vi.fn()} />);
+    const group = await screen.findByRole('group', { name: 'anthropic' });
+    expect(within(group).getByText(device.name)).toBeTruthy();
+    const option = within(group).getByRole('option');
+    expect(option.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(option);
+    await waitFor(() => expect(onUnifiedDraftSelect).toHaveBeenCalledWith(expect.objectContaining({
+      vendor: 'cc', providerId: 'anthropic', modelId: model.id, agentDevice: device,
+    })));
+  } finally {
+    cleanup();
+    h.renderRealModelSelector = false;
+    h.deviceProviders = [];
+    h.deviceCapabilities = null;
+  }
+});
 
 it('opens the IM takeover recovery picker without exposing a composer or sending a message', async () => {
   const onSend = vi.fn();

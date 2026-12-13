@@ -8646,11 +8646,7 @@ export function ChatInput({
           : undefined
       }
       deviceId={catalogDeviceId}
-      remoteAgent={remoteAgentOptions && unifiedPanelActive && onUnifiedDraftSelect
-        ? remoteAgentOptions
-        : sessionRemoteAgentOptions && unifiedPanelActive
-          ? sessionRemoteAgentOptions
-          : undefined}
+      remoteAgent={sessionId ? sessionRemoteAgentOptions : onUnifiedDraftSelect ? remoteAgentOptions : undefined}
       agentDevice={
         effectiveAgentDeviceId
           ? {
