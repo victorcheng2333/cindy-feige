@@ -2245,6 +2245,7 @@ export function createMakerHookSessionRunner(
         let totalOverloadAttempts = startupFallbackAttempts;
         let hadAnyOutput = false;
         let forceContinuation = false;
+        let firstBeatCatalogRecovery = false;
         while (true) {
           let err: unknown;
           let errData: unknown;
@@ -2308,8 +2309,8 @@ export function createMakerHookSessionRunner(
                 hasOutput: hadAnyOutput,
                 hasRecoverableSessionContext:
                   hadAnyOutput ||
-                  session.resumedFromNativeSession === true ||
-                  Boolean(createOpts.resumeSessionId),
+                  (!firstBeatCatalogRecovery &&
+                    (session.resumedFromNativeSession === true || Boolean(createOpts.resumeSessionId))),
                 providerId: createOpts.providerId ?? sessionProviderId,
                 hadInTurnOverloadRetry: observer.hadOverloadRetryNotice,
                 canSwitchAccount: canSwitch,
@@ -2381,6 +2382,7 @@ export function createMakerHookSessionRunner(
             }
           } else {
             sameSourceRetryAttempt = recovery.attempt;
+            if (recovery.firstBeatCatalog === true) firstBeatCatalogRecovery = true;
             totalOverloadAttempts += 1;
             recoveryMaxAttempts = recovery.maxAttempts;
             const delayMs = recovery.delayMs;

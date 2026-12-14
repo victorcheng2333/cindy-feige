@@ -1264,7 +1264,7 @@ export function createTurnExecutor(deps) {
     onModelDispatched: (id, clientId) => {
       deps.onModelGroupDispatched?.(id, clientId);
       createTurnModelAttribution({
-        maker: deps.getMaker(), getSessionProvider,
+        maker: deps.getMaker(), getSessionProvider, getLocalDeviceId: () => deps.getLocalDeviceId?.() ?? null,
         captureDataOwnerBroadcastScope: () => deps.getOwner?.() ?? null,
         isDataOwnerBroadcastScopeCurrent: owner => (deps.getOwner?.() ?? null) === owner && deps.isCurrent(),
         enqueueDurableWrite: (label, write) => behindDurableWrites(id, label, write),

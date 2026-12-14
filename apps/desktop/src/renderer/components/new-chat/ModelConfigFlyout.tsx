@@ -18,6 +18,7 @@ import type { Effort } from '@/lib/userPreferences.types';
 import { EFFORT_TIER_COLORS } from '@/themes/effortTierColors';
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 
+import { isPluginEngineEffort } from '../../../shared/pluginEngines';
 import { ModelHarnessPicker, type HostRoutedPluginHarnessOption } from './ModelHarnessPicker';
 import { EffortQuickMenu } from './EffortQuickMenu';
 import { Switch } from '@/components/ui/switch';
@@ -74,7 +75,10 @@ export function ModelConfigFlyout({
   useMoneyDisplayPreferences();
   const { t } = useTranslation();
   const displayName = localizedModelName(entry.displayName, t);
-  const showThinking = config?.agent === 'pi' && config.capability?.thinkingToggle === true;
+  const activePlugin = pluginHarnesses?.find(option => option.active)
+    ?? (!config && pluginHarnesses?.length === 1 ? pluginHarnesses[0] : undefined);
+  const byokEffort = activePlugin?.byokEffort;
+  const showThinking = !byokEffort && config?.agent === 'pi' && config.capability?.thinkingToggle === true;
   const showSlider = config && !showThinking && config.efforts.length > 1;
   const contextLimit = useModelContextLimit(deviceId || !config ? null : {
     providerId: entry.providerId,
@@ -187,7 +191,7 @@ export function ModelConfigFlyout({
           />
         </div>
       )}
-      {config && !harnessOnly && (showSlider || config.fastCapable) && (
+      {config && !harnessOnly && !byokEffort && (showSlider || config.fastCapable) && (
         <EffortQuickMenu
           className="w-full pt-3.5"
           efforts={showSlider ? config.efforts : []}
@@ -202,6 +206,20 @@ export function ModelConfigFlyout({
                 onChange: onFastChange,
               }
             : null}
+          disabled={disabled}
+        />
+      )}
+
+      {byokEffort && byokEffort.efforts.length > 1 && (
+        <EffortQuickMenu
+          className="w-full pt-3.5"
+          efforts={byokEffort.efforts}
+          effort={byokEffort.effort}
+          recommended={byokEffort.defaultEffort}
+          unselectedLabel={t('newChat.modelSelector.effortLabel')}
+          labelOf={(effort) => t(`effortLevels.${effort}`, { defaultValue: effort })}
+          onEffortChange={(effort) => isPluginEngineEffort(effort) && activePlugin?.onSelectEffort?.(effort)}
+          speed={null}
           disabled={disabled}
         />
       )}

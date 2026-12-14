@@ -30,6 +30,7 @@ export type FeishuToolTransport = Pick<
   | 'cardBindingGeneration'
   | 'getService'
   | 'getBotAppId'
+  | 'getCardSetupApp'
   | 'getOwnerOpenId'
   | 'sendText'
   | 'sendMarkdownText'
@@ -45,7 +46,7 @@ export type FeishuToolTransport = Pick<
   | 'unpinMessage'
   | 'recallMessage'
   | 'callApi'
-> & {
+> & Partial<Pick<FeishuIM, 'resolveGroupTopicReplyAnchor'>> & {
   getShareBaseUrl?: () => string | null;
 };
 

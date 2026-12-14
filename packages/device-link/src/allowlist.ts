@@ -50,6 +50,8 @@ import {
   PLUGIN_ENGINES_CHANGED_CHANNEL,
   CONTROLLED_PLUGIN_ENGINES_CHANGED_CHANNEL,
   RECENT_WORKDIRS_CHANGED_CHANNEL,
+  PR_STATUS_CHANGED_CHANNEL,
+  PR_REFS_CHANGED_CHANNEL,
 } from './topics.js';
 import { REMOTE_DESKTOP_INVOKE_MS } from './remoteDesktopIce.js';
 import {
@@ -489,6 +491,8 @@ export const PUSH_FORWARD_ALLOWLIST: ReadonlySet<string> = new Set([
   'sidebar-settings:project-imports-changed',
   'local-db:project-aliases:changed',
   RECENT_WORKDIRS_CHANGED_CHANNEL,
+  PR_STATUS_CHANGED_CHANNEL,
+  PR_REFS_CHANGED_CHANNEL,
   'maker:new-maker-draft:changed',
   COMPOSER_DRAFT_CHANGED_CHANNEL,
   'maker:model-favorites:changed',

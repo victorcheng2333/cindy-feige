@@ -71,6 +71,7 @@ import {
   type StartSessionOptions,
   type OneShotOptions,
   type RefreshLocalModelsOptions,
+  assertModelRefreshCurrent,
   type SendOptions,
   type TurnPermissionPolicy,
   type TurnContinuationCancellationReason,
@@ -1024,6 +1025,7 @@ export class ClaudeCodeAgent extends BaseAgent {
 
   override async refreshLocalModels(options?: RefreshLocalModelsOptions): Promise<boolean> {
     const nativeSubscriptionAccount = options?.[NATIVE_SUBSCRIPTION_ACCOUNT];
+    assertModelRefreshCurrent(options);
     nativeSubscriptionAccount?.assertCurrent();
     const deliver = options?.onSupportedModels ?? supportedModelsListener;
     if (!deliver) return false;
@@ -1032,19 +1034,25 @@ export class ClaudeCodeAgent extends BaseAgent {
     let q: Query | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const abortController = new AbortController();
+    const cancel = () => abortController.abort(options?.signal?.reason);
+    options?.signal?.addEventListener('abort', cancel, { once: true });
     const idleInput = createAsyncQueue<never>();
     try {
       const authState = await this.deps.auth.getState({ credentialMode: 'oauth-bearer', providerId: options?.providerId, nativeSubscriptionAccount });
+      assertModelRefreshCurrent(options);
       if (!authState.authenticated) return false;
       probeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cindy-claude-models-'));
+      assertModelRefreshCurrent(options);
       const override = await findWorkspaceSettingsOverride(probeDir);
       if (override) {
         log.warn('probe skipped', { reason: workspaceSettingsOverrideMessage(override) });
         return false;
       }
       const runtime = nativeSubscriptionAccount ? undefined : await this.deps.auth.getClaudeRuntimeContext?.({ credentialMode: 'oauth-bearer', providerId: options?.providerId });
+      assertModelRefreshCurrent(options);
       const nativeConfigDir = nativeSubscriptionAccount?.configDir ?? runtime?.configDir;
       if (nativeConfigDir && await findSettingsFileOverride(path.join(nativeConfigDir, 'settings.json'))) return false;
+      assertModelRefreshCurrent(options);
       const env = await buildClaudeEnv(this.deps.auth, this.deps.runtimeConfig, {
         nativeCliConfigDir: nativeSubscriptionAccount?.defaultProfile ? undefined : nativeConfigDir,
         sessionProviderId: options?.providerId,
@@ -1059,6 +1067,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       };
       if (!current()) return false;
       const probeTokenFile = claudeLongLivedTokenFile(env.CLAUDE_CONFIG_DIR);
+      assertModelRefreshCurrent(options);
       q = sdkQuery({
         prompt: idleInput as unknown as Parameters<typeof sdkQuery>[0]['prompt'],
         options: {
@@ -1081,6 +1090,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           );
         }),
       ]);
+      assertModelRefreshCurrent(options);
       if (!Array.isArray(models) || !current()) return false;
       if (options?.onSupportedModels) options.onSupportedModels(models);
       else supportedModelsListener?.(models, { providerId: options?.providerId ?? 'anthropic', runtime });
@@ -1090,6 +1100,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       if (options?.throwOnError) throw error;
       return false;
     } finally {
+      options?.signal?.removeEventListener('abort', cancel);
       if (timer) clearTimeout(timer);
       idleInput.end();
       try {

@@ -102,7 +102,8 @@ import {
   sanitizeModelGroupRouteEffort,
   type ModelGroupAgentKind,
 } from '../../../shared/modelGroups';
-import { attachedSourceRouteForPluginEngine, isSourceRouteProviderId } from '@/features/model-groups/sourceRouteProviders';
+import { attachedSourceRouteForPluginEngine, isSourceRouteProviderId, sourceRouteCatalogName, sourceRouteSourceCount } from '@/features/model-groups/sourceRouteProviders';
+import { SourceRouteModelMark } from './ModelIconMark';
 import { MixedBalanceProvider } from './MixedBalance';
 import {
   applyDraftRouteTaskEffort,
@@ -135,6 +136,7 @@ import {
   PLUGIN_ENGINE_DEFAULT_MODEL,
   findPluginEngineForDisplay,
   pluginEngineModelName,
+  boundByokPluginEffort,
   resolvePluginEngineEffort,
   type PluginEngineChoice,
 } from '@/lib/pluginEngineSelection';
@@ -3002,12 +3004,21 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     else showPaymentRequired();
   };
 
+  const sourceRouteLabel = (providerId: string, modelId: string): string | undefined => {
+    const route = sourceRoutes.hit(providerId, modelId)?.route;
+    if (!route) return undefined;
+    return t('modelGroups.picker.sourceCount', {
+      name: t('settings.providers.tasksInUse.smartRouting'),
+      count: sourceRouteSourceCount(route),
+    });
+  };
   const renderModelItem = (provider: ProviderView | null, model: RowModel) => {
     const providerId = provider?.id ?? null;
     const isSelected = isSelectedRow(providerId, model.id);
     const statusProvider = provider ?? (isSelected ? currentModelProvider : undefined);
     const displayName = localizedModelName(model.displayName, t);
-    const showModelId = shouldShowCustomModelId(statusProvider, model.id, displayName);
+    const routeLabel = providerId ? sourceRouteLabel(providerId, model.id) : undefined;
+    const showModelId = !routeLabel && shouldShowCustomModelId(statusProvider, model.id, displayName);
     const isSubscriptionModel = statusProvider?.access?.kind === 'subscription';
     const selectedCatalogModel =
       statusProvider && currentAgentKind
@@ -3162,7 +3173,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
           >
             <div className="flex w-full items-center justify-between">
               <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                {provider && (
+                {routeLabel ? (
+                  <SourceRouteModelMark modelId={model.id} className="text-[var(--text-secondary)]" />
+                ) : provider && (
                   <ModelIconMark
                     icon={model.icon}
                     providerId={provider.id}
@@ -3257,9 +3270,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                 </span>
               )}
             </div>
-            {showModelId && (
+            {(routeLabel || showModelId) && (
               <div className="w-0 min-w-full break-words pl-[26px] pt-px text-12 font-normal leading-[1.4] text-[var(--text-secondary)] [overflow-wrap:anywhere]">
-                {model.id}
+                {routeLabel ?? model.id}
               </div>
             )}
           </div>
@@ -3862,6 +3875,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             }
             {...(remoteBrowse ? {} : { providerHeading: unifiedProviderHeading })}
             routeTabLabel={unifiedRouteTabLabel}
+            sourceRouteLabel={sourceRouteLabel}
             effortLabelOf={unifiedEffortLabel}
             interactionDisabled={interactionDisabled}
             includePaymentRequired
@@ -4891,7 +4905,78 @@ export function ModelSelector({
       lastModelName.current = { key: labelKey, name: undefined };
     }
   }, [labelKey, catalogName, nameCacheKey, nameToCache, currentProviderId, displayProvider?.id, providerCatalogName]);
-  const triggerModelName = resolvedTriggerSource?.modelName ?? modelName;
+  const efforts = currentModel?.efforts ?? [];
+
+  const currentAgentKind: AgentKind | null = useMemo(() => {
+    if (agentKind) return agentKind;
+    if (!currentModel) return null;
+    if (providers.some((p) => providerOffersModel(p, currentModel.id, 'claude-code'))) {
+      return 'claude-code';
+    }
+    if (providers.some((p) => providerOffersModel(p, currentModel.id, 'codex'))) {
+      return 'codex';
+    }
+    if (isBuiltinAgyProviderId(currentProviderId)) return 'antigravity';
+    return null;
+  }, [currentModel, providers, agentKind, currentProviderId]);
+
+  const effortMeta = useMemo(() => {
+    const levels =
+      currentAgentKind === 'claude-code'
+        ? (cc.capabilities?.effortLevels ?? [])
+        : currentAgentKind === 'codex'
+          ? (codex.capabilities?.effortLevels ?? [])
+          : [];
+    return new Map(levels.map((e) => [e.id, e.displayName]));
+  }, [currentAgentKind, cc.capabilities, codex.capabilities]);
+  const labelOf = (e: Effort) => modelEffortLabel(t, currentModel, e, effortMeta.get(e));
+
+  const { hasConnectedSource, loading: providersLoading } = useConnectedSource(
+    currentAgentKind,
+    modelId,
+  );
+  const activeSourceId = useMemo<string | null>(
+    () =>
+      currentAgentKind
+        ? followPoolAliasSource(providers, (actualRoute ? actualSourceIdForModel : effectiveSourceIdForModel)(
+            providers,
+            currentProviderId,
+            modelId,
+            currentAgentKind,
+          ), modelId, currentAgentKind)
+        : null,
+    [providers, currentAgentKind, currentProviderId, modelId, actualRoute],
+  );
+  const draftActivePluginEngine = !pluginEngineSession && !pluginEnginePending ? pluginEngines?.active ?? null : null;
+  const triggerRouting = resolveModelSelectorTriggerRouting({
+    modelGroups,
+    pendingSelection: !!selectionPreparation || !!optimisticModelSelection || !!pluginEnginePending,
+    hasUnifiedSelect: !!onUnifiedSelect,
+    providersOverride: !!providersOverride,
+    sshCatalog: sshCodex !== undefined,
+    checkSavedSource: !!checkSavedSource,
+    currentProviderId: draftActivePluginEngine ? draftActivePluginEngine.providerId : currentProviderId,
+    activeSourceId: draftActivePluginEngine ? draftActivePluginEngine.providerId : activeSourceId,
+    modelId: draftActivePluginEngine ? draftActivePluginEngine.modelId : modelId,
+    agentDeviceId: draftActivePluginEngine
+      ? (draftActivePluginEngine.deviceId ?? null)
+      : (remoteAgent?.selectedDeviceId ?? agentDevice?.deviceId ?? null),
+    activePluginEngine: modelGroups?.onAttach && !modelGroups.managedMeta?.pendingSwitch
+      ? draftActivePluginEngine
+      : null,
+    t,
+  });
+  const {
+    effectiveTriggerModelGroup,
+    activeSourceRouteName,
+    activeManagedRouteName,
+    activeRouteBadgeName,
+    shownModelGroupRow,
+  } = triggerRouting;
+  const nativeSourceRouteModelId = activeRouteBadgeName && !draftActivePluginEngine && !pluginEngineSession && !pluginEnginePending
+    ? modelId : null;
+  const triggerModelName = (nativeSourceRouteModelId ? sourceRouteCatalogName(nativeSourceRouteModelId) : undefined)
+    ?? resolvedTriggerSource?.modelName ?? modelName;
   const localizedName = triggerModelName ? localizedModelName(triggerModelName, t) : undefined;
   const triggerRemoteModelLoading =
     remoteModelLoading && !(actualRoute && Boolean(modelId) && !draftModelPending && Boolean(localizedName));
@@ -4940,48 +5025,6 @@ export function ModelSelector({
   const displayIdentityLabel = remoteStatusLabel
     ? `${baseDisplayIdentityLabel} · ${remoteStatusLabel}`
     : baseDisplayIdentityLabel;
-  const efforts = currentModel?.efforts ?? [];
-
-  const currentAgentKind: AgentKind | null = useMemo(() => {
-    if (agentKind) return agentKind;
-    if (!currentModel) return null;
-    if (providers.some((p) => providerOffersModel(p, currentModel.id, 'claude-code'))) {
-      return 'claude-code';
-    }
-    if (providers.some((p) => providerOffersModel(p, currentModel.id, 'codex'))) {
-      return 'codex';
-    }
-    if (isBuiltinAgyProviderId(currentProviderId)) return 'antigravity';
-    return null;
-  }, [currentModel, providers, agentKind]);
-
-  const effortMeta = useMemo(() => {
-    const levels =
-      currentAgentKind === 'claude-code'
-        ? (cc.capabilities?.effortLevels ?? [])
-        : currentAgentKind === 'codex'
-          ? (codex.capabilities?.effortLevels ?? [])
-          : [];
-    return new Map(levels.map((e) => [e.id, e.displayName]));
-  }, [currentAgentKind, cc.capabilities, codex.capabilities]);
-  const labelOf = (e: Effort) => modelEffortLabel(t, currentModel, e, effortMeta.get(e));
-
-  const { hasConnectedSource, loading: providersLoading } = useConnectedSource(
-    currentAgentKind,
-    modelId,
-  );
-  const activeSourceId = useMemo<string | null>(
-    () =>
-      currentAgentKind
-        ? followPoolAliasSource(providers, (actualRoute ? actualSourceIdForModel : effectiveSourceIdForModel)(
-            providers,
-            currentProviderId,
-            modelId,
-            currentAgentKind,
-          ), modelId, currentAgentKind)
-        : null,
-    [providers, currentAgentKind, currentProviderId, modelId, actualRoute],
-  );
   const noSource =
     !draftModelPending &&
     !providersOverride &&
@@ -5056,35 +5099,14 @@ export function ModelSelector({
     selectedProviderId: currentProviderId,
     providersLoading: false,
   });
-  const draftActivePluginEngine = !pluginEngineSession && !pluginEnginePending ? pluginEngines?.active ?? null : null;
-  const triggerRouting = resolveModelSelectorTriggerRouting({
-    modelGroups,
-    pendingSelection: !!selectionPreparation || !!optimisticModelSelection || !!pluginEnginePending,
-    hasUnifiedSelect: !!onUnifiedSelect,
-    providersOverride: !!providersOverride,
-    sshCatalog: sshCodex !== undefined,
-    checkSavedSource: !!checkSavedSource,
-    currentProviderId: draftActivePluginEngine ? draftActivePluginEngine.providerId : currentProviderId,
-    activeSourceId: draftActivePluginEngine ? draftActivePluginEngine.providerId : activeSourceId,
-    modelId: draftActivePluginEngine ? draftActivePluginEngine.modelId : modelId,
-    agentDeviceId: draftActivePluginEngine
-      ? (draftActivePluginEngine.deviceId ?? null)
-      : (remoteAgent?.selectedDeviceId ?? agentDevice?.deviceId ?? null),
-    activePluginEngine: modelGroups?.onAttach && !modelGroups.managedMeta?.pendingSwitch
-      ? draftActivePluginEngine
-      : null,
-    t,
-  });
-  const {
-    effectiveTriggerModelGroup,
-    activeSourceRouteName,
-    activeManagedRouteName,
-    activeRouteBadgeName,
-    shownModelGroupRow,
-  } = triggerRouting;
   const pendingMergedRoute = modelGroups?.managedMeta?.pendingSwitch && modelGroups.managedMeta.isSourceRoute
     ? modelGroups.config.routes.find((route) => route.id === modelGroups.managedMeta?.selection.id)
     : undefined;
+  const pendingRouteModelId = pendingMergedRoute?.candidates.some((candidate) => !candidate.off && candidate.agentKind !== 'acp')
+    ? pendingMergedRoute.parent?.model : undefined;
+  const pendingRouteModelName = pendingRouteModelId ? sourceRouteCatalogName(pendingRouteModelId) : undefined;
+  const shownModelGroupName = pendingRouteModelName
+    ? localizedModelName(pendingRouteModelName, t) : shownModelGroupRow?.name;
   const routeCatalogHostId = remoteAgent?.catalogHostDeviceId ?? remoteAgent?.homeDeviceId ?? deviceId;
   const pendingRouteCatalogKeys = [...new Set((pendingMergedRoute?.candidates ?? []).flatMap((candidate) => {
     if (candidate.off || candidate.agentKind === 'acp' || !candidate.agentDeviceId) return [];
@@ -5217,7 +5239,7 @@ export function ModelSelector({
       selection.fastMode ? t(selection.fastMode === 'ultrafast' ? 'newChat.modelSelector.speed.ultrafast' : 'newChat.modelSelector.meta.fastBadge') : null].filter(Boolean).join(' · ');
   };
   const pendingRouteTitle = shownModelGroupRow && modelGroups?.managedMeta?.pendingSwitch
-    ? [shownModelGroupRow.name, deferredRouteEffortLabel,
+    ? [shownModelGroupName, deferredRouteEffortLabel,
         t('modelGroups.picker.routeDecides', { name: modelGroups.managedMeta.routeName })].filter(Boolean).join(' · ')
     : null;
   const pluginEngineModelLabel = (knownName: string | null | undefined, pluginModelId: string): string =>
@@ -5259,6 +5281,17 @@ export function ModelSelector({
   const triggerTitleBase = withAgentDeviceLabel(pendingSelectionTitle
     ? `${pendingSelectionTitle}${showSourceWarning ? ` · ${sourceIssueLabel}` : ''}`
     : showSourceWarning ? baseAriaLabel : displayIdentityLabel);
+  const effortForBoundRoute = (engine: PluginEngineChoice | null | undefined, providerId: string, modelId: string, requested?: unknown) => {
+    const hostProviderId = pluginEngineHostProviderIdFromProviderId(providerId);
+    return boundByokPluginEffort(engine, providers.find(provider => provider.id === hostProviderId), modelId, requested);
+  };
+  const resolveTriggerEffort = (
+    engine: PluginEngineChoice | null | undefined, providerId: string, modelId: string, requested?: unknown,
+    purpose: 'session' | 'new-task' = 'new-task',
+  ) => {
+    const boundEffort = effortForBoundRoute(engine, providerId, modelId, requested);
+    return boundEffort ? boundEffort.effort : resolvePluginEngineEffort(engine, modelId, requested, purpose);
+  };
   const triggerEngine: {
     name: string;
     engine: PluginEngineChoice | null;
@@ -5272,7 +5305,7 @@ export function ModelSelector({
         engine: pluginEnginePending.engine,
         providerId: pluginEnginePending.providerId,
         modelId: pluginEnginePending.modelId,
-        effort: resolvePluginEngineEffort(pluginEnginePending.engine, pluginEnginePending.modelId, pluginEnginePending.effort),
+        effort: resolveTriggerEffort(pluginEnginePending.engine, pluginEnginePending.providerId, pluginEnginePending.modelId, pluginEnginePending.effort),
         pending: true,
       }
     : pluginEngineSession && !shownModelGroupRow
@@ -5281,7 +5314,7 @@ export function ModelSelector({
         engine: pluginEngineSession.engine,
         providerId: pluginEngineSession.providerId,
         modelId: pluginEngineSession.modelId,
-        effort: resolvePluginEngineEffort(pluginEngineSession.engine, pluginEngineSession.modelId, pluginEngineSession.effort, 'session'),
+        effort: resolveTriggerEffort(pluginEngineSession.engine, pluginEngineSession.providerId, pluginEngineSession.modelId, pluginEngineSession.effort, 'session'),
       }
     : (() => {
         const active = shownModelGroupRow ? null : pluginEngines?.active;
@@ -5296,7 +5329,7 @@ export function ModelSelector({
           providerId: active.providerId,
           modelId: active.modelId,
           effort: configurationEnabled === true
-            ? resolvePluginEngineEffort(engine, active.modelId, active.effort)
+            ? resolveTriggerEffort(engine, active.providerId, active.modelId, active.effort)
             : null,
         };
       })();
@@ -5687,11 +5720,14 @@ export function ModelSelector({
       const engine = triggerEngine.engine;
       if (!engine || !triggerEngine.effort || !triggerEngineEffortLabel) return null;
       const session = !pluginEnginePending && pluginEngineSession ? pluginEngineSession : null;
-      const row = pluginEngineModelRows(engine, triggerEngine.modelId, session ? 'session' : 'new-task')
+      const byokEffort = effortForBoundRoute(engine, triggerEngine.providerId, triggerEngine.modelId);
+      const row = byokEffort
+        ?? pluginEngineModelRows(engine, triggerEngine.modelId, session ? 'session' : 'new-task')
         .find((item) => item.id === triggerEngine.modelId);
       const adjust = pluginEngines?.onSelectEffort ?? pluginEngines?.onSelect;
       if (!row || row.efforts.length < (effortField ? 1 : 2) || !(session || adjust)) return null;
       const modelId = triggerEngine.modelId;
+      const providerId = byokEffort ? triggerEngine.providerId : engine.providerId;
       return {
         kind: 'engine' as const,
         label: triggerEngineEffortLabel,
@@ -5708,14 +5744,14 @@ export function ModelSelector({
           }
           const verifiedRoute = activeSourceRouteName && effectiveTriggerModelGroup && modelGroups
             ? attachedSourceRouteForPluginEngine(modelGroups.config, effectiveTriggerModelGroup, {
-                providerId: engine.providerId,
+                providerId,
                 modelId,
                 deviceId: engine.deviceId,
               })
             : null;
           if (pluginEngines?.onSelectEffort) {
             const applied = pluginEngines.onSelectEffort({
-              providerId: engine.providerId, modelId, effort: value,
+              providerId, modelId, effort: value,
               ...(engine.deviceId ? { deviceId: engine.deviceId } : {}),
             });
             return applyDraftRouteTaskEffort(
@@ -5725,7 +5761,7 @@ export function ModelSelector({
             );
           }
           const applied = adjust!({
-            providerId: engine.providerId, modelId, effort: value,
+            providerId, modelId, effort: value,
             ...(engine.deviceId ? { deviceId: engine.deviceId } : {}),
           });
           return verifiedRoute && modelGroups?.onAttach
@@ -6107,31 +6143,18 @@ export function ModelSelector({
                   </span>
                 );
               }
-              const candidateAgent: AgentKind = candidate.agentKind === 'cc' ? 'claude-code' : candidate.agentKind;
               const candidateProvider = pendingRouteProvidersAt(candidate.agentDeviceId).find((item) => item.id === candidate.providerId);
               if (!candidateProvider) continue;
-              const candidateModel = getModel(candidateProvider, candidate.model, candidateAgent);
               return (
                 <span className={cn('mr-1.5 inline-flex', iconColor)} aria-hidden="true">
-                  <RouteSourceMark markSize={14}>
-                    <ModelIconMark
-                      icon={candidateModel?.icon}
-                      providerId={candidateProvider.id}
-                      name={candidateProvider.name}
-                      routing={candidateProvider.routing}
-                      logoKind={candidateProvider.logoKind}
-                      customIcon={candidateProvider.customIcon}
-                      colorClass="text-current"
-                      withMargin={false}
-                    />
-                  </RouteSourceMark>
+                  <SourceRouteModelMark modelId={pendingRouteModelId ?? candidate.model} size={iconSize} />
                 </span>
               );
             }
             return <ModelGroupIcon size={14} />;
           })()}
           <span ref={pillLabelRef} className={cn('min-w-0 truncate font-medium text-[var(--text-primary)]', dense ? 'text-12' : 'text-13')}>
-            {shownModelGroupRow.name}
+            {shownModelGroupName}
           </span>
           {managedCustomCompactModelName && !isCompactToolbar && (
             <span
@@ -6237,20 +6260,24 @@ export function ModelSelector({
           {!currentModel && triggerRemoteModelLoadFailed && (
             <CircleAlert size={dense ? 12 : 13} className="shrink-0 text-[var(--error-fg)]" />
           )}
-          {fieldEngine && (engineIconOnly || (!activeRouteBadgeName && !agentDevice)) ? engineMarkNode : markSourceId && activeRouteBadgeName ? (
+          {fieldEngine && (engineIconOnly || (!activeRouteBadgeName && !agentDevice)) ? engineMarkNode : activeRouteBadgeName && (nativeSourceRouteModelId || markSourceId) ? (
             <span className={cn('mr-1.5 inline-flex', isCreateAgentVariant ? 'text-[var(--create-agent-control-icon)]' : 'text-[var(--model-trigger-text)]')}>
-              <RouteSourceMark markSize={14}>
-                <ModelIconMark
-                  icon={triggerModelIcon}
-                  providerId={markSourceId}
-                  name={markProvider?.name}
-                  routing={markProvider?.routing}
-                  logoKind={markProvider?.logoKind}
-                  customIcon={markProvider?.customIcon}
-                  colorClass="text-current"
-                  withMargin={false}
-                />
-              </RouteSourceMark>
+              {nativeSourceRouteModelId ? (
+                <SourceRouteModelMark modelId={nativeSourceRouteModelId} />
+              ) : markSourceId && (
+                <RouteSourceMark markSize={14}>
+                  <ModelIconMark
+                    icon={triggerModelIcon}
+                    providerId={markSourceId}
+                    name={markProvider?.name}
+                    routing={markProvider?.routing}
+                    logoKind={markProvider?.logoKind}
+                    customIcon={markProvider?.customIcon}
+                    colorClass="text-current"
+                    withMargin={false}
+                  />
+                </RouteSourceMark>
+              )}
             </span>
           ) : !markSourceId && activeRouteBadgeName && managedAutoSwitchTrigger ? (
             <ModelGroupIcon size={14} />

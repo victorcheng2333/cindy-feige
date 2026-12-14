@@ -44,18 +44,14 @@ export default {
         const elapsed = animation.currentTime;
         const duration = animation.effect.getComputedTiming().duration;
         animation.pause();
-        animation.currentTime = 0;
-        const start = getComputedStyle(node)[key];
-        const samples = [0.01, 0.05, 0.1, 0.2, 0.25, 0.5, 0.75].map((fraction) => {
-          animation.currentTime = duration * fraction;
+        const samples = Array.from({ length: 9 }, (_, index) => {
+          animation.currentTime = (duration * index) / 8;
           return getComputedStyle(node)[key];
         });
-        animation.currentTime = duration;
-        const end = getComputedStyle(node)[key];
         animation.currentTime = elapsed;
         animation.play();
         animation.finished.then(() => {
-          exits[key] = { start, samples, end, final: getComputedStyle(node)[key] };
+          exits[key] = { samples, final: getComputedStyle(node)[key] };
           if (Object.keys(exits).length === 2)
             node.removeEventListener('transitionrun', recordExit);
         });
@@ -73,11 +69,10 @@ export default {
       'Navigation highlight expires despite content updates',
     );
     for (const key of ['backgroundColor', 'boxShadow']) {
-      assert.ok(
-        exits[key].samples.some((value) => value !== exits[key].start && value !== exits[key].end),
-        `${key} interpolates between its lit and unlit values: ${JSON.stringify(exits[key])}`,
-      );
-      assert.equal(exits[key].final, baseline[key], `${key} returns to its unlit value`);
+      const { samples, final } = exits[key];
+      assert.notEqual(samples[0], samples.at(-1), `${key} leaves its lit value during exit`);
+      assert.ok(new Set(samples).size >= 4, `${key} has at least two distinct intermediate values`);
+      assert.equal(final, baseline[key], `${key} returns to its unlit value`);
     }
     await ui.capture('faded');
     await locate('first');

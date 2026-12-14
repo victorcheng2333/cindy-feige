@@ -280,7 +280,7 @@ import {
   composerHistoryEntryToDocument,
   type ComposerHistoryEntry,
 } from '@/lib/composerQuoteDocument';
-import { deriveStableComposerHistory } from './composerHistoryProjection';
+import { projectComposerHistory, type ComposerHistoryProjection } from './composerHistoryProjection';
 import type { PastedTextRange, SlashCommandRange } from '@/lib/imageRef';
 import {
   pastedSessionChipAttrs,
@@ -747,6 +747,7 @@ interface ChatInputProps {
   denseToolbar?: boolean;
   visualVariant?: 'default' | 'create-agent';
   middleToolbarSlot?: ReactNode;
+  leadTeamEntry?: ReactNode;
   draftTeam?: { label: string; membersLabel: string; sendLabel: string; notice?: string; onEdit: () => void };
   compactMiddleToolbarSlot?: ReactNode;
   topSlot?: React.ReactNode;
@@ -1048,6 +1049,7 @@ export function ChatInput({
   denseToolbar = false,
   visualVariant = 'default',
   middleToolbarSlot,
+  leadTeamEntry,
   draftTeam,
   compactMiddleToolbarSlot,
   topSlot,
@@ -1187,10 +1189,10 @@ export function ChatInput({
   }, [perfCommitKey]);
   const [newGoalOpen, setNewGoalOpen] = useState(false);
   const [newGoalInitial, setNewGoalInitial] = useState('');
-  const inSessionGoalEnabled = !!sessionId && !sharedGuest;
+  const inSessionGoalEnabled = !!sessionId && !sharedGuest && !hideRuntimeControls;
   useEffect(() => {
     if (!sessionId) return;
-    return window.electronAPI.maker.onDesktopCommandTriggered((payload) => {
+    return window.electronAPI.maker.onDesktopCommandTriggered?.((payload) => {
       if (
         payload.command === 'goal' &&
         payload.goalAction === 'open-dialog' &&
@@ -1202,7 +1204,7 @@ export function ChatInput({
   }, [sessionId]);
   useEffect(() => {
     if (!sessionId) return;
-    return window.electronAPI.maker.onSessionCredentialSwitchApplied((payload) => {
+    return window.electronAPI.maker.onSessionCredentialSwitchApplied?.((payload) => {
       if (payload.sessionId !== sessionId) return;
       if (deviceLinkDeviceId || getSessionDeviceId(sessionId)) return;
       toast.success(t('newChat.chatInput.credentialSwitchApplied'), { duration: 3000 });
@@ -1210,7 +1212,7 @@ export function ChatInput({
   }, [deviceLinkDeviceId, sessionId, t]);
   useEffect(() => {
     if (!sessionId) return;
-    return window.electronAPI.maker.onSessionCredentialSwitchFailed((payload) => {
+    return window.electronAPI.maker.onSessionCredentialSwitchFailed?.((payload) => {
       if (payload.sessionId !== sessionId) return;
       if (deviceLinkDeviceId || getSessionDeviceId(sessionId)) return;
       toast.error(t(credentialFailureKey(payload)), { duration: 6000 });
@@ -1311,8 +1313,8 @@ export function ChatInput({
   const effectiveDenseToolbar = denseToolbar || autoDenseToolbar;
   const effectiveCompactToolbar = compactToolbar || autoCompactToolbar;
 
-  const userHistoryRef = useRef<ComposerHistoryEntry[]>([]);
-  userHistoryRef.current = deriveStableComposerHistory(messages, userHistoryRef.current);
+  const userHistoryRef = useRef<ComposerHistoryProjection>({ messages: undefined, entries: [] });
+  userHistoryRef.current = projectComposerHistory(messages, userHistoryRef.current);
   const historyIndexRef = useRef(-1);
   const draftRef = useRef<JSONContent | null>(null);
   const hydratedHistoryDocumentRef = useRef<ProseMirrorNode | null>(null);
@@ -1649,6 +1651,7 @@ export function ChatInput({
     const switchApi = deviceLinkDeviceId
       ? makerApiForDevice(deviceLinkDeviceId)
       : makerApiFor(sessionId);
+    if (!switchApi.getSessionAgentSwitchIntent) return;
     const unsubscribe = makerChatStore.onAgentSwitchIntentPush(sessionId, () => { cancelled = true; });
     void switchApi
       .getSessionAgentSwitchIntent(sessionId)
@@ -2421,7 +2424,7 @@ export function ChatInput({
         }
 
         if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-          const history = userHistoryRef.current;
+          const history = userHistoryRef.current.entries;
           if (history.length === 0) return false;
 
           const editorInstance = view.state.doc;
@@ -3563,7 +3566,7 @@ export function ChatInput({
   }, []);
 
   useEffect(() => {
-    return window.electronAPI.voiceInput.onGlobalShortcutTrigger((payload) => {
+    return window.electronAPI.voiceInput?.onGlobalShortcutTrigger((payload) => {
       if (disabledRef.current || !editorRef.current || editorRef.current.isDestroyed) return;
 
       const currentState = voiceInputStateRef.current;
@@ -4233,7 +4236,7 @@ export function ChatInput({
 
   useEffect(() => {
     if (deviceLinkDeviceId) return;
-    return window.electronAPI.maker.onPiPackagesChanged(() => {
+    return window.electronAPI.maker.onPiPackagesChanged?.(() => {
       reloadSlashCommands({ forceReload: true });
     });
   }, [deviceLinkDeviceId, reloadSlashCommands]);
@@ -9314,6 +9317,7 @@ export function ChatInput({
                   {modelSelector}
                 </div>
                 ) : null}
+                {leadTeamEntry}
                 {draftTeam && (
                   <Button size="xs" variant="secondary" className="px-2 text-12" onClick={draftTeam.onEdit}>
                     {draftTeam.label}

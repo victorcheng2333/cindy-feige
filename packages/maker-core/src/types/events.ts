@@ -342,6 +342,7 @@ export interface ForkSdkSessionOptions {
   title?: string;
   workingDir?: string;
   stripEncryptedReasoning?: boolean;
+  shouldRestoreArchivedSource?: () => boolean | Promise<boolean>;
   localStripWriter?: {
     assertCurrent(): void;
     registerRollout(receipt: { check(): void; discard(): void }): void;

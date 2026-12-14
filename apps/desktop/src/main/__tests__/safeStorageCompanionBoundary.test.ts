@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { ScriptTarget, transpileModule } from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCredentialFiles } from '../stage5CredentialsCore.js';
+import { withCrossProcessLock } from '../device-link/crossProcessLock.js';
 import { companionEnvironmentKey } from '../bot-import/environment.js';
 import * as mcp from '../../renderer/lib/customMcpServers.js';
 import { readCustomProviderKey } from '../../renderer/lib/customProviders.js';
@@ -16,7 +18,7 @@ import { isRendererSafeStorageOperationAllowed, isCustomProviderRuntimeKeyStorag
   type RendererSafeStorageOperation } from '../../shared/providerSecrets.js';
 
 const source = fs.readFileSync(new URL('../bootstrap-electron.ts', import.meta.url), 'utf8');
-const start = source.indexOf('// safeStorage IPC handlers');
+const start = source.indexOf('const isValidKey = (key: string): boolean =>');
 const end = source.indexOf('const builtinApiKeyLog =', start);
 if (start < 0 || end <= start) throw new Error('safeStorage registration block not found');
 const compiled = transpileModule(source.slice(start, end), { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
@@ -25,7 +27,7 @@ let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-companion-bridge-test-')); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
-function bridge({ cloud = false }: { cloud?: boolean } = {}) {
+function bridge({ cloud = false, restart = false }: { cloud?: boolean; restart?: boolean } = {}) {
   const handlers = new Map<string, Handler>();
   const log = { error: vi.fn(), debug: vi.fn(), warn: vi.fn() };
   const readXdKey = vi.fn<(id: string) => string | null>(() => null);
@@ -34,14 +36,22 @@ function bridge({ cloud = false }: { cloud?: boolean } = {}) {
     ipcMain: { handle: (channel: string, handler: Handler) => { handlers.set(channel, handler); } },
     isRendererSafeStorageOperationAllowed, isCustomProviderRuntimeKeyStorageKey,
     assertTrustedAppRendererEvent: vi.fn(),
+    createCredentialFiles, withCrossProcessLock,
+    captureWindowAction(event: object) {
+      if (!cloud) deps.assertTrustedAppRendererEvent(event);
+      return { document: event, caller: cloud ? 'management' : 'window',
+        signal: new AbortController().signal, assertCurrent: deps.check };
+    },
+    check: vi.fn(), prepareCodexForAuthModeChange: vi.fn(), finalizeCodexAfterAuthModeChange: vi.fn(),
+    cancelCodexAuthModeChange: vi.fn(), createLogger: () => log,
     resolveOwnerScopedSecretStorageKey: vi.fn((key: string) => `owner_fixture_${key}`),
     app: { getPath: () => root }, fs, path, Buffer,
     safeStorage: {
-      isEncryptionAvailable: vi.fn(() => true),
+      isEncryptionAvailable: vi.fn(() => true), getSelectedStorageBackend: () => 'gnome_libsecret',
       encryptString: vi.fn((value: string) => Buffer.from(`fixture:${value}`)),
       decryptString: vi.fn((value: Buffer) => value.toString().slice('fixture:'.length)),
     },
-    getCodexProxyAuthInjectionState: () => 'oauth-bearer',
+    getCodexProxyAuthInjectionState: () => restart ? 'env-key' : 'oauth-bearer',
     activeOwnerScopeKey: vi.fn(() => 'fixture-owner'),
     getProviderSecretStore: vi.fn(() => ({ get: readXdKey })),
     noteCindyGatewayKeyReplaced: vi.fn(),
@@ -237,4 +247,24 @@ describe('cloud providers page removal', () => {
     expect(api.noteManualXdKeyRemoved).toHaveBeenCalledOnce();
     expect(api.notifyLocalProvidersChanged).toHaveBeenCalledOnce();
   });
+});
+
+it.each(['revoked', 'success', 'rollback'])('checks the original lease after Codex prepare and before removing the key: %s', async mode => {
+  const api = bridge({ restart: true });
+  const file = path.join(root, 'safe-storage', 'owner_fixture_api_key.enc');
+  fs.mkdirSync(path.dirname(file));
+  fs.writeFileSync(file, 'original');
+  const steps: string[] = [];
+  api.prepareCodexForAuthModeChange.mockImplementation(() => {
+    steps.push(fs.readFileSync(file, 'utf8'));
+    if (mode === 'revoked') api.check.mockImplementation(() => { throw Error('retired'); });
+  });
+  api.finalizeCodexAfterAuthModeChange.mockImplementation(() => {
+    steps.push(fs.existsSync(file) ? 'present' : 'removed');
+    if (mode === 'rollback') throw Error('restart failed');
+  });
+  await expect(api.invoke('remove', 'api_key')).resolves.toMatchObject({ success: mode === 'success' });
+  expect(steps).toEqual(mode === 'revoked' ? ['original'] : ['original', 'removed']);
+  if (mode !== 'success') expect(fs.readFileSync(file, 'utf8')).toBe('original');
+  expect(api.notifyLocalProvidersChanged).toHaveBeenCalledTimes(mode === 'success' ? 1 : 0);
 });

@@ -6,7 +6,7 @@ const selection = createContext<'none' | 'custom'>('none');
 const h = vi.hoisted(() => ({ mode: 'dark' as 'dark' | 'light', selected: 'none' as 'none' | 'custom', cloudRefresh: vi.fn(async () => {}), cloudError: null as string | null, push: vi.fn(),
   openTeammate: vi.fn(async (_row: unknown) => {}),
   setTeammatesCollapsed: vi.fn(async (_collapsed: boolean) => {}),
-  startBot: vi.fn(), startGroup: vi.fn(), listHiddenGroups: vi.fn(), restoreHiddenGroup: vi.fn(),
+  press: vi.fn(), listHiddenGroups: vi.fn(), restoreHiddenGroup: vi.fn(),
   owner: 'owner', chatEnabled: true,
   cloudActor: null as null | { id: string }, createOptions: null as any, collapsed: false, showAvatars: true, unread: false,
   cacheRevision: 0, cacheListeners: new Set<() => void>(), unreadIds: new Set<string>(),
@@ -115,14 +115,12 @@ vi.mock('@/session/TeammateCreateController', () => ({ useTeammateCreateControll
   h.createOptions = options;
   return {
     renderTrigger: (trigger: unknown) => trigger,
-    press: () => {},
+    press: h.press,
     label: 'create',
     botLabel: 'devices.companions.createTeammate',
     groupLabel: 'groupChat.create.title',
     orderedTargets: options.targets ?? [],
     orderedGroupTargets: options.groupTargets ?? [],
-    startBot: h.startBot,
-    startGroup: h.startGroup,
     sheets: null,
   };
 } }));
@@ -211,6 +209,18 @@ it('re-reads cloud companions on each manual home refresh', async () => {
   expect(h.cloudRefresh).toHaveBeenCalledTimes(1);
 });
 
+it('exposes one create action on the header and keeps it out of section options', async () => {
+  await render(0, {
+    context: { navigation: null, route: null, shared: {
+      roster: { ...roster, createTargets: [item.host] }, groups,
+    } } } as any);
+  expect(byId('home.teammatesCreate')).not.toBeNull();
+  await act(async () => byId('home.teammatesCreate')!.click());
+  expect(h.press).toHaveBeenCalledTimes(1);
+  await act(async () => byId('home.teammatesHeader')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  expect(byId('home.teammatesOptions.createBot.host')).toBeNull();
+});
+
 it('uses server read receipts and thread unread state in the collapsed group header', async () => {
   h.collapsed = true; h.showAvatars = true;
   const group = { ...item, key: 'host:group', chatUnread: { count: 1, threadCount: 1 },
@@ -244,6 +254,14 @@ it.each(['cloud', 'group', 'created-group'] as const)('defers the %s route until
   expect(h.push).toHaveBeenCalledExactlyOnceWith(kind === 'cloud' ? '/cloud-chat' : '/group-chat');
 });
 
+it('opens the cloud screen for a cached cloud companion whose computer is offline', async () => {
+  h.cloudActor = { id: 'actor' };
+  await render(0, { context: { navigation: null, route: null, shared: { roster: { ...roster, isOnline: () => false }, groups } } as any });
+  await act(async () => byId('row.bot')!.click());
+  expect(h.push).toHaveBeenCalledExactlyOnceWith('/cloud-chat');
+  expect(h.openTeammate).not.toHaveBeenCalled();
+});
+
 it('keeps the expanded roster when the home presentation remounts', async () => {
   const original = roster.items;
   roster.items = Array.from({ length: 5 }, (_, index) => ({ ...item, key: String(index), item: { ...item.item, display: { title: `Teammate ${index}` } } }));
@@ -274,12 +292,14 @@ it.each([[false, false, false], [true, false, false], [false, true, false], [fal
     roster.items = []; roster.loading = loading; roster.error = null;
     h.collapsed = collapsed; h.showAvatars = showAvatars;
     await render(0);
-    expect(byId('home.teammatesCreate')).toBeNull();
+    expect(byId('home.teammatesCreate')).not.toBeNull();
     expect(byId('home.teammatesAdd')).toBeNull();
     expect(h.createOptions.onInvite).toBeTypeOf('function');
     await act(async () => byId('home.teammatesHeader')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
     expect(byId('home.teammatesOptionsSheet')).not.toBeNull();
-    expect(byId('home.teammatesOptions.invite')).not.toBeNull();
+    expect(byId('home.teammatesOptions.invite')).toBeNull();
+    await act(async () => byId('home.teammatesCreate')!.click());
+    expect(h.press).toHaveBeenCalledTimes(1);
     await render(0, { query: 'missing' });
     expect(byId('home.teammates')).toBeNull();
   } finally { roster.items = original; roster.loading = false; }
@@ -307,7 +327,7 @@ it('hides avatars for both legacy preferences and restores rows only when expand
   expect(byId('row.bot')).toBeNull();
   expect(byId('home.teammatesStrip')).toBeNull();
 });
-it('keeps create actions inside header options without exposing the removed collapsed avatars toggle', async () => {
+it('exposes create on the header when collapsed without exposing the removed collapsed avatars toggle', async () => {
   const onChangeShowCollapsedAvatars = vi.fn();
   const swipeRegistry = { onRowOpen: vi.fn(), onRowClose: vi.fn(), closeOpenRow: vi.fn(() => false) };
   h.collapsed = true; h.showAvatars = false;
@@ -318,17 +338,18 @@ it('keeps create actions inside header options without exposing the removed coll
       roster: { ...roster, items: [], createTargets: [item.host] }, groups,
     } },
   } as any);
-  expect(byId('home.teammatesCreate')).toBeNull();
+  expect(byId('home.teammatesCreate')).not.toBeNull();
   expect(byId('home.teammatesAdd')).toBeNull();
   expect(byId('home.teammatesStripCreate')).toBeNull();
   await act(async () => byId('home.teammatesSettings')!.click());
   expect(byId('home.teammatesOptionsSheet')).not.toBeNull();
   expect(byId('home.teammatesOptions.showCollapsedAvatars')).toBeNull();
   expect(onChangeShowCollapsedAvatars).not.toHaveBeenCalled();
-  await act(async () => byId('home.teammatesOptions.createBot.host')!.click());
-  expect(h.startBot).toHaveBeenCalledExactlyOnceWith('host');
+  expect(byId('home.teammatesOptions.createBot.host')).toBeNull();
+  await act(async () => byId('home.teammatesCreate')!.click());
+  expect(h.press).toHaveBeenCalledTimes(1);
   await act(async () => byId('home.teammatesHeader')!.click());
-  expect(byId('home.teammatesAdd')).not.toBeNull();
+  expect(byId('home.teammatesAdd')).toBeNull();
 });
 it('carries unread and pending attention on the hidden header without opening it or changing read receipts', async () => {
   h.collapsed = true; h.showAvatars = false;

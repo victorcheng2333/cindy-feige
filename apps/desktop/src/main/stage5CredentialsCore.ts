@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { isRendererSafeStorageOperationAllowed, providerSecretStorageKey } from '../shared/providerSecrets.js';
+import { VERTEX_SERVICE_ACCOUNT_PREFIX } from '@cindy/model-providers';
 
 export interface CredentialLease {
+  assertDelivery?(): void;
   assertCurrent(): void;
   signal: AbortSignal;
   caller: 'window' | 'management';
@@ -79,6 +81,9 @@ export function createCredentialFiles(ports: CredentialFilePorts) {
       !/^[a-zA-Z0-9_-]+$/.test(key) || !isRendererSafeStorageOperationAllowed(key, operation)) {
       return { success: false, error: 'invalid key' };
     }
+    if (typeof value === 'string' && value.includes(VERTEX_SERVICE_ACCOUNT_PREFIX)) {
+      return { success: false, error: 'invalid value' };
+    }
     const scoped = ports.storageKey(key);
     if (!scoped) return { success: value === null };
     if (path.basename(scoped) !== scoped || /[/\\\0]/.test(scoped)) return { success: false, error: 'invalid key' };
@@ -86,10 +91,14 @@ export function createCredentialFiles(ports: CredentialFilePorts) {
     const parent = directoryId(root);
     const dir = path.join(root, 'safe-storage');
     const file = path.join(dir, scoped + '.enc');
-    function assertRoot() {
-      check();
+    function verifyRoot(delivery: boolean) {
+      if (delivery && lease.assertDelivery) {
+        lease.signal.throwIfAborted();
+        lease.assertDelivery();
+      } else check();
       if (directoryId(root) !== parent || fs.realpathSync(ports.root) !== root) throw new Error('Credential profile changed');
     }
+    const assertRoot = () => verifyRoot(false);
     const bytes = value === null ? null : Buffer.from(ports.encrypt(value).toString('base64'));
     const token = Symbol();
     const state = writers.get(file) ?? { users: 0, version: undefined };
@@ -144,14 +153,22 @@ export function createCredentialFiles(ports: CredentialFilePorts) {
       assertPublication();
       const finalized = await ports.finalize(key, assertPublication).catch(() => ({ ok: false }));
       return await ports.withWriter(file, () => {
-        assertRoot();
+        verifyRoot(finalized.ok);
         if (state.version !== token || !directoryMatches(write.directory) ||
           identity(file) !== write.current) return { success: false, error: 'superseded' };
         if (!finalized.ok) {
           replace(file, write.previous);
           return { success: false, error: 'codex_restart_failed' };
         }
-        if (key === 'api_key') ports.notifyXd(value, write.previousXd);
+        if (key === 'api_key') {
+          if (lease.assertDelivery) {
+            try { check(); } catch {
+              verifyRoot(true);
+              return { success: true };
+            }
+          }
+          ports.notifyXd(value, write.previousXd);
+        }
         return { success: true };
       });
     } catch {
@@ -233,7 +250,10 @@ export function createNativeOAuthCommands(ports: NativeOAuthPorts) {
         context.assertCurrent();
         await ports.effect(provider, effect, context);
       }
-      context.assertCurrent();
+      if (provider === 'claude' && lease.assertDelivery) {
+        signal.throwIfAborted();
+        lease.assertDelivery();
+      } else context.assertCurrent();
       return logout ? { authorized: ports.authorized(provider) } : { ok: true, authorized: ports.authorized(provider) };
     })().finally(() => {
       if (active.get(provider)?.done === done) active.delete(provider);
