@@ -103,6 +103,7 @@ export interface HomeDisplayMenuState {
   groupDialogue: boolean;
   groupAutomation?: boolean;
   groupIm?: boolean;
+  groupChrome?: boolean;
   sortBy: HomeListSortBy;
   projectOrder: HomeProjectOrder;
   statusFilter: HomeStatusFilter;
@@ -192,6 +193,7 @@ export function buildHomeDisplayPullDownActions(input: {
     state.groupDialogue ? t(`${MENU}.groupDialogue`) : null,
     state.groupAutomation ? t(`${MENU}.groupAutomation`) : null,
     state.groupIm ? t(`${MENU}.groupIm`) : null,
+    state.groupChrome ? t(`${MENU}.groupChrome`) : null,
   ].filter(Boolean).join(t(`${MENU}.summarySeparator`)) || t(`${MENU}.summaryNone`);
   const narrowFilterCount = activeNarrowFilterCount({
     projects: state.projectFilter,
@@ -265,6 +267,7 @@ export function buildHomeDisplayPullDownActions(input: {
       checkable("group.dialogue", t(`${MENU}.groupDialogue`), state.groupDialogue, true, t(`${MENU}.groupHint.dialogue`)),
       checkable("group.automation", t(`${MENU}.groupAutomation`), state.groupAutomation === true, true, t(`${MENU}.groupHint.automation`)),
       checkable("group.im", t(`${MENU}.groupIm`), state.groupIm === true, true, t(`${MENU}.groupHint.im`)),
+      checkable("group.chrome", t(`${MENU}.groupChrome`), state.groupChrome === true, true, t(`${MENU}.groupHint.chrome`)),
     ]),
     submenu("sort", t(`${MENU}.sortByHeading`), t(sortLabelKey(state.sortBy)), "arrow.up.arrow.down", sortSections),
   ];
@@ -477,6 +480,7 @@ export function homeDisplayActionPatch(
   if (id === "group.dialogue") return { groupDialogue: !state.groupDialogue };
   if (id === "group.automation") return { groupAutomation: !state.groupAutomation };
   if (id === "group.im") return { groupIm: !state.groupIm };
+  if (id === "group.chrome") return { groupChrome: !state.groupChrome };
   if (id === "hide.automations") return { hideAutomations: !state.hideAutomations };
   if (id === "hide.im") return { hideIm: !state.hideIm };
   if (id === "hide.taskCreated") return { hideTaskCreated: !state.hideTaskCreated };

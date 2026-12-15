@@ -323,6 +323,7 @@ function coerceCachedSession(item: unknown): RemoteSession | null {
   if (typeof item.imChannel === 'string' && item.imChannel.trim()) {
     session.imChannel = truncateText(item.imChannel.trim());
   }
+  if (item.chromeChat === true) session.chromeChat = true;
   if (item.sideChatPromoted === true) session.sideChatPromoted = true;
   session.companion = parseTaskCompanion(item.companion);
   session.taskTeammate = parseTaskTeammate(item.taskTeammate);

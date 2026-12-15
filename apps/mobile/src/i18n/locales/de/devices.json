@@ -559,7 +559,8 @@
       "createdByTask": "Von einer anderen Aufgabe geöffnet",
       "createdByTaskNamed": "Von Aufgabe „{{title}}“ geöffnet",
       "unknownDevice": "einem anderen Computer",
-      "im": "IM-Gruppe"
+      "im": "IM-Gruppe",
+      "chrome": "Chrome-Gruppe"
     },
     "accounts": {
       "title": "Konto wechseln",
@@ -722,7 +723,8 @@
         "device": "Äußerste Ebene",
         "dialogue": "Aufgaben ohne Projekt",
         "automation": "Automatisierungsläufe",
-        "im": "Aufgaben aus IM-Kanälen"
+        "im": "Aufgaben aus IM-Kanälen",
+        "chrome": "Chats aus der Chrome-Seitenleiste ohne Projekt"
       },
       "sortByHint": {
         "priority": "Wartet auf dich zuerst",
@@ -747,6 +749,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "Geräte verwalten",
       "automationGenerated": "Durch Automatisierung erstellt"
     },

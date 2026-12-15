@@ -559,7 +559,8 @@
       "createdByTask": "Dibuka oleh tugas lain",
       "createdByTaskNamed": "Dibuka oleh tugas “{{title}}”",
       "unknownDevice": "komputer lain",
-      "im": "Grup IM"
+      "im": "Grup IM",
+      "chrome": "Grup Chrome"
     },
     "accounts": {
       "title": "Ganti akun",
@@ -722,7 +723,8 @@
         "device": "Paling luar",
         "dialogue": "Tugas tanpa proyek",
         "automation": "Eksekusi otomatisasi",
-        "im": "Tugas dari kanal IM"
+        "im": "Tugas dari kanal IM",
+        "chrome": "Obrolan dari panel samping Chrome tanpa proyek"
       },
       "sortByHint": {
         "priority": "Yang menunggu kamu lebih dulu",
@@ -747,6 +749,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "Kelola perangkat",
       "automationGenerated": "Dibuat oleh otomasi"
     },

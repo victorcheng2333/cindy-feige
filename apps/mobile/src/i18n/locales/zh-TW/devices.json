@@ -559,7 +559,8 @@
       "createdByTask": "由其他任務建立",
       "createdByTaskNamed": "由任務「{{title}}」建立",
       "unknownDevice": "另一台電腦",
-      "im": "IM 分組"
+      "im": "IM 分組",
+      "chrome": "Chrome 分組"
     },
     "accounts": {
       "title": "切換帳號",
@@ -722,7 +723,8 @@
         "device": "最外層",
         "dialogue": "沒有專案的任務",
         "automation": "自動化執行的任務",
-        "im": "來自 IM 頻道的任務"
+        "im": "來自 IM 頻道的任務",
+        "chrome": "來自 Chrome 側邊欄、沒有專案的對話"
       },
       "sortByHint": {
         "priority": "等你處理的在前",
@@ -747,6 +749,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "管理裝置",
       "automationGenerated": "由自動化建立"
     },

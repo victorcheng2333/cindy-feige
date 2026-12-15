@@ -44,6 +44,7 @@ import {
   type RemoteSessionListItem,
 } from './sessionList';
 import type { RemoteSession } from './types';
+import { asChromeGroupRow, partitionChromeItems } from './chromeHomeGroup';
 
 export type HomeTaskRow =
   | { key: string; kind: 'project'; project: MobileHomeProjectGroup }
@@ -51,6 +52,7 @@ export type HomeTaskRow =
   | { key: string; kind: 'cindy-make'; project: MobileHomeProjectGroup }
   | { key: string; kind: 'automation'; project: MobileHomeProjectGroup }
   | { key: string; kind: 'im'; project: MobileHomeProjectGroup }
+  | { key: string; kind: 'chrome'; project: MobileHomeProjectGroup }
   | {
       key: string;
       kind: 'session';
@@ -75,6 +77,8 @@ export interface HomeSectionOptions {
   automationTitle?: string;
   groupIm?: boolean;
   imTitle?: string;
+  groupChrome?: boolean;
+  chromeTitle?: string;
   groupCindyMake?: boolean;
   sortBy?: HomeListSortBy;
   projectOrder?: HomeProjectOrder;
@@ -125,7 +129,7 @@ export function buildHomeSections(
         ? null
         : labels.get(id) ?? contents.projects[0]?.deviceName ?? i18n.t('devices.presentation.home.unknownComputer');
       const rows = buildMainRows({ ...home, ...contents }, groupByProject, options).map(row => {
-        if (row.kind !== 'dialogue' && row.kind !== 'automation' && row.kind !== 'im') return row;
+        if (row.kind !== 'dialogue' && row.kind !== 'automation' && row.kind !== 'im' && row.kind !== 'chrome') return row;
         const scopedKey = key + ':' + row.key;
         return { ...row, key: scopedKey, project: { ...row.project, key: scopedKey, deviceId: id || null } };
       });
@@ -187,6 +191,9 @@ function buildMainRows(home: MobileHomePresentation, groupByProject: boolean, op
   const imPartitioned = options.groupIm ? partitionImItems(listHome, groupByProject) : null;
   listHome = imPartitioned?.home ?? listHome;
   const imItems = imPartitioned?.im ?? [];
+  const chromePartitioned = options.groupChrome ? partitionChromeItems(listHome) : null;
+  listHome = chromePartitioned?.home ?? listHome;
+  const chromeItems = chromePartitioned?.chrome ?? [];
   const rowOptions = automations.length && options.priorityContext
     ? { ...options, priorityContext: withMergedAutomationPriority(options.priorityContext, automations) }
     : options;
@@ -197,7 +204,10 @@ function buildMainRows(home: MobileHomePresentation, groupByProject: boolean, op
   if (imItems.length > 0) {
     rows.push(buildImGroupRow(imItems, rowOptions));
   }
-  return automationPartitioned || imPartitioned ? sortHomeRows(rows, rowOptions) : rows;
+  if (chromeItems.length > 0) {
+    rows.push(asChromeGroupRow(buildImGroupRow(chromeItems, { ...rowOptions, imTitle: options.chromeTitle ?? i18n.t('devices.list.menu.chromeFolder') })));
+  }
+  return automationPartitioned || imPartitioned || chromeItems.length > 0 ? sortHomeRows(rows, rowOptions) : rows;
 }
 
 export function homeRowBefore(
@@ -217,9 +227,9 @@ export function homeRowBefore(
 
 export function isFolderHomeRow(
   row: HomeRow | undefined,
-): row is Extract<HomeRow, { kind: 'project' | 'dialogue' | 'cindy-make' | 'automation' | 'im' }> {
+): row is Extract<HomeRow, { kind: 'project' | 'dialogue' | 'cindy-make' | 'automation' | 'im' | 'chrome' }> {
   return !!row && (row.kind === 'project' || row.kind === 'dialogue' || row.kind === 'cindy-make'
-    || row.kind === 'automation' || row.kind === 'im');
+    || row.kind === 'automation' || row.kind === 'im' || row.kind === 'chrome');
 }
 
 function isAutomationItem(item: RemoteSessionListItem): boolean {

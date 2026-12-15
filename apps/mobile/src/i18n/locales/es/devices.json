@@ -565,7 +565,8 @@
       "createdByTask": "Abierta por otra tarea",
       "createdByTaskNamed": "Abierta por la tarea «{{title}}»",
       "unknownDevice": "otro ordenador",
-      "im": "Grupo de IM"
+      "im": "Grupo de IM",
+      "chrome": "Grupo de Chrome"
     },
     "accounts": {
       "title": "Cambiar de cuenta",
@@ -729,7 +730,8 @@
         "device": "Nivel exterior",
         "dialogue": "Tareas sin proyecto",
         "automation": "Ejecuciones de automatizaciones",
-        "im": "Tareas de canales de IM"
+        "im": "Tareas de canales de IM",
+        "chrome": "Chats del panel lateral de Chrome sin proyecto"
       },
       "sortByHint": {
         "priority": "Primero las que te esperan",
@@ -754,6 +756,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "Gestionar dispositivos",
       "automationGenerated": "Creada por una automatización"
     },

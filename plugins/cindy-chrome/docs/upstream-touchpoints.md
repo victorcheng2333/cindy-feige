@@ -24,6 +24,7 @@
 | `apps/desktop/src/main/maker-ipc/pluginTaskCall.ts` | 侧边栏执行回答里的插件按钮：只执行本任务回答给出的按钮、固定参数不能改，走 App 自己按钮那条授权链路 |
 | `apps/desktop/src/main/localDb/chromeChatSessions.ts` | 认出侧边栏对话的任务（Chrome 插件建的插件任务），给任务列表带上 `chromeChat` |
 | `apps/desktop/src/renderer/features/cc-agent/lib/chromeSidebarGroup.ts` | 侧边栏「Chrome」分组：把没选项目的侧边栏对话从【对话】里分出来，以及分组开关的读写 |
+| `apps/mobile/src/session/chromeHomeGroup.ts` | 手机首页的「Chrome」分组：按电脑发来的 `chromeChat` 把没选项目的侧边栏对话从对话里分出来，并把 IM 分组行改成 `chrome` 分组行 |
 | `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」带给插件读取的应用信息 |
 | `apps/desktop/src/renderer/components/chat/selectionQuoteText.ts` | 选中文字引用的取位与取字：按钮放在松手处、上下自适应和夹取，按段落/列表/表格整理选中的文字，4000 字加省略号。从上游 `SelectionQuoteButton.tsx` 原样搬出，App 和侧边栏共用（`scripts/vendor-quotes.ts` 打进扩展的 `vendor/chat-quotes.js`） |
 | `apps/desktop/src/shared/pluginMessageQuotes.ts` | 插件任务消息里的引用：插件按 App 的 `chatQuotes` 格式写引用并去掉混进来的引用标记；桌面端只在消息确实是「开头若干条引用 + 正文」的规范形式时才保留 `quotesEncoded`。同一份代码打进扩展的 `vendor/chat-quotes.js` |
@@ -82,6 +83,21 @@
 | `renderer/features/cc-agent/sidebar/SidebarFilterPopover.tsx` | 分组设置里的「Chrome」开关 |
 | `renderer/features/cc-agent/sidebar/sections/ProjectsSection.tsx` | 「Chrome」分组的折叠键与渲染（和 IM、插件分组同一分支） |
 | `renderer/i18n/locales/*/common.json` | `ccAgent.sidebar.filterGroupBy.chrome`、`groupSummary.chrome`、`filterGroupByHint.chrome` |
+
+### 手机端（`apps/mobile/src`）
+
+电脑发给手机的会话列表原样带着 `chromeChat`，通信格式不用改；手机端的接入点如下。
+
+| 文件 | 接入内容 |
+| --- | --- |
+| `session/types.ts` | `RemoteSession.chromeChat?: true` |
+| `session/mobileHomeListCache.ts` | 冷启动缓存保留 `chromeChat` |
+| `session/homeSections.ts` | 行类型 `chrome`；`HomeSectionOptions.groupChrome/chromeTitle`；`buildMainRows` 在 IM 分区之后调用 `partitionChromeItems`、用 `asChromeGroupRow(buildImGroupRow(...))` 生成分组行；按电脑分组的键和 `isFolderHomeRow` 加上 `chrome` |
+| `session/HomeSurface.tsx` | `groupChrome` 状态、读写偏好、传给 `buildHomeSections`；分组行的 testID、读屏文案、`Chrome` 图标和 `showAll` |
+| `session/homeChromeMenus.ts` | 分组菜单里的「Chrome」开关 `group.chrome` 和分组摘要 |
+| `session/homeViewPreferenceStore.ts` | 偏好 `groupChrome`，默认开 |
+| `session/sessionRemovalNavigation.ts` | 删除任务后找下一条时，`chrome` 分组按全部展开计算 |
+| `i18n/locales/*/devices.json` | `list.a11y.chrome`、`list.menu.groupHint.chrome`、`list.menu.groupChrome`、`list.menu.chromeFolder` |
 | `mcp-apps/ipc.ts` | `setPluginTaskCallRunner`：把回答按钮的执行器交给插件任务 |
 | `cindy-brain/index.ts`、`shared/ghost.ts` | 插件读到的应用信息经 `withUserBubble` 带上 `userBubble`，启动时 `watchUserBubble` |
 | `maker-ipc/pluginWriteAccessGate.ts` | 拒绝时带上 `reason`（`declined` / `pending` / `failed`）和 `remembered` |
@@ -112,6 +128,8 @@ npx vitest run src/main/mcp-integrations src/main/browser-extension \
   src/renderer/__tests__/selectionQuoteUserMessage.test.ts src/main/cindy-brain/__tests__/taskSlotQuotes.test.ts \
   src/shared/__tests__/pluginMessageQuotes.test.ts src/main/maker-ipc/__tests__/pluginTaskQuotesWiring.guard.test.ts \
   src/main/maker-ipc/__tests__/agentPrewarm.test.ts src/renderer/features/cc-agent/__tests__/provisionalDraftTask.test.ts
+cd ../mobile
+npx vitest run src/__tests__/chromeHomeGroup.test.ts src/__tests__/homeChromeMenus.test.ts src/__tests__/homeViewPreferenceStore.test.ts
 cd ../../plugins/cindy-chrome
 node tests/engine.test.mjs
 node tests/sidepanel.test.mjs   # 会先核对 extension/vendor 是否和桌面端解析源码一致

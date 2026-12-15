@@ -179,6 +179,7 @@ describe("home chrome menus", () => {
       ["group.dialogue", "devices.list.menu.groupHint.dialogue", true],
       ["group.automation", "devices.list.menu.groupHint.automation", true],
       ["group.im", "devices.list.menu.groupHint.im", true],
+      ["group.chrome", "devices.list.menu.groupHint.chrome", true],
     ]);
 
     expect(find(actions, "sort")?.title).toBe("devices.list.menu.sortByHeading");

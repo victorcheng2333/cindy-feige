@@ -559,7 +559,8 @@
       "createdByTask": "Opened by another session",
       "createdByTaskNamed": "Opened by session “{{title}}”",
       "unknownDevice": "another computer",
-      "im": "IM group"
+      "im": "IM group",
+      "chrome": "Chrome group"
     },
     "accounts": {
       "title": "Switch account",
@@ -722,7 +723,8 @@
         "device": "Outermost",
         "dialogue": "Sessions without a project",
         "automation": "Automation runs",
-        "im": "Sessions from IM channels"
+        "im": "Sessions from IM channels",
+        "chrome": "Chats from the Chrome side panel without a project"
       },
       "sortByHint": {
         "priority": "Waiting on you first",
@@ -747,6 +749,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "Manage devices",
       "automationGenerated": "Created by automation"
     },

@@ -23,6 +23,7 @@ const defaultPrefs = {
   groupDialogue: true,
   groupAutomation: true,
   groupIm: true,
+  groupChrome: true,
   selectedDevice: null,
   sortBy: 'recency',
   statusFilter: 'active',
@@ -296,12 +297,14 @@ describe('homeViewPreferenceStore', () => {
       groupDialogue: true,
       groupAutomation: true,
       groupIm: true,
+      groupChrome: true,
     });
     store.set(__testing.storageKey, JSON.stringify({
       groupDevice: false,
       groupDialogue: false,
       groupAutomation: false,
       groupIm: false,
+      groupChrome: false,
     }));
     await expect(readHomeViewPreferences(OWNER)).resolves.toMatchObject({
       groupDevice: false,
@@ -309,6 +312,7 @@ describe('homeViewPreferenceStore', () => {
       groupDialogue: false,
       groupAutomation: false,
       groupIm: false,
+      groupChrome: false,
     });
   });
 

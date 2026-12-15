@@ -559,7 +559,8 @@
       "createdByTask": "他差事所立",
       "createdByTaskNamed": "差事「{{title}}」所立",
       "unknownDevice": "远方之机",
-      "im": "即时通讯组"
+      "im": "即时通讯组",
+      "chrome": "Chrome 组"
     },
     "accounts": {
       "title": "易名籍",
@@ -722,7 +723,8 @@
         "device": "最外之层",
         "dialogue": "无案之差事",
         "automation": "自运所行之差事",
-        "im": "即时通讯所来之差事"
+        "im": "即时通讯所来之差事",
+        "chrome": "自 Chrome 侧栏而无案之谈"
       },
       "sortByHint": {
         "priority": "待君者先",
@@ -747,6 +749,8 @@
       },
       "groupIm": "即时通讯",
       "imFolder": "即时通讯",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "理设备",
       "automationGenerated": "自运所立"
     },

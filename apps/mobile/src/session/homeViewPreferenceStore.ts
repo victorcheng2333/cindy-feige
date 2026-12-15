@@ -36,6 +36,7 @@ export interface HomeViewPreferences {
   pinnedOrder: string[];
   groupAutomation: boolean;
   groupIm: boolean;
+  groupChrome: boolean;
   sortBy: HomeListSortBy;
   statusFilter: HomeStatusFilter;
   projectOrder: HomeProjectOrder;
@@ -66,6 +67,7 @@ export interface HomeViewPreferencePatch {
   pinnedOrder?: { owner: string; keys: string[] };
   groupAutomation?: boolean;
   groupIm?: boolean;
+  groupChrome?: boolean;
   sortBy?: HomeListSortBy;
   statusFilter?: HomeStatusFilter;
   projectOrder?: HomeProjectOrder;
@@ -134,6 +136,7 @@ async function writeHomeViewPreferences(patch: HomeViewPreferencePatch, filterMo
   assign('groupDialogue', patch.groupDialogue);
   assign('groupAutomation', patch.groupAutomation);
   assign('groupIm', patch.groupIm);
+  assign('groupChrome', patch.groupChrome);
   assign('sortBy', patch.sortBy);
   assign('statusFilter', patch.statusFilter);
   assign('projectOrder', patch.projectOrder);
@@ -234,6 +237,7 @@ function emptyPreferences(): HomeViewPreferences {
     groupDialogue: true,
     groupAutomation: true,
     groupIm: true,
+    groupChrome: true,
     selectedDevice: null,
     sortBy: 'recency',
     statusFilter: 'active',
@@ -305,6 +309,7 @@ function normalizeStoredPreferences(value: unknown, owner: string): HomeViewPref
     groupDialogue: record.groupDialogue !== false,
     groupAutomation: record.groupAutomation !== false,
     groupIm: record.groupIm !== false,
+    groupChrome: record.groupChrome !== false,
     selectedDevice: deviceId
       ? { deviceId, name: deviceName || deviceId }
       : null,

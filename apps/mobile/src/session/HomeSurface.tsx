@@ -93,6 +93,7 @@ import {
   List,
   Menu,
   MessageCircle,
+  Chrome,
   Monitor,
   MessagesSquare,
   Lock,
@@ -946,6 +947,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   const [groupDialogue, setGroupDialogue] = useRetainedHomeState(viewSession, 'groupDialogue', true);
   const [groupAutomation, setGroupAutomation] = useRetainedHomeState(viewSession, 'groupAutomation', true);
   const [groupIm, setGroupIm] = useRetainedHomeState(viewSession, 'groupIm', true);
+  const [groupChrome, setGroupChrome] = useRetainedHomeState(viewSession, 'groupChrome', true);
   const [sortBy, setSortBy] = useRetainedHomeState<HomeListSortBy>(viewSession, 'sortBy', 'recency');
   const [projectOrder, setProjectOrder] = useRetainedHomeState<HomeProjectOrder>(viewSession, 'projectOrder', 'activity');
   const [manualProjectOrder, setManualProjectOrder] = useRetainedHomeState<string[]>(viewSession, 'manualProjectOrder', []);
@@ -2033,6 +2035,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       setGroupDialogue(preferences.groupDialogue);
       setGroupAutomation(preferences.groupAutomation);
       setGroupIm(preferences.groupIm);
+      setGroupChrome(preferences.groupChrome);
       setSortBy(preferences.sortBy);
       setStatusFilter(preferences.statusFilter);
       setProjectOrder(preferences.projectOrder);
@@ -3203,9 +3206,11 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
         pinnedOrder,
         automationTitle: t('devices.list.menu.automationFolder'),
         imTitle: t('devices.list.menu.imFolder'),
+        chromeTitle: t('devices.list.menu.chromeFolder'),
         dialogueTitle: t('devices.list.menu.dialogueFolder'),
         groupAutomation,
         groupIm,
+        groupChrome,
         groupDialogue,
         manualProjectOrder: displayedManualProjectOrder,
         priorityContext: sortPriorityContext,
@@ -3220,7 +3225,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
         : regular;
     },
     [inboxSectionsRaw, inboxCollapsed, displayedManualProjectOrder, displayedProjectOrder,
-      homeForTaskList, groupByDevice, pinnedSort, pinnedOrder, groupAutomation, groupIm, groupByProject, groupDialogue, pinnedCollapsed,
+      homeForTaskList, groupByDevice, pinnedSort, pinnedOrder, groupAutomation, groupIm, groupChrome, groupByProject, groupDialogue, pinnedCollapsed,
       sortPriorityContext, sortBy, t],
   );
   const collapsedDeviceStatusBySection = useMemo(() => {
@@ -3239,7 +3244,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     }
     return map;
   }, [sortedHomeSections, collapsedProjectKeys, runningSessionIds]);
-  const displayOrderScope = JSON.stringify([preferenceOwner, selectedDeviceId, taskListMode, groupDevice, groupByProject, groupDialogue, groupAutomation, groupIm,
+  const displayOrderScope = JSON.stringify([preferenceOwner, selectedDeviceId, taskListMode, groupDevice, groupByProject, groupDialogue, groupAutomation, groupIm, groupChrome,
     sortBy, statusFilter, projectFilter, teammateFilter, vendorFilter, lastActivityFilter, hideAutomations, hideIm, hideTaskCreated, searchQuery]);
   displayOrderScopeRef.current = displayOrderScope;
   useEffect(() => {
@@ -3661,6 +3666,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     if (nextPatch.groupDialogue !== undefined) setGroupDialogue(nextPatch.groupDialogue);
     if (nextPatch.groupAutomation !== undefined) setGroupAutomation(nextPatch.groupAutomation);
     if (nextPatch.groupIm !== undefined) setGroupIm(nextPatch.groupIm);
+    if (nextPatch.groupChrome !== undefined) setGroupChrome(nextPatch.groupChrome);
     if (nextPatch.sortBy !== undefined) setSortBy(nextPatch.sortBy);
     if (nextPatch.statusFilter !== undefined) setStatusFilter(nextPatch.statusFilter);
     const modePatch: Partial<HomeModeDisplayPreferences> = {};
@@ -4362,6 +4368,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     hasDeviceGroups,
     groupAutomation,
     groupIm,
+    groupChrome,
     groupByProject,
     groupDialogue,
     lastActivityFilter,
@@ -4374,7 +4381,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     taskInfoFields,
     vendorFilter,
     viewMode,
-  }), [taskListMode, groupDevice, hasDeviceGroups, hideAutomations, hideIm, hideTaskCreated, displayedProjectOrder, groupAutomation, groupIm, groupByProject, groupDialogue, lastActivityFilter, projectFilter, pluginFilter, effectiveTeammateFilter, sortBy, statusFilter, taskInfoFields, vendorFilter, viewMode]);
+  }), [taskListMode, groupDevice, hasDeviceGroups, hideAutomations, hideIm, hideTaskCreated, displayedProjectOrder, groupAutomation, groupIm, groupChrome, groupByProject, groupDialogue, lastActivityFilter, projectFilter, pluginFilter, effectiveTeammateFilter, sortBy, statusFilter, taskInfoFields, vendorFilter, viewMode]);
   const archivedReminder = taskListMode === 'tasks' && statusFilter === 'archived';
   const displayA11y = archivedReminder
     ? t('devices.list.a11y.openDisplaySettingsWithStatus', { status: t('devices.list.search.filter.status.archived') })
@@ -5774,7 +5781,7 @@ function ProjectRow({
   headerRefs?: MutableRefObject<Map<string, ViewInstance>>;
   hideRemoteIcon?: boolean;
   optionOpenersRef?: MutableRefObject<Map<string, () => void>>;
-  kind?: 'project' | 'dialogue' | 'cindy-make' | 'automation' | 'im';
+  kind?: 'project' | 'dialogue' | 'cindy-make' | 'automation' | 'im' | 'chrome';
   machineIdentity?: HomeProjectMachineIdentity;
   remoteDisconnected?: boolean;
   onDragEnd?: () => void;
@@ -5915,13 +5922,16 @@ function ProjectRow({
   const trailingSpacerHeight = childWindow.trailingSpacerHeight;
   const groupTestID = kind === 'dialogue' ? 'home.dialogueGroup'
     : kind === 'automation' ? 'home.automationGroup'
-    : kind === 'im' ? 'home.imGroup' : 'home.projectGroup';
+    : kind === 'im' ? 'home.imGroup'
+    : kind === 'chrome' ? 'home.chromeGroup' : 'home.projectGroup';
   const rowTestID = kind === 'dialogue' ? 'home.dialogueRow'
     : kind === 'automation' ? 'home.automationRow'
-    : kind === 'im' ? 'home.imRow' : 'home.projectRow';
+    : kind === 'im' ? 'home.imRow'
+    : kind === 'chrome' ? 'home.chromeRow' : 'home.projectRow';
   const childTestID = kind === 'dialogue' ? 'home.chatRow'
     : kind === 'automation' ? 'home.automationSessionRow'
-    : kind === 'im' ? 'home.imSessionRow' : 'home.projectSessionRow';
+    : kind === 'im' ? 'home.imSessionRow'
+    : kind === 'chrome' ? 'home.chromeSessionRow' : 'home.projectSessionRow';
   const displayTitle = machineIdentity && !machineIdentity.hideLabel
     ? `${project.title} (${machineIdentity.displayLabel})`
     : project.title;
@@ -5999,7 +6009,9 @@ function ProjectRow({
           ? t('devices.list.a11y.automation')
           : kind === 'im'
             ? t('devices.list.a11y.im')
-            : t('devices.list.a11y.project', { title: displayTitle })}
+            : kind === 'chrome'
+              ? t('devices.list.a11y.chrome')
+              : t('devices.list.a11y.project', { title: displayTitle })}
       accessibilityRole="button"
       accessibilityActions={actionable ? [
         { name: 'newTask', label: t('devices.list.projectActions.newTask') },
@@ -6049,6 +6061,8 @@ function ProjectRow({
           <Timer color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : kind === 'im' ? (
           <MessageCircle color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
+        ) : kind === 'chrome' ? (
+          <Chrome color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : collapsed ? (
           <Folder color={groupIconColor} size={HOME_GROUP_ICON_SIZE} strokeWidth={iconStroke.thin} />
         ) : (
@@ -6400,7 +6414,7 @@ function HomeListRowInner({
         project={item.project}
         homeScrollY={homeScrollY}
         viewportHeight={viewportHeight}
-        showAll={item.kind === 'cindy-make' || item.kind === 'automation' || item.kind === 'im'
+        showAll={item.kind === 'cindy-make' || item.kind === 'automation' || item.kind === 'im' || item.kind === 'chrome'
           || (item.kind === 'dialogue' && showAllDialogue)}
         suppressTopBorder={prevIsBlock}
         swipe={swipe}

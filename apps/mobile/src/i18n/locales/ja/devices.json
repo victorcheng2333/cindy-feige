@@ -559,7 +559,8 @@
       "createdByTask": "他のタスクから作成",
       "createdByTaskNamed": "タスク「{{title}}」から作成",
       "unknownDevice": "別のコンピューター",
-      "im": "IM グループ"
+      "im": "IM グループ",
+      "chrome": "Chrome グループ"
     },
     "accounts": {
       "title": "アカウントを切り替え",
@@ -722,7 +723,8 @@
         "device": "最上位",
         "dialogue": "プロジェクトのないタスク",
         "automation": "自動化の実行",
-        "im": "IM チャンネルのタスク"
+        "im": "IM チャンネルのタスク",
+        "chrome": "Chrome サイドパネルからの、プロジェクトのないチャット"
       },
       "sortByHint": {
         "priority": "要対応を先頭に",
@@ -747,6 +749,8 @@
       },
       "groupIm": "IM",
       "imFolder": "IM",
+      "groupChrome": "Chrome",
+      "chromeFolder": "Chrome",
       "manageDevices": "デバイスを管理",
       "automationGenerated": "自動化により作成"
     },

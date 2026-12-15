@@ -68,6 +68,7 @@ export interface RemoteSession {
   modelGroupBinding?: RemoteSessionModelGroupBinding | null;
   source?: string | null;
   imChannel?: string | null;
+  chromeChat?: true;
   sideChatPromoted?: true;
   companion?: import("./teammateTaskSource").TaskCompanion;
   taskTeammate?: import("./teammateTaskSource").TaskTeammate | null;

@@ -146,6 +146,7 @@ export function collectVisibleHomeSessionItems(
       if (collapsedProjects.has(row.project.key)) continue;
       const showAll = row.kind === 'cindy-make'
         || row.kind === 'automation'
+        || row.kind === 'chrome'
         || (row.kind === 'dialogue' && input.dialogueShowAll === true);
       const candidates = excludedTarget ? row.project.sessions.filter(hasRemainingItem) : row.project.sessions;
       const { visibleItems } = getRemoteSessionPreviewCollapse(candidates, {
