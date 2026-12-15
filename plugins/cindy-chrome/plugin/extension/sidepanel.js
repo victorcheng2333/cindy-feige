@@ -61,11 +61,13 @@
     sent:'Sent',reading:'Reading pages',checkingTabs:'Checking tabs',closingTabs:'Closing temporary tabs',
     openedPages:'{{n}} pages opened',openedOne:'1 page opened',awaitingReply:'Thinking…',writing:'Writing the reply',
     confirm:'Waiting for you',keptTab:'This tab was kept because it could not be closed safely.',
+    groupHint:'Pages Cindy opens are in a tab group. Allow tab group access to label it with a green “Cindy”.',groupHintAllow:'Allow',groupHintLater:'No thanks',
   });
   Object.assign(zh,{
     sent:'已发送',reading:'正在查阅网页',checkingTabs:'正在核对标签页',closingTabs:'正在关闭临时页',
     openedPages:'已打开 {{n}} 页',openedOne:'已打开 1 页',awaitingReply:'正在思考…',writing:'正在回复',
     confirm:'等你确认',keptTab:'无法确认能否安全关闭，已保留此页。',
+    groupHint:'Cindy 打开的网页已放进标签组。允许访问标签组后，这个组会显示为绿色的「Cindy」。',groupHintAllow:'允许',groupHintLater:'不用了',
   });
   let locale='en',copy=en,tab=null,windowId,lookup=0,ready=false,configured=false,features=[],chat=null;
   let recall=-1,recalling=false;
@@ -206,7 +208,36 @@
   function setStatus(text,error=false){$('status').textContent=text||'';$('status').classList.toggle('error',!!text&&error);}
   function labels(){copy=locale==='zh-CN'?zh:en;document.documentElement.lang=locale;
     for(const [id,label] of [['new-chat',copy.newChat],['history',copy.history],['continue',copy.continueInCindy],['settings',copy.settings],['send',copy.send],['stop',copy.stop],['attach',copy.attach],['to-bottom',copy.toBottom]]){$(id).setAttribute('aria-label',label);$(id).title=label;}
-    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();}
+    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();paintGroupHint();}
+  const groupAccess={permissions:['tabGroups']},groupHintKey='cindyTabGroupHint';
+  let groupHintGen=0;
+  async function paintGroupHint(){
+    const gen=++groupHintGen,box=$('group-hint');
+    const [stored,granted]=await Promise.all([
+      chrome.storage.local.get(groupHintKey).catch(()=>({})),
+      chrome.permissions?chrome.permissions.contains(groupAccess).catch(()=>true):true,
+    ]);
+    if(gen!==groupHintGen)return;
+    const show=stored?.[groupHintKey]==='pending'&&!granted;
+    if(!show){box.hidden=true;box.replaceChildren();return;}
+    box.setAttribute('aria-label',copy.groupHint);
+    const actions=el('div','waiting-actions');
+    const later=el('button','waiting-action',copy.groupHintLater),allow=el('button','waiting-action primary',copy.groupHintAllow);
+    later.type=allow.type='button';later.dataset.act='group-hint-later';allow.dataset.act='group-hint-allow';
+    later.onclick=()=>{groupHintGen++;box.hidden=true;chrome.storage.local.set({[groupHintKey]:'dismissed'}).catch(()=>{});};
+    allow.onclick=async()=>{
+      allow.disabled=true;
+      const ok=await chrome.permissions.request(groupAccess).catch(()=>false);
+      if(ok){groupHintGen++;box.hidden=true;return;}
+      allow.disabled=false;setStatus(copy.groupDenied);
+    };
+    actions.append(later,allow);
+    box.replaceChildren(el('span','group-hint-text',copy.groupHint),actions);
+    box.hidden=false;
+  }
+  chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&groupHintKey in changes)paintGroupHint();});
+  chrome.permissions?.onAdded?.addListener(()=>paintGroupHint());
+  chrome.permissions?.onRemoved?.addListener(()=>paintGroupHint());
   // An empty box keeps its resting height: while the panel is still sliding open it is a few pixels
   // wide, and measuring then counts the placeholder wrapped one character per line.
   const autoSize=CSS.supports('field-sizing','content');
@@ -1417,6 +1448,7 @@
     const controls=toggleRow(copy.tabGroups,copy.tabGroupsHint,granted,async enabled=>{
       const ok=enabled?await chrome.permissions.request(tabAccess):await chrome.permissions.remove(tabAccess);
       if(!ok){controls.querySelector('small').textContent=copy.groupDenied;throw Error('PERMISSION');}
+      if(!enabled)chrome.storage.local.set({[groupHintKey]:'dismissed'}).catch(()=>{});
       paintPlacement();
     });
     controls.querySelector('input').id='panel-tab-style';

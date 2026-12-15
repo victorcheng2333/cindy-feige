@@ -46,7 +46,12 @@ const authReady = () => authPromise ||= (async () => {
 })();
 // Requested-URL aliases survive redirects, failed loads and user focus. Only created tabs consume the opening budget.
 const owned = new Map();
-const panelWork=globalThis.CindyAgentTabs.create({chrome,owned,calls:()=>learningCalls.values()});
+const TAB_GROUP_HINT='cindyTabGroupHint';
+async function askForGroupLabel(){
+  const {[TAB_GROUP_HINT]:hint}=await chrome.storage.local.get(TAB_GROUP_HINT);
+  if(!hint)await chrome.storage.local.set({[TAB_GROUP_HINT]:'pending'});
+}
+const panelWork=globalThis.CindyAgentTabs.create({chrome,owned,calls:()=>learningCalls.values(),unlabeled:askForGroupLabel});
 const canonical = url => new URL(url).href;
 // Safari versions without session storage keep the ledger in memory; never persist tab ids across restarts.
 const memory = {};
@@ -188,6 +193,7 @@ const groupTitle = () => uiLocale === 'zh-CN' ? 'Cindy 自动操作' : uiLocale 
 // Turning tab groups on from the options page groups the pages already in Cindy's window too.
 chrome.permissions?.onAdded?.addListener(async added => {
   if (!added.permissions?.includes('tabGroups')) return;
+  if((await chrome.storage.local.get(TAB_GROUP_HINT).catch(()=>({})))[TAB_GROUP_HINT]==='pending')await chrome.storage.local.remove(TAB_GROUP_HINT).catch(()=>{});
   await restore;
   await panelWork.styleExisting();
   const windowId = await agentWindow();

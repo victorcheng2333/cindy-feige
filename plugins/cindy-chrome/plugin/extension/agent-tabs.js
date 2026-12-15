@@ -3,7 +3,7 @@
   const groupStyle={title:'Cindy',color:'green'};
   const validId=id=>Number.isSafeInteger(id)&&id>=0;
   const previewLimit=15000;
-  function create({chrome,owned,calls,now=Date.now}){
+  function create({chrome,owned,calls,now=Date.now,unlabeled=()=>{}}){
     const {tabs,windows}=chrome;
     const opening=new Map();
     const activeByWindow=new Map();
@@ -186,7 +186,9 @@
         return true;
       };
       if(existing!==null&&await place(existing).catch(()=>false))return;
-      if(await place(null).catch(()=>false))await style(r.panelGroup);
+      if(!await place(null).catch(()=>false))return;
+      if(chrome.tabGroups?.update)await style(r.panelGroup);
+      else await Promise.resolve().then(unlabeled).catch(()=>{});
     }
     async function open(payload,taskId){
       const sourceId=source(payload,taskId);

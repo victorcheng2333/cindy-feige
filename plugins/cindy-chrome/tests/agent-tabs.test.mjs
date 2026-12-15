@@ -7,7 +7,7 @@ const policy=createRequire(import.meta.url)('../plugin/extension/policy.js');
 const url='https://example.test/article';
 const request={guard:true,sourceTabId:1,url};
 
-function fixture({mode,permission=true,calls=[],now}={}){
+function fixture({mode,permission=true,calls=[],now,unlabeled}={}){
   const owned=new Map(),tabs=new Map(),groups=new Map(),events=[];
   let groupId=100;
   for(const id of [1,2])tabs.set(id,{id,windowId:id*10,active:true,groupId:-1});
@@ -37,7 +37,7 @@ function fixture({mode,permission=true,calls=[],now}={}){
       update:async(id,update)=>{Object.assign(groups.get(id),update);events.push(['update',id]);},
     }:undefined,
   };
-  const router=CindyAgentTabs.create({chrome,owned,calls:()=>calls,now});
+  const router=CindyAgentTabs.create({chrome,owned,calls:()=>calls,now,unlabeled});
   async function open(payload=request,task='a'){
     const tab=await router.open(payload,task);
     if(!tab)return null;
@@ -84,6 +84,26 @@ test('naming a group after permission is granted preserves a manual collapse and
     assert.equal(group.collapsed,collapsed);
   }
   assert.equal(f.events.filter(([kind])=>kind==='update').length,1);
+});
+
+test('a new group without tab group access asks for the label once per group and still groups the page',async()=>{
+  let asked=0;
+  const f=fixture({permission:false,unlabeled:()=>{asked++;}});
+  const first=await f.open();
+  assert.notEqual(first.groupId,-1);
+  assert.equal(asked,1);
+  const next=await f.open({...request,url:url+'2'});
+  assert.equal(next.groupId,first.groupId);
+  assert.equal(asked,1);
+});
+
+test('a failing label request never blocks grouping, and granted access never asks',async()=>{
+  const failing=fixture({permission:false,unlabeled:()=>{throw Error('storage');}});
+  assert.notEqual((await failing.open()).groupId,-1);
+  let asked=0;
+  const granted=fixture({unlabeled:()=>{asked++;}});
+  await granted.open();
+  assert.equal(asked,0);
 });
 
 test('upgrading only restyles legacy groups still entirely managed by the extension',async()=>{
