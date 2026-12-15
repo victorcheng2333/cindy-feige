@@ -3,7 +3,7 @@
 // running when the panel closes or another tab comes forward, and a reopened panel picks up the
 // answer where it is. Panels connect over a port named "cindy-chat" and only render what they get.
 (()=>{
-  const MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=120000,CONTEXT_MAX=4000,QUOTE_MAX=4001,MAX_QUOTES=8,QUOTES_SENT_MAX=8000,LEGACY_QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000,STOP_WAIT_MS=15000,STOP_POLL_MS=400;
+  const WARM_EVERY_MS=120000,MAX_CHATS=50,MAX_MESSAGES=40,MAX_TEXT=120000,CONTEXT_MAX=4000,QUOTE_MAX=4001,MAX_QUOTES=8,QUOTES_SENT_MAX=8000,LEGACY_QUOTE_MAX=1500,QUESTION_MAX=4000,IMAGE_MAX=380000,UNDO_MS=8000,ALLOWANCE_MS=120000,APPROVAL_MAX_MS=600000,FOLLOW_MS=1800000,STOP_WAIT_MS=15000,STOP_POLL_MS=400;
   const APPROVABLE=new Set(['submit','action','edit','choose']);
   // Cindy accepts 20000 characters of page text per question: one page gets most of it, added tabs share it.
   const PAGE_BUDGET=18000,MAIN_WITH_TABS=10000,TABS_BUDGET=8400,MAX_TABS=3,MAX_QUEUE=5,REQUEST_MAX=480000,MAX_SHOTS=4,MAX_IMAGES=3;
@@ -657,6 +657,24 @@
         end(false);
       })();
     }
+    // The user started typing: Cindy gets this chat's task and agent ready with the model, mode and project
+    // the question will go with, so the answer does not first wait for the agent to start. Once per chat
+    // and model a while; a chat already answering, or a Cindy that cannot, is left alone.
+    const warmed=new Map();
+    async function warm(chat,route){
+      if(!chat||chat.pending)return;
+      const kept=await chrome.storage.local.get(['cindyAgentMode','cindyProject']).catch(()=>({}));
+      const cfg=await config().catch(()=>null);
+      if(!cfg?.features?.includes('webpage-chat-warm-v1')||chat.pending)return;
+      const full=kept.cindyAgentMode==='full';
+      const project=cfg.features.includes('webpage-chat-projects-v1')&&typeof kept.cindyProject?.id==='string'?kept.cindyProject.id.slice(0,4096):'';
+      const context=JSON.stringify({...(route&&typeof route==='object'?{route}:{}),...(full?{full:true}:{}),...(project?{project}:{})});
+      const last=warmed.get(chat.id);
+      if(last&&last.context===context&&now()-last.at<WARM_EVERY_MS)return;
+      warmed.set(chat.id,{context,at:now()});
+      const r=await request({request:{op:'task',id:uuid(),text:'warm',context,source:{url:'',title:''}},chatId:chat.id,warm:true},uuid()).catch(()=>null);
+      if(r?.ok!==true||r.warmed!==true)warmed.delete(chat.id);
+    }
     async function continueInCindy(chat){
       if(!chat?.messages.some(m=>m.role==='assistant')&&!chat?.pending)throw Error('NO_TASK');
       const r=await request({request:{op:'task',id:uuid(),text:'continue',source:{url:'',title:''}},chatId:chat.id,reveal:true},uuid());
@@ -740,6 +758,7 @@
           return;
         }
         case 'sync':if(chat)await syncFromCindy(chat);return;
+        case 'warm':if(chat)await warm(chat,m.route);return;
         case 'media':{
           if(!chat||typeof m.url!=='string'||!m.url||m.url.length>2048)return;
           const offset=Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0;

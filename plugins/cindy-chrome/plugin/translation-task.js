@@ -423,7 +423,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   async function retire(s,key,caps){
     const entry=s.entries[key];if(!entry||entry.pending||locks.has(key))return false;
     delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);
-    if(!pageChatKey(key))await archive(entry,caps);
+    if(!pageChatKey(key)||entry.warm)await archive(entry,caps);
     return true;
   }
   async function retireBase(s,base,scope,caps){
@@ -518,9 +518,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     if(task.hidden===true&&!await tasks.setHidden({taskId:task.taskId,hidden:false}).then(()=>true,()=>false))return;
     entry.quiet=true;delete entry.visible;
   }
-  async function binding(args,caps,progress,active=async()=>{}){
+  async function binding(args,caps,progress,active=async()=>{},{warm=false}={}){
     const s=await state(),key=keyFor(args,caps);if(!key)fail('INVALID_INPUT');
     let entry=s.entries[key],task;
+    if(warm&&entry?.pending)return null;
     // A chat the user opened in Cindy keeps showing there, also when its task is replaced by a new one.
     const shown=entry?.shown===true;
     if(entry&&entry.sends>=SENDS_PER_TASK&&!entry.pending){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);if(!pageChatKey(key))await archive(entry,caps);entry=undefined;}
@@ -531,13 +532,18 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       else{
         // A chat from before quiet delivery (a background task, or a visible one from older builds) is muted
         // and shown in Cindy's task list once; without quiet delivery, an old visible one goes to the background.
-        if(pageChatKey(key)&&!entry.quiet&&!entry.pending&&quietly(caps))await deliverQuietly(entry,task,caps);
-        else if(pageChatKey(key)&&entry.visible&&!entry.shown&&!quietly(caps)&&caps.operations.includes('setHidden')){await tasks.setHidden({taskId:task.taskId,hidden:true}).catch(()=>{});delete entry.visible;}
+        // Warming up leaves a chat's place in Cindy as it is: that changes only when a question goes out.
+        if(!warm&&pageChatKey(key)&&!entry.quiet&&!entry.pending&&quietly(caps))await deliverQuietly(entry,task,caps);
+        else if(!warm&&pageChatKey(key)&&entry.visible&&!entry.shown&&!quietly(caps)&&caps.operations.includes('setHidden')){await tasks.setHidden({taskId:task.taskId,hidden:true}).catch(()=>{});delete entry.visible;}
         // A chat runs with the permission chosen in the side panel. When the user switches it, the chat goes
         // on in a new task with that permission (an earlier task stays as it was), once no answer is running.
-        if(pageChatKey(key)&&!entry.pending&&(entry.requested!==chatPermission(args)||(entry.project||'')!==chatProject(args))){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);entry=undefined;task=undefined;}
+        if(pageChatKey(key)&&!entry.pending&&(entry.requested!==chatPermission(args)||(entry.project||'')!==chatProject(args))){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);if(entry.warm)await archive(entry,caps);entry=undefined;task=undefined;}
       }
     }
+    // A chat warmed up before its first question gets a background task with the chosen permission and
+    // nothing else: no confirmation in Cindy and no project, which need the user. Its first question
+    // shows it in Cindy's task list quietly, as an older background chat is (see deliverQuietly).
+    if(!entry&&warm&&(!pageChatKey(key)||shown||chatProject(args)||!quietly(caps)))return null;
     if(!entry){
       if(!nonempty(s.creating[key])){
         s.serial=(s.serial||0)+1;
@@ -546,7 +552,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       }
       // Translations stay background tasks: no task list entry or app notification. Chats go to the task list
       // quietly, or stay in the background where Cindy cannot mute them.
-      const requestKey=s.creating[key],visible=key==='legacy'||shown||(pageChatKey(key)&&quietly(caps));
+      const requestKey=s.creating[key],visible=!warm&&(key==='legacy'||shown||(pageChatKey(key)&&quietly(caps)));
       const title=pageChatKey(key)?chatTitle(args?.source):key==='legacy'?(kind==='chat'?(zh()?'网页问答':'Webpage chat'):(zh()?'浏览器翻译':'Browser translation')):videoTitle(args?.source,args?.lane);
       const named=pageChatKey(key)&&caps.autoTitle===true;
       const plain={requestKey,...(named?{autoTitle:true}:{title}),isolatedWorkspace:true,...(visible?{}:{hidden:true})};
@@ -558,12 +564,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         if(chatProject(args))({task,asking=null}=await createInProject(plain,wanted,chatProject(args),args.route,caps,progress));
         else{
           task=await tasks.create({...plain,permissionMode:wanted}).catch(e=>{if(denied(e))return null;throw e;});
+          if(!task&&warm)return null;
           if(!task){task=await tasks.create(plain);asking=wanted;}
         }
       }else task=await tasks.create(plain);
       if(!nonempty(task?.taskId)||!Number.isSafeInteger(task.revision))fail('TASK_BINDING_INVALID');
       let quiet=false;
-      if(pageChatKey(key)&&quietly(caps)){
+      if(!warm&&pageChatKey(key)&&quietly(caps)){
         // A task Cindy could not mute goes to the background instead of notifying. When neither is confirmed,
         // nothing is sent: the question stays with the chat, and asking again tries the same task again (its
         // request key is kept until the task is bound).
@@ -571,12 +578,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         const away=!quiet&&!shown&&caps.operations.includes('setHidden')&&await tasks.setHidden({taskId:task.taskId,hidden:true}).then(()=>true,()=>false);
         if(!quiet&&!away)fail('TASK_NOT_QUIET');
       }
-      entry={taskId:task.taskId,requestKey,title,sends:0,base:key==='legacy'||pageChatKey(key)?key:key.replace(/#lane\d+$/,''),...(shown?{shown:true}:{}),...(quiet?{quiet:true}:{}),...(pageChatKey(key)?{requested:chatPermission(args),...(chatProject(args)?{project:chatProject(args)}:{})}:{}),...(asking?{asking}:{})};
+      entry={taskId:task.taskId,requestKey,title,sends:0,base:key==='legacy'||pageChatKey(key)?key:key.replace(/#lane\d+$/,''),...(shown?{shown:true}:{}),...(quiet?{quiet:true}:{}),...(pageChatKey(key)?{requested:chatPermission(args),...(chatProject(args)?{project:chatProject(args)}:{})}:{}),...(asking?{asking}:{}),...(warm?{warm:true}:{})};
       s.entries[key]=entry;delete s.creating[key];
     }
     s.recent=[key,...s.recent.filter(k=>k!==key)];
     for(let i=s.recent.length-1;i>=RECENT_KEYS;i--)await retire(s,s.recent[i],caps);
     await persist();
+    if(warm)return task.status==='active'?{s,entry,key,task}:null;
     let unasked=null;
     if(pageChatKey(key)&&entry.asking&&!entry.pending)({task,unasked=null}=await askAccess(s,entry,task,caps,progress,active));
     if(task.status!=='active')fail('TASK_BUSY');
@@ -800,7 +808,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
           const key=crypto.randomUUID(),withImage=pictures.length>0;
           if(withImage)pendingImages.set(key,pictures);
           entry.pending={key,...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
-          entry.sends=(entry.sends||0)+1;
+          entry.sends=(entry.sends||0)+1;delete entry.warm;
           await persist();
         }
         await active();await progress('submitting-task');attempted=true;
@@ -869,7 +877,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   run.reveal=async args=>{
     try{
       const caps=await capabilities(),key=keyFor(args,caps),s=await state(),entry=key&&s.entries[key];
-      if(!entry)fail('NO_TASK');
+      if(!entry||entry.warm)fail('NO_TASK');
       if(caps.operations?.includes('setHidden'))await tasks.setHidden({taskId:entry.taskId,hidden:false});
       if(!entry.shown){entry.shown=true;await persist();}
       // Where the side panel starts reading what is asked in Cindy from now on.
@@ -974,6 +982,27 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       });
       return {turns:shown,cursor:keep,...(busy!==null?{busy}:{})};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'SYNC_FAILED'));}
+  };
+  // The user started typing in a side panel chat: Cindy gets the chat's task ready with the chosen model,
+  // so the agent is already running when the question goes out, as the app does while one types. It only
+  // prepares: nothing is sent, nothing is asked of the user, and a chat already answering is left alone.
+  // The task and model are set under the chat's lock; starting the agent is Cindy's and is not waited on.
+  run.prewarm=async args=>{
+    try{
+      const caps=await capabilities();
+      if(!caps.operations?.includes('prewarm')||typeof tasks.prewarm!=='function')return {warmed:false,reason:'UNSUPPORTED'};
+      const key=keyFor(args,caps);if(!key||!pageChatKey(key))fail('INVALID_INPUT');
+      if(locks.has(key))return {warmed:false,reason:'BUSY'};
+      const bound=await withLock(key,async()=>{},async()=>{},async()=>{
+        const b=await binding(args,caps,async()=>{},async()=>{},{warm:true});
+        if(!b)return null;
+        await syncModel(b.entry,b.task,caps,args.route);await persist();
+        return {taskId:b.entry.taskId};
+      });
+      if(!bound)return {warmed:false,reason:'SKIPPED'};
+      const r=await tasks.prewarm({taskId:bound.taskId});
+      return {warmed:r?.accepted===true};
+    }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'PREWARM_FAILED'));}
   };
   return run;
 }

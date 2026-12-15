@@ -820,7 +820,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       const report=async state=>{request.onProgress(state);await wait(30);};
       await report({stage:'model'});
       const summary=panel().querySelector('summary'),clock=panel().querySelector('.elapsed');
-      check('sent questions acknowledge the handoff before the first tool',!!clock&&!!summary&&label()?.includes('等待')&&panel().textContent.includes('已发送')&&!panel().textContent.includes('is thinking'));
+      check('sent questions acknowledge the handoff before the first tool, saying what the app says without the model name',!!clock&&!!summary&&label()==='正在思考…'&&panel().textContent.includes('已发送')&&!/is thinking|Claude|Opus|默认模型/.test(label()));
       await report({stage:'model',timeline:[{type:'think',ms:8000}]});
       check('a thinking duration never creates a second elapsed timer',panel().querySelectorAll('.elapsed').length===1);
       const read={type:'step',kind:'page',detail:'example.org · 8 页',status:'running'};
@@ -835,7 +835,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       disclosure.click();await wait(30);
       const completed=[{...read,status:'done'}];
       await report({stage:'model',timeline:completed});
-      check('the label stops claiming to read when the tools finish',label()==='等待模型回复'&&!panel().querySelector('[data-status=running]'));
+      check('the label stops claiming to read when the tools finish',label()==='正在思考…'&&!panel().querySelector('[data-status=running]'));
       await report({stage:'generating',timeline:completed,text:'**正在回复**'});
       check('writing keeps the same activity row and streams into the answer',label()==='正在回复'&&summary===panel().querySelector('summary')&&panel().querySelector('.live-body strong')?.textContent==='正在回复');
       live.get(request.id)({ok:true,text:'Finished',model:'test-model',timeline:completed});

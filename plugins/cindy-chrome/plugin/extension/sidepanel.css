@@ -13,7 +13,7 @@
   --sp-menu-shadow:0 4px 16px rgba(0,0,0,.5);--sp-focus:#8fbafb;--sp-star:#e8b425;--sp-code-inline:rgba(110,118,129,.22);--sp-code-icon:#a3a3a3;--sp-quote:#404040;--sp-tooltip-bg:#1f1f1e;--sp-input-placeholder:var(--sp-placeholder);--sp-scroll-hover:#555553;--sp-secondary-mid:#a3a3a3;--sp-rail:#404040}}
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;background:var(--sp-surface);color:var(--sp-text);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Inter,sans-serif;display:flex;flex-direction:column;min-width:0;-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--sp-surface);color:var(--sp-text);font:14px/1.65 "Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;display:flex;flex-direction:column;min-width:0;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;background:transparent;border:0;margin:0;padding:0;min-height:0;cursor:pointer}
 button:focus-visible,a:focus-visible{outline:none;box-shadow:0 0 0 2px var(--sp-focus)}
 svg{display:block;flex:none}
@@ -447,7 +447,7 @@ footer{position:relative}
 .work-step[data-status=skipped]::before{background:var(--sp-surface);box-shadow:inset 0 0 0 1px var(--sp-tertiary);opacity:1}
 .work-line{display:flex;gap:6px;min-width:0;white-space:nowrap}
 .work-verb{flex:none;color:var(--sp-secondary-mid)}
-.work-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--sp-text);font-weight:500}
+.work-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--sp-secondary-mid);font-weight:500}
 .work-step[data-kind=page] .work-detail{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .work-step[data-status=skipped] .work-line{opacity:.55}
 .work-think .work-verb{font-style:italic;color:var(--sp-tertiary)}

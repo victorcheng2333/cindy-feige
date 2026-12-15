@@ -1275,3 +1275,52 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   }
   console.log('45 ok concurrent reads show actual batch sizes and outcomes without page data');
 }
+
+// 46. typing in a side panel chat warms its task up: a background task with the chosen permission and model,
+// the agent started by Cindy; the first question shows it in Cindy quietly and reuses it. Nothing is warmed
+// on a Cindy without prewarm, for a chat in a project, or while an answer runs
+{
+  const h=fakeHost({runMs:30}),st=mkStore(),calls=[];const muted=new Set(),hidden=new Set();
+  const route={agentKind:'cc',providerId:'anthropic',model:'claude',effort:'',fastMode:false,agentDeviceId:'dev-x'};
+  const host={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),operations:[...(await h.tasks.capabilities()).operations,'setNotificationsMuted','prewarm']}),
+    create:async a=>{calls.push(['create',a.hidden===true,a.permissionMode]);const t=await h.tasks.create(a);if(a.hidden)hidden.add(t.taskId);return t;},
+    get:async a=>({...await h.tasks.get(a),hidden:hidden.has(a.taskId),notificationsMuted:muted.has(a.taskId)}),
+    setNotificationsMuted:async a=>{calls.push(['mute',a.taskId,a.muted]);if(a.muted)muted.add(a.taskId);},
+    setHidden:async a=>{calls.push(['hide',a.taskId,a.hidden]);if(a.hidden)hidden.add(a.taskId);else hidden.delete(a.taskId);},
+    setModel:async a=>{calls.push(['model',a.taskId,a.route]);return h.tasks.setModel(a);},
+    prewarm:async a=>{calls.push(['prewarm',a.taskId]);return {accepted:true};},
+    send:async a=>{calls.push(['send',a.taskId,muted.has(a.taskId),hidden.has(a.taskId)]);return h.tasks.send(a);}};
+  const chat=createTranslationTask({tasks:host,load:st.load,save:st.save,kind:'chat',...opts});
+  const args={scope:'warm',purpose:'webpage-chat',route,fullAccess:true};
+  assert.deepEqual(await chat.prewarm(args),{warmed:true});
+  const made=calls.find(c=>c[0]==='create'),entry=st.s.value.entries['webpage-chat:warm'];
+  assert.deepEqual(made,['create',true,'bypassPermissions'],'warming makes a background task with the chosen permission');
+  assert.equal(entry.warm,true);
+  assert.ok(!calls.some(c=>c[0]==='mute'||c[0]==='hide'),'warming leaves the chat\'s place in Cindy alone');
+  assert.deepEqual(calls.filter(c=>c[0]!=='create').map(c=>c[0]),['model','prewarm'],'the model is set before Cindy starts the agent');
+  await assert.rejects(chat.reveal(args),/NO_TASK/,'a chat only warmed up has nothing to open in Cindy yet');
+  const before=calls.length;
+  const r=await chat({...args,source:{url:'https://a.com/'},question:'q',prompt:'q'});
+  const after=calls.slice(before);
+  assert.equal(r.taskId,entry.taskId,'the first question goes to the warmed task');
+  assert.ok(!after.some(c=>c[0]==='create'),'no second task');
+  assert.ok(!after.some(c=>c[0]==='model'),'the model set while warming is not set again');
+  assert.deepEqual(after.find(c=>c[0]==='send').slice(2),[true,false],'the first question shows the chat in Cindy, muted');
+  assert.equal(st.s.value.entries['webpage-chat:warm'].warm,undefined);
+  const slow=chat({...args,source:{url:'https://a.com/'},question:'q2',prompt:'q2'});
+  await new Promise(r=>setTimeout(r,5));
+  assert.deepEqual(await chat.prewarm(args),{warmed:false,reason:'BUSY'},'a chat answering is not warmed');
+  await slow;
+  const n=calls.length;
+  assert.deepEqual(await chat.prewarm({...args,scope:'proj',project:'/tmp/p'}),{warmed:false,reason:'SKIPPED'},'a new chat in a project is not made while warming');
+  assert.equal(calls.length,n);
+  const old=createTranslationTask({tasks:h.tasks,load:mkStore().load,save:async()=>{},kind:'chat',...opts});
+  assert.deepEqual(await old.prewarm(args),{warmed:false,reason:'UNSUPPORTED'},'an older Cindy is left alone');
+  const unusedSt=mkStore(),unused=createTranslationTask({tasks:host,load:unusedSt.load,save:unusedSt.save,kind:'chat',...opts});
+  await unused.prewarm({...args,scope:'gone'});
+  const gone=unusedSt.s.value.entries['webpage-chat:gone'].taskId;
+  for(let i=0;i<40;i++)await unused.prewarm({...args,scope:'other'+i});
+  assert.ok(h.log.some(x=>x[0]==='archive'&&x[1]===gone),'a warmed task never asked in is archived once the chat drops out');
+  console.log('46 ok typing warms a chat\'s task up without showing it or asking the user');
+}
