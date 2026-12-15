@@ -336,6 +336,19 @@ describe('Session graceful-stop control state', () => {
     expect(stub.abort).not.toHaveBeenCalled();
   });
 
+  it('does not let a tool search wait on a result older hosts never report', async () => {
+    const stub = createHandle();
+    const session = createSession(stub);
+    await session.send('start');
+    stub.push({ type: 'tool_use', data: { toolUseId: 'search-1', toolName: 'ToolSearch', input: { query: 'select:Bash' } } });
+    stub.push({ type: 'tool_use', data: { toolUseId: 'tool-1', toolName: 'Bash' } });
+    await vi.waitFor(() => expect(session.getTurnControlSnapshot().activeToolCount).toBe(1));
+    await expect(session.requestGracefulStop()).resolves.toEqual({ status: 'waiting-for-safe-point', turnGeneration: 1 });
+
+    stub.push({ type: 'tool_result_full', data: { toolUseId: 'tool-1', fullText: 'done' } });
+    await vi.waitFor(() => expect(stub.requestGracefulStop).toHaveBeenCalledTimes(1));
+  });
+
   it('does not count display-only plan snapshots as active tools', async () => {
     const snapshotStub = createHandle();
     const snapshotSession = createSession(snapshotStub);

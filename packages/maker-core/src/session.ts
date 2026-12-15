@@ -2615,6 +2615,7 @@ export class Session {
         }
         return;
       }
+      if (data.toolName === 'ToolSearch') return;
       if (toolUseId) {
         control.activeToolIds.add(toolUseId);
         const label = safeActiveToolLabel(this.agentKind, data);
