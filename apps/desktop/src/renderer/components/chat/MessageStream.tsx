@@ -1,3 +1,5 @@
+import { Button } from '@/components/ui/button';
+import { toast } from '@/lib/toast';
 import { isRealAutomationOrigin } from '@/lib/messageAutomationOrigin';
 import { appendPendingQueueItems } from './pendingQueueItems';
 import { AttachmentCollectionContext, type AttachmentCollectionItem } from './AttachmentCollection';
@@ -82,7 +84,7 @@ import {
   getLatestMessageTodoState,
   isAgentPlanToolName,
   isPlanUserBoundary,
-  isSubagentParentToolUseId,
+  isSubagentInternalMessage,
 } from '@cindy/maker-shared/message-render';
 import {
   extractCachedRenderedMarkdownImageTargets,
@@ -437,6 +439,8 @@ interface MessageStreamProps {
   renderPendingMessage?: (message: ChatMessage, pluginUi: PluginUiMessageCandidates) => ReactNode;
   header?: ReactNode;
   footer?: ReactNode;
+  readingLocation?: { section: HistoryViewController<HistoryChatMessage>; tail: HistoryViewController<HistoryChatMessage> } | null;
+  onResumeTimeline?: (anchor?: ChatMessage) => Promise<void>;
   historyVisibleAfter?: number;
   onAskInSideChat?: (quote: string) => Promise<boolean>;
   sessionId?: string;
@@ -449,6 +453,7 @@ interface MessageStreamProps {
   errorProviderDirectory?: readonly { id: string; name?: string | null; auth?: { native?: string } }[];
   sessionSource?: string | null;
   canConfigureAutoReview?: boolean;
+  canOpenPluginSettings?: boolean;
   readOnly?: boolean;
   onDiagnoseError?: (error: ErrorDiagnosisSource) => void;
   workingDir: string;
@@ -1369,10 +1374,7 @@ export function buildSubagentModelMap(messages: ChatMessage[]): Map<string, stri
   return out;
 }
 
-export function isSubagentInternalMessage(message: ChatMessage): boolean {
-  const parent = message.parentToolUseId;
-  return typeof parent === 'string' && parent.length > 0 && isSubagentParentToolUseId(parent);
-}
+export { isSubagentInternalMessage };
 
 const arraysWithoutSubagentInternal = new WeakSet<readonly ChatMessage[]>();
 
@@ -2545,11 +2547,13 @@ export function reuseGeneratedFilesRenderItems(
   cache: Map<string, GeneratedFilesRenderItemRef>,
 ): RenderItem[] {
   const seen = new Set<string>();
-  let swapped = false;
-  const next = items.map((item) => {
-    if (item.type !== 'generated_files') return item;
+  let next: RenderItem[] | undefined;
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    if (item.type !== 'generated_files') continue;
     seen.add(item.key);
     const previous = cache.get(item.key);
+    if (previous === item) continue;
     if (
       previous &&
       generatedFilesCheckKey(
@@ -2559,16 +2563,16 @@ export function reuseGeneratedFilesRenderItems(
         previous.turnSealed,
       ) === generatedFilesCheckKey(item.files, item.turnStartMs, item.turnEndMs, item.turnSealed)
     ) {
-      if (previous !== item) swapped = true;
-      return previous;
+      next ??= items.slice();
+      next[index] = previous;
+    } else {
+      cache.set(item.key, item);
     }
-    cache.set(item.key, item);
-    return item;
-  });
+  }
   for (const key of cache.keys()) {
     if (!seen.has(key)) cache.delete(key);
   }
-  return swapped ? next : items;
+  return next ?? items;
 }
 
 function collectWorkGroupClientIds(children: readonly RenderItem[]): string[] {
@@ -2736,6 +2740,7 @@ function renderWorkGroupChild(
     errorProviderDirectory?: readonly { id: string; name?: string | null; auth?: { native?: string } }[];
     sessionSource?: string | null;
     canConfigureAutoReview?: boolean;
+    canOpenPluginSettings?: boolean;
     readOnly?: boolean;
     onDiagnoseError?: (error: ErrorDiagnosisSource) => void;
     isSessionStreaming: boolean;
@@ -2793,6 +2798,7 @@ function renderWorkGroupChild(
         errorProviderDirectory={props.errorProviderDirectory}
         sessionSource={props.sessionSource}
         canConfigureAutoReview={props.canConfigureAutoReview}
+        canOpenPluginSettings={props.canOpenPluginSettings}
         readOnly={props.readOnly}
         onDiagnoseError={props.onDiagnoseError}
         sessionRunning={props.isSessionStreaming}
@@ -2821,6 +2827,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
   context,
   compact,
   companionAvatar,
+  companionContinuation = false,
   startsUnread = false,
   groupTimestamp,
   focusClientId,
@@ -2832,6 +2839,7 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
   context: WorkGroupRenderContext;
   compact: boolean;
   companionAvatar?: ReactNode;
+  companionContinuation?: boolean;
   startsUnread?: boolean;
   groupTimestamp?: number;
   focusClientId?: string | null;
@@ -2909,7 +2917,10 @@ export const WorkGroupRenderItemView = memo(function WorkGroupRenderItemView({
     <div
       key={item.key}
       data-render-item-key={item.key}
-      className="scroll-mt-20"
+      className={cn(
+        'scroll-mt-20',
+        companionContinuation && !startsUnread && groupTimestamp === undefined && '-mt-2.5',
+      )}
       data-work-row={!companionAvatar && !startsUnread && groupTimestamp === undefined && !item.teammateJournal ? '' : undefined}
       data-message-client-ids={collectWorkGroupClientIds(item.children).join(' ')}
     >
@@ -2984,10 +2995,12 @@ function sameGalleryImages(
 export function MessageStream({
   header,
   footer,
-  pendingMessages,
+  pendingMessages: tailPendingMessages,
   renderPendingMessage,
   onAskInSideChat,
   historyVisibleAfter,
+  readingLocation,
+  onResumeTimeline,
   sessionId,
   quoteDraftKey,
   sessionTitle,
@@ -2998,6 +3011,7 @@ export function MessageStream({
   errorProviderDirectory,
   sessionSource,
   canConfigureAutoReview,
+  canOpenPluginSettings,
   readOnly = false,
   onDiagnoseError,
   workingDir,
@@ -3007,7 +3021,7 @@ export function MessageStream({
   botUnreadBoundaryAt = null,
   onBotReadThrough,
   isViewVisible = true,
-  messages,
+  messages: tailMessages,
   activeErrorClientId = null,
   retryErrorClientId = null,
   onRetryError,
@@ -3020,11 +3034,11 @@ export function MessageStream({
   historyCleared = false,
   taskUpdates,
   subagentRunStatuses,
-  isSessionStreaming = false,
+  isSessionStreaming: tailStreaming = false,
   continuationTurnClientId = null,
   continuationInFlightProjectionCapability = 'unknown',
-  onLoadMore,
-  isLoadingMore,
+  onLoadMore: loadTailHistory,
+  isLoadingMore: tailLoadingMore,
   hasMoreMessages: fullHasMoreMessages,
   historyWindowHasIsland = false,
   bottomPadding,
@@ -3046,14 +3060,30 @@ export function MessageStream({
 }: MessageStreamProps) {
   const { i18n, t } = useTranslation();
   const pluginUi = usePluginUiMessageCandidates(sessionId);
-  const historyView = sessionId ? getRemoteHistoryView(sessionId) : undefined;
+  const tailView = sessionId ? getRemoteHistoryView(sessionId) : undefined;
+  const section = readingLocation && readingLocation.tail === tailView ? readingLocation.section : null;
+  const historyView = section ?? tailView;
+  const isSessionStreaming = !section && tailStreaming;
+  const [connecting, setConnecting] = useState(false);
+  const pendingMessages = section ? undefined : tailPendingMessages;
   const fullHistorySnapshot = useSyncExternalStore(
     historyView?.subscribe ?? NOOP_HISTORY_VIEW_SUBSCRIBE,
     historyView?.getSnapshot ?? NOOP_HISTORY_VIEW_SNAPSHOT,
     historyView?.getSnapshot ?? NOOP_HISTORY_VIEW_SNAPSHOT,
   );
   const historySnapshot = useMemo(() => historyAfter(fullHistorySnapshot, historyVisibleAfter), [fullHistorySnapshot, historyVisibleAfter]);
-  const hasMoreMessages = historyVisibleAfter !== undefined && historySnapshot
+  const messages = useMemo(() => section && historySnapshot
+    ? historyViewLeaves(historySnapshot.items).flatMap(item => item.type === 'messages' ? item.messages : [])
+    : tailMessages, [section, historySnapshot, tailMessages]);
+  const isLoadingMore = section ? section.isLoadingOlder() : tailLoadingMore;
+  const loadSectionHistory = useCallback(async () => {
+    if (!section || !historySnapshot?.hasMore) return false;
+    const before = section.getSnapshot().nextCursor;
+    await section.refresh(true);
+    return section.getSnapshot().nextCursor !== before;
+  }, [section, historySnapshot?.hasMore]);
+  const onLoadMore = section ? loadSectionHistory : loadTailHistory;
+  const hasMoreMessages = (section || historyVisibleAfter !== undefined) && historySnapshot
     ? historySnapshot.hasMore : fullHasMoreMessages;
   const displayMessages = useMemo(() => {
     if (!historySnapshot) return messages;
@@ -3073,14 +3103,14 @@ export function MessageStream({
   );
   const historyLiveMessages = useMemo(
     () =>
-      historyView
+      historyView && !section
         ? displayMessages.map((row) => ({
             ...row,
             id: row.id ?? row.clientId,
             createdAt: row.createdAt ?? '',
           }))
         : [],
-    [historyView, displayMessages],
+    [historyView, displayMessages, section],
   );
   const handoff = useMemo(
     () => (historySnapshot ? historyHandoff.reconcile(historySnapshot, historyLiveMessages) : null),
@@ -3106,7 +3136,7 @@ export function MessageStream({
   if (!hasOutline && canUseRawTail) readingTailRef.current = currentTail;
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const scrollKey = sessionId ? sessionScrollKey(sessionId, ownerDeviceId) : undefined;
+  const scrollKey = sessionId && !section ? sessionScrollKey(sessionId, ownerDeviceId) : undefined;
   const initialSavedScrollRef = useRef(scrollKey ? readSessionScroll(scrollKey) : undefined);
   const bookmarkInvalidatedRef = useRef(false);
   useLayoutEffect(() => {
@@ -3548,6 +3578,37 @@ export function MessageStream({
       : null),
     [simplifiedBotConversation, liveAssistantAvatar, visibleMetadataItems, botContinuationKeys],
   );
+  const automationInlineLayout = useMemo(() => {
+    const pairedKeys = new Set<string>();
+    const alignedKeys = new Set<string>();
+    if (simplifiedBotConversation || shareSelectionActive) {
+      return { active: false, pairedKeys, alignedKeys };
+    }
+    const isWorkRow = (index: number): boolean => {
+      const candidate = visibleRenderItems[index];
+      if (!candidate || candidate.type !== 'work_group') return false;
+      return (
+        botUnreadBoundaryKey !== candidate.key &&
+        botTimeGroupsByRow.get(candidate.key) === undefined &&
+        !candidate.teammateJournal
+      );
+    };
+    for (let i = 0; i < visibleRenderItems.length; i++) {
+      const candidate = visibleRenderItems[i];
+      if (
+        candidate.type === 'message' &&
+        candidate.message.role === 'user' &&
+        isRealAutomationOrigin(candidate.message.automationOrigin) &&
+        isWorkRow(i + 1)
+      ) {
+        pairedKeys.add(candidate.key);
+        if (isWorkRow(i - 1) || isWorkRow(i + 3)) {
+          alignedKeys.add(candidate.key);
+        }
+      }
+    }
+    return { active: pairedKeys.size > 0, pairedKeys, alignedKeys };
+  }, [simplifiedBotConversation, shareSelectionActive, visibleRenderItems, botUnreadBoundaryKey, botTimeGroupsByRow]);
 
   const floorViewId = useMemo(() => `floor-${++floorViewSeq}`, []);
   useEffect(() => {
@@ -4765,7 +4826,7 @@ export function MessageStream({
   const [unreadKeys, setUnreadKeys] = useState<ReadonlySet<string>>(NO_UNREAD_KEYS);
   const unreadCount = unreadKeys.size;
   useEffect(() => {
-    if (!onBotReadThrough || !historyLoaded || !isNearBottom || isSessionStreaming) return;
+    if (section || !onBotReadThrough || !historyLoaded || !isNearBottom || isSessionStreaming) return;
     const acknowledge = () => {
       if (restoringRef.current || document.visibilityState !== 'visible' || !document.hasFocus() || !isNearBottomRef.current) return;
       const at = latestSettledAssistantMs(allRenderItems);
@@ -4779,7 +4840,7 @@ export function MessageStream({
       window.removeEventListener('focus', acknowledge);
       document.removeEventListener('visibilitychange', acknowledge);
     };
-  }, [onBotReadThrough, historyLoaded, isNearBottom, isSessionStreaming, allRenderItems]);
+  }, [section, onBotReadThrough, historyLoaded, isNearBottom, isSessionStreaming, allRenderItems]);
   const prevMessageIdsRef = useRef<Set<string>>(new Set());
 
   const unpinAutoFollowForUserUpIntent = useCallback(() => {
@@ -5408,6 +5469,7 @@ export function MessageStream({
   useLayoutEffect(() => {
     if (prevFollowLatestRequestKeyRef.current === followLatestRequestKey) return;
     prevFollowLatestRequestKeyRef.current = followLatestRequestKey;
+    if (section) void onResumeTimeline?.();
     explicitBottomOverrideKeyRef.current = latestTurnReplyKeyRef.current;
     if (typeof turnTopAnchoredKeyRef !== 'undefined') {
       turnTopAnchoredKeyRef.current = null;
@@ -5439,6 +5501,8 @@ export function MessageStream({
     focusMessageClientId,
     focusMessageRequestId,
     followLatestRequestKey,
+    section,
+    onResumeTimeline,
     pinToBottom,
   ]);
 
@@ -6468,6 +6532,7 @@ export function MessageStream({
       errorProviderDirectory,
       sessionSource,
       canConfigureAutoReview,
+      canOpenPluginSettings,
       readOnly,
       onDiagnoseError,
       isSessionStreaming,
@@ -6494,6 +6559,7 @@ export function MessageStream({
       errorProviderDirectory,
       sessionSource,
       canConfigureAutoReview,
+      canOpenPluginSettings,
       readOnly,
       onDiagnoseError,
       isSessionStreaming,
@@ -6639,6 +6705,7 @@ export function MessageStream({
                     <div
                   ref={itemsRef}
                   data-share-selection-active={shareSelectionActive ? '' : undefined}
+                  data-automation-inline-layout={automationInlineLayout.active ? '' : undefined}
                   className={cn(
                     'msg-stream-items flex flex-col gap-3.5',
                     shareSelectionActive && 'pl-10',
@@ -6783,6 +6850,7 @@ export function MessageStream({
                           groupTimestamp={botTimeGroupsByRow.get(item.key)}
                           compact={false}
                           companionAvatar={simplifiedBotConversation ? botAvatarFor(item.key) : undefined}
+                          companionContinuation={simplifiedBotConversation && botContinuationKeys.has(item.key)}
                         />
                       );
                     }
@@ -6895,6 +6963,7 @@ export function MessageStream({
                         starterOptionsLocked={Boolean(lastUserMessageClientId)}
                         sessionSource={sessionSource}
                         canConfigureAutoReview={canConfigureAutoReview}
+                        canOpenPluginSettings={canOpenPluginSettings}
                         readOnly={readOnly}
                         onDiagnoseError={onDiagnoseError}
                         askUserFollowUpEntry={
@@ -6927,12 +6996,18 @@ export function MessageStream({
                           ? undefined
                           : botTimeGroupsByRow.get(item.key);
                       const startsUnread = botUnreadBoundaryKey === item.key;
+                      const continued = botContinuationKeys.has(item.key) && !startsUnread && groupTimestamp === undefined;
                       return (
                         <div
                           key={item.key}
                           data-render-item-key={item.key}
                           data-message-client-id={msg.clientId}
-                          className={cn('scroll-mt-20 rounded-xl', CHAT_MESSAGE_LOCATE_TRANSITION_CLASS, highlightClass)}
+                          className={cn(
+                            'scroll-mt-20 rounded-xl',
+                            continued && '-mt-2.5',
+                            CHAT_MESSAGE_LOCATE_TRANSITION_CLASS,
+                            highlightClass,
+                          )}
                         >
                           {startsUnread || groupTimestamp !== undefined ? (
                             <BotMessageTimelineHeader startsUnread={startsUnread} groupTimestamp={groupTimestamp} />
@@ -6955,6 +7030,8 @@ export function MessageStream({
                         key={item.key}
                         data-render-item-key={item.key}
                         data-message-client-id={msg.clientId}
+                        data-automation-pair={automationInlineLayout.pairedKeys.has(item.key) ? '' : undefined}
+                        data-automation-pair-aligned={automationInlineLayout.alignedKeys.has(item.key) ? '' : undefined}
                         {...shareAttributes}
                         className={cn(
                           'scroll-mt-20 rounded-xl', CHAT_MESSAGE_LOCATE_TRANSITION_CLASS,
@@ -6976,7 +7053,26 @@ export function MessageStream({
                 </div>
                   )}</MessageViewport>
                 </GeneratedImagesShownOutsideContext.Provider>
-                {footer ? (
+                {section && onResumeTimeline && (
+                  <div className="flex items-center justify-center gap-2 border-t border-border py-2" data-history-gap>
+                    <Button variant="secondary" tone="quiet" size="sm" loading={connecting} onClick={async () => {
+                      const anchor = messages.at(-1);
+                      if (!anchor) return;
+                      setConnecting(true);
+                      try {
+                        await onResumeTimeline(anchor);
+                      } catch {
+                        toast.error(t('ccAgent.search.jumpFailed'));
+                      } finally {
+                        setConnecting(false);
+                      }
+                    }}>{t('chat.loadFollowingMessages')}</Button>
+                    <Button variant="secondary" tone="quiet" size="sm" onClick={() => void onResumeTimeline()}>
+                      {t('chat.jumpToBottom')}
+                    </Button>
+                  </div>
+                )}
+                {!section && footer ? (
                   <div className="mt-3.5" data-message-stream-footer>{footer}</div>
                 ) : null}
               </div>
@@ -6985,13 +7081,13 @@ export function MessageStream({
             <NewMessageIndicator
               visible={!isNearBottom && unreadCount > 0}
               count={unreadCount}
-              onClick={scrollToBottomSmooth}
+              onClick={section ? () => void onResumeTimeline?.() : scrollToBottomSmooth}
               bottomOffset={indicatorBottomOffset}
             />
 
             <JumpToBottomChip
               visible={(showJumpDown || isTurnTopAnchored) && unreadCount === 0 && !isNearBottom}
-              onClick={scrollToBottomSmooth}
+              onClick={section ? () => void onResumeTimeline?.() : scrollToBottomSmooth}
               bottomOffset={indicatorBottomOffset}
             />
 
@@ -7036,7 +7132,7 @@ export function withAssistantAvatar(
       className="flex items-start gap-2.5"
       {...(renderItemKey ? { 'data-render-item-key': renderItemKey } : {})}
     >
-      <span className="mt-0.5 shrink-0">{avatar}</span>
+      <span className="mt-0.5 inline-flex shrink-0">{avatar}</span>
       <div className="min-w-0 flex-1">{bubble}</div>
     </div>
   );
@@ -7071,6 +7167,7 @@ const MessageItem = memo(function MessageItem({
   starterOptionsLocked,
   sessionSource,
   canConfigureAutoReview,
+  canOpenPluginSettings,
   readOnly = false,
   onDiagnoseError,
   askUserFollowUpEntry,
@@ -7106,6 +7203,7 @@ const MessageItem = memo(function MessageItem({
   starterOptionsLocked?: boolean;
   sessionSource?: string | null;
   canConfigureAutoReview?: boolean;
+  canOpenPluginSettings?: boolean;
   readOnly?: boolean;
   onDiagnoseError?: (error: ErrorDiagnosisSource) => void;
   askUserFollowUpEntry?: AskUserFollowUpEntry | null;
@@ -7312,6 +7410,7 @@ const MessageItem = memo(function MessageItem({
           outputLimit={message.outputLimit}
           sessionSource={sessionSource}
           canConfigureAutoReview={canConfigureAutoReview}
+          canOpenPluginSettings={canOpenPluginSettings}
           onDiagnose={onDiagnoseError}
           onRetry={onRetryError}
           onReselectFailedModel={onReselectFailedModel}

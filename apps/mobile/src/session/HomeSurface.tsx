@@ -29,6 +29,7 @@ import { readTeammateTasks } from './readTeammateTasks';
 import { deviceDisplayName } from '@/device-link/deviceName';
 import { MountOnFirstOpen } from './MountOnFirstOpen';
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent } from '@/auth/authOwnerGeneration';
+import { getSelfHostedRelayRouteGeneration } from '@/device-link/selfHostedRelayRouting';
 import { TaskTagDots } from '@/session/TaskTags';
 import { ResidentHomeList, useResidentHomeList } from './ResidentHomeList';
 import { HomeNewTaskButton } from './HomeNewTaskButton';
@@ -731,6 +732,8 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   const projectAliases = useRemoteProjectAliases();
   const syncInFlightRef = useRef<Promise<void> | null>(null);
   const syncQueuedRef = useRef<{ visible?: boolean } | null>(null);
+  const homeCacheDirectoryRef = useRef<ReadonlySet<string> | 'waiting' | null>('waiting');
+  const pendingHomeCacheRestoreRef = useRef<(() => void) | null>(null);
   const loadHomeRef = useRef<(options?: { visible?: boolean }) => Promise<void>>(async () => undefined);
   const homeLiveActivityIndexRef = useRef(new Map<string, RemoteSessionLiveActivity>());
   const devicesRef = useRef<DeviceView[]>([]);
@@ -893,7 +896,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     snoozeSessionTarget, confirmSnooze, closeSnooze, handleSnoozeClosed,
     actionSheetSession,
     actionSheetContext,
-    allowMenuAiRename, allowMenuFork, aiRenameBusy, generateAiRename,
+    allowMenuAiRename, allowMenuFork, allowMenuMarkUnread, aiRenameBusy, generateAiRename,
     archiveSession,
     closeRenameSession,
     confirmRenameSession,
@@ -1057,6 +1060,8 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   useLayoutEffect(() => {
     syncInFlightRef.current = null;
     syncQueuedRef.current = null;
+    homeCacheDirectoryRef.current = 'waiting';
+    pendingHomeCacheRestoreRef.current = null;
     devicesRef.current = [];
     homeSyncTargetDeviceIdsRef.current.clear();
     homeListOwnedDeviceIdsRef.current.clear();
@@ -1689,6 +1694,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     }
 
     const fullReloadRequestAtStart = homeFullReloadOnFocusRef.current;
+    homeCacheDirectoryRef.current = null;
     const rawTask = (async () => {
       setError(null);
       const presenceEpochAtFetchStart = presenceFreshnessRef.current.epoch;
@@ -1833,6 +1839,9 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
           homeDeviceRosterPublisher.claim(accountGenerationAtStart, HOME_LIST_SUBSCRIPTION_OWNER);
         }
         setDevices(nextDevices);
+        if (directoryComplete && res.accountDirectory === true) {
+          homeCacheDirectoryRef.current = new Set(listedDevices.map(device => device.deviceId));
+        }
         if (!staleDirectory) {
           lastSyncedAtRef.current = now;
           setLastSyncedAt(now);
@@ -1874,6 +1883,11 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
         if (queued) {
           syncQueuedRef.current = null;
           void loadHomeRef.current(queued);
+        }
+        if (!syncInFlightRef.current) {
+          const restore = pendingHomeCacheRestoreRef.current;
+          pendingHomeCacheRestoreRef.current = null;
+          restore?.();
         }
       });
 
@@ -1931,29 +1945,59 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     };
     const offOfflineIntents = subscribeMobileOfflineInboxIntents(replayReadyDevices);
     void hydrateMobileOfflineInboxIntents(homeCacheUserId).then(replayReadyDevices);
+    const owner = getMobileAuthOwner();
+    const route = getSelfHostedRelayRouteGeneration();
+    const roster = rosterVersionRef.current;
+    const sameScope = () => homeAccountGenerationRef.current === expectedAccountGeneration
+      && isMobileAuthOwnerCurrent(owner) && route === getSelfHostedRelayRouteGeneration()
+      && roster === rosterVersionRef.current;
     const read = startBoundedStartupRead(
       getCachedHomeListState(homeCacheUserId),
       { devices: [], displayOrder: null },
     );
-    const applySnapshot = async (snapshot: Awaited<ReturnType<typeof getCachedHomeListState>>) => {
-      await syncInFlightRef.current;
-      if (
-        cancelled
-        || homeAccountGenerationRef.current !== expectedAccountGeneration
-        || lastSyncedAtRef.current !== null
-      ) return;
-      setDisplayOrderSeed(snapshot.displayOrder);
+    const applySnapshot = (snapshot: Awaited<ReturnType<typeof getCachedHomeListState>>, late: boolean) => {
+      if (cancelled || !sameScope()) return;
+      const directory = homeCacheDirectoryRef.current;
+      const allowed = new Map<string, string>();
+      if (late) {
+        if (syncInFlightRef.current || directory === 'waiting') {
+          pendingHomeCacheRestoreRef.current = () => applySnapshot(snapshot, true);
+          return;
+        }
+        if (!directory || deviceRosterStateRef.current !== 'complete'
+          || !homeDeviceRosterPublisher.canPublish(expectedAccountGeneration, HOME_LIST_SUBSCRIPTION_OWNER,
+            deviceRosterStateRef.current, devicesRef.current.length).publishIdentity
+          || observeDirectoryBudgetExpiry(directoryBudgetRef.current)) return;
+        for (const item of toDeviceListItems(devicesRef.current, Date.now(), revokedDevicesStore.getSnapshot())) {
+          if (directory.has(item.device.deviceId) && (item.canOpen || deviceMirrorCleanupDisposition(item.state) === 'soft')) {
+            allowed.set(item.device.deviceId, item.device.name);
+          }
+        }
+      } else {
+        setDisplayOrderSeed(snapshot.displayOrder);
+      }
+      let restored = false;
       for (const device of snapshot.devices) {
+        const name = late ? allowed.get(device.deviceId) : device.deviceName;
+        if (name === undefined) continue;
+        const added = remoteSessionStore.hydrateDeviceSessionsIfEmpty(device.deviceId, name, device.sessions);
+        if (late && !added) continue;
         if (device.projectAliases) hydrateRemoteProjectAliases(homeCacheUserId, device.deviceId, device.projectAliases);
-        remoteSessionStore.hydrateDeviceSessionsIfEmpty(device.deviceId, device.deviceName, device.sessions);
+        restored ||= added;
+      }
+      if (late && restored) {
+        scheduleHomeListSnapshotPersist(homeCacheUserId, () => remoteSessionStore.getSessions());
       }
     };
     void read.initial
-      .then(async (initial) => {
-        await applySnapshot(initial.value);
-        if (initial.timedOut) void read.completion.then((late) => {
-          if (late.ok) void applySnapshot(late.value);
-        });
+      .then((initial) => {
+        if (!initial.timedOut) {
+          applySnapshot(initial.value, homeCacheDirectoryRef.current !== 'waiting');
+          return;
+        }
+        void read.completion.then((late) => {
+          if (late.ok) applySnapshot(late.value, true);
+        }).catch(() => undefined);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -1963,9 +2007,10 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       });
     return () => {
       cancelled = true;
+      pendingHomeCacheRestoreRef.current = null;
       offOfflineIntents();
     };
-  }, [accountGeneration, homeCacheUserId, triggerOfflineInboxReplayForDevice, updateDeviceConnectionState]);
+  }, [HOME_LIST_SUBSCRIPTION_OWNER, accountGeneration, homeCacheUserId, triggerOfflineInboxReplayForDevice, updateDeviceConnectionState]);
 
   useEffect(() => {
     let cancelled = false;
@@ -5366,6 +5411,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       <MountOnFirstOpen open={actionSheetSession !== null}>{() => <SessionOptionsPresenter
         allowAiRename={allowMenuAiRename}
         allowFork={allowMenuFork}
+        allowMarkUnread={allowMenuMarkUnread}
         inboxMode={sessionOptionsInboxMode(taskListMode === 'inbox', actionSheetContext)}
         session={actionSheetSession}
         onAction={handleSessionSheetAction}

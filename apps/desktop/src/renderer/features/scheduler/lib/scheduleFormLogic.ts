@@ -785,7 +785,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
   else if (form.modelAgentKind && form.model.trim()) base.effort = undefined;
   if (form.agentKind === 'codex' || form.agentKind === 'pi') base.fastMode = form.fastMode;
   if (form.pluginEngine) {
-    const pluginDeviceId = form.pluginEngine.deviceId?.trim() || undefined;
+    const pluginDeviceId = form.pluginEngine.deviceId?.trim() || '';
     return {
       ...base,
       agentKind: 'acp',
@@ -794,7 +794,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
       providerId: form.pluginEngine.providerId,
       effort: form.pluginEngine.effort,
       fastMode: false,
-      agentDeviceId: pluginDeviceId,
+      agentDeviceId: pluginDeviceId || undefined,
       modelAgentDeviceId: pluginDeviceId,
     };
   }

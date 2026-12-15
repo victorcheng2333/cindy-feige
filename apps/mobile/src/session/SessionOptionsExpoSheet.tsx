@@ -1,5 +1,5 @@
 import { sessionAllowsProjectMove, useSessionProjectMoveSheet } from './SessionProjectMoveSheet';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Platform, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { Button, HStack, Image, Rectangle, RNHostView, Text, ZStack } from '@expo/ui/swift-ui';
@@ -22,8 +22,8 @@ import { NativeTagSwatch, NativeTaskTagsExpanded } from './TaskTagsNative';
 import { TAG_SWATCH, taskTagsPageTitle, useTaskTagsNativePage } from './taskTagsNativePage';
 import { SessionActionSheet, type SessionCopyLinkAction } from './SessionActionSheet';
 import { SessionContextHeader } from './SessionContextHeader';
-import { writeClipboardText } from './messageActions';
-import { buildMobileSessionDeepLink } from './sessionLinks';
+import { copyMessageText } from './messageActions';
+import { sessionMenuCopyLink } from './sessionMenu';
 import type { RemoteSession } from './types';
 import { buildSessionActionMenu, type SessionSwipeAction } from './swipeRowRegistry';
 import { useTheme, iconSize } from '@/theme';
@@ -33,6 +33,7 @@ type SessionOptionsProps = {
   inboxMode?: boolean;
   allowAiRename?: boolean;
   allowFork?: boolean;
+  allowMarkUnread?: boolean;
   onAction(action: SessionSwipeAction): void;
   onMove?(): void;
   onOpenSharing?(): void;
@@ -44,30 +45,38 @@ type SessionOptionsProps = {
   visible: boolean;
 };
 
-export function SessionOptionsPresenter(props: SessionOptionsProps) {
-  const { t } = useTranslation();
-  const { session, visible } = props;
-  const link = visible && session && !props.sharingOnly ? buildMobileSessionDeepLink(session.id, { session }) : null;
-  const [copyFeedback, setCopyFeedback] = useState<'linkCopied' | 'copyFailed' | null>(null);
-  const copyRequest = useRef(0);
-  useEffect(() => {
-    setCopyFeedback(null);
-    return () => { copyRequest.current += 1; };
-  }, [link]);
+type SessionOptionsSheetProps = SessionOptionsProps & {
+  copyLink?: SessionCopyLinkAction;
+};
 
-  const copyLink: SessionCopyLinkAction | undefined = link ? {
-    label: t(`session.menu.${copyFeedback ?? 'copyLinkAction'}`),
+export function SessionOptionsPresenter(props: SessionOptionsProps) {
+  const { session, sharingOnly, visible } = props;
+  const { t } = useTranslation();
+  const [copyFeedback, setCopyFeedback] = useState<{ session: RemoteSession; copied: boolean } | null>(null);
+  const copyRequest = useRef(0);
+  useEffect(() => () => { copyRequest.current += 1; }, [session, visible]);
+  useEffect(() => {
+    if (!copyFeedback) return;
+    if (!visible || copyFeedback.session !== session) {
+      setCopyFeedback(null);
+      return;
+    }
+    const timer = setTimeout(() => setCopyFeedback(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copyFeedback, session, visible]);
+
+  const copyLink: SessionCopyLinkAction | undefined = session && !sharingOnly ? {
+    label: copyFeedback?.session === session
+      ? t(copyFeedback.copied ? 'session.menu.linkCopied' : 'session.menu.copyFailed')
+      : t('session.menu.copyLinkAction'),
     onPress: async () => {
       const request = ++copyRequest.current;
-      try {
-        await writeClipboardText(link);
-        if (request === copyRequest.current) setCopyFeedback('linkCopied');
-      } catch {
-        if (request === copyRequest.current) setCopyFeedback('copyFailed');
+      const result = await copyMessageText(sessionMenuCopyLink(session));
+      if (request === copyRequest.current) {
+        setCopyFeedback({ session, copied: result === 'copied' });
       }
     },
   } : undefined;
-
   const move = useSessionProjectMoveSheet();
   const onMove = !props.sharingOnly && sessionAllowsProjectMove(props.session)
     ? () => move.open(props.session!, props.onClose) : undefined;
@@ -166,8 +175,9 @@ function SessionOptionsExpoSheet({
   inboxMode = false,
   allowAiRename,
   allowFork,
-  onAction,
+  allowMarkUnread,
   copyLink,
+  onAction,
   onMove,
   onOpenSharing,
   sharingOnly = false,
@@ -176,7 +186,7 @@ function SessionOptionsExpoSheet({
   pinnedAt,
   status,
   visible,
-}: SessionOptionsProps & { copyLink?: SessionCopyLinkAction }) {
+}: SessionOptionsSheetProps) {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const [tagsExpanded, setTagsExpanded] = useState(false);
@@ -184,7 +194,7 @@ function SessionOptionsExpoSheet({
   useEffect(() => {
     if (!visible) setTagsExpanded(false);
   }, [visible]);
-  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined, allowAiRename, allowFork);
+  const menu = sharingOnly ? [] : buildSessionActionMenu(pinnedAt, status, inboxMode ? session ?? undefined : undefined, allowAiRename, allowFork, allowMarkUnread);
   const regular = menu.filter(
     (item) => !item.destructive && item.action !== 'archive' && item.action !== 'restore',
   );
@@ -216,17 +226,20 @@ function SessionOptionsExpoSheet({
       {!tagsExpanded ? (
         <Section>
           {regular.map((item) => (
-            <ComposerNativeRow
-              key={item.action}
-              title={item.label}
-              onPress={() => onAction(item.action)}
-              testID={`home.sessionActions.${item.action}`}
-            />
+            <Fragment key={item.action}>
+              {copyLink && (item.action === 'pin' || item.action === 'unpin') ? (
+                <ComposerNativeRow title={copyLink.label}
+                  onPress={copyLink.onPress} testID="home.sessionActions.copyLink" />
+              ) : null}
+              <ComposerNativeRow
+                title={item.label}
+                onPress={() => onAction(item.action)}
+                testID={`home.sessionActions.${item.action}`}
+              />
+            </Fragment>
           ))}
           {onMove ? <ComposerNativeRow title={t('session.menu.moveToProject')}
             onPress={onMove} testID="home.sessionActions.move" /> : null}
-          {copyLink ? <ComposerNativeRow title={copyLink.label}
-            onPress={copyLink.onPress} testID="home.sessionActions.copyLink" /> : null}
           {onOpenSharing ? <ComposerNativeRow title={t('sharedTask.title')}
             onPress={onOpenSharing} testID="session.sharingButton" /> : null}
         </Section>

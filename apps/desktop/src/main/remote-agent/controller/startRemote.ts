@@ -64,6 +64,7 @@ import {
   describeStartupMcpError,
   normalizedStartupMcpError,
   startupMcpErrorMessage,
+  startupMcpFailureFields,
   unreadyStartupMcpServers,
 } from '../execMcpHandshake';
 import { MCP_PREWARM_PATH, prewarmedHandshakes, prewarmStartupMcp } from '../mcpStartupPrewarm';
@@ -97,6 +98,7 @@ import type { ManagedSkillOverlay } from './managedSkillOverlay';
 import { createReverseHttpRouter, type LocalMcpTarget } from './router';
 import { RemoteAgentPoller, RemoteAgentRemoteError, RemoteAgentRunClient, type RemoteAgentInvoke } from './runClient';
 import { ClaudeToolApproval } from './claudeToolApproval';
+import type { RemoteSendHop } from '../sendDiagnostics';
 import { isSharedTaskAuthorizationDenied } from './poller';
 
 const stoppedReconnectOffers = new WeakMap<RemoteAgentRemoteError, () => void>();
@@ -180,6 +182,7 @@ export interface StartRemoteAgentDeps {
   onRunEnded?(runId: string, nativeId: string): boolean;
   onReadRestored?(runId: string): void;
   recoverSharedReconnect?: boolean;
+  sendDiagnosticHop?: RemoteSendHop;
   startupSignal?: AbortSignal;
   assertStartupCurrent?(): void;
   onStartupOpenRequest?(): void;
@@ -1114,7 +1117,7 @@ async function prepareAndStartRemoteAgentSession(
         const current = () => isCurrent() && opened;
         if (current()) await deps.reconnectAuthorization?.(current, options);
       },
-    }, deps.newId, deps.log);
+    }, deps.newId, deps.log, deps.sendDiagnosticHop);
     if (stateNow() === 'closed') throw new Error('[REMOTE_AGENT_EXPIRED] The task has ended on this computer.');
     active = client;
     latestRunId = client.runId;
@@ -1143,12 +1146,14 @@ async function prepareAndStartRemoteAgentSession(
         }, started.model);
       }
       const applicationMcp = payload.options.localApplication?.mcpName;
-      const unreadyMcp = pluginEngine ? unreadyStartupMcpServers(startupHandshakes.finish(), applicationMcp) : [];
+      const handshakes = pluginEngine ? startupHandshakes.finish() : {};
+      const unreadyMcp = pluginEngine ? unreadyStartupMcpServers(handshakes, applicationMcp) : [];
       if (unreadyMcp.length) {
         deps.log?.warn('remote agent: rejecting started plugin engine run without its MCP tools connected', {
           runId: client.runId,
-          ...(applicationMcp ? {} : { execReady: !unreadyMcp.includes('cindy_exec') }),
-          unreadyServers: unreadyMcp.length,
+          side: 'controller',
+          resumeRequested: !!expectedResume,
+          ...startupMcpFailureFields(handshakes, unreadyMcp, applicationMcp),
         });
         if (active === client) active = null;
         await closeStartedRun(client).catch(() => undefined);
@@ -1636,6 +1641,7 @@ async function prepareAndStartRemoteAgentSession(
       firstStarted = started;
       controller = createRemoteAgentHandle({
         link,
+        sendDiagnosticHop: deps.sendDiagnosticHop,
         started,
         runtimeSelectionDeviceId: deps.runtimeSelectionDeviceId,
         sharedReconnectSendEvidence: () => {

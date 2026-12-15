@@ -20,7 +20,7 @@ const declaration = (name: string) => find(source, (node): node is ts.FunctionDe
 it('keeps the quote flag of a plugin task message only when the host recognises the plugin form', () => {
   const dispatch = find(source, (node): node is ts.PropertyAssignment =>
     ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === 'dispatch'
-    && ts.isArrowFunction(node.initializer) && node.initializer.parameters.length === 9);
+    && ts.isArrowFunction(node.initializer) && node.initializer.parameters.length === 10);
   expect(dispatch).toHaveLength(1);
   const text = dispatch[0]!.initializer.getText(source);
   expect(text).toMatch(/const quotesEncoded = options\?\.quotesEncoded === true && isPluginQuotedMessage\(text\);/);

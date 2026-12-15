@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentEvent } from '@cindy/maker-core';
 import type { MessageSourceSendToSessionHint } from '@cindy/maker-shared/message-source';
+import type { AgentInputQueuedMessage } from '../../shared/agentInputQueue.js';
+import { isIndependentSchedulerOrigin } from './queuedInputOrigin.js';
 import { isSilencedSchedulerTurn } from '../scheduler-host/silent-output.js';
 
 export type TurnNotificationMode = 'notify' | 'silent';
@@ -97,6 +99,7 @@ export interface TurnNotificationRegistry {
 }
 
 export interface TurnNotificationRegistryOptions {
+  pendingQueue?: (sessionId: string) => readonly Pick<AgentInputQueuedMessage, 'clientId' | 'silent' | 'origin'>[];
   createToken?: () => string;
   isProjectKeyMuted?: (projectKey: string) => boolean;
 }
@@ -110,6 +113,8 @@ export function createTurnNotificationRegistry(
       : (optionsOrCreateToken?.createToken ?? (() => `silent-turn:${randomUUID()}`));
   const isProjectKeyMuted =
     typeof optionsOrCreateToken === 'object' ? optionsOrCreateToken?.isProjectKeyMuted : undefined;
+  const pendingQueue = typeof optionsOrCreateToken === 'object' ? optionsOrCreateToken.pendingQueue : undefined;
+  const continuations = new Map<string, { clientId: string; policy: QuietTurnArchivePolicy }>();
   const records = new Map<string, TurnNotificationRecord>();
   const listeners = new Set<(event: TurnNotificationChangeEvent) => void>();
 
@@ -141,6 +146,10 @@ export function createTurnNotificationRegistry(
         records.set(sessionId, preserved);
         return preserved;
       }
+      const next = continuations.get(sessionId);
+      continuations.delete(sessionId);
+      const quietArchive = input.quietArchive ?? (input.mode === 'silent' && input.presetSilent &&
+        next && next.clientId === input.clientId ? next.policy : undefined);
       const wasSilent = existing ? resolveMode(existing) === 'silent' : false;
       const projectKey = input.projectKey !== undefined ? input.projectKey : existing?.projectKey;
       const record: TurnNotificationRecord = {
@@ -152,7 +161,7 @@ export function createTurnNotificationRegistry(
         turnToken: createToken(),
         ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
         ...(input.turnGeneration !== undefined ? { turnGeneration: input.turnGeneration } : {}),
-        ...(input.quietArchive ? { quietArchive: { ...input.quietArchive } } : {}),
+        ...(quietArchive ? { quietArchive: { ...quietArchive } } : {}),
       };
       records.set(sessionId, record);
       const nowSilent = resolveMode(record) === 'silent';
@@ -195,6 +204,7 @@ export function createTurnNotificationRegistry(
     },
 
     setMode(sessionId, mode) {
+      if (mode === 'notify') continuations.delete(sessionId);
       const existing = records.get(sessionId);
       if (existing) {
         const before = resolveMode(existing);
@@ -227,6 +237,7 @@ export function createTurnNotificationRegistry(
     },
 
     onUserAction(sessionId) {
+      continuations.delete(sessionId);
       const existing = records.get(sessionId);
       if (!existing) return;
       const wasSilent = resolveMode(existing) === 'silent';
@@ -240,6 +251,7 @@ export function createTurnNotificationRegistry(
     },
 
     noteUserInteraction(sessionId) {
+      continuations.delete(sessionId);
       const record = records.get(sessionId);
       if (!record?.presetSilent) return false;
       record.quietArchive = undefined;
@@ -282,16 +294,25 @@ export function createTurnNotificationRegistry(
       }
       records.delete(sessionId);
       const silenced = outcome === 'done' && resolveMode(record) === 'silent';
+      let quietArchive = silenced ? record.quietArchive : undefined;
+      const queue = quietArchive && pendingQueue?.(sessionId);
+      if (quietArchive && queue?.length) {
+        if (queue.every(item => item.silent && isIndependentSchedulerOrigin(item.origin))) {
+          continuations.set(sessionId, { clientId: queue[0].clientId, policy: quietArchive });
+        }
+        quietArchive = undefined;
+      }
       emit({ type: 'settled', sessionId, turnToken: record.turnToken, silenced });
       return {
         silenced,
         presetSilent: record.presetSilent,
         turnToken: record.turnToken,
-        ...(silenced && record.quietArchive ? { quietArchive: record.quietArchive } : {}),
+        ...(quietArchive ? { quietArchive } : {}),
       };
     },
 
     clearSession(sessionId) {
+      continuations.delete(sessionId);
       const record = records.get(sessionId);
       if (!record) return;
       records.delete(sessionId);
@@ -299,6 +320,7 @@ export function createTurnNotificationRegistry(
     },
 
     clearAll() {
+      continuations.clear();
       const prev = [...records.values()];
       records.clear();
       for (const record of prev) {

@@ -149,7 +149,17 @@ export function dismissSessionInteractionNotifications(sessionId: string, device
   }
 }
 type NotifiedReply = { eventId: string } | { fallbackSentAt: number };
+const MAX_NOTIFIED_DEDUP_KEYS = 2048;
 const notifiedReplies = new Map<string, NotifiedReply>();
+function rememberBoundedMapEntry<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_NOTIFIED_DEDUP_KEYS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 interface NotifiedAlert {
   id: string;
   order: { source: 'turn' | 'delivery'; value: number };
@@ -225,7 +235,7 @@ function rememberJoinedSender(key: string, anchorId: string, senderId: number | 
   senders.add(senderId);
   const next = current.slice();
   next[index] = { ...alert, senders };
-  notifiedAlerts.set(key, next);
+  rememberBoundedMapEntry(notifiedAlerts, key, next);
 }
 
 function anchorIdForAlert(alert: NotifiedAlert): string {
@@ -350,7 +360,11 @@ function rememberAlert(
   const next = newerAt === -1
     ? [...current, entry]
     : [...current.slice(0, newerAt), entry, ...current.slice(newerAt)];
-  notifiedAlerts.set(key, next.length > NOTIFIED_ALERTS_PER_KEY ? next.slice(-NOTIFIED_ALERTS_PER_KEY) : next);
+  rememberBoundedMapEntry(
+    notifiedAlerts,
+    key,
+    next.length > NOTIFIED_ALERTS_PER_KEY ? next.slice(-NOTIFIED_ALERTS_PER_KEY) : next,
+  );
 }
 
 function wasReplyNotified(key: string, eventId: string | undefined): boolean {
@@ -360,7 +374,7 @@ function wasReplyNotified(key: string, eventId: string | undefined): boolean {
   if ('eventId' in notified) return notified.eventId === eventId;
   const startedAt = /^turn:(\d+):\d+$/.exec(eventId)?.[1];
   if (startedAt && Number(startedAt) < notified.fallbackSentAt) {
-    notifiedReplies.set(key, { eventId });
+    rememberBoundedMapEntry(notifiedReplies, key, { eventId });
     return true;
   }
   return false;
@@ -605,7 +619,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
               body: donePreviewBody,
             });
             if (kind === 'done' && accepted && !remoteDeviceId) {
-              notifiedReplies.set(desktopKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
+              rememberBoundedMapEntry(notifiedReplies, desktopKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
             } else if (accepted && kind !== 'done' && usableAlertEventId && usableAlertOrder && alertArrivedAt !== undefined) {
               rememberAlert(desktopKey, usableAlertEventId, usableAlertOrder, alertArrivedAt, alertSenderId, kind);
             }
@@ -653,7 +667,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
               ...(markAttention ? {} : { muteExempt: true }),
             });
             if (kind === 'done' && accepted) {
-              notifiedReplies.set(mobileKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
+              rememberBoundedMapEntry(notifiedReplies, mobileKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
             }
           } catch (err) {
             log.warn('[notification] mobile reply notification failed (non-fatal)', err);
@@ -670,7 +684,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
                 body: donePreviewBody,
               });
               if (accepted) {
-                notifiedReplies.set(feishuKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
+                rememberBoundedMapEntry(notifiedReplies, feishuKey, eventId ? { eventId } : { fallbackSentAt: Date.now() });
               }
             } finally {
               pendingFeishuReplies.delete(pendingKey);

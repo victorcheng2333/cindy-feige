@@ -73,7 +73,7 @@ export const HOME_SESSION_SINGLE_LINE_ROW_HEIGHT = 52;
 export const HOME_PROJECT_ROW_MIN_HEIGHT = 48;
 export const HOME_GROUP_CHEVRON_SIZE = iconSize.md;
 export const HOME_GROUP_ICON_SIZE = iconSize.lg;
-export const SESSION_ROW_LONG_PRESS_MS = 400;
+export { SESSION_ROW_LONG_PRESS_MS } from './sessionRowGestures';
 export function SessionStatusMark({
   identityIcon,
   identityIconKind,

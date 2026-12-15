@@ -3,14 +3,11 @@ vi.mock('@/session/SessionProjectMoveSheet', () => ({
   sessionAllowsProjectMove: () => false,
   useSessionProjectMoveSheet: () => ({ open: vi.fn(), parentClosed: vi.fn(), sheet: null }),
 }));
-vi.mock('@/session/messageActions', () => ({
-  writeClipboardText: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('@/session/SessionContextHeader', () => ({
   SessionContextHeader: () => null,
 }));
-import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createElement, type ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 vi.mock('@/session/TaskTags', () => ({ TaskMenuHeading: () => null, TaskTagsPanel: () => null }));
 vi.mock('@/session/ComposerSheet', () => import('@/session/ComposerSheet.ios'));
@@ -19,69 +16,30 @@ vi.mock('@/session/ComposerNativeSection', () => import('@/session/ComposerNativ
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const platform = vi.hoisted(() => ({ os: 'ios' }));
+const clipboard = vi.hoisted(() => ({ setStringAsync: vi.fn(async () => true) }));
 
-vi.mock('react-native', async () => {
-  const { createElement: h } = await import('react');
-  return {
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
-    View: ({ children }: { children?: ReactNode }) => h('div', null, children),
-    ScrollView: ({ children }: { children?: ReactNode }) => h('div', null, children),
-    Pressable: ({
-      children,
-      onPress,
-      testID,
-      accessibilityLabel,
-    }: {
-      children?: ReactNode;
-      onPress?: () => void;
-      testID?: string;
-      accessibilityLabel?: string;
-    }) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          'data-testid': testID,
-          'aria-label': accessibilityLabel,
-          onClick: onPress,
-        },
-        children,
-      ),
-    StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
-    Platform: {
-      get OS() {
-        return platform.os;
-      },
+vi.mock('expo-clipboard', () => clipboard);
+vi.mock('react-native', () => ({
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
+  View: ({ children }: { children: ReactNode }) => createElement('div', null, children),
+  Pressable: ({ children, accessibilityLabel, onPress, testID }: {
+    children: ReactNode;
+    accessibilityLabel?: string;
+    onPress(): void;
+    testID: string;
+  }) => createElement('button', {
+    'aria-label': accessibilityLabel,
+    'data-testid': testID,
+    onClick: onPress,
+  }, children),
+  StyleSheet: { create: (styles: unknown) => styles },
+  ScrollView: 'ScrollView',
+  Platform: {
+    get OS() {
+      return platform.os;
     },
-  };
-});
-vi.mock('@/components/AppText', async () => {
-  const { createElement: h } = await import('react');
-  return {
-    Text: ({ children }: { children?: ReactNode }) => h('span', null, children),
-  };
-});
-vi.mock('@/session/BlurBackdrop', () => ({ BlurBackdrop: () => null }));
-vi.mock('@/session/SessionActionSheetFrame', async () => {
-  const { createElement: h } = await import('react');
-  return {
-    SessionActionSheetFrame: ({
-      children,
-      visible,
-    }: {
-      children?: ReactNode;
-      visible: boolean;
-    }) =>
-      visible ? h('section', { 'data-testid': 'android.sessionActionSheetFrame' }, children) : null,
-  };
-});
-vi.mock('lucide-react-native', () =>
-  Object.fromEntries(
-    ['Archive', 'ArchiveRestore', 'Clock', 'Folder', 'GitFork', 'Link2', 'Pencil', 'Pin', 'PinOff', 'Sparkles', 'Trash2'].map(
-      (name) => [name, () => null],
-    ),
-  ),
-);
+  },
+}));
 vi.mock('@expo/ui', () => ({
   BottomSheet: 'UniversalBottomSheet',
   Column: 'Column',
@@ -134,25 +92,25 @@ vi.mock('@expo/ui/swift-ui/modifiers', () => ({
     visibility,
   }),
 }));
-vi.mock('@/theme', () => {
-  const colors = {
-    destructive: '#ff0000',
-    textPrimary: '#111111',
-    sheetActionSurface: '#ffffff',
-    sheetActionBorder: '#dddddd',
-    surfaceChip: '#eeeeee',
-  };
-  return {
-    iconSize: { lg: 24 },
-    iconStroke: { regular: 1.75 },
-    useTheme: () => ({ colors }),
-    useThemedStyles: <T,>(make: (c: typeof colors) => T) => make(colors),
-  };
-});
+vi.mock('@/session/SessionActionSheetFrame', () => ({
+  SessionActionSheetFrame: ({ children }: { children: ReactNode }) => createElement('session-action-sheet-frame', null, children),
+}));
+vi.mock('@/components/AppText', () => ({ Text: ({ children }: { children: ReactNode }) => createElement('span', null, children) }));
+vi.mock('@/session/BlurBackdrop', () => ({ BlurBackdrop: () => null }));
+vi.mock('lucide-react-native', () => Object.fromEntries(
+  ['Archive', 'ArchiveRestore', 'Clock', 'Folder', 'GitFork', 'Link2', 'Mail', 'Pencil', 'Pin', 'PinOff', 'Sparkles', 'Trash2']
+    .map(name => [name, () => null]),
+));
+vi.mock('@/theme', () => ({
+  iconSize: { lg: 24 },
+  iconStroke: { regular: 2 },
+  useThemedStyles: () => ({}),
+  useTheme: () => ({ colors: { destructive: '#ff0000' } }),
+}));
 
 import { i18n } from '@/i18n';
+import type { RemoteSession } from '@/session/types';
 import { SessionOptionsPresenter } from '@/session/SessionOptionsExpoSheet';
-import { writeClipboardText } from '@/session/messageActions';
 import type { SessionSwipeAction } from '@/session/swipeRowRegistry';
 
 interface Element {
@@ -204,6 +162,14 @@ function collectByType(node: unknown, type: string, out: Element[] = []): Elemen
   return out;
 }
 
+function menuRowId(row: Element) {
+  return row.props.testID ?? row.props['data-testid'];
+}
+
+function menuRowPress(row: Element) {
+  return (row.props.onPress ?? row.props.onClick) as () => void;
+}
+
 function makeProps(overrides: Record<string, unknown> = {}) {
   return {
     onAction: vi.fn(),
@@ -218,59 +184,13 @@ function makeProps(overrides: Record<string, unknown> = {}) {
 
 function renderSheet(overrides: Record<string, unknown> = {}) {
   const props = makeProps(overrides);
-  const tree = createElement(SessionOptionsPresenter, props as never);
+  const tree = createElement(SessionOptionsPresenter, props);
   return { props, tree };
-}
-
-let container: HTMLDivElement | null = null;
-let root: Root | null = null;
-
-function mountSheet(overrides: Record<string, unknown> = {}) {
-  if (!container) {
-    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-  }
-  const props = makeProps(overrides);
-  act(() => {
-    root!.render(createElement(SessionOptionsPresenter, props as never));
-  });
-  return {
-    props,
-    rerender(nextOverrides: Record<string, unknown>) {
-      const nextProps = makeProps(nextOverrides);
-      act(() => {
-        root!.render(createElement(SessionOptionsPresenter, nextProps as never));
-      });
-      return nextProps;
-    },
-    byTestId(id: string): HTMLButtonElement | null {
-      return container!.querySelector(`[data-testid="${id}"]`);
-    },
-    actionIds(): string[] {
-      return Array.from(container!.querySelectorAll<HTMLElement>('[data-testid^="home.sessionActions."]'))
-        .map((el) => el.getAttribute('data-testid')!);
-    },
-  };
 }
 
 beforeEach(() => {
   platform.os = 'ios';
-  vi.mocked(writeClipboardText).mockReset().mockResolvedValue(undefined);
-});
-
-afterEach(() => {
-  if (root) {
-    act(() => {
-      root!.unmount();
-    });
-    root = null;
-  }
-  if (container) {
-    container.remove();
-    container = null;
-  }
+  clipboard.setStringAsync.mockClear();
 });
 
 describe('SessionOptionsExpoSheet 关闭生命周期', () => {
@@ -329,29 +249,39 @@ describe('SessionOptionsExpoSheet 关闭生命周期', () => {
 });
 
 describe('SessionOptionsExpoSheet 菜单接线', () => {
-  it('copies the selected task link from the action row after pin', async () => {
-    const { tree } = renderSheet({
-      session: { id: 'task-1', title: 'Task', deviceLinkDeviceId: 'computer-1' },
+  it.each([
+    { os: 'ios', type: 'Button', pinnedAt: null, pinAction: 'pin' },
+    { os: 'ios', type: 'Button', pinnedAt: '2026-12-14T00:00:00Z', pinAction: 'unpin' },
+    { os: 'android', type: 'button', pinnedAt: null, pinAction: 'pin' },
+    { os: 'android', type: 'button', pinnedAt: '2026-12-14T00:00:00Z', pinAction: 'unpin' },
+  ])('$os copies the selected task link from the row before $pinAction', async ({ os, type, pinnedAt, pinAction }) => {
+    platform.os = os;
+    const { props, tree } = renderSheet({
+      pinnedAt,
+      session: { id: 'task-1', canonicalDeviceId: 'task-computer', deviceLinkDeviceId: 'current-route' },
     });
-    const items = collectByType(tree, 'Button');
-    const copyIndex = items.findIndex((item) => item.props.testID === 'home.sessionActions.copyLink');
-    expect(copyIndex).toBeGreaterThan(0);
-    expect(items[copyIndex - 1].props.testID).toBe('home.sessionActions.pin');
-    expect(items.some((item) => item.props.testID === 'home.sessionActions.move')).toBe(false);
+    const rows = collectByType(tree, type);
+    const actionRows = rows.filter((row) => String(menuRowId(row)).startsWith('home.sessionActions.'));
+    expect(actionRows.slice(0, 3).map(menuRowId)).toEqual([
+      'home.sessionActions.rename',
+      'home.sessionActions.copyLink',
+      `home.sessionActions.${pinAction}`,
+    ]);
+    const copyLink = actionRows[1];
 
-    await (items[copyIndex].props.onPress as () => Promise<void>)();
-    expect(writeClipboardText).toHaveBeenCalledWith('cindy://session/task-1?device=computer-1');
+    await (menuRowPress(copyLink) as () => Promise<void>)();
+
+    expect(clipboard.setStringAsync).toHaveBeenCalledExactlyOnceWith('cindy://session/task-1?device=task-computer');
+    expect(props.onAction).not.toHaveBeenCalled();
   });
 
   it.each([['ios', 'Button'], ['android', 'button']])('%s renders and dispatches the fork row only when available', (os, type) => {
     platform.os = os;
-    const button = (tree: unknown) => collectByType(tree, type!).find(
-      row => (os === 'ios' ? row.props.testID : row.props['data-testid']) === 'home.sessionActions.fork',
-    );
+    const button = (tree: unknown) => collectByType(tree, type!).find(row => menuRowId(row) === 'home.sessionActions.fork');
     const enabled = renderSheet({ allowFork: true });
     const fork = button(enabled.tree);
     expect(fork).toBeDefined();
-    ((os === 'ios' ? fork!.props.onPress : fork!.props.onClick) as () => void)();
+    menuRowPress(fork!)();
     expect(enabled.props.onAction).toHaveBeenCalledExactlyOnceWith('fork');
     expect(button(renderSheet({ allowFork: false }).tree)).toBeUndefined();
     expect(button(renderSheet({ allowFork: true, sharingOnly: true }).tree)).toBeUndefined();
@@ -374,76 +304,74 @@ describe('SessionOptionsExpoSheet 菜单接线', () => {
   });
 });
 
-describe('SessionOptionsPresenter 平台分流与 Android 复制链接', () => {
-  it('非 iOS 走 Android 自绘 SessionActionSheet', () => {
+describe('SessionOptionsPresenter copy feedback', () => {
+  beforeEach(() => {
     platform.os = 'android';
-    const { tree } = renderSheet();
-    expect(findByType(tree, 'section')?.props['data-testid']).toBe('android.sessionActionSheetFrame');
-    expect(findByType(tree, 'SwiftUIBottomSheet')).toBeNull();
+    vi.useFakeTimers();
   });
 
-  it('renders copyLink after pin on Android and reflects clipboard success, failure, and reset', async () => {
-    platform.os = 'android';
-    const session = { id: 'task-1', title: 'Task', deviceLinkDeviceId: 'computer-1' };
-    const sheet = mountSheet({ session });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
-    const ids = sheet.actionIds();
-    const copyIndex = ids.indexOf('home.sessionActions.copyLink');
-    expect(copyIndex).toBeGreaterThan(0);
-    expect(ids[copyIndex - 1]).toBe('home.sessionActions.pin');
-    expect(ids).not.toContain('home.sessionActions.move');
+  const copyLabel = () => i18n.t('session.menu.copyLinkAction');
+  const renderCopyMenu = () => {
+    const session = { id: 'task-1', deviceLinkDeviceId: 'task-computer' } as RemoteSession;
+    const props = { ...makeProps(), session };
+    const view = render(createElement(SessionOptionsPresenter, props));
+    return {
+      setVisible: (visible: boolean) => view.rerender(createElement(SessionOptionsPresenter, { ...props, visible })),
+      setSession: (next: RemoteSession) => view.rerender(createElement(SessionOptionsPresenter, { ...props, session: next })),
+    };
+  };
 
-    const copyBtn = sheet.byTestId('home.sessionActions.copyLink')!;
-    expect(copyBtn.textContent).toBe(i18n.t('session.menu.copyLinkAction'));
+  it('shows success until the feedback timer expires', async () => {
+    renderCopyMenu();
 
-    await act(async () => {
-      copyBtn.click();
-    });
-    expect(writeClipboardText).toHaveBeenCalledWith('cindy://session/task-1?device=computer-1');
-    expect(sheet.byTestId('home.sessionActions.copyLink')?.textContent).toBe(
-      i18n.t('session.menu.linkCopied'),
-    );
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: copyLabel() })); });
 
-    vi.mocked(writeClipboardText).mockRejectedValueOnce(new Error('clipboard unavailable'));
-    await act(async () => {
-      sheet.byTestId('home.sessionActions.copyLink')!.click();
-    });
-    expect(sheet.byTestId('home.sessionActions.copyLink')?.textContent).toBe(
-      i18n.t('session.menu.copyFailed'),
-    );
+    act(() => { vi.advanceTimersByTime(1499); });
+    expect(screen.getByRole('button', { name: i18n.t('session.menu.linkCopied') })).toBeDefined();
+    act(() => { vi.advanceTimersByTime(1); });
+    expect(screen.getByRole('button', { name: copyLabel() })).toBeDefined();
+  });
 
-    sheet.rerender({
-      session: { id: 'task-2', title: 'Other Task', deviceLinkDeviceId: 'computer-1' },
-    });
-    expect(sheet.byTestId('home.sessionActions.copyLink')?.textContent).toBe(
-      i18n.t('session.menu.copyLinkAction'),
-    );
+  it('shows clipboard failure and resets the label when reopened', async () => {
+    clipboard.setStringAsync.mockRejectedValueOnce(new Error('clipboard unavailable'));
+    const { setVisible } = renderCopyMenu();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: copyLabel() })); });
+
+    expect(screen.getByRole('button', { name: i18n.t('session.menu.copyFailed') })).toBeDefined();
+    setVisible(false);
+    setVisible(true);
+    expect(screen.getByRole('button', { name: copyLabel() })).toBeDefined();
   });
 
   it('ignores stale clipboard completions after switching sessions', async () => {
-    platform.os = 'android';
     let rejectFirst!: (err: Error) => void;
-    vi.mocked(writeClipboardText).mockImplementationOnce(
-      () => new Promise<void>((_resolve, reject) => { rejectFirst = reject; }),
+    clipboard.setStringAsync.mockImplementationOnce(
+      () => new Promise<boolean>((_resolve, reject) => { rejectFirst = reject; }),
     );
+    const { setSession } = renderCopyMenu();
 
-    const sheet = mountSheet({
-      session: { id: 'task-1', title: 'Task 1', deviceLinkDeviceId: 'computer-1' },
-    });
-
-    await act(async () => {
-      sheet.byTestId('home.sessionActions.copyLink')!.click();
-    });
-    sheet.rerender({
-      session: { id: 'task-2', title: 'Task 2', deviceLinkDeviceId: 'computer-1' },
-    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: copyLabel() })); });
+    setSession({ id: 'task-2', deviceLinkDeviceId: 'task-computer' } as RemoteSession);
 
     await act(async () => {
       rejectFirst(new Error('late failure'));
       await Promise.resolve();
     });
-    expect(sheet.byTestId('home.sessionActions.copyLink')?.textContent).toBe(
-      i18n.t('session.menu.copyLinkAction'),
-    );
+    expect(screen.getByRole('button', { name: copyLabel() })).toBeDefined();
+  });
+});
+
+describe('SessionOptionsPresenter 平台分流', () => {
+  it('非 iOS 走 Android 自绘 SessionActionSheet', () => {
+    platform.os = 'android';
+    const { tree } = renderSheet();
+    expect(findByType(tree, 'session-action-sheet-frame')).not.toBeNull();
+    expect(findByType(tree, 'SwiftUIBottomSheet')).toBeNull();
   });
 });
