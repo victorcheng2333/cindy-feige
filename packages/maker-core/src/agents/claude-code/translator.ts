@@ -558,10 +558,7 @@ function extractToolResultFullText(
   const out: ToolResultPair[] = [];
   for (const block of message.content as unknown[]) {
     const pair = readToolResultFullText(block);
-    if (pair) {
-      const normalized = normalizeToolResultFullText(pair, rt);
-      if (normalized.fullText.length > 0 || normalized.processMedia.length > 0) out.push(normalized);
-    }
+    if (pair) out.push(normalizeToolResultFullText(pair, rt));
   }
   return out;
 }

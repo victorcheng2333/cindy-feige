@@ -374,3 +374,14 @@ it('retains native image-only results and their tool identity', async () => {
     processMedia: [{ kind: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' }],
   });
 });
+
+it.each([
+  ['a ToolSearch tool reference', [{ type: 'tool_reference', tool_name: 'mcp__cindy_exec__Bash' }]],
+  ['a command with no output', ''],
+])('reports %s as a finished tool so a graceful stop can reach its safe point', async (_name, content) => {
+  const queue = createAsyncQueue<AgentEvent>();
+  translateSdkMessage({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'quiet-tool', content }] } }, queue, createCtx());
+  expect((await drain(queue)).filter(e => e.type === 'tool_result_full').map(e => e.data)).toEqual([
+    expect.objectContaining({ toolUseId: 'quiet-tool', fullText: '', isError: false }),
+  ]);
+});
