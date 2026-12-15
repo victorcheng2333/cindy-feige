@@ -1442,6 +1442,7 @@ import {
   type SharedReconnectRecovery,
 } from './makerSendTransaction.js';
 import { createAgentPrewarmer, isAgentDevicePrewarmEligible, isAgentPrewarmEligible } from './agentPrewarm.js';
+import { prewarmPluginTaskSession } from './pluginTaskPrewarmCore.js';
 import { isProvisionalSession } from '../localDb/provisionalSessions.js';
 import {
   installDesktopInteractionHandler,
@@ -18837,6 +18838,28 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       archive: async (taskId, assertAllowed) => {
         await patchSessionMetaInDb(taskId, { status: 'archived' }, { beforeWrite: assertAllowed });
       },
+      prewarm: (taskId, assertAllowed) => prewarmPluginTaskSession<CreateOpts>({
+        isLive: id => maker.getSession(id) !== undefined || hasLocalAgentVisibleRuntime(id),
+        withSendLock: withSendToSessionLock,
+        hasPendingSwitch: id => Boolean(agentSwitchPending.get(id)),
+        pendingSwitchRevision: id => agentSwitchPending.revision?.(id),
+        applyPendingSwitch: (id, expectedRevision) => applyPendingAgentSwitchIfIdle(agentSwitchDeps, id, { expectedRevision }),
+        readCreateOpts: async id => {
+          const [row] = await getDbClient().drizzle.select().from(sessions).where(eq(sessions.id, id)).limit(1);
+          if (!row?.workingDir || !isAgentPrewarmEligible(row)) return null;
+          return {
+            id, agentKind: dbToMakerEngineKind(row.agentKind), workingDir: row.workingDir, workspaceKind: row.workspaceKind,
+            model: row.model ?? undefined, providerId: row.providerId, effort: (row.effort ?? undefined) as CreateOpts['effort'],
+            fastMode: row.fastMode ?? false, permissionMode: permissionModeOrAsk(row.permissionMode), planMode: !!row.planModeEnabled,
+            title: row.title ?? undefined, resumeSessionId: row.sdkSessionId ?? undefined,
+            agentDeviceId: row.agentDeviceId ?? undefined,
+            codexHistoryHasProductPrompt: row.codexHistoryHasProductPrompt ?? undefined,
+          } as CreateOpts;
+        },
+        requestPrewarm: (id, createOpts) => agentPrewarmer.request(id, createOpts),
+        assertCurrent: assertAllowed,
+        log,
+      }, taskId),
       restoreArchived: async (taskId, assertAllowed, beforeWrite) =>
         withSessionRouteLock(taskId, async () => {
           assertCurrent();
@@ -19408,6 +19431,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         openDesktopTask: (taskId) => openMainWindowSession(taskId, { focus: 'if-active' }),
       });
       case 'archive': return service.archive(pluginId, request);
+      case 'prewarm': return service.prewarm(pluginId, request);
       case 'list': return service.list(pluginId, request.after, request.limit);
       case 'send': return service.send(pluginId, request);
       case 'readMessages': {

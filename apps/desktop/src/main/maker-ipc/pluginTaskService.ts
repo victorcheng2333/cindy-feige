@@ -175,6 +175,7 @@ export interface PluginTaskServiceDeps {
   setNotificationsMuted?(taskId: string, muted: boolean, assertAllowed: () => void): Promise<void>;
   revealPluginTasks?(pluginId: string): Promise<void>;
   archive?(taskId: string, assertAllowed: () => void): Promise<void>;
+  prewarm?(taskId: string, assertAllowed: () => void): Promise<boolean>;
   restoreArchived?(taskId: string, assertAllowed: () => Promise<void>, beforeWrite: () => void): Promise<boolean>;
   isBusy?(taskId: string): boolean;
   setModel?(taskId: string, route: PluginTaskRoute, assertCurrent: () => Promise<void>, permissionMode?: GhostErrandPermissionMode,
@@ -919,6 +920,20 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       });
       return ownTask(pluginId, request.taskId);
     }),
+    prewarm: async (pluginId: string, request: { taskId: string }) => {
+      const eligible = await exclusive(async () => {
+        const task = await ownTask(pluginId, request.taskId);
+        if (!deps.prewarm || task.status !== 'active' || !isTaskPermissionAllowed(pluginId, task)) return false;
+        const observed = await deps.inspect(request.taskId);
+        return !observed.execution && !observed.pending.length && !deps.isBusy?.(request.taskId);
+      });
+      if (!eligible || !deps.prewarm) return { accepted: false };
+      const accepted = await deps.prewarm(request.taskId, () => {
+        deps.assertCurrent();
+        deps.assertAuthorized(pluginId);
+      });
+      return { accepted };
+    },
     list: (pluginId: string, after = '', limit = 50) =>
       exclusive(async () => {
         deps.assertAuthorized(pluginId);

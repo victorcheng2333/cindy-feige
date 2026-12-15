@@ -11,7 +11,7 @@ import { resolveBusinessSessionId } from '../../sessionIds.js';
 import { normalizeWorkingDirForStorage } from '../../../shared/workingDir.js';
 import { projectSessionContextWindow, type ContextWindowSession } from '../../../shared/sessionContextWindow.js';
 import { isRetainableProjectSession } from '../../../shared/sessionSource.js';
-import { isProviderShareAgentDeviceId } from '../../../shared/providerShare.js';
+import { isAgentDevicePrewarmEligible } from '../../../shared/agentDevicePrewarm.js';
 import { requireObject, requireString, throwIpcError } from '../../utils/ipcValidate.js';
 import { isDeviceLinkInvoke } from '../../device-link/invoke-context.js';
 import { isSharedTaskPeer, parseProviderSharePeer } from '@cindy/device-link';
@@ -85,8 +85,7 @@ export async function createUserSession(body: unknown, ports: UserSessionCreateP
     const provisional = provisionalFlag === true;
     if (provisional && (
       bodyObj.remoteHostId || bodyObj.orcaRole || bodyObj.source !== undefined
-      || (bodyObj.agentDeviceId && (bodyObj.agentKind !== 'antigravity'
-        || typeof bodyObj.agentDeviceId !== 'string' || isProviderShareAgentDeviceId(bodyObj.agentDeviceId)))
+      || !isAgentDevicePrewarmEligible(bodyObj.agentKind, bodyObj.agentDeviceId)
       || (Array.isArray(bodyObj.writableDirs) && bodyObj.writableDirs.length > 0)
     )) {
       throwIpcError('INVALID_PARAMS', 'only ordinary local tasks can be opened before the first send');

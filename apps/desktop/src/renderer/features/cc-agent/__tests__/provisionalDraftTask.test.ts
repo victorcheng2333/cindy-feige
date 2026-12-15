@@ -351,7 +351,10 @@ describe('provisional draft task', () => {
     expect(canOpenProvisionalDraftTask(args())).toBe(true);
     expect(canOpenProvisionalDraftTask(args({ workspaceKind: 'dialogue', workingDir: undefined }))).toBe(true);
     expect(canOpenProvisionalDraftTask(args({ remoteHostId: 'ssh-1' }))).toBe(false);
-    expect(canOpenProvisionalDraftTask(args({ agentDeviceId: 'other' }))).toBe(false);
+    expect(canOpenProvisionalDraftTask(args({ agentDeviceId: 'other' }))).toBe(true);
+    expect(canOpenProvisionalDraftTask(args({ agentKind: 'codex', agentDeviceId: 'other' }))).toBe(true);
+    expect(canOpenProvisionalDraftTask(args({ agentKind: 'pi', agentDeviceId: 'other' }))).toBe(false);
+    expect(canOpenProvisionalDraftTask(args({ agentDeviceId: 'share:abc' }))).toBe(false);
     expect(canOpenProvisionalDraftTask(args({ agentKind: 'antigravity', agentDeviceId: 'other' }))).toBe(true);
     expect(canOpenProvisionalDraftTask(args({ agentKind: 'antigravity', agentDeviceId: 'share:abc' }))).toBe(false);
     expect(canOpenProvisionalDraftTask(args({ writableDirs: ['/out'] }))).toBe(false);

@@ -2699,6 +2699,39 @@ it('archives only its own idle task through the host writer and treats archived 
   await expect(bare.service.archive('p', { taskId: plain.taskId })).rejects.toMatchObject({ code: 'HOST_NOT_READY' });
 });
 
+it('prewarms only its own idle active task through the host and never sends input', async () => {
+  const f = fixture(), task = await f.create();
+  const calls: string[] = [];
+  f.deps.prewarm = vi.fn(async (taskId: string, assertAllowed: () => void) => {
+    assertAllowed();
+    calls.push(taskId);
+    return true;
+  });
+  expect(await f.service.prewarm('p', { taskId: task.taskId })).toEqual({ accepted: true });
+  expect(calls).toEqual([task.taskId]);
+  expect(f.deps.dispatch).not.toHaveBeenCalled();
+  await expect(f.service.prewarm('other', { taskId: task.taskId })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+  (f.deps.inspect as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ execution: f.execution, pending: [] });
+  expect(await f.service.prewarm('p', { taskId: task.taskId })).toEqual({ accepted: false });
+  f.deps.isBusy = () => true;
+  expect(await f.service.prewarm('p', { taskId: task.taskId })).toEqual({ accepted: false });
+  f.deps.isBusy = () => false;
+  f.tasks.set(task.taskId, { ...f.tasks.get(task.taskId)!, status: 'archived' });
+  expect(await f.service.prewarm('p', { taskId: task.taskId })).toEqual({ accepted: false });
+  expect(calls).toHaveLength(1);
+  const bare = fixture(), plain = await bare.create();
+  expect(await bare.service.prewarm('p', { taskId: plain.taskId })).toEqual({ accepted: false });
+});
+
+it('starts the agent outside the task queue so a holder of the send lock waiting on the queue cannot deadlock prewarm', async () => {
+  const f = fixture(), task = await f.create();
+  f.deps.prewarm = vi.fn(async () => {
+    await f.service.get('p', task.taskId);
+    return true;
+  });
+  expect(await f.service.prewarm('p', { taskId: task.taskId })).toEqual({ accepted: true });
+});
+
 it('does not archive a task that became busy while the archive waited for the session lock', async () => {
   const f = fixture(), task = await f.create();
   let busy = false;

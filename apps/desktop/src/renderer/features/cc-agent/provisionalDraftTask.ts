@@ -12,7 +12,7 @@ import * as sessionService from '@/lib/sessionService';
 import { emitAutoTitlePreview, emitAutoTitlePreviewCleared } from '@/lib/sessionsBus';
 import { sessionsStore } from '@/lib/sessionsStore';
 
-import { isProviderShareAgentDeviceId } from '../../../shared/providerShare';
+import { isAgentDevicePrewarmEligible } from '../../../shared/agentDevicePrewarm';
 
 import {
   getProvisionalDraftProjectTaskId,
@@ -113,7 +113,7 @@ export function canOpenProvisionalDraftTask(args: ProvisionalDraftCreateArgs): b
     args.agentKind !== 'acp' &&
     !!args.model &&
     !args.remoteHostId &&
-    (!args.agentDeviceId || (args.agentKind === 'antigravity' && !isProviderShareAgentDeviceId(args.agentDeviceId))) &&
+    isAgentDevicePrewarmEligible(args.agentKind, args.agentDeviceId) &&
     (args.writableDirs?.length ?? 0) === 0 &&
     (args.workspaceKind === 'dialogue' || !!args.workingDir)
   );

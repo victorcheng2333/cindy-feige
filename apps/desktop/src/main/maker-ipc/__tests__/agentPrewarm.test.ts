@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   createAgentPrewarmer,
+  isAgentDevicePrewarmEligible,
   isAgentPrewarmEligible,
   type AgentPrewarmDeps,
   type AgentPrewarmSessionRow,
@@ -127,12 +128,26 @@ describe('Agent prewarm lifecycle', () => {
       expect(isAgentPrewarmEligible(row({ agentKind: 'antigravity', agentDeviceId: 'other-computer' }))).toBe(true);
     });
 
+    it('prewarms Claude Code and Codex on another own computer, by stored and runtime kind', () => {
+      expect(isAgentPrewarmEligible(row({ agentDeviceId: 'other-computer' }))).toBe(true);
+      expect(isAgentPrewarmEligible(row({ agentKind: 'codex', agentDeviceId: 'other-computer' }))).toBe(true);
+      expect(isAgentDevicePrewarmEligible('claude-code', 'other-computer')).toBe(true);
+      expect(isAgentDevicePrewarmEligible('codex', 'other-computer')).toBe(true);
+      expect(isAgentDevicePrewarmEligible('claude-code', 'share:abc')).toBe(false);
+      expect(isAgentDevicePrewarmEligible('pi', 'other-computer')).toBe(false);
+      expect(isAgentDevicePrewarmEligible('acp', 'other-computer')).toBe(false);
+      expect(isAgentDevicePrewarmEligible('claude-code', 42)).toBe(false);
+      expect(isAgentDevicePrewarmEligible('pi', null)).toBe(true);
+    });
+
     it.each([
       { status: 'archived' },
       { source: 'scheduler' },
       { workingDir: null },
       { remoteHostId: 'ssh-1' },
-      { agentDeviceId: 'other-computer' },
+      { agentKind: 'pi', agentDeviceId: 'other-computer' },
+      { agentKind: 'acp', agentDeviceId: 'other-computer' },
+      { agentDeviceId: 'share:abc' },
       { agentKind: 'antigravity', agentDeviceId: 'share:abc' },
       { orcaRole: 'worker' },
     ])('skips %o', (patch) => {

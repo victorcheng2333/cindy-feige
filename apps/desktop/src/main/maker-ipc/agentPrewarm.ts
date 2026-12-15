@@ -1,4 +1,6 @@
-import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
+import { isAgentDevicePrewarmEligible } from '../../shared/agentDevicePrewarm.js';
+
+export { isAgentDevicePrewarmEligible };
 
 export const AGENT_PREWARM_MAX_WARM = 2;
 export const AGENT_PREWARM_SESSION_SOURCES: ReadonlySet<string> = new Set([
@@ -16,10 +18,6 @@ export interface AgentPrewarmSessionRow {
   agentKind: string | null;
   agentDeviceId: string | null;
   orcaRole: string | null;
-}
-
-export function isAgentDevicePrewarmEligible(agentKind: string | null | undefined, agentDeviceId: string | null | undefined): boolean {
-  return !agentDeviceId || (agentKind === 'antigravity' && !isProviderShareAgentDeviceId(agentDeviceId));
 }
 
 export function isAgentPrewarmEligible(row: AgentPrewarmSessionRow | undefined): boolean {

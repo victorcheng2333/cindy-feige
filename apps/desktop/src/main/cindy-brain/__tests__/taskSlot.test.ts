@@ -346,6 +346,26 @@ describe('background tasks (agent.hiddenTasks)', () => {
     expect((caps as { data: { operations: string[] } }).data.operations).toContain('archive');
   });
 
+  it('validates the prewarm operation shape, exposes it on the bridge, and advertises it to every tasks plugin', async () => {
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'prewarm', taskId: 'own' })).toBe(true);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'prewarm' })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'prewarm', taskId: 'own', text: 'hi' })).toBe(false);
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'prewarm', taskId: 'own', route: { agentKind: 'claude-code' } })).toBe(false);
+    const handler = vi.fn(async () => ({ accepted: true }));
+    const deps = { getGhost: () => undeclared, handler, isCurrent: () => true };
+    expect(await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'prewarm', taskId: 'own' }, deps))
+      .toEqual({ ok: true, data: { accepted: true } });
+    const caps = await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'capabilities' }, deps);
+    expect((caps as { data: { operations: string[] } }).data.operations).toContain('prewarm');
+    const sent: unknown[] = [];
+    const page = createGhostPageBridge({
+      ping: async () => ({ ok: true, id: 'p' }),
+      send: async (msg) => { sent.push(msg); return { ok: true, data: { accepted: false } }; },
+    });
+    expect(await page.api.tasks.prewarm!({ taskId: 'own' })).toEqual({ accepted: false });
+    expect(sent).toEqual([{ type: 'tasks-request', kind: 'prewarm', taskId: 'own' }]);
+  });
+
   it('denies hidden creation and setHidden without the declaration, before reaching the handler', async () => {
     const handler = vi.fn(async () => ({ taskId: 't' }));
     const deps = { getGhost: () => undeclared, handler, isCurrent: () => true };

@@ -19,6 +19,8 @@
 | `apps/desktop/src/main/browser-extension/tab-leases.ts` | 标签页借用记录，以及当前任务的权限模式 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传 |
+| `apps/desktop/src/main/maker-ipc/pluginTaskPrewarmCore.ts` | 侧边栏输入时预热插件任务：在发送锁内应用待切换的路由，出锁后交给 App 的预热器启动会话（不阻塞、不发送） |
+| `apps/desktop/src/shared/agentDevicePrewarm.ts` | 哪些引擎能在用户自己的另一台电脑上预热（Agy、Claude Code、Codex；模型共享不预热），App 输入框与插件任务共用 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskCall.ts` | 侧边栏执行回答里的插件按钮：只执行本任务回答给出的按钮、固定参数不能改，走 App 自己按钮那条授权链路 |
 | `apps/desktop/src/main/localDb/chromeChatSessions.ts` | 认出侧边栏对话的任务（Chrome 插件建的插件任务），给任务列表带上 `chromeChat` |
 | `apps/desktop/src/renderer/features/cc-agent/lib/chromeSidebarGroup.ts` | 侧边栏「Chrome」分组：把没选项目的侧边栏对话从【对话】里分出来，以及分组开关的读写 |
@@ -89,6 +91,10 @@
 | `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `tasks.send` 多一个 `quotesEncoded`（只接受 `true`），能力声明多一个 `messageQuotes: true` |
 | `maker-ipc/pluginTaskService.ts` | `send` 把 `quotesEncoded` 计入请求指纹，带它时 `dispatch` 多传第 9 个参数 `{ quotesEncoded: true }`；自动起名去掉引用标记行 |
 | `maker-ipc/register.ts` | 插件任务 `dispatch` 用 `isPluginQuotedMessage` 复核后把 `quotesEncoded` 传给 `sendToSessionInternal`；`sendToSessionInternal` → `enqueueSendToSessionMessage` → `buildSessionControlInputItem` 把它写进保存的消息内容和 `chatMessage`（接线由 `pluginTaskQuotesWiring.guard.test.ts` 检查，它登记在 `scripts/test-workspaces.config.mjs` 的 guard 清单里） |
+| `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts`、`shared/ghostPageBridge.ts` | 插件任务操作 `prewarm`（只接 `taskId`），加进 `PLUGIN_TASK_OPERATIONS` 和桥接的 `cindy.tasks` 列表 |
+| `maker-ipc/pluginTaskService.ts` | `prewarm`：在任务队列里只做归属、状态和空闲检查，出队列后才调用 `deps.prewarm`（不能在队列里等发送锁，否则会和 `setTeamPlan` 互锁） |
+| `maker-ipc/register.ts` | 插件任务依赖 `prewarm` 接到 `prewarmPluginTaskSession`；从数据库行构建创建参数后交给 `agentPrewarmer.request` |
+| `maker-ipc/agentPrewarm.ts`、`localDb/ipc/createUserSession.ts`、`renderer/features/cc-agent/provisionalDraftTask.ts` | 跨电脑预热的判断改为从 `shared/agentDevicePrewarm.js` 导入 `isAgentDevicePrewarmEligible` |
 | `renderer/components/chat/SelectionQuoteButton.tsx` | 取位、取字和长度上限改为从 `./selectionQuoteText` 导入（`getFloatingAnchor`、`getFloatingPosition`、`readQuoteText`、`limitQuoteText`、`trimQuoteNewlines`），组件里不再有这几段函数。上游改了这几段时，把改动搬进 `selectionQuoteText.ts`，再跑 `node scripts/build-vendor.mjs` |
 
 ## 已知冲突（2026-12-09 试合并上游时发现）
@@ -104,7 +110,8 @@ npx vitest run src/main/mcp-integrations src/main/browser-extension \
   src/main/cindy-brain/__tests__/browserExtensionSlot.test.ts src/main/cindy-brain/__tests__/taskSlot.test.ts \
   src/main/maker-ipc/__tests__/pluginTask src/main/maker-ipc/__tests__/pluginWriteAccess.test.ts \
   src/renderer/__tests__/selectionQuoteUserMessage.test.ts src/main/cindy-brain/__tests__/taskSlotQuotes.test.ts \
-  src/shared/__tests__/pluginMessageQuotes.test.ts src/main/maker-ipc/__tests__/pluginTaskQuotesWiring.guard.test.ts
+  src/shared/__tests__/pluginMessageQuotes.test.ts src/main/maker-ipc/__tests__/pluginTaskQuotesWiring.guard.test.ts \
+  src/main/maker-ipc/__tests__/agentPrewarm.test.ts src/renderer/features/cc-agent/__tests__/provisionalDraftTask.test.ts
 cd ../../plugins/cindy-chrome
 node tests/engine.test.mjs
 node tests/sidepanel.test.mjs   # 会先核对 extension/vendor 是否和桌面端解析源码一致
