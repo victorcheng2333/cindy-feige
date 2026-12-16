@@ -5,6 +5,7 @@ import {
   getDraftPermissionPreference,
   readAppDefaultModelRoute,
   readLocalBuiltinFallbackRoute,
+  resolveProjectWorktreeMode,
   type NewMakerDraft,
 } from '@/state/newMakerDraft';
 import {
@@ -36,6 +37,7 @@ export function buildNewMakerDraftMirrorPayload(options: {
   if (!agentDeviceModelMemory) return null;
   const localSelectedRoute = readLocalBuiltinFallbackRoute(draft) ?? undefined;
   const effectiveAppDefaultRoute = readAppDefaultModelRoute(draft) ?? localSelectedRoute;
+  const worktreeMode = resolveProjectWorktreeMode(draft);
   const selectedOverlay = {
     modelGroupId: draft.modelGroup?.id ?? null,
     pluginModel: draft.pluginModel
@@ -84,9 +86,8 @@ export function buildNewMakerDraftMirrorPayload(options: {
       effortByModel: draft.effortByModel,
       providerModelMemory,
       agentDeviceModelMemory,
-      worktreeEnabled: draft.worktreePreferenceCustomized === false || draft.worktreeEnabled,
-      ...(draft.worktreePreferenceCustomized === false || draft.worktreeMode === 'on-demand'
-        ? { worktreeMode: 'on-demand' as const } : {}),
+      worktreeEnabled: worktreeMode !== 'main',
+      ...(worktreeMode === 'on-demand' ? { worktreeMode } : {}),
     },
   };
 }

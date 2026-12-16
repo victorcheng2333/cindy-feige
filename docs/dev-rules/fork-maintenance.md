@@ -70,6 +70,10 @@
 
 同步上游时保留以下偏好；上游改到相关界面时，合并后要确认偏好仍然生效。
 
+- **桌面项目任务默认立即创建独立副本**。未设置偏好时，任务启动即检出工作区，避免只读查询阶段缺少 Computer Use。
+  已选的项目偏好优先于全局偏好，保留「按需创建」和直接使用原目录的选择。新任务页和同步给其他设备的全局默认值
+  共用 `apps/desktop/src/renderer/state/newMakerDraft.ts` 的 `resolveProjectWorktreeMode`。
+  同步上游后用 `apps/desktop/src/renderer/__tests__/newMakerDraft.test.ts` 验证默认值、偏好持久化和跨设备同步。
 - **手机模型选择器保持最简**：只留顶部 Claude / Codex / Pi / Agy 切换和模型列表，不显示搜索框和来源图标栏。
   开关是 `apps/mobile/src/session/localModelPickerPreference.ts` 的 `LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER`，
   iOS 与 Android 两个视图（`UnifiedModelPickerView.ios.tsx`、`UnifiedModelPickerView.tsx`）都引用它；上游的搜索与来源栏代码原样保留，减少合并冲突。

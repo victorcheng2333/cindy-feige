@@ -260,7 +260,7 @@ export function resolveProjectWorktreeMode(draft: Pick<NewMakerDraft, 'worktreeE
   if (key && draft.worktreeEnabledByProject && Object.hasOwn(draft.worktreeEnabledByProject, key)) {
     return worktreeModeForPreference(draft.worktreeEnabledByProject[key], draft.worktreeOnDemandByProject?.[key] ? 'on-demand' : undefined);
   }
-  if (!draft.worktreePreferenceCustomized) return 'on-demand';
+  if (!draft.worktreePreferenceCustomized) return 'immediate';
   return worktreeModeForPreference(draft.worktreeEnabled, draft.worktreeMode);
 }
 

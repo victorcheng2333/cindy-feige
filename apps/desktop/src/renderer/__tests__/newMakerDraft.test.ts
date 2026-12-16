@@ -3515,6 +3515,31 @@ describe('applyPluginEngineDraftRoute', () => {
     expect(draftStore.consumePendingLocalPluginEngineNavigation()).toBe(false);
     expect(draftStore.applyPluginEngineDraftRoute({ providerId: 'anthropic', modelId: 'claude-opus-5' })).toBe(false);
   });
+});
+
+describe('new task worktree preferences', () => {
+  it('mirrors immediate checkout by default and only defers for an explicit global choice', async () => {
+    const { buildNewMakerDraftMirrorPayload } = await import('@/state/appDefaultModelMirror');
+    const { setProviderModelMemoryOwner } = await import('@/state/providerModelMemory');
+    const { setAgentDeviceModelMemoryOwner } = await import('@/state/agentDeviceModelMemory');
+    setProviderModelMemoryOwner(null);
+    setAgentDeviceModelMemoryOwner(null);
+    const payload = () => buildNewMakerDraftMirrorPayload({
+      ownerStamp: { dataOwnerId: null, ownerGeneration: 0 },
+      draft: draftStore.getDraft(),
+    })?.payload;
+
+    draftStore.setProjectWorktreePreference('/repo/custom', true, 'on-demand');
+    const defaults = payload();
+    expect(defaults?.worktreeEnabled).toBe(true);
+    expect(defaults).not.toHaveProperty('worktreeMode');
+    draftStore.setWorktreePreference(true, 'on-demand');
+    expect(payload()).toMatchObject({ worktreeEnabled: true, worktreeMode: 'on-demand' });
+    draftStore.setWorktreePreference(false);
+    const disabled = payload();
+    expect(disabled?.worktreeEnabled).toBe(false);
+    expect(disabled).not.toHaveProperty('worktreeMode');
+  });
 
   it('keeps remote worktree settings separate from local paths and other devices', async () => {
     const { remoteWorktreeProjectKey } = await import('@cindy/maker-shared/worktree-paths');
@@ -3530,13 +3555,18 @@ describe('applyPluginEngineDraftRoute', () => {
     expect(reloaded.getDraft().worktreeEnabled).toBe(false);
   });
 
-  it('defaults to on-demand and preserves explicit on/off and per-project modes across reload', async () => {
+  it('defaults to immediate checkout and preserves explicit on/off and per-project modes across reload', async () => {
     const store = await loadModule();
     const mode = (key: string) => store.resolveProjectWorktreeMode(store.getDraft(), key);
-    expect(mode('/repo/new')).toBe('on-demand');
+    expect(mode('/repo/new')).toBe('immediate');
     store.setProjectWorktreePreference('/repo/a', true);
     store.setProjectWorktreePreference('/repo/b', false);
     store.setProjectWorktreePreference('/repo/c', true, 'on-demand');
+    await reloadModule();
+    expect(mode('/repo/new')).toBe('immediate');
+    store.setWorktreePreference(true, 'on-demand');
+    expect(mode('/repo/new')).toBe('on-demand');
+    expect(mode('/repo/a')).toBe('immediate');
     store.setWorktreePreference(false);
     expect(mode('/repo/a')).toBe('immediate');
     expect(mode('/repo/b')).toBe('main');
