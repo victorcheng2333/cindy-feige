@@ -181,6 +181,7 @@ import '@/components/settings/ModelGroupsSection';
 import '@/components/settings/OtherModelSettings';
 import { useDeviceProviderSubscriptionCard, useProviderSubscriptionCard } from '@/components/settings/useProviderSubscriptionCard';
 import { __testing as localProviderGroupsTesting } from '@/features/provider-group/useLocalProviderGroups';
+import { __testing as dataOwnerTesting } from '@/contexts/dataOwnerGeneration';
 import { resetProviderShareStoreForTests } from '@/features/provider-share/providerShareStore';
 import { resetPluginEnginesStoreForTests } from '@/hooks/usePluginEngines';
 
@@ -253,6 +254,7 @@ beforeEach(() => {
   vi.mocked(useApiKey).mockReturnValue({ key: '', hasSavedKey: false, canReadKey: true, isReconciling: false, clearKey: vi.fn(async () => true) });
   remoteSources.devices = [];
   remoteSources.catalogs = new Map();
+  dataOwnerTesting.reset();
   taskState.rows = [];
   taskState.useAttribution = false;
   routingState.useReal = false;

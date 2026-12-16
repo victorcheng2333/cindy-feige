@@ -946,6 +946,7 @@ export interface ModelSelectorContentBaseProps {
     fast: boolean | 'ultrafast';
     favoriteUid: string | null;
     fromRecent?: true;
+    effortChosen?: true;
     resetToRecommended?: true;
     agentDevice?: UnifiedSelectionAgentDevice;
   }) => void | boolean | Promise<void | boolean>;
@@ -3948,6 +3949,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                     fast: rowConfig.fast,
                     favoriteUid: rowConfig.favoriteUid,
                     ...(rowConfig.fromRecent ? { fromRecent: true as const } : {}),
+                    ...(rowConfig.effortChosen && modelGroupsProp?.onAttachSourceModel ? { effortChosen: true as const } : {}),
                     ...(rowConfig.resetToRecommended
                       ? { resetToRecommended: true as const }
                       : {}),
@@ -3998,6 +4000,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                   engine: rowConfig.engine,
                   fast: rowConfig.fast,
                   favoriteUid: rowConfig.favoriteUid,
+                  ...(rowConfig.effortChosen && modelGroupsProp?.onAttachSourceModel ? { effortChosen: true as const } : {}),
                   ...(rowConfig.resetToRecommended ? { resetToRecommended: true as const } : {}),
                   ...withAgentDevice,
                 });
@@ -4642,7 +4645,7 @@ export function ModelSelector({
         void requestRemoteDeviceProviderModelsAutoRefresh(deviceId);
         if (remoteModelListStatusRef.current === 'ready') {
           void Promise.allSettled([
-            prefetchDeviceProviders(deviceId),
+            prefetchDeviceProviders(deviceId, { revalidate: true }),
             prefetchDeviceCapabilities(deviceId),
           ]);
         }
@@ -5519,7 +5522,7 @@ export function ModelSelector({
   const morphEnabled = useMorphPopover && !isFieldTrigger;
   const isDraftCustomRoute = !!shownModelGroupRow && !isManagedCustomRoute && !modelGroups?.managedMeta?.pendingSwitch;
   const effortField = showEffortField && isFieldTrigger;
-  const fieldEngine = effortField && fieldShowsBuiltinModel ? engineMarkOption : null;
+  const fieldEngine = (effortField || engineIconOnly) && fieldShowsBuiltinModel ? engineMarkOption : null;
   const shortcutAllowed = (effortField || (showEffortShortcut && morphEnabled)) && configurationEnabled === true &&
     showTriggerTailContent && !draftModelPending && (isDraftCustomRoute || (!noSource && !showSourceIssue && !triggerRemoteModelLoading && !triggerRemoteModelLoadFailed));
   const shortcutEfforts = triggerProviderModel?.efforts ?? (effortField ? efforts : []);
@@ -6383,7 +6386,7 @@ export function ModelSelector({
           {showTriggerTailContent && !splitEffortTrigger && !fieldEngine && engineMarkNode}
           {effortLabel && showTriggerTailContent && !splitEffortTrigger && (
             <>
-              {!engineMarkOption && (
+              {(!engineMarkOption || (fieldEngine && !effortField)) && (
                 <span
                   className={cn(
                     'shrink-0 font-normal',
@@ -6630,6 +6633,10 @@ export function ModelSelector({
               triggerFastOn={triggerFastOn}
               onOpenPopover={() => {
                 if (openRef.current) setOpenWithoutAutoRefresh(false);
+                if (deviceId && !providersOverride && !providersOverrideState && !pluginEngineSessionActive) {
+                  void requestRemoteDeviceProviderModelsAutoRefresh(deviceId);
+                  void prefetchDeviceProviders(deviceId, { revalidate: true });
+                }
               }}
             />
             {changeCueOverlay}

@@ -4,6 +4,7 @@ import { agyAccountSourceModelDiscoveryFailure, readAgyAccountSourceConnection }
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { assertAntigravityTaskCreationAllowed, isSameAccountTaskController } from '../localDb/ipc/antigravityTaskCreation.js';
 import { retireClaudeAccount, finalizeDeletedClaudeAccount, readClaudeAccountRecord, claudeAccountHome } from '../maker-host/claude-account-auth.js';
+import { ACP_ACTION_REQUIRED_REASON } from '@cindy/maker-shared/error-redaction';
 import { promoteProjectQuery } from '../hook-control/promoteProjectQuery.js';
 import { onceWebContentsEvent, onWebContentsEvent } from '../webContentsEventHubCore.js';
 import { createMemoryTaskCore } from './memoryTaskCore.js';
@@ -464,7 +465,6 @@ import { normalizeOrcaWorkerLabel } from '@cindy/maker-shared/orca-team';
 import {
   ASYNC_QUESTION_ANSWERED_CLIENT_ID_PREFIX,
   isAcpPermissionDecisionAvailable,
-  normalizeAndStampAskUserDecision,
 } from '@cindy/maker-shared/interaction';
 import {
   isSharedPermissionMode,
@@ -707,7 +707,7 @@ import {
   sessionQueueOriginForDispatcher,
   type SessionControlRemotePluginCaller,
 } from './sessionControlService.js';
-import { applySessionExecutionPause, runSessionExecutionAction } from './sessionExecutionActions.js';
+import { applySessionExecutionPause, migratedDecisionResolver, runSessionExecutionAction, type MigratedDecisionResolver, type PlanDecisionSource } from './sessionExecutionActions.js';
 import {
   createQueueReorderAdapter,
   type SessionQueueControlResult,
@@ -1048,14 +1048,11 @@ import { BOT_GROUP_CLIENT_ID_PREFIX, botGroupAllLanesRouteKeyPrefix, botGroupLan
 import { syncBotLanePermission, syncBotLinkedLanePermissions } from './botPermissionSync.js';
 import { ensureBotGroupLaneSession, sendBotProfileChangedToWindows } from '../localDb/ipc/bots.js';
 import {
-  firstLocalLinkedProjectDir,
+  createGroupBotSettingsService,
   groupBotGroupIdSchema,
   groupBotKeySchema,
   groupBotSettingsPatchSchema,
-  readAllGroupBotSettings,
   readGroupBotSettingsEntry,
-  resumeGroupBotGuests,
-  saveGroupBotSettingsPatch,
 } from './groupBotSettingsStore.js';
 import { restartBotRuntime } from './botRuntimeRestart.js';
 import { registerBotLifecycleHandlers } from './botLifecycleService.js';
@@ -1496,7 +1493,7 @@ import { clearSessionAttention } from '../appBadgeService.js';
 import { safeSessionActionSummary } from '../agent-island/sessionActivitySnapshot.js';
 import { createOrcaTeamEnd } from './orcaTeamEnd.js';
 import { registerOrcaTeamUiHandlers } from './orcaTeamUiHandlers.js';
-import { createOrcaLifecycleService, ORCA_WORKER_READY_MESSAGE } from './orcaLifecycleService.js';
+import { createOrcaLifecycleService, ORCA_WORKER_READY_MESSAGE, type OrcaEnableTeamParams } from './orcaLifecycleService.js';
 import { hasCurrentOrcaReportMembers, readOrcaReportMembers } from './orcaReportRestore.js';
 import {
   createOrcaUiAssignmentDispatchClaims,
@@ -2116,6 +2113,7 @@ import {
 } from './uiLanguageErrorNote.js';
 import {
   assertResolveInteractionOrigin,
+  attributeSubmittedCard,
   completeSharedProviderTrustDecision,
   isPluginSetupInteractionDecision,
 } from './interactionResolveOrigin.js';
@@ -5096,25 +5094,8 @@ interface OrcaCollabService {
 }
 
 
-interface EnableOrcaOptions {
-  modelGroup?: string;
-  workerAgent: EngineKind;
-  delegateTask?: string;
-  role?: string;
-  label?: string;
-  model?: string;
-  effort?: OrcaWorkerEffort;
-  fast?: boolean | 'ultrafast';
-  providerId?: string | null;
-  workerPermissionMode?: OrcaWorkerPermissionMode;
-  deferDelegateTask?: boolean;
-  executionDeviceId?: string;
-  workingDir?: string;
-  botId?: string;
-  sourceContextHandoff?: string;
-  agentDeviceId?: string | null;
+interface EnableOrcaOptions extends Omit<OrcaEnableTeamParams, 'leadSessionId' | 'admittedLeadAgentKind'> {
   worktree?: WorkerWorktreeRequest;
-  workerDialogue?: true;
 }
 
 let orcaCollabServiceHolder: OrcaCollabService | null = null;
@@ -5778,6 +5759,7 @@ function persistInteractionDecision(
   request: RecoverableInteractionSnapshot,
   decision: InteractionDecision | Record<string, unknown>,
   replyClientId?: string,
+  planCancellationSource?: PlanDecisionSource,
 ): void {
   if (kind !== 'ask_user_question' && kind !== 'plan_review') return;
   onInteractionResolved(
@@ -5792,6 +5774,7 @@ function persistInteractionDecision(
     },
     decision as Record<string, unknown>,
     replyClientId,
+    planCancellationSource,
   );
 }
 
@@ -5829,7 +5812,7 @@ function cancelPendingInteraction(requestId: string, decision: InteractionDecisi
   return resolvePendingInteraction(requestId, decision, true);
 }
 
-function resolvePendingInteraction(requestId: string, decision: InteractionDecision, fromShared = false): boolean {
+function resolvePendingInteraction(requestId: string, decision: InteractionDecision, fromShared = false, planCancellationSource?: PlanDecisionSource): boolean {
   const resolver = pendingInteractionResolvers.get(requestId);
   if (!resolver || (!fromShared && agentInputCoordinatorHolder?.isExecutionPaused(resolver.sessionId))) return false;
   if (resolver.request.kind === 'permission' && !isAcpPermissionDecisionAvailable(resolver.request.suggestions, decision)) return false;
@@ -5868,6 +5851,7 @@ function resolvePendingInteraction(requestId: string, decision: InteractionDecis
     resolver.request,
     decision,
     resolver.asyncReplyClientId,
+    planCancellationSource,
   );
   if (
     resolver.kind === 'ask_user_question' &&
@@ -5923,7 +5907,7 @@ function cleanupPendingAgentInteractionsForSession(sessionId: string, reason: st
     handleAgentIslandInteractionDismissed(sessionId, requestId);
     const decision = defaultDecisionForPending(entry.kind, reason);
     entry.resolve(decision);
-    persistInteractionDecision(sessionId, entry.persistId, entry.kind, entry.request, decision);
+    persistInteractionDecision(sessionId, entry.persistId, entry.kind, entry.request, decision, undefined, 'system');
     dismissRendererInteraction(entry, requestId, reason, 'deny');
   }
   ghostSetupInteractionBridge.cleanupForSession(
@@ -5979,7 +5963,7 @@ export function takePendingInteractionsForSession(sessionId: string): Array<{
   sharedPermission?: SharedPermission;
   requestId: string;
   request: InteractionRequest;
-  resolve: (decision: InteractionDecision) => void;
+  resolve: MigratedDecisionResolver;
 }> {
   const entries = Array.from(pendingInteractionResolvers.entries()).filter(
     ([, entry]) => entry.sessionId === sessionId && !entry.migrated && !entry.sharedPermission,
@@ -5988,7 +5972,7 @@ export function takePendingInteractionsForSession(sessionId: string): Array<{
     sharedPermission?: SharedPermission;
     requestId: string;
     request: InteractionRequest;
-    resolve: (decision: InteractionDecision) => void;
+    resolve: MigratedDecisionResolver;
   }> = [];
   for (const [requestId, entry] of entries) {
     if (entry.kind === 'permission') {
@@ -6003,14 +5987,9 @@ export function takePendingInteractionsForSession(sessionId: string): Array<{
     entry.timeoutId = undefined;
     entry.migrated = true;
     publishWorkerQuestionState(entry);
-    taken.push({ requestId, request: entry.request, resolve: decision => {
-      if (pendingInteractionResolvers.get(requestId) !== entry || entry.deferredDecision) return;
-      if (agentInputCoordinatorHolder?.isExecutionPaused(sessionId)) {
-        entry.deferredDecision = decision;
-        return;
-      }
-      resolvePendingInteraction(requestId, decision);
-    } });
+    taken.push({ requestId, request: entry.request, resolve: migratedDecisionResolver(entry,
+      () => pendingInteractionResolvers.get(requestId) === entry, () => !!agentInputCoordinatorHolder?.isExecutionPaused(sessionId),
+      (decision, source) => resolvePendingInteraction(requestId, decision, false, source)) });
     handleAgentIslandInteractionDismissed(entry.sessionId, requestId);
     broadcastToAllWindows(MAKER_PUSH.INTERACTION_DISMISSED, {
       sessionId: entry.sessionId,
@@ -15180,6 +15159,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       label: opts.label,
       model: opts.model,
       modelGroup: opts.modelGroup,
+      routeTaskEffort: opts.routeTaskEffort,
       effort: opts.effort,
       fast: opts.fast,
       providerId: opts.providerId,
@@ -18221,53 +18201,36 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     return documents.room(event, input?.groupId, async chat =>
       chat ? chat.manage(input) : { ok: false, errorCode: 'HOST_NOT_READY' });
   });
-  const resolveGroupBotSettingsView = async (
-    groupId: string,
-    botId: string,
-    entry = readGroupBotSettingsEntry(groupId, botId),
-  ) => {
-    let effectiveProjectDir: string | null = null;
-    if (entry.settings.projectMode === 'project' && entry.settings.projectDir) {
-      effectiveProjectDir = entry.settings.projectDir;
-    } else if (entry.settings.projectMode === 'follow') {
+  const groupBotSettingsService = createGroupBotSettingsService({
+    getGroupProjectDir: async (groupId) => {
       const detail = await botGroupChatServiceHolder?.getGroup(groupId).catch(() => null);
-      effectiveProjectDir = (detail && detail.ok ? detail.group.projectDir : null)
-        ?? await firstLocalLinkedProjectDir(botId).catch(() => null);
-    }
-    const listed = await listVisibleRegisteredProjectPaths().catch(() => ({ ok: false as const, paths: [] as string[] }));
-    const rawPaths = listed.ok ? listed.paths : [];
-    const availableProjects = rawPaths.map((dir) => ({
-      path: dir,
-      name: path.basename(dir) || dir,
-    }));
-    return { ...entry, effectiveProjectDir, availableProjects };
-  };
+      return detail && detail.ok ? detail.group.projectDir ?? null : null;
+    },
+    listVisibleProjectPaths: async () => {
+      const listed = await listVisibleRegisteredProjectPaths().catch(() => ({ ok: false as const, paths: [] as string[] }));
+      return listed.ok ? listed.paths : [];
+    },
+    validateProjectDir: validateGroupProjectDir,
+  });
   ipcMain.handle(MAKER_INVOKE.GROUP_BOT_SETTINGS_LIST, async (event, groupIdRaw: unknown) => {
     assertTrustedAppRendererEvent(event);
     const groupId = groupBotGroupIdSchema.parse(groupIdRaw);
-    return readAllGroupBotSettings(groupId);
+    return groupBotSettingsService.list(groupId);
   });
   ipcMain.handle(MAKER_INVOKE.GROUP_BOT_SETTINGS_GET, async (event, input: unknown) => {
     assertTrustedAppRendererEvent(event);
     const { groupId, botId } = groupBotKeySchema.parse(input);
-    return resolveGroupBotSettingsView(groupId, botId);
+    return groupBotSettingsService.get(groupId, botId);
   });
   ipcMain.handle(MAKER_INVOKE.GROUP_BOT_SETTINGS_SET, async (event, input: unknown) => {
     assertTrustedAppRendererEvent(event);
     const parsed = groupBotKeySchema.extend({ patch: groupBotSettingsPatchSchema }).parse(input);
-    if (parsed.patch.projectMode === 'project' && parsed.patch.projectDir) {
-      const checked = await validateGroupProjectDir(parsed.patch.projectDir);
-      if (!checked.ok) throwIpcError('INVALID_PARAMS', '所选项目目录不可用');
-      parsed.patch.projectDir = checked.dir;
-    }
-    const entry = saveGroupBotSettingsPatch(parsed.groupId, parsed.botId, parsed.patch);
-    return resolveGroupBotSettingsView(parsed.groupId, parsed.botId, entry);
+    return groupBotSettingsService.set(parsed.groupId, parsed.botId, parsed.patch);
   });
   ipcMain.handle(MAKER_INVOKE.GROUP_BOT_SETTINGS_RESUME_GUESTS, async (event, input: unknown) => {
     assertTrustedAppRendererEvent(event);
     const { groupId, botId } = groupBotKeySchema.parse(input);
-    const entry = resumeGroupBotGuests(groupId, botId);
-    return resolveGroupBotSettingsView(groupId, botId, entry);
+    return groupBotSettingsService.resumeGuests(groupId, botId);
   });
   ipcMain.handle(MAKER_INVOKE.CHAT_SERVER_OWNEDBOTS, async (event, input) => {
     return documents.room(event, undefined, async chat =>
@@ -22738,8 +22701,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   });
   const sessionExecutionInteractions = {
     pending: pendingInteractionResolvers,
-    resolve: (requestId: string, decision: InteractionDecision) => {
-      resolvePendingInteraction(requestId, decision, true);
+    resolve: (requestId: string, decision: InteractionDecision, source?: PlanDecisionSource) => {
+      resolvePendingInteraction(requestId, decision, true, source);
     },
     resumeTimeout: (requestId: string) => {
       const entry = pendingInteractionResolvers.get(requestId);
@@ -26520,6 +26483,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         });
         return;
       }
+      if (inputCoordinator.getProjection(sessionId).errorReason === ACP_ACTION_REQUIRED_REASON) return;
       const failureKind = classifyChildTaskTerminalFailure(error);
       if (!failureKind) return;
       const db = getCurrentDbClientSnapshot();
@@ -26533,7 +26497,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         settleTerminalChildTaskFailure(sessionId);
       }
     },
-    persistTerminalSendError: (sessionId, message, attemptToken) => {
+    persistTerminalSendError: (sessionId, message, attemptToken, actionRequired) => {
       if (attemptToken !== undefined) {
         autoResumeBookkeeping.stashSuppressedError(sessionId, { message }, attemptToken);
         return;
@@ -26542,7 +26506,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         sessionId,
         {
           message,
-          ...(isPiPromptRpcTimeoutError({ message }) ? { reason: 'pi-prompt-timeout' } : {}),
+          ...(actionRequired ? { reason: ACP_ACTION_REQUIRED_REASON, actionRequired } : {}),
+          ...(!actionRequired && isPiPromptRpcTimeoutError({ message }) ? { reason: 'pi-prompt-timeout' } : {}),
         },
         null,
       );
@@ -28601,29 +28566,19 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             normalizedDecision = rest;
           }
         }
-        if (pendingQuestion?.request.kind === 'ask_user_question') {
-          normalizedDecision = normalizeAndStampAskUserDecision(normalizedDecision as InteractionDecision, {
-            sharedTaskAuthor: sharedTask?.author
-              ? {
-                  memberId: sharedTask.author.memberId,
-                  ...(sharedTask.author.displayName ? { displayName: sharedTask.author.displayName } : {}),
-                }
-              : undefined,
-            isSharedTaskActive: isSessionSharedTaskActive(pendingQuestion.sessionId),
-          });
-        }
       }
+      const submitted = attributeSubmittedCard(normalizedDecision as InteractionDecision, () => isTrustedAppRendererEvent(event));
       if (pendingQuestion?.request.kind === 'ask_user_question' && pendingQuestion.request.delivery === 'async') {
         if (agentInputCoordinatorHolder?.isExecutionPaused(pendingQuestion.sessionId)) return { accepted: false };
         const questionSession = maker.getSession(pendingQuestion.sessionId);
-        if (!questionSession || !await questionSession.submitAsyncQuestionAnswer(requestId, normalizedDecision as InteractionDecision)) return { accepted: false };
+        if (!questionSession || !await questionSession.submitAsyncQuestionAnswer(requestId, submitted.decision)) return { accepted: false };
         if (pendingInteractionResolvers.get(requestId) !== pendingQuestion) return { accepted: false };
         if (sharedTask) assertSharedTaskInteractionResolveCurrent(sharedTask, [requestId, decision]);
       }
       if (
         !(await completeSharedProviderTrustDecision({
           requestId,
-          decision: normalizedDecision,
+          decision: submitted.decision,
           sharedTask: Boolean(sharedTask),
           assertTrustedLocalRenderer: () => assertTrustedAppRendererEvent(event),
           getPending: () => pendingInteractionResolvers.get(requestId),
@@ -28632,7 +28587,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ) {
         return { accepted: false };
       }
-      if (resolvePendingInteraction(requestId, normalizedDecision as InteractionDecision)) {
+      if (resolvePendingInteraction(requestId, submitted.decision, false, submitted.planSource)) {
         return { accepted: true };
       }
       if (isPermissionInteractionDecision(decision)) {

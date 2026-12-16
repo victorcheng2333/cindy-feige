@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createGoalEditBoundary } from './goalEditCore.js';
 import { isTerminalAgentErrorEvent } from '@cindy/maker-core';
 import type { AgentEvent } from '@cindy/maker-core';
+import { ACP_ACTION_REQUIRED_REASON } from '@cindy/maker-shared/error-redaction';
 import { isTurnContinuationBoundaryEvent } from '@cindy/maker-shared/turn-continuation';
 
 import { buildContinuationDirective, buildFirstTurnDirective } from './directive';
@@ -212,7 +213,7 @@ export function decideNextGoalState(prev: GoalCounters, outcome: TurnOutcome): G
         shouldFire: false,
       };
     }
-    const stoppedByUser = /abort|cancel|interrupt|stopped/i.test(msg);
+    const stoppedByUser = outcome.errorReason !== ACP_ACTION_REQUIRED_REASON && /abort|cancel|interrupt|stopped/i.test(msg);
     return {
       status: stoppedByUser ? 'paused' : 'blocked',
       lastReason:
@@ -2146,7 +2147,8 @@ export class GoalController {
     }
 
     let switchedByModelGroup = false;
-    if (!heldForSleep && (status === 'usageLimited' || (status === 'blocked' && outcome.errored)) &&
+    if (!heldForSleep && errorReason !== ACP_ACTION_REQUIRED_REASON &&
+      (status === 'usageLimited' || (status === 'blocked' && outcome.errored)) &&
       this.deps.tryModelGroupRecovery) {
       const sleepGate = this.deps.sleepGate;
       while (sleepGate?.isHeld() && await this.isSleepHeldFor(sessionId)) {

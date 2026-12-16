@@ -3753,7 +3753,8 @@ export class PiAgent extends BaseAgent {
         initialProvider,
         '--model',
         initialWireModel,
-        ...(hardReadOnly ? ['--tools', readOnlyToolNames.join(',')] : []),
+        ...(hardReadOnly ? ['--tools', readOnlyToolNames.join(',')]
+          : opts.restoreWorktreeTools ? ['--tools', '+bash,+edit,+write'] : []),
         ...(opts[LOCAL_AGENT_CLIENT]?.hostToolsOnly ? ['--no-skills', '--no-context-files', '--no-prompt-templates'] : []),
         ...(isolatedBotProfile(opts.botRuntimeProfile) ? ['--no-context-files'] : []),
         ...(botSkillSelection.disableImplicitSkills ? ['--no-skills'] : []),

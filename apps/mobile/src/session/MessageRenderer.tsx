@@ -1,4 +1,6 @@
 import { useMoneyDisplayPreferences } from '@/settings/moneyDisplayPreferences';
+import { ACP_ACTION_REQUIRED_REASON } from '@cindy/maker-shared/error-redaction';
+import { pluginEngineHarnessName } from '@cindy/maker-shared/branding';
 import type { MobilePluginEngine } from './pluginEngines';
 import { useBoundByokLoginMessage } from './boundByokLogin';
 import { formatTurnModelChange, type TurnModelProvider } from '@cindy/maker-shared/model-route';
@@ -605,8 +607,12 @@ function resolveMobileMessageHistoryAnchorOffset(
   state: MobileHistoryAnchorResolveState,
   topOffsetAdjustment: number,
 ): number | null {
+  if (typeof state.positionByKey !== 'function' && typeof state.positionAtIndex !== 'function') {
+    return null;
+  }
   return resolveMobileHistoryAnchorOffset(anchor, {
     ...state,
+    positionByKey: typeof state.positionByKey === 'function' ? state.positionByKey : () => undefined,
     topOffsetAdjustment,
     keyByIdentity: state.data
       ? (identityKey) => mobileMessageHistoryRowKeyByIdentity(
@@ -999,6 +1005,9 @@ export function MessageRenderer({
     if (typeof anchoredTurnTopTargetIndexRef !== 'undefined') {
       anchoredTurnTopTargetIndexRef.current = null;
     }
+    if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+      reopeningAnchorRef.current = null;
+    }
   }, []);
   const explicitBottomOverrideKeyRef = useRef<string | null>(null);
   const replyBaselineContentHeightRef = useRef<{ key: string; height: number } | null>(null);
@@ -1061,6 +1070,9 @@ export function MessageRenderer({
     if (typeof anchoredTurnTopKeyRef !== 'undefined') {
       anchoredTurnTopKeyRef.current = null;
     }
+    if (reopeningAnchorRef.current?.source === 'turn-top') {
+      reopeningAnchorRef.current = null;
+    }
     setIsAwayFromBottom(true);
   }, () => {
     followingDisclosureKeyRef.current = null;
@@ -1079,7 +1091,7 @@ export function MessageRenderer({
     processViewport.inspect(shrinkingBy);
   }, [conversationHeader, processViewport.inspect, processViewport.inspecting]);
   const initialAnchorDoneRef = useRef(false);
-  const reopeningAnchorRef = useRef<{ anchor: MobileHistoryAnchor; expires: number; corrections: number;
+  const reopeningAnchorRef = useRef<{ anchor: MobileHistoryAnchor; expires: number; corrections: number; source?: 'bookmark' | 'turn-top';
   } | null>(null);
   const reopeningFrameRef = useRef<number | null>(null);
   const initialRevealGenerationRef = useRef(0);
@@ -2208,6 +2220,9 @@ export function MessageRenderer({
     const currentReply = findMobileLatestTurnReply(currentItems);
     explicitBottomOverrideKeyRef.current = currentReply?.key ?? null;
     anchoredTurnTopKeyRef.current = null;
+    if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+      reopeningAnchorRef.current = null;
+    }
     scrollToBottom();
   }, [listData, scrollToBottom]);
 
@@ -2233,6 +2248,9 @@ export function MessageRenderer({
       if (typeof anchoredTurnTopKeyRef !== 'undefined') {
         anchoredTurnTopKeyRef.current = null;
       }
+      if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+        reopeningAnchorRef.current = null;
+      }
       return 'follow-bottom';
     }
     const currentItems = typeof listDataRef !== 'undefined'
@@ -2251,6 +2269,9 @@ export function MessageRenderer({
     );
     const hasPendingQueueInteraction = typeof hasPendingInteractionRef !== 'undefined' && hasPendingInteractionRef.current;
     if (hasTerminalError || hasPendingQueueInteraction) {
+      if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+        reopeningAnchorRef.current = null;
+      }
       if (typeof anchoredTurnTopKeyRef !== 'undefined' && anchoredTurnTopKeyRef.current !== null) {
         anchoredTurnTopKeyRef.current = null;
         if (
@@ -2268,6 +2289,9 @@ export function MessageRenderer({
     if (!nearBottomRef.current && (typeof anchoredTurnTopKeyRef === 'undefined' || !anchoredTurnTopKeyRef.current)) return 'follow-bottom';
     const reply = findMobileLatestTurnReply(currentItems);
     if (!reply) {
+      if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+        reopeningAnchorRef.current = null;
+      }
       if (typeof anchoredTurnTopKeyRef !== 'undefined' && anchoredTurnTopKeyRef.current !== null) {
         anchoredTurnTopKeyRef.current = null;
         if (
@@ -2373,16 +2397,39 @@ export function MessageRenderer({
       setIsAwayFromBottom(true);
       tailFollowerRef.current?.reset();
       if (decision.targetIndex !== null) {
+        const desiredViewportOffset = topOverlayInset + DEFAULT_TURN_TOP_PADDING_PX;
+        const targetItem = currentItems[decision.targetIndex];
+        if (targetItem && typeof reopeningAnchorRef !== 'undefined') {
+          const identityKey = typeof mobileMessageHistoryAnchorIdentity === 'function'
+            ? mobileMessageHistoryAnchorIdentity(targetItem)
+            : undefined;
+          reopeningAnchorRef.current = {
+            anchor: {
+              key: targetItem.key,
+              ...(identityKey && identityKey !== targetItem.key ? { identityKey } : {}),
+              viewportOffset: desiredViewportOffset,
+            },
+            expires: Date.now() + 1500,
+            corrections: 0,
+            source: 'turn-top',
+          };
+        }
         scrollToIndexProgrammatically(
           decision.targetIndex,
           0,
-          topOverlayInset + DEFAULT_TURN_TOP_PADDING_PX,
+          desiredViewportOffset,
         );
+        if (typeof reconcileReopeningAnchor === 'function') {
+          reconcileReopeningAnchor();
+        }
       }
       return 'anchor-reply-top';
     }
     if (decision.action === 'hold-reply-top') {
       return 'hold-reply-top';
+    }
+    if (typeof reopeningAnchorRef !== 'undefined' && reopeningAnchorRef.current?.source === 'turn-top') {
+      reopeningAnchorRef.current = null;
     }
     if (typeof anchoredTurnTopKeyRef !== 'undefined' && anchoredTurnTopKeyRef.current !== null) {
       anchoredTurnTopKeyRef.current = null;
@@ -2400,7 +2447,7 @@ export function MessageRenderer({
       }
     }
     return 'follow-bottom';
-  }, [listData, scrollToIndexProgrammatically, setIsAwayFromBottom]);
+  }, [listData, reconcileReopeningAnchor, scrollToIndexProgrammatically, setIsAwayFromBottom]);
   const checkTurnTopAnchorRef = useRef(checkTurnTopAnchor);
   checkTurnTopAnchorRef.current = checkTurnTopAnchor;
   const followedLocalSendKeysRef = useRef(new Set<string>());
@@ -2837,6 +2884,10 @@ export function MessageRenderer({
       if (atExpandedEnd && !repinnedByViewportExpand) {
         pendingViewportExpandPreviousHeightRef.current = viewportBeforeExpansion;
       }
+      const preserveReopeningAnchor = Boolean(reopening)
+        && !isDragSample
+        && !isMomentumScrollingRef.current
+        && historyTouchStartYRef.current === null;
       const preserveHistoryBrowseIntent = !repinnedByViewportExpand && shouldPreserveMobileHistoryBrowseIntent({
         historyBrowseIntent: (userScrollForOlderRef.current || processViewport.inspecting.current) && !nearBottomRef.current,
         userControllingScroll: isDragSample
@@ -2844,7 +2895,7 @@ export function MessageRenderer({
           || historyTouchStartYRef.current !== null,
       });
       const preserveFollowIntent = nearBottomRef.current && !isMomentumScrollingRef.current;
-      const nearBottom = preserveHistoryBrowseIntent || processViewport.inspecting.current || inlineEditorCountRef.current > 0
+      const nearBottom = preserveReopeningAnchor || preserveHistoryBrowseIntent || processViewport.inspecting.current || inlineEditorCountRef.current > 0
         ? false
         : repinnedByViewportExpand || resumedProcessFollow || preserveFollowIntent || resolveMobileNearBottomOnScroll({
           wasNearBottom: nearBottomRef.current,
@@ -3436,6 +3487,12 @@ export function MessageRenderer({
       return;
     }
     if (!nearBottomRef.current) {
+      const hadActiveTurnTopAnchor =
+        typeof anchoredTurnTopKeyRef !== 'undefined' && anchoredTurnTopKeyRef.current !== null;
+      if (!hadActiveTurnTopAnchor) {
+        nearBottomRef.current = true;
+        userScrollForOlderRef.current = false;
+      }
       const anchorChecker = typeof checkTurnTopAnchorRef !== 'undefined'
         ? checkTurnTopAnchorRef.current
         : (typeof (globalThis as any).checkTurnTopAnchor !== 'undefined' ? (globalThis as any).checkTurnTopAnchor : null);
@@ -3443,6 +3500,7 @@ export function MessageRenderer({
       if (typeof anchorChecker === 'function') {
         const turnTopAction = anchorChecker(scrollMetricsRef.current.contentHeight);
         if (turnTopAction === 'anchor-reply-top' || turnTopAction === 'hold-reply-top') {
+          nearBottomRef.current = false;
           anchored = true;
         }
       }
@@ -5205,9 +5263,13 @@ function MessageBubble({
       {dispatchRouteNotice}
       {item.message.failedSamplingAttempt ? <FailedSamplingNotice /> : null}
       {item.message.role === 'error' ? (
-        <ErrorNotice message={pluginLoginMessage ?? (showErrorRetry && item.message.rawError
+        <ErrorNotice message={pluginLoginMessage ?? ((showErrorRetry || item.message.errorReason === ACP_ACTION_REQUIRED_REASON) && item.message.rawError
           ? localizeAgentError(item.message.errorReason, null, item.message.rawError, undefined, undefined, {
               providerId: item.message.errorProviderId,
+              actionRequired: item.message.actionRequired,
+              ...(actions.boundByokLoginEngine && (!item.message.errorProviderId
+                || actions.boundByokLoginEngine.providerId === item.message.errorProviderId)
+                ? { pluginEngineName: pluginEngineHarnessName(actions.boundByokLoginEngine) } : {}),
               retry: true,
             }) ?? displayBubbleBody
           : displayBubbleBody)}>

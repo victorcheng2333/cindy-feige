@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { formatTaskTopicTitle } from '@cindy/maker-shared/session-title';
-const labels: Record<string, string> = { x: 'X', slack: 'Slack', telegram: 'Telegram', feishu: '飞书', discord: 'Discord' };
+const labels: Record<string, string> = { x: 'X', slack: 'Slack', telegram: 'Telegram', feishu: '飞书', discord: 'Discord', wecom: '企业微信' };
 export function companionLaneKey(externalKey: string, lane: number | null | undefined) {
   return lane ? `${externalKey}#${lane}` : externalKey;
 }
