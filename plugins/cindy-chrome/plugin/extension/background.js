@@ -66,12 +66,13 @@ const sleep = ms => new Promise(r => setTimeout(r,ms));
 const fail = (error,message,execution = 'not_executed') => ({ok:false,error,message,execution});
 async function remember() { await sessionStore.set({ownedTabs:[...owned]}); }
 let agentWindowId = null;
+let agentWindowOut, agentWindowOutAt = 0, agentWindowRestTimer, agentWindowMove = Promise.resolve(), agentWindowLeft = null;
 let keepAliveTabId = null;
 // Cindy's window must survive an extension reload or update (session storage does not), but window and
 // group ids are reused after the browser restarts, so they are forgotten when the browser starts.
 const agentStore = chrome.storage.local;
-chrome.runtime.onStartup?.addListener(() => { agentWindowId = null; agentGroupId = null; agentTabs = null; keepAliveTabId = null; quietlyForget(); });
-function quietlyForget() { agentStore.remove?.(['agentWindow','agentGroup','agentTabs','agentKeepAliveTab'])?.catch?.(() => {}); }
+chrome.runtime.onStartup?.addListener(() => { agentWindowId = null; agentGroupId = null; agentTabs = null; keepAliveTabId = null; agentWindowOut = null; quietlyForget(); });
+function quietlyForget() { agentStore.remove?.(['agentWindow','agentGroup','agentTabs','agentKeepAliveTab','agentWindowOut'])?.catch?.(() => {}); }
 async function loadKeepAliveTab() {
   if (keepAliveTabId == null) keepAliveTabId = (await agentStore.get?.('agentKeepAliveTab'))?.agentKeepAliveTab ?? null;
   return keepAliveTabId;
@@ -146,6 +147,8 @@ async function isCindyOnlyWindow(windowId) {
   return !!(winTabs?.length && winTabs.every(t => groupIds.has(t.groupId) || isUntouchedKeepAliveTab(t)));
 }
 async function agentWindow() {
+  // While the pages move to another window the answer is about to change: wait for the new one.
+  await agentWindowMove;
   if (agentWindowId == null) agentWindowId = (await agentStore.get('agentWindow')).agentWindow ?? null;
   if (agentWindowId != null) {
     try { await chrome.windows.get(agentWindowId); return agentWindowId; } catch { agentWindowId = null; await agentStore.set({agentWindow:null}); }
@@ -157,7 +160,7 @@ async function openInAgentWindow(url) {
   let tab;
   // If the user has Cindy's window open (to watch or to sign in), a new page must not jump in front of
   // what they are doing there: it opens behind. In the minimized window it simply becomes the shown tab.
-  if (windowId != null) tab = await chrome.tabs.create({windowId,url,active:(await chrome.windows.get(windowId)).state === 'minimized'});
+  if (windowId != null) tab = await chrome.tabs.create({windowId,url,active:windowId === await loadAgentWindowOut() || (await chrome.windows.get(windowId)).state === 'minimized'});
   else {
     // Minimized: the window never appears over what the user is doing; it waits in the Dock / taskbar.
     const lastFocused = () => Promise.resolve().then(() => chrome.windows.getLastFocused({windowTypes:['normal']})).catch(() => null);
@@ -183,6 +186,112 @@ async function openInAgentWindow(url) {
     }
   }
   return tab;
+}
+// ── Cindy's window while a task works ────────────────────────────────────────────────────────
+// Cindy's window waits in the Dock, and Chrome only draws a window that is out of it. A window leaving
+// the Dock lands in front of whatever the user is doing, in any app. A new window opened unfocused goes
+// behind every other window instead and is captured there (macOS, measured 2026-12-16), so the pages
+// move into one. It stays out while the task works and returns to the Dock when the task stops: the
+// window moves once per stretch of work, not once per picture. A window the user has gone to is theirs
+// from then on and is left where they put it.
+const AGENT_WINDOW_REST_MS = 90000, AGENT_WINDOW_SETTLE_MS = 1500;
+const opensBehind = () => /Mac/.test(navigator.platform);
+const restAgentWindowLater = () => {
+  clearTimeout(agentWindowRestTimer);
+  // A long wait on a page is still work: the window does not leave in the middle of a step.
+  agentWindowRestTimer = setTimeout(() => { if (pageJobActive) restAgentWindowLater(); else restAgentWindow().catch(() => {}); },AGENT_WINDOW_REST_MS);
+};
+async function loadAgentWindowOut() {
+  if (agentWindowOut === undefined) {
+    agentWindowOut = (await agentStore.get('agentWindowOut')).agentWindowOut ?? null;
+    if (agentWindowOut != null) restAgentWindowLater();
+  }
+  return agentWindowOut;
+}
+async function setAgentWindowOut(windowId) {
+  agentWindowOut = windowId ?? null;
+  clearTimeout(agentWindowRestTimer);
+  if (windowId == null) { await agentStore.remove?.('agentWindowOut')?.catch?.(() => {}); return; }
+  agentWindowOutAt = Date.now();
+  await agentStore.set({agentWindowOut:windowId}).catch(() => {});
+  restAgentWindowLater();
+}
+// Every step on a page in the window shows the task is still at work there.
+function agentWindowAtWork(windowId) {
+  if (windowId != null && windowId === agentWindowOut) restAgentWindowLater();
+}
+async function restAgentWindow() {
+  const windowId = await loadAgentWindowOut();
+  if (windowId == null) return;
+  await setAgentWindowOut(null);
+  const win = await chrome.windows.get(windowId).catch(() => null);
+  if (win?.state === 'normal' && !win.focused) await chrome.windows.update(windowId,{state:'minimized'}).catch(() => {});
+}
+// The task that worked on this tab stopped. Other tasks may still be working in the window.
+async function agentTaskStopped(tabId) {
+  const windowId = await loadAgentWindowOut();
+  if (windowId == null) return;
+  const tabs = await chrome.tabs.query({windowId}).catch(() => []);
+  if (!tabs.some(t => t.id === tabId) || tabs.some(t => agentMarkTasks.has(t.id))) return;
+  await restAgentWindow();
+}
+chrome.windows.onFocusChanged?.addListener(windowId => {
+  if (!Number.isInteger(windowId) || windowId < 0) return;
+  loadAgentWindowOut().then(out => {
+    if (out === windowId && Date.now()-agentWindowOutAt > AGENT_WINDOW_SETTLE_MS) return setAgentWindowOut(null);
+  }).catch(() => {});
+});
+void loadAgentWindowOut().catch(() => {});
+// Moves every page of Cindy's minimized window into a new window behind the others. False when there
+// was nothing to move; the caller then shows the window the old way.
+async function surfaceAgentWindow(windowId) {
+  const earlier = agentWindowMove;
+  let done;
+  agentWindowMove = new Promise(resolve => { done = resolve; });
+  await earlier;
+  try {
+    const old = await chrome.windows.get(windowId,{populate:true}).catch(() => null);
+    const tabs = [...old?.tabs || []].sort((x,y) => x.index-y.index);
+    if (old?.state !== 'minimized' || !tabs.length) return false;
+    const groups = typeof chrome.tabGroups?.query === 'function' ? (await chrome.tabGroups.query({windowId}).catch(() => []) || []).filter(isAgentGroup) : [];
+    const grouped = new Set(groups.map(g => g.id));
+    const lastFocused = () => Promise.resolve().then(() => chrome.windows.getLastFocused({windowTypes:['normal']})).catch(() => null);
+    const before = await lastFocused();
+    const bounds = Object.fromEntries(['left','top','width','height'].filter(key => Number.isFinite(old[key])).map(key => [key,old[key]]));
+    // As the pages leave, Chrome shows the next one in the emptying window: that is not the user choosing it.
+    agentWindowLeft = windowId;
+    const created = await chrome.windows.create({tabId:tabs[0].id,focused:false,type:'normal',...bounds});
+    agentWindowId = created.id; await agentStore.set({agentWindow:created.id}).catch(() => {});
+    for (const t of tabs.slice(1)) await chrome.tabs.move(t.id,{windowId:created.id,index:-1}).catch(() => {});
+    const shown = tabs.find(t => t.active);
+    if (shown && shown.id !== tabs[0].id) await chrome.tabs.update(shown.id,{active:true}).catch(() => {});
+    // Moving to another window drops a tab's group and pin.
+    for (const t of tabs) {
+      if (t.pinned) await chrome.tabs.update(t.id,{pinned:true}).catch(() => {});
+      if (grouped.has(t.groupId)) await groupAgentTab({id:t.id,windowId:created.id});
+    }
+    if (groups.some(g => g.collapsed) && agentGroupId != null) await chrome.tabGroups.update(agentGroupId,{collapsed:true}).catch(() => {});
+    // Chrome may open the window at its usual size instead of the one asked for; a capture must show
+    // the page at the size the agent last saw.
+    const now = await chrome.windows.get(created.id).catch(() => null);
+    if (now && Object.keys(bounds).some(key => now[key] !== bounds[key])) await chrome.windows.update(created.id,bounds).catch(() => {});
+    // A window manager that puts the new window in front anyway: hand the focus straight back.
+    const after = await lastFocused();
+    if (before?.focused && before.id !== created.id && after?.id === created.id && after.focused) await chrome.windows.update(before.id,{focused:true}).catch(() => {});
+    await setAgentWindowOut(created.id);
+    return true;
+  } finally { done(); }
+}
+// Chrome draws nothing for a minimized window, so a capture needs Cindy's window out of the Dock.
+// Returns the tab where it is now, and whether the caller must minimize the window again itself.
+async function showAgentWindowForCapture(tab) {
+  if ((await chrome.windows.get(tab.windowId)).state !== 'minimized') return {tab,reminimize:false};
+  if (opensBehind() && await surfaceAgentWindow(tab.windowId).catch(() => false)) {
+    await sleep(300);
+    return {tab:await chrome.tabs.get(tab.id),reminimize:false};
+  }
+  await chrome.windows.update(tab.windowId,{state:'normal',focused:false}); await sleep(300);
+  return {tab,reminimize:true};
 }
 const PAGE_ACCESS = {allowLocal:true};
 
@@ -734,11 +843,9 @@ async function debuggerScreenshot(tab,a,taskId) {
     clip = {x:rect.x,y:rect.y,width:Math.min(rect.width,16384),height:Math.min(rect.height,16384),scale:1};
   }
   const format = a.type === 'jpeg' ? 'jpeg' : 'png';
-  // A minimized window renders nothing, so even the debugger cannot capture it: show Cindy's window
-  // unfocused for the capture only.
-  const win = await chrome.windows.get(tab.windowId);
-  const reminimize = win.state === 'minimized' && tab.windowId === await agentWindow();
-  if (reminimize) { await chrome.windows.update(tab.windowId,{state:'normal',focused:false}); await sleep(300); }
+  // A minimized window renders nothing, so even the debugger cannot capture it.
+  let reminimize = false;
+  if (tab.windowId === await agentWindow()) ({tab,reminimize} = await showAgentWindowForCapture(tab));
   // Cindy's mark is hidden for the capture only and comes back however the capture ends.
   await markAgentTab(tab.id,'hidden');
   const shot = await withDebugger(tab.id,async send => {
@@ -935,7 +1042,7 @@ chrome.tabs.onActivated.addListener(({tabId,windowId}) => {
   restore.then(async () => {
     if(panelWork.claim(tabId)){await userTookOver(tabId);return;}
     const records=[...owned.values()].filter(rec=>rec.id===tabId&&!rec.claimed);
-    if(!records.length||windowId!=null&&windowId===await agentWindow())return;
+    if(!records.length||windowId!=null&&(windowId===agentWindowLeft||windowId===await agentWindow()))return;
     for(const rec of records)rec.claimed=true;
     await remember();
   }).catch(()=>{});
@@ -1727,7 +1834,10 @@ async function tabAction(job,tab,policy) {
   }
   if (job.action === 'resize') {
     if (tab.windowId !== await agentWindow()) return fail('USER_WINDOW',"Resizing would change a window the user is using. Open the page with open; it goes to Cindy's own window, which can be resized.");
-    await chrome.windows.update(tab.windowId,{width:Math.round(a.width),height:Math.round(a.height),state:'normal'});
+    // From the Dock the window comes out behind the others, like for a capture, not in front of the user.
+    if (opensBehind() && await surfaceAgentWindow(tab.windowId).catch(() => false)) tab = await chrome.tabs.get(tab.id);
+    const resting = (await chrome.windows.get(tab.windowId)).state !== 'normal';
+    await chrome.windows.update(tab.windowId,{width:Math.round(a.width),height:Math.round(a.height),...(resting ? {state:'normal'} : {})});
     return {ok:true,execution:'executed',tabId:tab.id,width:Math.round(a.width),height:Math.round(a.height)};
   }
   if (job.action === 'pdf') {
@@ -1752,13 +1862,11 @@ async function tabAction(job,tab,policy) {
       if (userWindowBackground) return fail('TAB_NOT_VISIBLE',"This tab is behind another tab in a window the user is using. Capturing it would switch the user's view. Open the page with open (it goes to Cindy's own window).");
       await chrome.tabs.update(tab.id,{active:true}); await sleep(300);
     }
-    const win = await chrome.windows.get(tab.windowId);
-    // Without the debugger, Chrome can only capture a shown window: Cindy's minimized window is shown
-    // unfocused just for the capture and minimized again right after.
+    // Without the debugger, Chrome can only capture a window that is out of the Dock.
     let reminimize = false;
-    if (win.state === 'minimized') {
+    if ((await chrome.windows.get(tab.windowId)).state === 'minimized') {
       if (!inCindyWindow) return fail('TAB_NOT_VISIBLE','The window is minimized. Restore it first if the user agrees.');
-      await chrome.windows.update(tab.windowId,{state:'normal',focused:false}); await sleep(300); reminimize = true;
+      ({tab,reminimize} = await showAgentWindowForCapture(tab));
     }
     const format = a.type === 'jpeg' ? 'jpeg' : 'png';
     // Chrome allows two captures per second; a quick follow-up waits for the next slot instead of failing.
@@ -1942,7 +2050,11 @@ async function handle(job,policy,target) {
   const jobTaskId = normalizeJobTaskId(job.taskId);
   panelWork.observe(job.payload,jobTaskId);
   // The agent's task stopped: end its mark on this tab now instead of waiting for it to fade.
-  if (job.action === 'unmark') { await markAgentTab(job.payload.tabId,'clear',jobTaskId); return {ok:true,execution:'executed',tabId:job.payload.tabId}; }
+  if (job.action === 'unmark') {
+    await markAgentTab(job.payload.tabId,'clear',jobTaskId);
+    await agentTaskStopped(job.payload.tabId).catch(() => {});
+    return {ok:true,execution:'executed',tabId:job.payload.tabId};
+  }
   if (job.action === 'tabs') {
     const cindyWindowId = await agentWindow();
     const hostPattern = job.payload.host ? P.normalizeHost(job.payload.host) : null;
@@ -1990,6 +2102,7 @@ async function handle(job,policy,target) {
       navigating = true;
       await restore;
       const created = await panelWork.open(job.payload,jobTaskId) || await openInAgentWindow(job.payload.url);
+      agentWindowAtWork(created.windowId);
       let loaded = created;
       try { loaded = await waitForLoad(created.id); } catch { loaded = await chrome.tabs.get(created.id).catch(() => null); }
       // The tab can be closed while it loads, by the user or the site; say so instead of a generic failure.
@@ -2027,6 +2140,7 @@ async function handle(job,policy,target) {
       tab = await ensureTab(job.payload.url,policy,job.action,() => { navigating = true; });
     }
     const actual = await chrome.tabs.get(tab.id);
+    agentWindowAtWork(actual.windowId);
     if (!['close','screenshot','pdf'].includes(job.action)) markAgentTab(actual.id,undefined,jobTaskId);
     // Tab-level actions need no page script: answer them before injecting anything.
     const direct = await tabAction(job,actual,policy);
