@@ -111,6 +111,7 @@ export function createPrepareTaskRuntimePluginTurn({
       if (!profiles) return null;
       const route = profiles.pendingMutation?.profile ?? profiles.effective;
       if (route.agentKind === 'antigravity') throw new Error('The selected harness is not available for plugin tasks');
+      if (route.agentKind === 'acp') return null;
       return { agentKind: route.agentKind === 'claude-code' ? 'cc' : route.agentKind,
         model: route.model, providerId: route.providerId ?? 'xd',
         ...(route.agentDeviceId ? { agentDeviceId: route.agentDeviceId } : {}),

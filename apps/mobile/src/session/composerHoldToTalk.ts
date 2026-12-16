@@ -1,6 +1,9 @@
 import { contrastRatio, userBubbleSeed, type UserBubblePreference } from '@cindy/maker-shared';
+import { resolveFallbackSpeechLocale } from '@cindy/voice-input-core';
 
-export type HoldToTalkFailureReason = 'micDenied' | 'micUnavailable' | 'unsupported' | 'recognition';
+export type HoldToTalkFailureReason = 'micDenied' | 'micUnavailable' | 'unsupported' | 'recognition' | 'rateLimited';
+
+export type HoldToTalkExternalActionKind = 'send' | 'edit' | 'cancel' | 'interrupted' | 'limitReached';
 
 export type HoldToTalkOutcome =
   | { kind: 'send'; text: string }
@@ -11,7 +14,7 @@ export type HoldToTalkOutcome =
   | { kind: 'blocked'; reason: string }
   | { kind: 'failed'; reason: HoldToTalkFailureReason };
 
-export type HoldToTalkNotice = 'notHeard' | 'micDenied' | 'unsupported' | 'failed' | 'busy';
+export type HoldToTalkNotice = 'notHeard' | 'micDenied' | 'unsupported' | 'failed' | 'busy' | 'rateLimited';
 
 export type HoldToTalkBlockReason = 'notEditable' | 'sending' | 'draftNotEmpty' | 'voiceBusy' | 'voiceStarting';
 
@@ -35,7 +38,13 @@ export type HoldToTalkAction =
   | { type: 'notice'; notice: HoldToTalkNotice }
   | { type: 'none' };
 
-const FAILURE_REASONS: readonly HoldToTalkFailureReason[] = ['micDenied', 'micUnavailable', 'unsupported', 'recognition'];
+const FAILURE_REASONS: readonly HoldToTalkFailureReason[] = [
+  'micDenied',
+  'micUnavailable',
+  'unsupported',
+  'recognition',
+  'rateLimited',
+];
 
 export function parseHoldToTalkOutcome(payload: unknown): HoldToTalkOutcome | null {
   if (!payload || typeof payload !== 'object') return null;
@@ -81,6 +90,7 @@ export function resolveHoldToTalkAction(outcome: HoldToTalkOutcome): HoldToTalkA
     case 'failed':
       if (outcome.reason === 'micDenied') return { type: 'notice', notice: 'micDenied' };
       if (outcome.reason === 'unsupported') return { type: 'notice', notice: 'unsupported' };
+      if (outcome.reason === 'rateLimited') return { type: 'notice', notice: 'rateLimited' };
       return { type: 'notice', notice: 'failed' };
     case 'cancelled':
       return { type: 'none' };
@@ -180,30 +190,21 @@ export function resolveHoldToTalkRecordColors(preference: UserBubblePreference, 
   return DEFAULT_RECORD.light;
 }
 
-const SPEECH_LOCALE_BY_APP_LANGUAGE: Record<string, string> = {
-  'zh-CN': 'zh-CN',
-  'zh-TW': 'zh-TW',
-  'zh-Hans-x-lzh': 'zh-CN',
-  'zh-Hant-x-lzh': 'zh-TW',
-  en: 'en-US',
-  ja: 'ja-JP',
-  ko: 'ko-KR',
-  de: 'de-DE',
-  es: 'es-ES',
-  fr: 'fr-FR',
-  id: 'id-ID',
-  'pt-BR': 'pt-BR',
-  'pt-PT': 'pt-PT',
-};
-
-function languageOf(tag: string): string {
-  return tag.split(/[-_]/)[0]?.toLowerCase() ?? '';
+export function parseHoldToTalkExternalAction(payload: unknown): HoldToTalkExternalActionKind | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const kind = (payload as Record<string, unknown>).kind;
+  if (
+    kind === 'send'
+    || kind === 'edit'
+    || kind === 'cancel'
+    || kind === 'interrupted'
+    || kind === 'limitReached'
+  ) {
+    return kind;
+  }
+  return null;
 }
 
 export function resolveHoldToTalkSpeechLocale(appLanguage: string, deviceLanguageTag?: string | null): string {
-  const preferred = SPEECH_LOCALE_BY_APP_LANGUAGE[appLanguage] ?? (appLanguage || 'en-US');
-  const device = deviceLanguageTag?.trim();
-  if (!device || languageOf(device) !== languageOf(preferred)) return preferred;
-  if (languageOf(preferred) === 'zh') return preferred;
-  return device;
+  return resolveFallbackSpeechLocale(appLanguage, deviceLanguageTag);
 }

@@ -45,6 +45,12 @@ export interface ClaudeCliPlanUsage {
   subscriptionType?: string;
 }
 
+const planUsageStartedAt = new WeakMap<ClaudeCliPlanUsage, number>();
+
+export function claudeCliPlanUsageStartedAt(usage: ClaudeCliPlanUsage | null | undefined): number | undefined {
+  return usage ? planUsageStartedAt.get(usage) : undefined;
+}
+
 export type ClaudeCliLoginResult =
   | { ok: true; status: ClaudeCliLoginStatus }
   | {
@@ -597,7 +603,8 @@ async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent:
         return null;
       }
       delegatedExit = true;
-      return await runPlanUsageSubprocess({
+      const probeStartedAt = Date.now();
+      const usage = await runPlanUsageSubprocess({
         binary: currentBinary,
         env,
         settingSources: effectiveSettingSources,
@@ -605,6 +612,8 @@ async function queryClaudeCliPlanUsage(configDir: string | undefined, isCurrent:
         onSettled: clearInflight,
         onExited: markExited,
       });
+      if (usage) planUsageStartedAt.set(usage, probeStartedAt);
+      return usage;
     } catch (err) {
       clearInflight();
       if (!delegatedExit) markExited();

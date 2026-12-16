@@ -689,8 +689,6 @@ export function AppearanceSection() {
               />
             ) : null}
 
-            <UserBubbleSettings />
-
             <SettingsRow
               wrap
               title={<span id={appearanceSettings.localThemesTitle.targetId}>{t(appearanceSettings.localThemesTitle.titleKey)}</span>}
@@ -744,6 +742,7 @@ export function AppearanceSection() {
         </SettingsSection>
 
         <WallpaperSection />
+        <UserBubbleSettings />
 
         <SettingsSection
           id={appearanceSettings.fonts.targetId}

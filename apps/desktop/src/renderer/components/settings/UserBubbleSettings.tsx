@@ -1,188 +1,85 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check } from 'lucide-react';
-import {
-  USER_BUBBLE_PRESETS,
-  parseUserBubblePreference,
-  userBubbleSeed,
-  type UserBubblePreference,
-} from '@cindy/maker-shared';
+import { bubbleHueColor, parseUserBubblePreference, USER_BUBBLE_PRESETS, userBubbleSeed } from '@cindy/maker-shared';
 
-import { Button } from '@/components/ui/button';
-import { Slider } from '@/components/ui/slider';
-import { SettingsField } from '@/components/ui/settings-rows';
-import { CHAT_BODY_CLASS } from '@/components/chat/chatChrome';
+import { setDesktopUserBubblePreference, useDesktopUserBubblePreference } from '@/appearance/userBubblePreference';
+import { ChatBubble } from '@/components/chat/ChatBubble';
+import { SettingsCard, SettingsField, SettingsSection } from '@/components/ui/settings-rows';
 import { cn } from '@/lib/utils';
-import {
-  resolveDesktopUserBubbleColors,
-  useUserBubbleAppearance,
-  userBubbleSurfaceStyle,
-} from '@/lib/userBubblePreference';
-import { DefaultOverrideControls } from './DefaultOverrideControls';
+
 import { appearanceSettings } from './AppearanceSection.settings-search';
-
-const SATURATION = 0.75;
-const VALUE = 0.9;
-
-function hueToHex(h: number): `#${string}` {
-  const f = (n: number) => {
-    const k = (n + h / 60) % 6;
-    return VALUE - VALUE * SATURATION * Math.max(0, Math.min(k, 4 - k, 1));
-  };
-  return `#${[f(5), f(3), f(1)].map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('')}`;
-}
-
-const HUE_RAINBOW = `linear-gradient(to right,${[0, 60, 120, 180, 240, 300, 360].map(hueToHex).join(',')})`;
-
-function hexToHue(hex: string): number {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  const max = Math.max(r, g, b);
-  const d = max - Math.min(r, g, b);
-  if (d === 0) return 0;
-  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return (h * 60 + 360) % 360;
-}
-
-function pickerSeed(preference: UserBubblePreference): string {
-  return userBubbleSeed(preference === 'default' ? 'sage' : preference)!;
-}
+import { DefaultOverrideControls } from './DefaultOverrideControls';
+import { useSettingDefinition } from './useSettingDefinition';
 
 export function UserBubbleSettings() {
   const { t } = useTranslation();
-  const { preference, isCustomized, setPreference, colors, dark } = useUserBubbleAppearance();
-  const [customOpen, setCustomOpen] = useState(() => preference.startsWith('#'));
-  const [draftHex, setDraftHex] = useState(() => pickerSeed(preference));
-  const [liveHex, setLiveHex] = useState<string | null>(null);
-  const label = (name: string) => t(`settings.appearance.userBubble.${name}`);
-  const previewPreference = liveHex ? parseUserBubblePreference(liveHex) : preference;
-  const preview = useMemo(
-    () =>
-      previewPreference === preference
-        ? colors
-        : resolveDesktopUserBubbleColors(previewPreference, dark),
-    [colors, dark, preference, previewPreference],
-  );
-
-  const select = (next: UserBubblePreference) => {
-    const parsed = parseUserBubblePreference(next);
-    setPreference(parsed);
-    if (parsed.startsWith('#')) {
-      setDraftHex(parsed);
-      setCustomOpen(true);
-    } else {
-      setCustomOpen(false);
-      setDraftHex(pickerSeed(parsed));
-    }
-  };
+  const preference = useDesktopUserBubblePreference();
+  const titleId = useId();
+  const setting = useSettingDefinition(appearanceSettings.userBubble);
+  const isCustom = preference.startsWith('#');
+  const customColor = userBubbleSeed(preference) ?? bubbleHueColor(210);
 
   return (
-    <SettingsField
-      id={appearanceSettings.userBubble.targetId}
-      title={t(appearanceSettings.userBubble.titleKey)}
-      hint={t(appearanceSettings.userBubble.descriptionKey)}
-      action={<DefaultOverrideControls isCustomized={isCustomized} onReset={() => select('default')} />}
-    >
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-col items-end gap-2 rounded-xl bg-[var(--surface)] px-3 py-3">
-          <div
-            data-testid="settings.userBubble.preview"
-            className={cn(
-              CHAT_BODY_CLASS,
-              'max-w-[86%] rounded-xl border-[0.5px] border-[var(--msg-user-border)] bg-[var(--msg-user-bg)] px-4 py-2.5 text-[var(--msg-user-text)]',
-            )}
-            style={userBubbleSurfaceStyle(preview)}
-          >
-            {label('sampleUser')}
-          </div>
-          <p className={cn(CHAT_BODY_CLASS, 'max-w-[86%] self-start text-[var(--msg-assistant-text)]')}>
-            {label('sampleAssistant')}
-          </p>
-        </div>
-
-        <div
-          role="radiogroup"
-          aria-label={label('presets')}
-          className="flex flex-wrap gap-x-1 gap-y-3"
-        >
-          {USER_BUBBLE_PRESETS.map((id) => {
-            const swatch = resolveDesktopUserBubbleColors(id, dark);
-            const selected = preference === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-setting-id={appearanceSettings.userBubble.id}
-                data-testid={`settings.userBubble.${id}`}
-                onClick={() => select(id)}
-                className="flex w-16 min-h-9 flex-col items-center gap-1.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
-              >
-                <span
-                  className={cn(
-                    'flex size-8 items-center justify-center rounded-full border-[0.5px]',
-                    selected ? 'border-[var(--text-primary)]' : 'border-[var(--border-default)]',
-                  )}
-                  style={{
-                    background: swatch?.background ?? 'var(--surface-elevated)',
-                    borderColor: selected ? undefined : swatch?.border,
-                  }}
-                >
-                  {selected ? <Check size={14} aria-hidden className="text-[var(--text-primary)]" /> : null}
-                </span>
-                <span className="text-11 leading-[1.3] text-[var(--text-secondary)]">{label(id)}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <Button
-          variant="secondary"
-          size="sm"
-          compact
-          aria-pressed={customOpen}
-          data-setting-id={appearanceSettings.userBubble.id}
-          data-testid="settings.userBubble.custom"
-          onClick={() => {
-            const next = !customOpen;
-            setCustomOpen(next);
-            if (next) {
-              const seed = pickerSeed(preference);
-              setDraftHex(seed);
-            }
-          }}
-        >
-          {label('custom')}
-        </Button>
-
-        {customOpen ? (
-          <div className="flex flex-col gap-2">
-            <Slider
-              min={0}
-              max={359}
-              step={1}
-              value={[hexToHue(draftHex)]}
-              aria-label={label('hue')}
-              aria-valuetext={draftHex}
-              data-setting-id={appearanceSettings.userBubble.id}
-              data-testid="settings.userBubble.hue"
-              className="[&_.cindy-slider-fill]:bg-transparent"
-              style={{ '--slider-track': HUE_RAINBOW, '--slider-fill': 'transparent' } as CSSProperties}
-              onValueChange={([hue]) => {
-                const next = hueToHex(hue ?? 0);
-                setDraftHex(next);
-                setLiveHex(next);
-              }}
-              onValueCommit={([hue]) => {
-                const next = hueToHex(hue ?? 0);
-                setLiveHex(null);
-                select(parseUserBubblePreference(next));
-              }}
+    <SettingsSection {...setting.anchorProps} headingLevel={3} titleId={titleId} title={setting.title} aria-labelledby={titleId}>
+      <SettingsCard>
+        <SettingsField
+          title={t('settings.appearance.userBubble.presets')}
+          hint={setting.description}
+          action={
+            <DefaultOverrideControls
+              isCustomized={preference !== 'default'}
+              onReset={() => setDesktopUserBubblePreference('default')}
             />
-            <p className="text-12 leading-[1.4] text-[var(--text-secondary)]">{label('customHint')}</p>
+          }
+        >
+          <div role="group" aria-label={t('settings.appearance.userBubble.preview')} className="flex flex-col gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--surface)] p-3">
+            <ChatBubble speaker="user" own className="self-end">
+              {t('settings.appearance.userBubble.sampleUser')}
+            </ChatBubble>
+            <ChatBubble bare>
+              {t('settings.appearance.userBubble.sampleAssistant')}
+            </ChatBubble>
           </div>
-        ) : null}
-      </div>
-    </SettingsField>
+          <div role="radiogroup" aria-label={t('settings.appearance.userBubble.presets')} className="flex flex-wrap gap-2">
+            {USER_BUBBLE_PRESETS.map(preset => (
+              <label key={preset} className="cursor-pointer">
+                <input
+                  {...setting.controlProps}
+                  type="radio"
+                  name={titleId}
+                  className="peer sr-only"
+                  checked={preference === preset}
+                  onChange={() => setDesktopUserBubblePreference(preset)}
+                />
+                <span className="flex min-h-8 items-center gap-2 rounded-full border border-[var(--border-default)] px-3 text-13 text-[var(--text-primary)] hover:bg-[var(--surface-hover-soft)] peer-checked:border-[var(--accent-emphasis)] peer-checked:bg-[var(--surface-chip)] peer-focus-visible:ring-2 peer-focus-visible:ring-[var(--focus-ring)]">
+                  <span
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 rounded-full border border-[var(--border-default)]"
+                    style={{ backgroundColor: userBubbleSeed(preset) ?? 'var(--msg-user-bg)' }}
+                  />
+                  {t(`settings.appearance.userBubble.${preset}`)}
+                </span>
+              </label>
+            ))}
+          </div>
+          <label
+            data-custom-selected={isCustom ? 'true' : undefined}
+            className={cn(
+              'flex min-h-8 w-fit cursor-pointer items-center gap-2 rounded-full border px-2.5 py-1 text-13 text-[var(--text-primary)] hover:bg-[var(--surface-hover-soft)]',
+              isCustom ? 'border-[var(--accent-emphasis)] bg-[var(--surface-chip)]' : 'border-[var(--border-default)]',
+            )}
+          >
+            <input
+              {...setting.controlProps}
+              type="color"
+              className="h-6 w-8 cursor-pointer rounded border border-[var(--border-default)] bg-transparent p-0.5 focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+              value={customColor}
+              onChange={event => setDesktopUserBubblePreference(parseUserBubblePreference(event.currentTarget.value))}
+            />
+            <span>{t('settings.appearance.userBubble.custom')}</span>
+          </label>
+        </SettingsField>
+      </SettingsCard>
+    </SettingsSection>
   );
 }

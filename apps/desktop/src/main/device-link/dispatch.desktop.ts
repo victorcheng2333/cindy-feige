@@ -134,6 +134,7 @@ export const {
 } = createInboundDispatch({
   registerJPushPeer,
   mobileBoundByok: { project: projectMobileBoundByokCatalog, admit: admitMobileBoundByokSelection },
+  supportsOwnedWorkerWorktree: true,
   captureMemberNotification() {
     const db = getCurrentDbClientSnapshot();
     const scope = broadcastTap.captureDataOwnerBroadcastScope();

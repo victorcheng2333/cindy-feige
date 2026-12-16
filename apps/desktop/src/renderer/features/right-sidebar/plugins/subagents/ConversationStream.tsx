@@ -118,6 +118,7 @@ export function ConversationStream({
                 allowPrivilegedLinks={allowPrivilegedLinks}
                 content={item.content}
                 createdAt={isoTime(item.occurredAt)}
+                ownBubble={false}
               />
             </div>
           );

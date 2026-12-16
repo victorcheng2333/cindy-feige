@@ -11,7 +11,6 @@ import {
   slashCommandRangeCoversToken,
 } from '@cindy/maker-shared/composer-palette';
 import { cn } from '@/lib/utils';
-import { useUserBubbleAppearance, userBubbleSurfaceStyle } from '@/lib/userBubblePreference';
 import { ListComposerTextarea } from '@/components/new-chat/ListComposerTextarea';
 import { toast } from '@/lib/toast';
 import { ApiError } from '@/lib/httpClient';
@@ -44,6 +43,7 @@ interface UserMessageEditBoxProps {
   slashCommandRanges?: readonly SlashCommandRange[];
   sessionRunning?: boolean;
   isPendingPersist?: boolean;
+  ownBubble?: boolean;
   onRequestStop: () => void;
   onCancel: () => void;
   onSent: () => void;
@@ -70,13 +70,13 @@ export function UserMessageEditBox({
   slashCommandRanges,
   sessionRunning,
   isPendingPersist,
+  ownBubble = false,
   onRequestStop,
   onCancel,
   onSent,
   onCommitOverride,
 }: UserMessageEditBoxProps) {
   const { t } = useTranslation();
-  const { colors } = useUserBubbleAppearance();
   const [text, setText] = useState(initialText);
   const [submitting, setSubmitting] = useState(false);
   const [stoppingVoice, setStoppingVoice] = useState(false);
@@ -333,12 +333,12 @@ export function UserMessageEditBox({
   return (
     <div
       className={cn(
+        ownBubble && 'chat-own-bubble',
         'w-full rounded-xl',
         'border border-[var(--msg-user-border)]',
         'bg-[var(--msg-user-bg)]',
         'px-4 pt-3 pb-2.5',
       )}
-      style={userBubbleSurfaceStyle(colors)}
     >
       <ListComposerTextarea
         ref={textareaRef}

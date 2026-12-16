@@ -271,7 +271,7 @@ import {
 } from '@/session/messageGallery';
 import {
   applySentAttachmentThumbOverlay,
-  getSentAttachmentThumbUri,
+  useSentAttachmentThumbUri,
   useSentAttachmentThumbsVersion,
 } from '@/session/sentAttachmentThumbStore';
 import type { GetSentMessageImagePreview, SentMessageImagePreview } from '@/session/sentMessageImagePreviews';
@@ -1799,8 +1799,8 @@ export function MessageRenderer({
   useEffect(() => {
     markMobileMvcpSettle();
   }, [itemKeysSignature, markMobileMvcpSettle]);
-  const sentThumbsVersion = useSentAttachmentThumbsVersion();
   const imageLightboxOpen = historyActive && payload?.kind === 'media' && isLightboxMediaKind(payload.media.kind);
+  const sentThumbsVersion = useSentAttachmentThumbsVersion(imageLightboxOpen);
   const galleryImages = useMemo(
     () =>
       imageLightboxOpen
@@ -8245,7 +8245,6 @@ export function AttachmentStrip({
   imageRow?: boolean;
 }) {
   const styles = useThemedStyles(makeStyles);
-  useSentAttachmentThumbsVersion();
   const fileContext = useContext(ChatFilePathContext);
   const { imageAttachments, fileAttachments } = partitionMessageAttachments(attachments.map((attachment) =>
     svgAttachmentForDisplay(attachment, fileContext?.workdir, messageKey, fileContext?.remoteHostId, fileContext?.sessionId),
@@ -8502,9 +8501,9 @@ function MediaPreview({
   const allowThumbnail = inViewport === null || (positioning && (visible || inViewport));
   const mediaPayload = buildMediaPayload(media, label);
   const preview = summarizeMessagePayloadPreview(mediaPayload);
-  const durableUri = media.kind === 'image' && variant === 'attachment'
-    ? getSentAttachmentThumbUri(localPreview?.sourceRef ?? media.url)
-    : null;
+  const durableUri = useSentAttachmentThumbUri(
+    media.kind === 'image' && variant === 'attachment' ? localPreview?.sourceRef ?? media.url : null,
+  );
   const localCandidate = localPreview?.uri ?? durableUri;
   const [failedLocalUris, setFailedLocalUris] = usePreviewState<readonly string[]>([]);
   const localUri = [localCandidate, durableUri].find((uri) => uri && !failedLocalUris.includes(uri)) ?? null;

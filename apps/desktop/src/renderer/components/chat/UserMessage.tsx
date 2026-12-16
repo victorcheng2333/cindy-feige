@@ -9,12 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import type { ImMessageSource } from '../../../shared/imMessageSource';
 import { isSharedTaskPeer } from '@cindy/device-link';
-import { getDataOwnerGeneration } from '@/contexts/dataOwnerGeneration';
-import { isOwnUserBubble } from '@/lib/userBubbleOwnership';
 import { messageDispatchRouteLabel, messageDispatchRouteMismatch, type MessageDispatchRoute } from '@cindy/maker-shared/message-source';
 import { ErrorNotice } from '@/components/ui/error-notice';
 import { hasEmbeddedImPrompt } from './userMessageDisplayText';
 
+import { isDesktopOwnUserBubble } from '@/appearance/userBubblePreference';
 import { ChatBubble, CHAT_BUBBLE_COLUMN_CLASS } from './ChatBubble';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -156,6 +155,10 @@ interface UserMessageProps {
   sharedAuthorName?: string;
   sharedAuthorMemberId?: string;
   sharedAuthorAccountId?: string;
+  viewerAccountId?: string | null;
+  ownBubble?: boolean;
+  isSyntheticTrigger?: boolean;
+  isLocalPending?: boolean;
   workingDir: string;
   allowPrivilegedLinks?: boolean;
   content: string;
@@ -683,6 +686,10 @@ export function UserMessage({
   sharedAuthorName,
   sharedAuthorMemberId,
   sharedAuthorAccountId,
+  viewerAccountId,
+  ownBubble: ownBubbleProp,
+  isSyntheticTrigger,
+  isLocalPending,
   workingDir,
   allowPrivilegedLinks = true,
   content,
@@ -727,9 +734,17 @@ export function UserMessage({
   const sessionFileCtx = useChatSessionFile();
   const remoteDeviceId = originDeviceId(sessionFileCtx.origin);
   const sharedGuest = isSharedTaskPeer(remoteDeviceId ?? '');
-  const ownBubble = isOwnUserBubble(
-    { sharedAuthorName, sharedAuthorAccountId },
-    { accountId: getDataOwnerGeneration().dataOwnerId, remoteDeviceId: remoteDeviceId ?? '' },
+  const ownBubble = ownBubbleProp ?? isDesktopOwnUserBubble(
+    {
+      sharedAuthorName,
+      sharedAuthorAccountId,
+      sourcePlugin,
+      automationOrigin,
+      hookSource,
+      isSyntheticTrigger,
+      isLocalPending: Boolean(isLocalPending || isPendingPersist),
+    },
+    { accountId: viewerAccountId ?? null, remoteDeviceId: remoteDeviceId ?? undefined },
   );
   const remoteMediaOrigin = useMemo(
     () => toRemoteMediaOrigin(sessionFileCtx.origin, sessionFileCtx.workingDir),
@@ -1287,14 +1302,17 @@ export function UserMessage({
           </>
         ) : botLetter ? (
           <>
-            <BotTaskLetterPill
-              senderSessionId={automationOrigin?.kind === 'session' ? automationOrigin.senderSessionId : undefined}
-              senderTitle={automationOrigin?.kind === 'session' ? automationOrigin.senderSessionTitle ?? null : null}
-              hostSessionId={sessionId}
-              preview={letterPreview}
-              expanded={letterExpanded}
-              onToggle={() => setLetterExpanded((value) => !value)}
-            />
+            <div className="flex w-full items-center gap-2">
+              <BotTaskLetterPill
+                senderSessionId={automationOrigin?.kind === 'session' ? automationOrigin.senderSessionId : undefined}
+                senderTitle={automationOrigin?.kind === 'session' ? automationOrigin.senderSessionTitle ?? null : null}
+                hostSessionId={sessionId}
+                preview={letterPreview}
+                expanded={letterExpanded}
+                onToggle={() => setLetterExpanded((value) => !value)}
+              />
+              {pendingActions && <div className="shrink-0">{pendingActions}</div>}
+            </div>
             {letterExpanded && (
               <div className="flex w-full flex-col items-start gap-1.5 border-l-2 border-[var(--border-default)] pl-3">
                 <div className="chat-content-text w-full select-text whitespace-pre-wrap text-13 leading-5 text-[var(--text-secondary)] [overflow-wrap:anywhere]">
@@ -1310,7 +1328,7 @@ export function UserMessage({
             {imageAttachmentNodes}
             {fileAttachmentNodes}
             {historyNotice}
-            {letterExpanded && (
+            {letterExpanded && !pendingActions && (
               <div className="opacity-0 transition-opacity group-hover/letter:opacity-100 focus-within:opacity-100 motion-reduce:transition-none">
                 {messageActions}
               </div>
@@ -1419,6 +1437,7 @@ export function UserMessage({
                 slashCommandRanges={slashCommandRanges}
                 sessionRunning={sessionRunning}
                 isPendingPersist={isPendingPersist}
+                ownBubble={ownBubble}
                 onRequestStop={stopForEdit}
                 onCancel={exitEditing}
                 onSent={exitEditing}

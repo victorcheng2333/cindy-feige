@@ -4,7 +4,7 @@ import { parseUserBubblePreference, type UserBubblePreference } from '@cindy/mak
 
 import { isAppContentWindow } from '../windowFocusClassifier.js';
 
-const STORAGE_KEY = 'cindy.desktop.user-bubble.v1';
+const STORAGE_KEY = 'appearance.userBubbleColor';
 let current: UserBubblePreference = 'default';
 let watching = false;
 
