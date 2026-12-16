@@ -3303,6 +3303,7 @@ it('counts an unread teammate main conversation without counting its channel res
   const link = h.sqlite!.prepare("INSERT INTO bot_session_links (session_id, bot_id, role) VALUES (?, 'teammate', ?)");
   link.run('main-chat', 'canonical');
   link.run('channel-chat', 'channel');
+  h.sqlite!.prepare("INSERT INTO bot_profiles (id, status) VALUES ('teammate', 'active')").run();
   const rows = ['main-chat', 'channel-chat'].map((sessionId) => ({
     sessionId, title: sessionId, phase: 'completed', attention: true,
   }) as AgentIslandSessionSnapshot);
@@ -3314,6 +3315,24 @@ it('counts an unread teammate main conversation without counting its channel res
   expect(summary([{ ...rows[0]!, attention: false }, rows[1]!])).toMatchObject({
     unreadCount: 0, selected: null,
   });
+});
+
+it('leaves results the task lists never show out of the phone badge', async () => {
+  const insert = h.sqlite!.prepare(
+    'INSERT INTO sessions (id, source, side_chat_promoted, orca_role, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)',
+  );
+  insert.run('task', 'desktop', 0, null, 'active');
+  insert.run('side-chat', 'side-chat', 0, null, 'active');
+  insert.run('promoted-side-chat', 'side-chat', 1, null, 'active');
+  insert.run('worker', 'desktop', 0, 'worker', 'active');
+  insert.run('deleted-task', 'desktop', 0, null, 'deleted');
+  const ids = ['task', 'side-chat', 'promoted-side-chat', 'worker', 'deleted-task'];
+  const facts = new Map(await Promise.all(ids.map(async (id) => [id, await readSessionInboxFacts(id)] as const)));
+  const rows = ids.map((sessionId) => ({
+    sessionId, title: sessionId, phase: 'completed', attention: true,
+  }) as AgentIslandSessionSnapshot);
+  expect(keepInboxCountedTasks(rows, (id) => facts.get(id), 10).map((row) => row.sessionId))
+    .toEqual(['task', 'promoted-side-chat']);
 });
 
 describe('task snooze persistence', () => {

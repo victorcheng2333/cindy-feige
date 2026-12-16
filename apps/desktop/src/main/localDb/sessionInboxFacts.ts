@@ -3,9 +3,11 @@ import { eq, sql } from 'drizzle-orm';
 import { isTeammateOwnInboxTask, type TaskInboxState } from '@cindy/maker-shared/live-task-priority';
 import { sessions } from './schema.js';
 import { getDbClient } from './client/current.js';
+import { taskInboxListedFilter } from './sessionVisibility.js';
 
 export interface SessionInboxFacts extends TaskInboxState {
   kind: 'canonical' | 'teammate-task' | 'task';
+  listed?: boolean;
 }
 
 const iso = (ms: number | null): string | null => (ms == null ? null : new Date(ms).toISOString());
@@ -25,6 +27,7 @@ export async function readSessionInboxFacts(sessionId: string): Promise<SessionI
       ...imRouteColumns(sessions),
       projectDir: sessions.projectDir,
       workingDir: sessions.workingDir,
+      listed: sql<number>`(${taskInboxListedFilter()})`,
       companionRole: sql<string | null>`(SELECT l.role FROM bot_session_links l WHERE l.session_id = ${sessions.id} LIMIT 1)`,
     })
     .from(sessions)
@@ -44,6 +47,7 @@ export async function readSessionInboxFacts(sessionId: string): Promise<SessionI
     lastActivityAt: iso(row.lastActivityAt),
     inboxHandledAt: iso(row.inboxHandledAt),
     imInboxBound: isBoundInboxSession({ ...row, id: sessionId }),
+    listed: Boolean(row.listed),
     kind: canonical ? 'canonical' : isTeammateOwnInboxTask({
       source: row.source,
       companion: row.companionRole ? { role: row.companionRole } : null,

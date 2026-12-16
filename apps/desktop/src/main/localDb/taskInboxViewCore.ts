@@ -32,7 +32,7 @@ import {
   sessions,
 } from './schema.js';
 import type { PersistedSessionActivityFacts } from './sessionActivityFacts.js';
-import { ordinaryTaskSourceFilter } from './sessionVisibility.js';
+import { taskInboxListedFilter } from './sessionVisibility.js';
 import { createdSessionIds, readTaskResponsibilities } from '../maker-ipc/botTaskResponsibility.js';
 import { scheduleUnreadSessionStatus } from '../scheduler-host/scheduleUnread.js';
 import { matchesVoiceTaskQuery } from '../voice-conversation/taskQuery.js';
@@ -466,16 +466,9 @@ export async function queryVisibleTaskInboxRows(
   }
   const targetStatus = options.status ?? 'active';
   const includeContent = options.includeContent !== false;
-  const sourceFilter = or(
-    and(ordinaryTaskSourceFilter(), ne(sessions.source, 'plugin-page')),
-    eq(sessions.source, 'bot'),
-  );
   const conds = [
     eq(sessions.status, targetStatus),
-    isNull(sessions.hiddenAt),
-    sourceFilter,
-    or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker')),
-    sql.raw(remoteVisibleSessionSql('sessions')),
+    taskInboxListedFilter(),
   ];
   if (options.sessionIds) {
     conds.push(inArray(sessions.id, [...options.sessionIds]));
@@ -938,13 +931,7 @@ export async function readTaskInboxViewFromDb(
   if (!needArchivedRows) {
     const conds = [
       eq(sessions.status, 'archived'),
-      isNull(sessions.hiddenAt),
-      or(
-        and(ordinaryTaskSourceFilter(), ne(sessions.source, 'plugin-page')),
-        eq(sessions.source, 'bot'),
-      ),
-      or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker')),
-      sql.raw(remoteVisibleSessionSql('sessions')),
+      taskInboxListedFilter(),
     ];
     if (args.sessionIds) {
       if (args.sessionIds.length === 0) {

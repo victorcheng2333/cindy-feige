@@ -16,11 +16,12 @@ export function keepInboxCountedTasks(
   return rows.filter((row) => {
     const facts = factsFor(row.sessionId);
     if (!facts) return true;
-    if (facts.status === 'archived') return false;
+    if (facts.status === 'archived' || facts.status === 'deleted') return false;
     const waiting = row.phase === 'needs-interaction';
     const failed = row.phase === 'error' && row.attention;
     const running = row.phase === 'running';
     const unread = row.phase === 'completed' && row.attention;
+    if (facts.listed === false && !waiting && !running) return false;
     if (facts.kind === 'canonical') {
       return resolveTeammateStatus({ waiting, failed, working: running, unread }) !== 'idle';
     }
