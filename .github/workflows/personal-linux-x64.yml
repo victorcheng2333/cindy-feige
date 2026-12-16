@@ -1,0 +1,58 @@
+name: Cindy Linux x86_64 (CN)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['personal/linux-x64/**']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'victorcheng2333/cindy-feige'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max-old-space-size=12288
+      CINDY_REQUIRE_AGENT_NET_NATIVE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          lfs: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
+        with:
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Linux build and smoke test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config python3 fakeroot dpkg desktop-file-utils \
+            libwayland-dev libwayland-bin libxkbcommon-dev libjson-c-dev libx11-dev \
+            libxtst-dev libpng-dev libglib2.0-dev libpipewire-0.3-dev libxcursor-dev \
+            libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libsecret-1-0 libxss1 \
+            xvfb xauth dbus-daemon dbus-bin
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build and smoke-test Cindy
+        run: xvfb-run -a dbus-run-session -- pnpm package -- --region cn --arch x64
+      - name: Verify package and record checksum
+        working-directory: apps/desktop/release/artifacts/cn/unversioned/linux-x64
+        run: |
+          deb=cindy-unversioned-amd64.deb
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          jq -e '.commitSha == env.GITHUB_SHA and .region == "cn" and .platformKey == "linux-x64"' build-info.json
+          sha256sum "$deb" > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cindy-cn-linux-x64
+          path: apps/desktop/release/artifacts/cn/unversioned/linux-x64/
+          if-no-files-found: error
+          compression-level: 0
