@@ -1,6 +1,6 @@
 # Cindy 客户端仓：Agent 入口
 
-本仓含 `apps/`（desktop/mobile/harmony/host/cindy-headless/remote-daemon）与共享 `packages/*`（服务端另仓，勿跨仓改；入口见 [repo-map.md](docs/dev-rules/repo-map.md)）。本 fork 同步/打包/多机替换/猫猫见 [fork-maintenance.md](docs/dev-rules/fork-maintenance.md)。
+客户端 `apps/` 与共享 `packages/*` 见[仓库地图](docs/dev-rules/repo-map.md)。服务端另仓，勿跨仓改。推送、同步、打包、多机替换和猫猫见 [fork 维护约定](docs/dev-rules/fork-maintenance.md)。
 
 ## 产品方向
 
@@ -25,4 +25,4 @@ Cindy 是面向大众用户的开源 AI 助手，连接模型、工具与设备�
 - 改以下高风险面先说明风险或确认：系统提示词、`cindy-updater`/下载器、跨端 wire 协议、SQLite schema/migration、存量插件兼容（升级免操作照旧可用，漏迁移 = P0）、Pi 原生非退化、日志脱敏白名单。
 - 源码与测试靠命名和测试自证，注释仅留机器/CI 指令。
 - 全仓禁「主人」「主仆」「仆人」及 `master`/`your owner`，直呼姓名或用 `user`/用户。
-- PR-first，每次提交须 DCO（`git commit -s`）。如实报告未验证项和既有失败，禁止以 skip 或弱化断言制造通过。
+- 获准推送时默认推到 `origin/main`。每次提交须 DCO（`git commit -s`）。如实报告未验证项和既有失败，禁止以 skip 或弱化断言制造通过。
