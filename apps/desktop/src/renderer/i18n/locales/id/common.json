@@ -7940,7 +7940,12 @@
           "workingDeviceLabel": "Komputer kerja: {{name}}",
           "workingDeviceThisComputer": "Komputer ini",
           "workingDeviceUnknown": "Komputer kerja belum disinkronkan",
-          "workingDeviceUnnamed": "Komputer tanpa nama"
+          "workingDeviceUnnamed": "Komputer tanpa nama",
+          "idleNewTask": {
+            "title": "Buka tugas baru setelah sehari tanpa aktivitas",
+            "hint": "Jika obrolan pribadi sepi lebih dari 24 jam, pesan berikutnya membuka tugas baru dan balasannya menautkan tugas sebelumnya. Matikan agar selalu melanjutkan tugas yang sama.",
+            "updateFailed": "Pengaturan ini gagal diubah. Coba lagi."
+          }
         },
         "discord": {
           "description": "Tautkan akun Discord-mu dan kirim tugas ke Cindy lewat bot resmi, di pesan langsung atau server.",
@@ -16708,7 +16713,12 @@
           "dirUnmapped": "Direktori tugas ini tidak lagi termasuk proyek mana pun, jadi pesan ini tidak dijalankan. Tambahkan direktorinya sebagai proyek di sidebar, lalu kirim sekali lagi.",
           "worktreeRetry": "Gagal menyiapkan ruang kerja terisolasi. Proyek tidak berubah. Kirim ulang permintaan untuk mencoba lagi.",
           "preparingWorktree": "Menyiapkan worktree…",
-          "preparingWorktreeProgress": "Menyiapkan worktree ({{percent}}%)…"
+          "preparingWorktreeProgress": "Menyiapkan worktree ({{percent}}%)…",
+          "idleNewTask": "Sudah lebih dari 24 jam sejak obrolan terakhir, jadi ini tugas baru. [Buka tugas sebelumnya]({{link}})",
+          "idleNewTaskNoLink": "Sudah lebih dari 24 jam sejak obrolan terakhir, jadi ini tugas baru. Tugas sebelumnya masih ada di Cindy.",
+          "companionModelChanged": "Pengaturan model rekanmu berubah. Tugas ini sekarang memakai {{model}}.",
+          "companionDeviceChanged": "Pengaturan model rekanmu berubah. Tugas ini sekarang berjalan di {{device}}.",
+          "companionModelAndDeviceChanged": "Pengaturan model rekanmu berubah. Tugas ini sekarang memakai {{model}} di {{device}}."
         }
       },
       "wecom": {

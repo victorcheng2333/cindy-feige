@@ -25,6 +25,7 @@ export interface ProviderBindingCacheEntry {
 
 export interface SlackHookConfigState {
   feishuCardGeneration?: number;
+  feishuIdleNewTask?: false;
   enabled: boolean;
   telegramEnabled: boolean;
   xEnabled: boolean;
@@ -69,6 +70,7 @@ export interface HookConnectionConfig {
   url: string;
   enabled: boolean;
   companionBotId?: string | null;
+  idleNewTask?: boolean;
   workspaces: Record<string, string>;
   retiredWorkspaceNames?: readonly string[];
   createdAt: number;
@@ -164,6 +166,7 @@ export interface SlackHookStore {
   ): SlackHookConfigState;
   setXCompanionBotId(botId: string | null): SlackHookConfigState;
   setCompanionBotId(provider: OfficialCompanionProvider, botId: string | null): SlackHookConfigState;
+  setFeishuIdleNewTask(enabled: boolean): SlackHookConfigState;
 }
 
 export const OFFICIAL_COMPANION_PROVIDERS = ['slack', 'telegram', 'feishu', 'discord', 'x'] as const;
@@ -196,6 +199,7 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore &
     };
     feishu: {
       cardGeneration?: number;
+      idleNewTask?: false;
       enabled: boolean;
       companionBotId?: string | null;
       bindingCache: ProviderBindingCacheEntry | null;
@@ -417,6 +421,7 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore &
       feishu: {
         enabled: feishu.enabled === true,
         ...(typeof feishu.cardGeneration === 'number' && Number.isSafeInteger(feishu.cardGeneration) ? { cardGeneration: feishu.cardGeneration } : {}),
+        ...(feishu.idleNewTask === false ? { idleNewTask: false as const } : {}),
         companionBotId: typeof feishu.companionBotId === 'string' && feishu.companionBotId.length <= 200 ? feishu.companionBotId : null,
         bindingCache: parseProviderBindingCache(feishu.bindingCache),
         ...(Array.isArray(feishu.bindingsCache) ? { bindingsCache: feishu.bindingsCache.map(parseProviderBindingCache)
@@ -608,6 +613,7 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore &
       xEnabled: account.x.enabled,
       feishuEnabled: account.feishu.enabled,
       ...(account.feishu.cardGeneration ? { feishuCardGeneration: account.feishu.cardGeneration } : {}),
+      ...(account.feishu.idleNewTask === false ? { feishuIdleNewTask: false as const } : {}),
       discordEnabled: account.discord.enabled,
       xCompanionBotId: account.x.companionBotId ?? null,
       companionBotIds: {
@@ -667,8 +673,13 @@ export function createSlackHookStore(deps: SlackHookStoreDeps): SlackHookStore &
     });
   }
 
-
   return {
+    setFeishuIdleNewTask(enabled) {
+      return mutateAccount((account) => {
+        if (enabled) delete account.feishu.idleNewTask;
+        else account.feishu.idleNewTask = false;
+      });
+    },
     withWriteAdmission(admit, action, publication) {
       const priorPublication = onProjectPublication;
       onProjectPublication = publication;

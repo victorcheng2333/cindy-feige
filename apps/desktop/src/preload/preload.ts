@@ -6066,6 +6066,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       expectedBotId: string | null,
     ): Promise<{ hook: unknown }> =>
       ipcRenderer.invoke('maker:hook-control:set-provider-companion', { provider, botId, expectedBotId }),
+    getFeishuIdleNewTask: (): Promise<{ enabled: boolean }> =>
+      ipcRenderer.invoke('maker:hook-control:get-feishu-idle-new-task'),
+    setFeishuIdleNewTask: (enabled: boolean): Promise<{ enabled: boolean }> =>
+      ipcRenderer.invoke('maker:hook-control:set-feishu-idle-new-task', { enabled }),
     setProviderDefaultWorkspace: (
       provider: 'telegram' | 'x' | 'feishu' | 'discord',
       alias: string | null,

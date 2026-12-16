@@ -65,7 +65,9 @@ import type { AutoReviewQuotedMessage } from '@cindy/maker-shared/auto-review-in
 
 import type { WorktreeProvisioningProgress } from '../../shared/worktreeProvisioning.js';
 import { HOOK_CHAT_WORKSPACE_ALIAS } from '../../shared/hookControlIpc.js';
-import { officialCompanionLane } from './officialCompanionLane.js';
+import { companionLaneKey, officialCompanionLane } from './officialCompanionLane.js';
+import { idleNewTaskApplies, isIdleForNewTask } from './feishuIdleNewTaskCore.js';
+import { createReplyNotices, type CompanionRouteNotice } from './replyNotices.js';
 import { captureImContext, type ImContextSnapshot } from '../../shared/imMessageSource.js';
 import type { GroupHistoryAccessScope } from '../im/shared/groupHistoryAccess.js';
 import type { GroupContextAssembly } from '../im/shared/groupWindowCore.js';
@@ -115,6 +117,7 @@ export interface HookSessionRunner {
     workingDir: string | null;
     usable: boolean;
     companionOwned?: boolean;
+    lastActivityAt?: number | null;
     requiresProjectAccess?: boolean;
   } | null>;
   run(req: HookRunRequest): Promise<HookRunOutcome>;
@@ -274,6 +277,8 @@ export interface HookDispatcherDeps {
   resolveOwnerDisplayName?: (connectionId: string, externalKey: string) => string | null;
   getLocale?: () => string;
   feishuShareBaseUrl?: () => string | null;
+  companionRouteNotice?: (sessionId: string) => Promise<CompanionRouteNotice | null>;
+  taskLink?: (sessionId: string) => string;
   log: { info(msg: string): void; warn(msg: string): void };
 }
 
@@ -511,6 +516,9 @@ function telegramLegacyLifecycle(
 
 export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
   const companionTargets = new Map<string, { connectionId: string; botId: string; workingDir: string }>();
+  const replyNotices = createReplyNotices({
+    companionRoute: deps.companionRouteNotice, taskLink: deps.taskLink, log: deps.log,
+  });
 
   const {
     getConnection,
@@ -1964,12 +1972,15 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         `hook task ${task.requestId} failed: im=${task.run.source?.im ?? 'none'} via=${runnerThrew ? 'throw' : 'outcome'} reason=${hookFailureReasonForLog(outcome.errorMessage, outcome.errorReason)}`,
       );
     }
+    const finalText = status === 'ok' && task.externalKey.startsWith('feishu:dm:')
+      ? await replyNotices.decorate(sessionId, outcome.finalText, Boolean(task.run.companionBotId))
+      : outcome.finalText;
     let turnEnd: TurnEndPayload = {
       requestId: task.requestId,
       externalKey: task.externalKey,
       sessionId,
       status,
-      finalText: outcome.finalText,
+      finalText,
       errorMessage: isError ? outcome.errorMessage || 'unknown error' : null,
       usage: { durationMs: outcome.durationMs },
       ...(outcome.attachments !== undefined && outcome.attachments.length > 0
@@ -2266,6 +2277,12 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     );
   }
 
+  function taskIsIdle(sessionId: string, lastActivityAt: number | null | undefined): boolean {
+    return isIdleForNewTask(lastActivityAt, Date.now())
+      && !running.has(sessionId) && !runner.isBusy(sessionId)
+      && !activeContinuations.has(sessionId) && !queues.get(sessionId)?.length;
+  }
+
   async function resolveTarget(
     connectionId: string,
     config: HookConnectionConfig,
@@ -2296,11 +2313,30 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       if (!COMPANION_PROVIDERS.has(provider) || payload.source?.im !== provider || !deps.resolveCompanionTarget) {
         return { reject: 'disabled' };
       }
-      const target = await deps.resolveCompanionTarget(config.companionBotId, payload.externalKey, payload.source.userText, provider);
-      if (signal?.aborted) return { cancelled: true };
-      if (!isCurrentGeneration(generation)
-        || getConnection(connectionId)?.companionBotId !== config.companionBotId) {
-        return { reject: 'disabled' };
+      const { companionBotId } = config;
+      const { userText } = payload.source;
+      const resolveLane = deps.resolveCompanionTarget;
+      const stale = () => signal?.aborted ? { cancelled: true as const }
+        : !isCurrentGeneration(generation) || getConnection(connectionId)?.companionBotId !== companionBotId
+          ? { reject: 'disabled' as const } : null;
+      let target = await resolveLane(companionBotId,
+        companionLaneKey(payload.externalKey, bindings.lane?.(connectionId, payload.externalKey)), userText, provider);
+      let stopped = stale();
+      if (stopped) return stopped;
+      if (!target.initialTopicTitle && idleNewTaskApplies(config, payload.externalKey)) {
+        const idle = taskIsIdle(target.sessionId, (await runner.inspect(target.sessionId))?.lastActivityAt);
+        stopped = stale();
+        if (stopped) return stopped;
+        if (idle) {
+          const previousSessionId = target.sessionId;
+          const lane = Date.now();
+          target = await resolveLane(companionBotId, companionLaneKey(payload.externalKey, lane), userText, provider);
+          stopped = stale();
+          if (stopped) return stopped;
+          bindings.set(connectionId, payload.externalKey, target.sessionId, lane);
+          replyNotices.startedAfterIdle(target.sessionId, previousSessionId);
+          log.info(`hook task ${previousSessionId} idle; direct chat continues in ${target.sessionId}`);
+        }
       }
       companionTargets.set(target.sessionId, { connectionId, botId: config.companionBotId, workingDir: target.workingDir });
       if (provider !== 'feishu' || bindings.get(connectionId, payload.externalKey) !== target.sessionId)
@@ -2338,6 +2374,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
     let forceNew = false;
     let replacementOfSessionId: string | null = null;
     let replacementPrompt: string | null = null;
+    let idlePreviousSessionId: string | null = null;
 
     const laneKind = deriveLaneKind(payload.externalKey);
     const laneKey = bindingKey(connectionId, payload.externalKey);
@@ -2532,7 +2569,11 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       }
       const inAllowedRoot = info !== null && inRequestedProject(info.workingDir);
       const usable = info?.usable === true && info.workingDir !== null;
-      if (usable && inAllowedRoot && !boundToCompanion) {
+      if (usable && inAllowedRoot && !boundToCompanion
+        && idleNewTaskApplies(config, payload.externalKey) && taskIsIdle(bound, info?.lastActivityAt)) {
+        idlePreviousSessionId = bound;
+      }
+      if (usable && inAllowedRoot && !boundToCompanion && idlePreviousSessionId === null) {
         const workingDir = info!.workingDir!;
         migrateLegacyBinding();
         return {
@@ -2566,9 +2607,11 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         `hook binding for ${payload.externalKey} dropped: session ${bound} ${
           boundToCompanion
             ? 'belongs to a teammate'
-            : info?.usable
-              ? 'is not in the requested project'
-              : 'is gone or archived'
+            : idlePreviousSessionId !== null
+              ? 'has been idle'
+              : info?.usable
+                ? 'is not in the requested project'
+                : 'is gone or archived'
         }`,
       );
     }
@@ -2660,6 +2703,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       }
     }
     bindings.set(connectionId, payload.externalKey, sessionId);
+    if (idlePreviousSessionId !== null) replyNotices.startedAfterIdle(sessionId, idlePreviousSessionId);
     if (forceNew && payload.sessionId !== null) {
       staleTakeoverReplacements.set(laneKey, {
         staleSessionId: previousTrackedStaleSessionId ?? payload.sessionId,
@@ -3068,7 +3112,8 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
       const config = getConnection(connectionId);
       if (!config?.enabled) return;
       if (config.companionBotId) {
-        if (link?.botId !== config.companionBotId || link.routeKey !== officialCompanionLane('feishu', key).routeKey) return;
+        if (link?.botId !== config.companionBotId || link.routeKey !==
+          officialCompanionLane('feishu', companionLaneKey(key, bindings.lane?.(connectionId, key))).routeKey) return;
       } else if (link || !dirStillAllowed(connectionId, dir, sessionId)) return;
       const generation = matches[0].generation;
       if (generation !== undefined) return { key, generation };
@@ -3167,6 +3212,7 @@ export function createHookDispatcher(deps: HookDispatcherDeps): HookDispatcher {
         cancelRequested.clear();
         awaitingPersist.clear();
         companionTargets.clear();
+        replyNotices.clear();
         staleTakeoverReplacements.clear();
         latestPromptBySession.clear();
         keyChains.clear();

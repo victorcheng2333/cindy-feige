@@ -7955,7 +7955,12 @@
           "workingDeviceLabel": "Arbeitscomputer: {{name}}",
           "workingDeviceThisComputer": "Dieser Computer",
           "workingDeviceUnknown": "Arbeitscomputer noch nicht synchronisiert",
-          "workingDeviceUnnamed": "Unbenannter Computer"
+          "workingDeviceUnnamed": "Unbenannter Computer",
+          "idleNewTask": {
+            "title": "Nach einem Tag Pause neue Aufgabe starten",
+            "hint": "War ein Direktchat länger als 24 Stunden ruhig, startet die nächste Nachricht eine neue Aufgabe, und die Antwort verlinkt die vorherige. Ausgeschaltet läuft immer dieselbe Aufgabe weiter.",
+            "updateFailed": "Die Einstellung konnte nicht geändert werden. Versuche es noch einmal."
+          }
         },
         "discord": {
           "description": "Verknüpfe dein Discord-Konto und weise Cindy über den offiziellen Bot Aufgaben zu – per Direktnachricht oder auf Servern.",
@@ -16725,7 +16730,12 @@
           "dirUnmapped": "Das Verzeichnis dieser Aufgabe gehört zu keinem Projekt mehr, daher wurde diese Nachricht nicht ausgeführt. Füge das Verzeichnis in der Seitenleiste als Projekt hinzu und sende die Nachricht dann erneut.",
           "worktreeRetry": "Der isolierte Arbeitsbereich konnte nicht erstellt werden. Das Projekt blieb unverändert. Sende die Anfrage zum Wiederholen erneut.",
           "preparingWorktree": "Worktree wird vorbereitet…",
-          "preparingWorktreeProgress": "Worktree wird vorbereitet ({{percent}} %)…"
+          "preparingWorktreeProgress": "Worktree wird vorbereitet ({{percent}} %)…",
+          "idleNewTask": "Der letzte Chat liegt über 24 Stunden zurück, daher ist dies eine neue Aufgabe. [Vorherige Aufgabe öffnen]({{link}})",
+          "idleNewTaskNoLink": "Der letzte Chat liegt über 24 Stunden zurück, daher ist dies eine neue Aufgabe. Die vorherige ist weiterhin in Cindy.",
+          "companionModelChanged": "Die Modelleinstellungen deines Freundes wurden geändert. Diese Aufgabe nutzt jetzt {{model}}.",
+          "companionDeviceChanged": "Die Modelleinstellungen deines Freundes wurden geändert. Diese Aufgabe läuft jetzt auf {{device}}.",
+          "companionModelAndDeviceChanged": "Die Modelleinstellungen deines Freundes wurden geändert. Diese Aufgabe nutzt jetzt {{model}} auf {{device}}."
         }
       },
       "wecom": {

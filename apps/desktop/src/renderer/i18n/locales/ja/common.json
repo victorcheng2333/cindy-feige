@@ -7893,7 +7893,12 @@
           "workingDeviceLabel": "作業用パソコン：{{name}}",
           "workingDeviceThisComputer": "このパソコン",
           "workingDeviceUnknown": "作業用パソコンはまだ同期されていません",
-          "workingDeviceUnnamed": "名前のないパソコン"
+          "workingDeviceUnnamed": "名前のないパソコン",
+          "idleNewTask": {
+            "title": "1 日空いたら新しいタスクを開く",
+            "hint": "個人チャットが 24 時間以上空くと、次のメッセージで新しいタスクを開き、返信に前のタスクへのリンクを付けます。オフにすると、ずっと同じタスクを続けます。",
+            "updateFailed": "設定を変更できませんでした。もう一度お試しください。"
+          }
         },
         "discord": {
           "description": "Discord アカウントを連携し、DM やサーバーで公式 bot 経由で Cindy にタスクを依頼できます。",
@@ -16640,7 +16645,12 @@
           "dirUnmapped": "このタスクのディレクトリはどのプロジェクトにも属さなくなったため、このメッセージは実行されませんでした。サイドバーでそのディレクトリをプロジェクトとして追加してから、もう一度送信してください。",
           "worktreeRetry": "独立した作業環境を準備できませんでした。プロジェクトに変更はありません。再試行するにはリクエストを再送してください。",
           "preparingWorktree": "worktree を準備中…",
-          "preparingWorktreeProgress": "worktree を準備中（{{percent}}%）…"
+          "preparingWorktreeProgress": "worktree を準備中（{{percent}}%）…",
+          "idleNewTask": "前回の会話から 24 時間以上たったため、新しいタスクを開きました。[前のタスクを見る]({{link}})",
+          "idleNewTaskNoLink": "前回の会話から 24 時間以上たったため、新しいタスクを開きました。前のタスクは Cindy に残っています。",
+          "companionModelChanged": "仲間のモデル設定が変わりました。このタスクは現在 {{model}} を使っています。",
+          "companionDeviceChanged": "仲間のモデル設定が変わりました。このタスクは現在 {{device}} で動いています。",
+          "companionModelAndDeviceChanged": "仲間のモデル設定が変わりました。このタスクは現在 {{device}} で {{model}} を使っています。"
         }
       },
       "wecom": {

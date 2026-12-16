@@ -10,6 +10,8 @@ export const HOOK_CONTROL_INVOKE = {
   SET_PROVIDER_DEFAULT_WORKSPACE: 'maker:hook-control:set-provider-default-workspace',
   SET_X_COMPANION: 'maker:hook-control:set-x-companion',
   SET_PROVIDER_COMPANION: 'maker:hook-control:set-provider-companion',
+  GET_FEISHU_IDLE_NEW_TASK: 'maker:hook-control:get-feishu-idle-new-task',
+  SET_FEISHU_IDLE_NEW_TASK: 'maker:hook-control:set-feishu-idle-new-task',
   BIND_REVOKE: 'maker:hook-control:bind-revoke',
   SHARED_PREFS_GET: 'maker:hook-control:shared-prefs-get',
   SHARED_PREFS_SET: 'maker:hook-control:shared-prefs-set',

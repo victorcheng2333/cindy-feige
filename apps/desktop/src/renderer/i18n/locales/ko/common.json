@@ -7893,7 +7893,12 @@
           "workingDeviceLabel": "작업 컴퓨터: {{name}}",
           "workingDeviceThisComputer": "이 컴퓨터",
           "workingDeviceUnknown": "작업 컴퓨터가 아직 동기화되지 않았습니다",
-          "workingDeviceUnnamed": "이름 없는 컴퓨터"
+          "workingDeviceUnnamed": "이름 없는 컴퓨터",
+          "idleNewTask": {
+            "title": "하루 동안 대화가 없으면 새 작업 열기",
+            "hint": "개인 채팅이 24시간 넘게 조용하면 다음 메시지에서 새 작업을 열고, 답장에 이전 작업 링크를 붙입니다. 끄면 항상 같은 작업을 이어 갑니다.",
+            "updateFailed": "설정을 바꾸지 못했습니다. 다시 시도하세요."
+          }
         },
         "discord": {
           "description": "Discord 계정을 연결하고 DM이나 서버에서 공식 bot을 통해 Cindy에게 작업을 맡기세요.",
@@ -16640,7 +16645,12 @@
           "dirUnmapped": "이 작업의 디렉터리가 더 이상 어떤 프로젝트에도 속하지 않아 이 메시지는 실행되지 않았습니다. 사이드바에서 해당 디렉터리를 프로젝트로 추가한 뒤 다시 보내세요.",
           "worktreeRetry": "독립 작업 공간을 준비하지 못했습니다. 프로젝트는 변경되지 않았습니다. 다시 시도하려면 요청을 다시 보내세요.",
           "preparingWorktree": "worktree 준비 중…",
-          "preparingWorktreeProgress": "worktree 준비 중({{percent}}%)…"
+          "preparingWorktreeProgress": "worktree 준비 중({{percent}}%)…",
+          "idleNewTask": "마지막 대화 후 24시간이 지나 새 작업을 열었습니다. [이전 작업 보기]({{link}})",
+          "idleNewTaskNoLink": "마지막 대화 후 24시간이 지나 새 작업을 열었습니다. 이전 작업은 Cindy에 그대로 있습니다.",
+          "companionModelChanged": "동반자의 모델 설정이 바뀌었습니다. 이 작업은 이제 {{model}} 모델을 사용합니다.",
+          "companionDeviceChanged": "동반자의 모델 설정이 바뀌었습니다. 이 작업은 이제 {{device}}에서 실행됩니다.",
+          "companionModelAndDeviceChanged": "동반자의 모델 설정이 바뀌었습니다. 이 작업은 이제 {{device}}에서 {{model}} 모델을 사용합니다."
         }
       },
       "wecom": {

@@ -7893,7 +7893,12 @@
           "workingDeviceLabel": "工作電腦：{{name}}",
           "workingDeviceThisComputer": "本機",
           "workingDeviceUnknown": "工作電腦尚未同步",
-          "workingDeviceUnnamed": "未命名電腦"
+          "workingDeviceUnnamed": "未命名電腦",
+          "idleNewTask": {
+            "title": "閒置一天後開新任務",
+            "hint": "私訊超過 24 小時沒動靜，下一則訊息會開新任務，回覆裡附上一個任務的連結。關閉後會一直沿用同一個任務。",
+            "updateFailed": "沒有改成，請再試一次。"
+          }
         },
         "discord": {
           "description": "關聯 Discord 帳號，在私訊或伺服器裡透過官方 bot 給 Cindy 派發任務。",
@@ -16640,7 +16645,12 @@
           "dirUnmapped": "這個任務所在的目錄已不屬於任何專案，本則訊息沒有執行。在側邊欄把它所在的目錄新增為專案後再傳一次。",
           "worktreeRetry": "無法準備獨立 worktree，專案未修改。可重新傳送請求再試。",
           "preparingWorktree": "正在準備 worktree…",
-          "preparingWorktreeProgress": "正在準備 worktree（{{percent}}%）…"
+          "preparingWorktreeProgress": "正在準備 worktree（{{percent}}%）…",
+          "idleNewTask": "距上次對話已超過 24 小時，這次開了新任務。[查看上一個任務]({{link}})",
+          "idleNewTaskNoLink": "距上次對話已超過 24 小時，這次開了新任務，上一個任務仍在 Cindy 裡。",
+          "companionModelChanged": "夥伴的模型設定改了，這個任務現在用 {{model}}。",
+          "companionDeviceChanged": "夥伴的模型設定改了，這個任務現在在 {{device}} 上執行。",
+          "companionModelAndDeviceChanged": "夥伴的模型設定改了，這個任務現在用 {{model}}，在 {{device}} 上執行。"
         }
       },
       "wecom": {

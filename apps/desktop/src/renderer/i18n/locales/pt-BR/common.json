@@ -8043,7 +8043,12 @@
           "workingDeviceLabel": "Computador de trabalho: {{name}}",
           "workingDeviceThisComputer": "Este computador",
           "workingDeviceUnknown": "Computador de trabalho ainda não sincronizado",
-          "workingDeviceUnnamed": "Computador sem nome"
+          "workingDeviceUnnamed": "Computador sem nome",
+          "idleNewTask": {
+            "title": "Abrir nova tarefa após um dia sem atividade",
+            "hint": "Se uma conversa direta ficar mais de 24 horas parada, a próxima mensagem abre uma nova tarefa e a resposta traz o link da anterior. Desative para continuar sempre na mesma tarefa.",
+            "updateFailed": "Não foi possível alterar esta configuração. Tente de novo."
+          }
         },
         "discord": {
           "description": "Vincule sua conta do Discord e encaminhe tarefas ao Cindy pelo bot oficial, por mensagem direta ou em servidores.",
@@ -16882,7 +16887,12 @@
           "dirUnmapped": "O diretório desta tarefa não pertence mais a nenhum projeto, então esta mensagem não foi executada. Adicione o diretório como projeto na barra lateral e depois envie-a novamente.",
           "worktreeRetry": "Não foi possível preparar um espaço de trabalho isolado. O projeto permanece intacto. Reenvie a solicitação para tentar novamente.",
           "preparingWorktree": "Preparando Worktree…",
-          "preparingWorktreeProgress": "Preparando Worktree ({{percent}}%)…"
+          "preparingWorktreeProgress": "Preparando Worktree ({{percent}}%)…",
+          "idleNewTask": "Já se passaram mais de 24 horas desde a última conversa, então esta é uma nova tarefa. [Abrir a tarefa anterior]({{link}})",
+          "idleNewTaskNoLink": "Já se passaram mais de 24 horas desde a última conversa, então esta é uma nova tarefa. A anterior continua no Cindy.",
+          "companionModelChanged": "As configurações de modelo do seu amigo mudaram. Esta tarefa agora usa {{model}}.",
+          "companionDeviceChanged": "As configurações de modelo do seu amigo mudaram. Esta tarefa agora é executada em {{device}}.",
+          "companionModelAndDeviceChanged": "As configurações de modelo do seu amigo mudaram. Esta tarefa agora usa {{model}} em {{device}}."
         }
       },
       "wecom": {

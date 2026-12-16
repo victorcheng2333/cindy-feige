@@ -35,7 +35,9 @@ test('official settings validate the manager view down to each binding and prese
     workspaces: { project: '/project' }, binding: null, bindings: [], pendingBind: null, serverMultiTeam: false,
     telegram: lane, feishu: lane, discord: lane, x: lane };
   for (const { channel } of HOST_IPC_FAMILIES['wave4-im-settings']) {
-    if (channel.startsWith('maker:hook-control:')) {
+    if (channel.endsWith('-feishu-idle-new-task')) {
+      contract(channel, { enabled: false }, {}, { enabled: 'no' }, { hook });
+    } else if (channel.startsWith('maker:hook-control:')) {
       contract(channel, { hook }, { hook: null }, { hook: { ...hook, workspaces: { project: 7 } } },
         { hook: { ...hook, feishu: { ...lane, bindings: [{ state: 'pending' }] } } });
     }

@@ -4,13 +4,15 @@ import path from 'node:path';
 export interface HookBindingStore {
   findBySession?(sessionId: string, withGeneration?: boolean, batch?: boolean): Array<{ connectionId: string; externalKey: string; generation?: number }>;
   get(connectionId: string, externalKey: string): string | null;
-  set(connectionId: string, externalKey: string, sessionId: string): void;
+  lane?(connectionId: string, externalKey: string): number | null;
+  set(connectionId: string, externalKey: string, sessionId: string, lane?: number): void;
   remove(connectionId: string, externalKey: string): void;
 }
 
 interface BindingRow {
   sessionId: string;
   updatedAt: number;
+  lane?: number;
 }
 
 type BindingFile = Record<string, Record<string, BindingRow>>;
@@ -97,9 +99,17 @@ export function createHookBindingStore(deps: {
       const row = (ns as Record<string, BindingRow | undefined>)[externalKey];
       return typeof row?.sessionId === 'string' ? row.sessionId : null;
     },
-    set(connectionId, externalKey, sessionId) {
+    lane(connectionId, externalKey) {
+      const ns: unknown = readAll()[connectionId];
+      if (!ns || typeof ns !== 'object' || Array.isArray(ns) || !Object.hasOwn(ns, externalKey)) return null;
+      const lane = (ns as Record<string, BindingRow | undefined>)[externalKey]?.lane;
+      return typeof lane === 'number' && Number.isSafeInteger(lane) && lane > 0 ? lane : null;
+    },
+    set(connectionId, externalKey, sessionId, lane) {
       const data = readAll();
-      namespaceFor(data, connectionId)[externalKey] = { sessionId, updatedAt: Date.now() };
+      const rows = namespaceFor(data, connectionId);
+      const kept = lane ?? rows[externalKey]?.lane;
+      rows[externalKey] = { sessionId, updatedAt: Date.now(), ...(kept ? { lane: kept } : {}) };
       writeAll(data);
     },
     remove(connectionId, externalKey) {

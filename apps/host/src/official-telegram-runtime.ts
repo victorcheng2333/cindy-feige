@@ -4,6 +4,8 @@ import { eq } from 'drizzle-orm';
 import { listHookAgentModels } from '../../desktop/src/main/hook-control/agentModels.js';
 import { createHookBindingStore } from '../../desktop/src/main/hook-control/bindings.js';
 import { createHookDispatcher, type HookDispatcherDeps } from '../../desktop/src/main/hook-control/dispatcher.js';
+import { readCompanionRouteNotice } from '../../desktop/src/main/hook-control/replyNotices.js';
+import { getSessionRuntimeControlSnapshot } from '../../desktop/src/main/maker-ipc/sessionRuntimeControl.js';
 import { collectOfficialGroupHistoryImages } from '../../desktop/src/main/hook-control/groupHistoryImages.js';
 import { readImProjectCatalog } from '../../desktop/src/main/hook-control/projectCatalogCore.js';
 import { createProjectWorkspaceSync, type ProjectWorkspaceSync } from '../../desktop/src/main/hook-control/projectWorkspaceSync.js';
@@ -109,6 +111,8 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
         dispatcher: createHookDispatcher({
           ...(ports.feishuShareBaseUrl ? { feishuShareBaseUrl: ports.feishuShareBaseUrl } : {}),
           resolveCompanionTarget: ports.resolveCompanionTarget,
+          companionRouteNotice: id => readCompanionRouteNotice(getSessionRuntimeControlSnapshot(id).lastRouteChange,
+            { model: async () => null, device: () => null }),
           getConnection: id => {
             if (!ports.isCurrent()) return null;
             const config = store.get();
@@ -124,7 +128,9 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
             }
             return {
               id, ...channel, name: `${BRAND_NAME} ${channel.name}`,
-              ...(id.endsWith(':feishu') ? { companionBotId: config.companionBotIds?.feishu ?? null } : {}),
+              ...(id.endsWith(':feishu') ? {
+                companionBotId: config.companionBotIds?.feishu ?? null, idleNewTask: config.feishuIdleNewTask !== false,
+              } : {}),
               workspaces: lookupWorkspaces(config.workspaces, config.retiredWorkspaces ?? {}),
               retiredWorkspaceNames: Object.keys(config.retiredWorkspaces ?? {}).filter(
                 name => !Object.hasOwn(config.workspaces, name),

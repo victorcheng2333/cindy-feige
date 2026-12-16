@@ -13,6 +13,8 @@ import {
   type OfficialSettingsManager,
   type OfficialSettingsStore,
 } from '../../../desktop/src/main/hook-control/officialSettingsCore.js';
+import { readFeishuIdleNewTask, setFeishuIdleNewTask } from '../../../desktop/src/main/hook-control/feishuIdleNewTaskCore.js';
+import type { SlackHookStore } from '../../../desktop/src/main/hook-control/store.js';
 import { throwIpcError } from '../../../desktop/src/main/utils/ipcValidate.js';
 import { HOOK_CONTROL_INVOKE, type SlackHookView } from '../../../desktop/src/shared/hookControlIpc.js';
 import type { HostIpcBinding } from '../ipc-bindings/index.js';
@@ -23,6 +25,8 @@ export const IM_OFFICIAL_CHANNELS = [
   HOOK_CONTROL_INVOKE.SET_ENABLED,
   HOOK_CONTROL_INVOKE.SET_PROVIDER_ENABLED,
   HOOK_CONTROL_INVOKE.SET_PROVIDER_COMPANION,
+  HOOK_CONTROL_INVOKE.GET_FEISHU_IDLE_NEW_TASK,
+  HOOK_CONTROL_INVOKE.SET_FEISHU_IDLE_NEW_TASK,
   HOOK_CONTROL_INVOKE.SET_PROVIDER_DEFAULT_WORKSPACE,
   HOOK_CONTROL_INVOKE.ADD_PROJECT,
   HOOK_CONTROL_INVOKE.ADD_BINDING,
@@ -32,7 +36,7 @@ export const IM_OFFICIAL_CHANNELS = [
 ] as const;
 
 export interface HostOfficialSettings {
-  store: OfficialSettingsStore;
+  store: OfficialSettingsStore & Pick<SlackHookStore, 'setFeishuIdleNewTask'>;
   manager: OfficialSettingsManager;
   assertCurrent(): void;
 }
@@ -80,6 +84,8 @@ export function createImOfficialBindings(ports: ImOfficialPorts): Record<(typeof
       const { store, manager } = enter().settings;
       return setOfficialProviderDefaultWorkspace(store, manager, payload);
     },
+    [HOOK_CONTROL_INVOKE.GET_FEISHU_IDLE_NEW_TASK]: () => readFeishuIdleNewTask(enter().settings.store),
+    [HOOK_CONTROL_INVOKE.SET_FEISHU_IDLE_NEW_TASK]: ([payload]) => setFeishuIdleNewTask(enter().settings.store, payload),
     [HOOK_CONTROL_INVOKE.ADD_BINDING]: () => addOfficialBinding(enter().settings.manager),
     [HOOK_CONTROL_INVOKE.REBIND_TEAM]: ([payload]) => {
       const { manager } = enter().settings;

@@ -43,6 +43,19 @@ describe('hook binding store', () => {
     expect(makeStore().findBySession?.('sess-1')).toEqual([{ connectionId: 'conn-1', externalKey: 'k' }]);
   });
 
+  it('空闲换任务后的通道序号在重启和改绑后保留, 解绑后清除', () => {
+    makeStore().set('conn-1', 'k', 'sess-1');
+    expect(makeStore().lane?.('conn-1', 'k')).toBeNull();
+
+    makeStore().set('conn-1', 'k', 'sess-2', 1_797_408_000_000);
+    makeStore().set('conn-1', 'k', 'sess-3');
+    expect(makeStore().lane?.('conn-1', 'k')).toBe(1_797_408_000_000);
+    expect(makeStore().get('conn-1', 'k')).toBe('sess-3');
+
+    makeStore().remove('conn-1', 'k');
+    expect(makeStore().lane?.('conn-1', 'k')).toBeNull();
+  });
+
   it('行里只写 sessionId + updatedAt, 不写任何授权状态', () => {
     makeStore().set('conn-1', 'k', 'sess-2');
 

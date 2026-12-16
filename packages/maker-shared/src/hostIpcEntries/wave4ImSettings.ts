@@ -66,6 +66,7 @@ const hookResult = object({ hook: object({
   }), nullable: true },
   serverMultiTeam: flag, serverSlackCommunications: optional(flag), telegram: lane, x: lane, feishu: lane, discord: lane,
 }) });
+const idleNewTask = object({ enabled: flag });
 
 export const WAVE4_IM_SETTINGS_IPC = [
   { ...local, channel: 'discordBot:disconnect', result: discordResult, params: [] },
@@ -75,10 +76,12 @@ export const WAVE4_IM_SETTINGS_IPC = [
   { ...local, channel: 'maker:hook-control:add-binding', result: hookResult, params: [] },
   { ...local, channel: 'maker:hook-control:add-project', result: hookResult, params: [object({ directory: { ...text, maxLength: 32768 } })] },
   { ...local, channel: 'maker:hook-control:get', result: hookResult, access: 'read', params: [] },
+  { ...local, channel: 'maker:hook-control:get-feishu-idle-new-task', result: idleNewTask, access: 'read', params: [] },
   { ...local, channel: 'maker:hook-control:provider-bind-revoke', result: hookResult, params: [object({ provider, bindingId: { ...text, optional: true } })] },
   { ...local, channel: 'maker:hook-control:rebind-team', result: hookResult, params: [team] },
   { ...local, channel: 'maker:hook-control:revoke-team', result: hookResult, params: [team] },
   { ...local, channel: 'maker:hook-control:set-enabled', result: hookResult, params: [object({ enabled: flag })] },
+  { ...local, channel: 'maker:hook-control:set-feishu-idle-new-task', result: idleNewTask, params: [idleNewTask] },
   { ...local, channel: 'maker:hook-control:set-provider-companion', result: hookResult, params: [object({
     provider: { ...provider, enum: [...provider.enum, 'slack'] }, botId: bot, expectedBotId: bot,
   })] },

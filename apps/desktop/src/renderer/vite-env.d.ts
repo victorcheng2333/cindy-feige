@@ -5379,6 +5379,8 @@ interface ElectronAPI {
       botId: string | null,
       expectedBotId: string | null,
     ) => Promise<{ hook: import('../shared/hookControlIpc').SlackHookView }>;
+    getFeishuIdleNewTask?: () => Promise<{ enabled: boolean }>;
+    setFeishuIdleNewTask?: (enabled: boolean) => Promise<{ enabled: boolean }>;
     setProviderDefaultWorkspace: (
       provider: 'telegram' | 'x' | 'feishu' | 'discord',
       alias: string | null,

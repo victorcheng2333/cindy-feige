@@ -103,6 +103,17 @@ export const imBotSettings = defineSettings({
     sectionKey: 'settings.imBot.groups.cindy',
     aliases: ['Feishu', 'Lark', '工作电脑'],
   },
+  cindyFeishuIdleNewTask: {
+    id: 'imBot.cindy.feishu.idleNewTask',
+    isVisible: (identity) => identity.mode === 'cloud' && showCindyGroup(identity),
+    fallbackTargetId: 'cindy-im-feishu',
+    tab: 'im-bot',
+    targetId: 'cindy-im-feishu-idle-new-task',
+    titleKey: 'settings.remoteControl.hook.feishu.idleNewTask.title',
+    descriptionKey: 'settings.remoteControl.hook.feishu.idleNewTask.hint',
+    sectionKey: 'settings.imBot.groups.cindy',
+    aliases: ['Feishu', 'Lark', '24 小时', '新任务'],
+  },
   cindyDiscord: {
     id: 'imBot.cindy.discord',
     isVisible: (identity) => identity.mode === 'cloud' && showCindyGroup(identity),

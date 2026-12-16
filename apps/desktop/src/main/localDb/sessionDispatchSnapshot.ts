@@ -42,6 +42,8 @@ export interface SessionRowSnapshot {
   clearedAt?: number | null;
   hiddenAt?: number | null;
   archivedAt?: number | null;
+  createdAt?: number | null;
+  lastActivityAt?: number | null;
   lastTurnEndedAt?: number | null;
   activeTurnStartedAt?: number | null;
   contextTokens?: number | null;
@@ -77,6 +79,8 @@ async function selectSessionRowSnapshot(id: string): Promise<SessionRowSnapshot 
       effort: sessions.effort,
       fastMode: sessions.fastMode,
       sdkSessionId: sessions.sdkSessionId,
+      createdAt: sessions.createdAt,
+      lastActivityAt: sessions.lastActivityAt,
       lastTurnEndedAt: sessions.lastTurnEndedAt,
       activeTurnStartedAt: sessions.activeTurnStartedAt,
       contextTokens: sessions.contextTokens,

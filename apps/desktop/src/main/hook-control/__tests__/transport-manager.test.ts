@@ -171,6 +171,10 @@ function memoryStore(initial: Partial<SlackHookConfigState> & { url: string }): 
       state = { ...state, xCompanionBotId: botId };
       return state;
     },
+    setFeishuIdleNewTask: (enabled) => {
+      state = { ...state, feishuIdleNewTask: enabled ? undefined : false };
+      return state;
+    },
     setCompanionBotId(provider, botId) {
       state = provider === 'x'
         ? { ...state, xCompanionBotId: botId }

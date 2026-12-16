@@ -7893,7 +7893,12 @@
           "workingDeviceLabel": "工作電腦：{{name}}",
           "workingDeviceThisComputer": "此機",
           "workingDeviceUnknown": "工作電腦尚未同步",
-          "workingDeviceUnnamed": "未命名電腦"
+          "workingDeviceUnnamed": "未命名電腦",
+          "idleNewTask": {
+            "title": "閒逾一日則另開差事",
+            "hint": "私談逾二十四小時無聲，則下一訊另開差事，答中附前差事之鏈。閉之，則恆續同一差事。",
+            "updateFailed": "未能更易，請再試之。"
+          }
         },
         "discord": {
           "description": "關聯 Discord 名籍，於私訊或伺服器中藉官方 bot 為 Cindy 派差事。",
@@ -16640,7 +16645,12 @@
           "dirUnmapped": "此差事所在之目錄已不屬任何一案，此訊未行。請於側欄將其目錄增為一案，再遣一次。",
           "worktreeRetry": "獨立 worktree 未備，項目未改。可重發再試。",
           "preparingWorktree": "方備 worktree…",
-          "preparingWorktreeProgress": "方備 worktree（{{percent}}%）…"
+          "preparingWorktreeProgress": "方備 worktree（{{percent}}%）…",
+          "idleNewTask": "距前談已逾 24 小時，今另開差事。[觀前差事]({{link}})",
+          "idleNewTaskNoLink": "距前談已逾 24 小時，今另開差事，前者仍存於 Cindy。",
+          "companionModelChanged": "同伴之模型設定已改，此差事今用 {{model}}。",
+          "companionDeviceChanged": "同伴之模型設定已改，此差事今行於 {{device}}。",
+          "companionModelAndDeviceChanged": "同伴之模型設定已改，此差事今用 {{model}}，行於 {{device}}。"
         }
       },
       "wecom": {

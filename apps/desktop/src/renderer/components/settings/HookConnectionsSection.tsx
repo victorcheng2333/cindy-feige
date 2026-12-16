@@ -39,6 +39,7 @@ import { ImProjectModelLinkRow } from './ImBotPageParts';
 import { useImEntrancePlugins } from './ImPluginEntrances';
 import { PLUGIN_ENGINE_DEFAULT_MODEL } from '../../../shared/pluginEngines';
 import { ImReplyTargetField, type ImReplyTarget } from './ImReplyTargetField';
+import { FeishuIdleNewTaskRow } from './FeishuIdleNewTaskRow';
 import { useBotProfiles } from '@/features/bots/botStore';
 import { useSettingsSearchNavigation } from './SettingsSearchNavigation';
 import { useSettingsTarget } from './settingsTarget';
@@ -1811,6 +1812,7 @@ export function HookConnectionsSection({ companion, projectsOnly = false, show, 
           <SettingsCard>
             {showReply ? <ImReplyTargetField target={replyTarget} setting={replySetting[show]} official /> : null}
             {showProject ? renderOfficialProjectRow() : null}
+            {show === 'feishu' ? <FeishuIdleNewTaskRow /> : null}
           </SettingsCard>
         ) : null}
         {showProject && officialDefaultFullAccess() ? (

@@ -155,6 +155,7 @@ import {
 import { collectOutboundAttachments, buildHookPromptNote, hasOutboundRefs, resolveRelativeImageRefs } from './outbound.js';
 import { compressInlineImage } from '../mcp-integrations/inlineImageCompressor.js';
 import { imText } from '../im/shared/imText.js';
+import { latestActivity } from './feishuIdleNewTaskCore.js';
 import { taskMoveImNotice } from '../im/shared/taskMoveNotice.js';
 import { modernLocaleOf, type SupportedLocale } from '../../shared/locale.js';
 
@@ -1036,6 +1037,7 @@ export function createMakerHookSessionRunner(
       const storedDir = meta?.workDir ?? row?.workingDir ?? null;
       const root = queryRoot(sessionId, row);
       return { workingDir: root ?? storedDir, usable, companionOwned: row?.source === 'bot',
+        lastActivityAt: row ? latestActivity(row) : null,
         ...(root ? { requiresProjectAccess: true } : {}) };
     },
 

@@ -142,6 +142,7 @@ export function createOfficialHookSettingsAdapter(ports: OfficialHookSettingsPor
         get: () => withWriter(() => store.get()),
         setProviderDefaultWorkspace: store.setProviderDefaultWorkspace.bind(store),
         setCompanionBotId: (...a: Parameters<typeof store.setCompanionBotId>) => withWriter(() => store.setCompanionBotId(...a)),
+        setFeishuIdleNewTask: (enabled: boolean) => withWriter(() => store.setFeishuIdleNewTask(enabled)),
         setXCompanionBotId: (id: string | null) => withWriter(() => store.setXCompanionBotId(id)),
       };
       const scopedManager = Object.create(manager) as typeof manager;

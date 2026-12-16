@@ -1,4 +1,5 @@
 import type { SlackHookView, ProviderHookView, ProviderBindingView } from '../../../desktop/src/shared/hookControlIpc.js';
+import type { FeishuIdleNewTaskState } from '../../../desktop/src/main/hook-control/feishuIdleNewTaskCore.js';
 import type { HostFamilyAssembly } from './context.js';
 import type { HostIpcBinding, ResultFields } from '../ipc-bindings/index.js';
 import type { wireWave4ImSettings } from './wiring/wave4-im-settings.js';
@@ -95,6 +96,7 @@ const hookFields = {
   } satisfies ResultFields<NonNullable<SlackHookView['pendingBind']>>,
   ...laneFields('telegram'), ...laneFields('x'), ...laneFields('feishu'), ...laneFields('discord'),
 };
+const idleNewTaskFields = { result: { enabled: required } satisfies ResultFields<FeishuIdleNewTaskState> };
 
 export const wave4ImSettingsFamily = {
   family: 'wave4-im-settings',
@@ -108,10 +110,12 @@ export const wave4ImSettingsFamily = {
     'maker:hook-control:add-binding': hookFields,
     'maker:hook-control:add-project': hookFields,
     'maker:hook-control:get': hookFields,
+    'maker:hook-control:get-feishu-idle-new-task': idleNewTaskFields,
     'maker:hook-control:provider-bind-revoke': hookFields,
     'maker:hook-control:rebind-team': hookFields,
     'maker:hook-control:revoke-team': hookFields,
     'maker:hook-control:set-enabled': hookFields,
+    'maker:hook-control:set-feishu-idle-new-task': idleNewTaskFields,
     'maker:hook-control:set-provider-companion': hookFields,
     'maker:hook-control:set-provider-default-workspace': hookFields,
     'maker:hook-control:set-provider-enabled': hookFields,
@@ -132,10 +136,12 @@ export const wave4ImSettingsFamily = {
       'maker:hook-control:add-binding': command('maker:hook-control:add-binding'),
       'maker:hook-control:add-project': command('maker:hook-control:add-project'),
       'maker:hook-control:get': command('maker:hook-control:get'),
+      'maker:hook-control:get-feishu-idle-new-task': command('maker:hook-control:get-feishu-idle-new-task'),
       'maker:hook-control:provider-bind-revoke': command('maker:hook-control:provider-bind-revoke'),
       'maker:hook-control:rebind-team': command('maker:hook-control:rebind-team'),
       'maker:hook-control:revoke-team': command('maker:hook-control:revoke-team'),
       'maker:hook-control:set-enabled': command('maker:hook-control:set-enabled'),
+      'maker:hook-control:set-feishu-idle-new-task': command('maker:hook-control:set-feishu-idle-new-task'),
       'maker:hook-control:set-provider-companion': command('maker:hook-control:set-provider-companion'),
       'maker:hook-control:set-provider-default-workspace': command('maker:hook-control:set-provider-default-workspace'),
       'maker:hook-control:set-provider-enabled': command('maker:hook-control:set-provider-enabled'),

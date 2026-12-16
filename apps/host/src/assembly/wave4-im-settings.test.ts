@@ -250,6 +250,9 @@ test('official settings use the original manager and physical project ledger', a
   assert.equal(f.db.prepare('SELECT path FROM recent_workdirs').pluck().get(), normalizeWorkingDirForStorage(project));
   await b.run(hook.SET_PROVIDER_DEFAULT_WORKSPACE, { provider: 'telegram', alias: 'project' });
   await a.run(hook.SET_PROVIDER_COMPANION, assign);
+  assert.deepEqual(await b.run(hook.GET_FEISHU_IDLE_NEW_TASK), { enabled: true });
+  assert.deepEqual(await a.run(hook.SET_FEISHU_IDLE_NEW_TASK, { enabled: false }), { enabled: false });
+  assert.deepEqual(await b.run(hook.GET_FEISHU_IDLE_NEW_TASK), { enabled: false });
   await a.run(hook.ADD_BINDING);
   await b.run(hook.REBIND_TEAM, team);
   await a.run(hook.REVOKE_TEAM, team);
@@ -295,6 +298,7 @@ test('only live native documents may enter any IM operation', async t => {
   const cases: [string, unknown?][] = [
     [hook.GET], [hook.SET_ENABLED, { enabled: true }], [hook.SET_PROVIDER_ENABLED, enable],
     [hook.SET_PROVIDER_COMPANION, assign], [hook.SET_PROVIDER_DEFAULT_WORKSPACE, { provider: 'telegram', alias: null }],
+    [hook.GET_FEISHU_IDLE_NEW_TASK], [hook.SET_FEISHU_IDLE_NEW_TASK, { enabled: false }],
     [hook.ADD_BINDING], [hook.ADD_PROJECT, { directory: f.root }], [hook.PROVIDER_BIND_REVOKE, revoke],
     [hook.REBIND_TEAM, team], [hook.REVOKE_TEAM, team],
     ['telegramBot:set-config', credential], ['telegramBot:disconnect'], ['telegramBot:set-online', { online: true }],

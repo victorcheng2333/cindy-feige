@@ -7954,7 +7954,12 @@
           "workingDeviceLabel": "Working computer: {{name}}",
           "workingDeviceThisComputer": "This computer",
           "workingDeviceUnknown": "Working computer not yet synced",
-          "workingDeviceUnnamed": "Unnamed computer"
+          "workingDeviceUnnamed": "Unnamed computer",
+          "idleNewTask": {
+            "title": "Start a new session after a day idle",
+            "hint": "When a direct message chat has been quiet for over 24 hours, the next message starts a new session and the reply links to the previous one. Turn this off to always continue the same session.",
+            "updateFailed": "Couldn't change this setting. Try again."
+          }
         },
         "discord": {
           "description": "Link your Discord account and dispatch sessions to Cindy via the official bot, in direct messages or servers.",
@@ -16724,7 +16729,12 @@
           "dirUnmapped": "This session's directory no longer belongs to any project, so this message was not run. Add its directory as a project in the sidebar, then send it again.",
           "worktreeRetry": "Could not prepare an isolated worktree. The project is unchanged. Send the request again to retry.",
           "preparingWorktree": "Preparing worktree…",
-          "preparingWorktreeProgress": "Preparing worktree ({{percent}}%)…"
+          "preparingWorktreeProgress": "Preparing worktree ({{percent}}%)…",
+          "idleNewTask": "It's been over 24 hours since the last chat, so this is a new session. [Open the previous session]({{link}})",
+          "idleNewTaskNoLink": "It's been over 24 hours since the last chat, so this is a new session. The previous one is still in Cindy.",
+          "companionModelChanged": "Your buddy's model settings changed. This session now uses {{model}}.",
+          "companionDeviceChanged": "Your buddy's model settings changed. This session now runs on {{device}}.",
+          "companionModelAndDeviceChanged": "Your buddy's model settings changed. This session now uses {{model}} on {{device}}."
         }
       },
       "wecom": {

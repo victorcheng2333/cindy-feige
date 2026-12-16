@@ -170,6 +170,16 @@ import { isAppContentWindow } from '../windowFocusClassifier.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { getAgentIslandService } from '../agent-island/service.js';
 import { setLifecycleAnnouncementFromIpc } from './lifecycleAnnouncementIpc.js';
+import { readFeishuIdleNewTask, setFeishuIdleNewTask } from './feishuIdleNewTaskCore.js';
+import { readCompanionRouteNotice } from './replyNotices.js';
+import { getHostSourceDevice } from '../device-link/index.js';
+import { readLastKnownDeviceNames } from '../device-link/settings-store.desktop.js';
+import { listImProviders } from '../im/shared/runtimePorts.js';
+import { getSessionRuntimeControlSnapshot } from '../maker-ipc/sessionRuntimeControl.js';
+import { modelDisplayNames } from '../menubar/collect.js';
+import { buildSessionDeepLink } from '../sessionDeepLink.js';
+import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
+import { usageModelIdentity } from '../../shared/usageModelLabel.js';
 import { setSlackCommunicationsFromIpc } from './slackCommunicationsIpc.js';
 import { inspectOfficialHookSettings } from './store.js';
 
@@ -620,6 +630,15 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
     });
     const dispatcher = createHookDispatcher({
       feishuShareBaseUrl: buildFeishuShareBaseUrl,
+      taskLink: (sessionId) => buildSessionDeepLink(sessionId, { deviceId: authManager.getDeviceId() }),
+      companionRouteNotice: (sessionId) => readCompanionRouteNotice(
+        getSessionRuntimeControlSnapshot(sessionId).lastRouteChange,
+        {
+          model: async (id) => modelDisplayNames(await listImProviders(false)).get(usageModelIdentity(id)) ?? null,
+          device: (id) => id === null ? getHostSourceDevice().name ?? null
+            : isProviderShareAgentDeviceId(id) ? null : readLastKnownDeviceNames()[id] ?? null,
+        },
+      ),
       getConnection: (connectionId) => {
         const config = store!.get();
         const provider = connectionId.split(':').pop() ?? '';
@@ -663,6 +682,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
           companionBotId: provider === 'x'
             ? config.xCompanionBotId ?? null
             : config.companionBotIds?.[provider as OfficialCompanionProvider] ?? null,
+          idleNewTask: provider === 'feishu' && config.feishuIdleNewTask !== false,
           workspaces: lookupWorkspaces(config.workspaces, config.retiredWorkspaces ?? {}),
           retiredWorkspaceNames: Object.keys(config.retiredWorkspaces ?? {}).filter(
             (name) => !Object.hasOwn(config.workspaces, name),
@@ -1095,6 +1115,16 @@ export function registerHookControlIpc(): void {
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.SET_PROVIDER_COMPANION, async (_e, payload) => {
     const change = parseProviderCompanionChange(payload);
     return { hook: await changeProviderCompanionBinding(change.provider, change.botId, change.expectedBotId) };
+  });
+
+  registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.GET_FEISHU_IDLE_NEW_TASK, () => {
+    requireHookControl();
+    return readFeishuIdleNewTask(ensureInstances().store);
+  });
+
+  registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.SET_FEISHU_IDLE_NEW_TASK, (_e, payload) => {
+    requireHookControl();
+    return setFeishuIdleNewTask(ensureInstances().store, payload);
   });
 
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.SET_X_COMPANION, async (_e, payload) => {

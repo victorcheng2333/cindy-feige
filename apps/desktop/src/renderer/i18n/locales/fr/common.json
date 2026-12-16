@@ -8043,7 +8043,12 @@
           "workingDeviceLabel": "Ordinateur de travail : {{name}}",
           "workingDeviceThisComputer": "Cet ordinateur",
           "workingDeviceUnknown": "Ordinateur de travail pas encore synchronisé",
-          "workingDeviceUnnamed": "Ordinateur sans nom"
+          "workingDeviceUnnamed": "Ordinateur sans nom",
+          "idleNewTask": {
+            "title": "Ouvrir une nouvelle tâche après un jour d’inactivité",
+            "hint": "Si une discussion privée est restée inactive plus de 24 heures, le message suivant ouvre une nouvelle tâche et la réponse renvoie vers la précédente. Désactivez cette option pour toujours continuer la même tâche.",
+            "updateFailed": "Impossible de modifier ce réglage. Réessayez."
+          }
         },
         "discord": {
           "description": "Associez votre compte Discord et transmettez des tâches à Cindy via le bot officiel, en message privé ou sur un serveur.",
@@ -16882,7 +16887,12 @@
           "dirUnmapped": "Le répertoire de cette tâche n'appartient plus à aucun projet : ce message n'a pas été exécuté. Ajoutez son répertoire comme projet dans la barre latérale, puis renvoyez-le.",
           "worktreeRetry": "Impossible de préparer un espace de travail isolé. Le projet reste intact. Renvoyez la demande pour réessayer.",
           "preparingWorktree": "Préparation du worktree…",
-          "preparingWorktreeProgress": "Préparation du worktree ({{percent}} %)…"
+          "preparingWorktreeProgress": "Préparation du worktree ({{percent}} %)…",
+          "idleNewTask": "Plus de 24 heures se sont écoulées depuis le dernier échange : ceci est une nouvelle tâche. [Ouvrir la tâche précédente]({{link}})",
+          "idleNewTaskNoLink": "Plus de 24 heures se sont écoulées depuis le dernier échange : ceci est une nouvelle tâche. La précédente est toujours dans Cindy.",
+          "companionModelChanged": "Les réglages de modèle de votre ami ont changé. Cette tâche utilise maintenant {{model}}.",
+          "companionDeviceChanged": "Les réglages de modèle de votre ami ont changé. Cette tâche s’exécute maintenant sur {{device}}.",
+          "companionModelAndDeviceChanged": "Les réglages de modèle de votre ami ont changé. Cette tâche utilise maintenant {{model}} sur {{device}}."
         }
       },
       "wecom": {

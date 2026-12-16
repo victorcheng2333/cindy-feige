@@ -8043,7 +8043,12 @@
           "workingDeviceLabel": "Computadora de trabajo: {{name}}",
           "workingDeviceThisComputer": "Esta computadora",
           "workingDeviceUnknown": "Computadora de trabajo aún sin sincronizar",
-          "workingDeviceUnnamed": "Computadora sin nombre"
+          "workingDeviceUnnamed": "Computadora sin nombre",
+          "idleNewTask": {
+            "title": "Abrir una tarea nueva tras un día sin actividad",
+            "hint": "Si un chat directo lleva más de 24 horas sin actividad, el siguiente mensaje abre una tarea nueva y la respuesta enlaza la anterior. Desactívalo para seguir siempre en la misma tarea.",
+            "updateFailed": "No se pudo cambiar el ajuste. Inténtalo de nuevo."
+          }
         },
         "discord": {
           "description": "Vincula tu cuenta de Discord y envía tareas a Cindy a través del bot oficial, por mensaje directo o en servidores.",
@@ -16882,7 +16887,12 @@
           "dirUnmapped": "El directorio de esta tarea ya no pertenece a ningún proyecto, así que este mensaje no se ejecutó. Añade su directorio como proyecto en la barra lateral y vuelve a enviarlo.",
           "worktreeRetry": "No se pudo preparar un espacio de trabajo aislado. El proyecto sigue intacto. Vuelve a enviar la solicitud para reintentarlo.",
           "preparingWorktree": "Preparando worktree…",
-          "preparingWorktreeProgress": "Preparando worktree ({{percent}}%)…"
+          "preparingWorktreeProgress": "Preparando worktree ({{percent}}%)…",
+          "idleNewTask": "Han pasado más de 24 horas desde la última conversación, así que esta es una tarea nueva. [Abrir la tarea anterior]({{link}})",
+          "idleNewTaskNoLink": "Han pasado más de 24 horas desde la última conversación, así que esta es una tarea nueva. La anterior sigue en Cindy.",
+          "companionModelChanged": "Cambiaron los ajustes de modelo de tu amigo. Esta tarea ahora usa {{model}}.",
+          "companionDeviceChanged": "Cambiaron los ajustes de modelo de tu amigo. Esta tarea ahora se ejecuta en {{device}}.",
+          "companionModelAndDeviceChanged": "Cambiaron los ajustes de modelo de tu amigo. Esta tarea ahora usa {{model}} en {{device}}."
         }
       },
       "wecom": {
