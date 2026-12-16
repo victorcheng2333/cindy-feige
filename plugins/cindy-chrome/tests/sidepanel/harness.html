@@ -198,6 +198,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('opening plain background tabs persists and hides group styling',localStore.cindyReadingPreferences.panelTabMode==='background'&&style.closest('label').hidden);
     await choose('window');
     check('the original separate window is available on request',localStore.cindyReadingPreferences.panelTabMode==='window'&&!style.closest('label').hidden);
+    const desk=$('agent-window-mode');
+    check('the window for Cindy tasks waits out of the way by default',desk?.value==='dock'&&/程序坞|任务栏/.test(desk.closest('label').textContent));
+    desk.value='desk';desk.dispatchEvent(new Event('change'));await until(()=>!desk.disabled);
+    check('keeping that window on the desktop is saved and explained',localStore.cindyReadingPreferences.agentWindowMode==='desk'&&desk.closest('label').querySelector('small').textContent.includes('不会自动收起'));
     const version=d().querySelector('.extension-version');
     check('settings show the running Feige version without a stale update',version?.title==='Cindy for Chrome · Feige'&&version.textContent==='Feige · v1.2.3'&&$('extension-update')?.hidden);
     service.notifyUpdate('1.2.4');await wait(25);
@@ -209,6 +213,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('settings offer to follow Cindy or pick a colour',swatch('follow')?.getAttribute('aria-checked')==='true'&&!!swatch('blue')&&!!swatch('custom'),d().querySelector('#settings-view')?.innerHTML.slice(0,200));
     swatch('default')?.click();$('settings').click();await wait(120);
     check('placement survives reopening settings',$('panel-tab-mode').value==='window');
+    check('the window choice survives reopening settings',$('agent-window-mode').value==='desk');
     $('panel-tab-mode').value='group';$('panel-tab-mode').dispatchEvent(new Event('change'));await until(()=>!$('panel-tab-mode').disabled);
     check('a colour picked here replaces Cindy\'s and is kept',localStore.cindyUserBubble==='default'&&bubble()===plain,[localStore.cindyUserBubble,bubble()].join());
     $('settings').click();await wait(120);swatch('follow')?.click();$('settings').click();await wait(120);

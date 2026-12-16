@@ -161,9 +161,18 @@ async function openInAgentWindow(url) {
   // If the user has Cindy's window open (to watch or to sign in), a new page must not jump in front of
   // what they are doing there: it opens behind. In the minimized window it simply becomes the shown tab.
   if (windowId != null) tab = await chrome.tabs.create({windowId,url,active:windowId === await loadAgentWindowOut() || (await chrome.windows.get(windowId)).state === 'minimized'});
-  else {
+  else if (await agentWindowStaysOut()) {
+    // The user keeps Cindy's window on the desktop: it opens without the focus, where they last put it.
+    const before = await lastFocusedWindow();
+    const bounds = windowBounds((await agentStore.get('agentWindowBounds')).agentWindowBounds);
+    const created = await chrome.windows.create({url,focused:false,type:'normal',...bounds})
+      .catch(() => chrome.windows.create({url,focused:false,type:'normal'}));
+    agentWindowId = created.id; await agentStore.set({agentWindow:created.id});
+    await settleAgentWindow(created.id,bounds,before);
+    tab = created.tabs?.[0] || (await chrome.tabs.query({windowId:created.id}))[0];
+  } else {
     // Minimized: the window never appears over what the user is doing; it waits in the Dock / taskbar.
-    const lastFocused = () => Promise.resolve().then(() => chrome.windows.getLastFocused({windowTypes:['normal']})).catch(() => null);
+    const lastFocused = lastFocusedWindow;
     const before = await lastFocused();
     const created = await chrome.windows.create({url,state:'minimized',focused:false,type:'normal'});
     agentWindowId = created.id; await agentStore.set({agentWindow:created.id});
@@ -196,6 +205,31 @@ async function openInAgentWindow(url) {
 // from then on and is left where they put it.
 const AGENT_WINDOW_REST_MS = 90000, AGENT_WINDOW_SETTLE_MS = 1500;
 const opensBehind = () => /Mac/.test(navigator.platform);
+const lastFocusedWindow = () => Promise.resolve().then(() => chrome.windows.getLastFocused({windowTypes:['normal']})).catch(() => null);
+const windowBounds = from => Object.fromEntries(['left','top','width','height'].filter(key => Number.isFinite(from?.[key])).map(key => [key,from[key]]));
+// The user's choice in the side panel settings: Cindy's window waits in the Dock, or stays on the desktop.
+async function agentWindowStaysOut() {
+  const stored = await chrome.storage.local.get('cindyReadingPreferences').catch(() => ({}));
+  return stored.cindyReadingPreferences?.agentWindowMode === 'desk';
+}
+// Chrome may open a window at its usual size instead of the one asked for, and a window manager may
+// put it in front anyway: correct the size and hand the focus straight back.
+async function settleAgentWindow(windowId,bounds,before) {
+  const now = await chrome.windows.get(windowId).catch(() => null);
+  if (now && Object.keys(bounds).some(key => now[key] !== bounds[key])) await chrome.windows.update(windowId,bounds).catch(() => {});
+  const after = await lastFocusedWindow();
+  if (before?.focused && before.id !== windowId && after?.id === windowId && after.focused) await chrome.windows.update(before.id,{focused:true}).catch(() => {});
+}
+// Where the user put the window that stays on the desktop is where its next one opens. A size the agent
+// asked for is not the user's choice.
+let agentWindowBoundsTimer, agentWindowResizedAt = 0;
+chrome.windows.onBoundsChanged?.addListener(win => {
+  clearTimeout(agentWindowBoundsTimer);
+  agentWindowBoundsTimer = setTimeout(async () => {
+    if (win?.state !== 'normal' || Date.now()-agentWindowResizedAt < 1500 || win.id !== await agentWindow().catch(() => null)) return;
+    if (await agentWindowStaysOut()) await agentStore.set({agentWindowBounds:windowBounds(win)}).catch(() => {});
+  },400);
+});
 const restAgentWindowLater = () => {
   clearTimeout(agentWindowRestTimer);
   // A long wait on a page is still work: the window does not leave in the middle of a step.
@@ -224,6 +258,7 @@ async function restAgentWindow() {
   const windowId = await loadAgentWindowOut();
   if (windowId == null) return;
   await setAgentWindowOut(null);
+  if (await agentWindowStaysOut()) return;
   const win = await chrome.windows.get(windowId).catch(() => null);
   if (win?.state === 'normal' && !win.focused) await chrome.windows.update(windowId,{state:'minimized'}).catch(() => {});
 }
@@ -255,9 +290,8 @@ async function surfaceAgentWindow(windowId) {
     if (old?.state !== 'minimized' || !tabs.length) return false;
     const groups = typeof chrome.tabGroups?.query === 'function' ? (await chrome.tabGroups.query({windowId}).catch(() => []) || []).filter(isAgentGroup) : [];
     const grouped = new Set(groups.map(g => g.id));
-    const lastFocused = () => Promise.resolve().then(() => chrome.windows.getLastFocused({windowTypes:['normal']})).catch(() => null);
-    const before = await lastFocused();
-    const bounds = Object.fromEntries(['left','top','width','height'].filter(key => Number.isFinite(old[key])).map(key => [key,old[key]]));
+    const before = await lastFocusedWindow();
+    const bounds = windowBounds(old);
     // As the pages leave, Chrome shows the next one in the emptying window: that is not the user choosing it.
     agentWindowLeft = windowId;
     const created = await chrome.windows.create({tabId:tabs[0].id,focused:false,type:'normal',...bounds});
@@ -271,13 +305,8 @@ async function surfaceAgentWindow(windowId) {
       if (grouped.has(t.groupId)) await groupAgentTab({id:t.id,windowId:created.id});
     }
     if (groups.some(g => g.collapsed) && agentGroupId != null) await chrome.tabGroups.update(agentGroupId,{collapsed:true}).catch(() => {});
-    // Chrome may open the window at its usual size instead of the one asked for; a capture must show
-    // the page at the size the agent last saw.
-    const now = await chrome.windows.get(created.id).catch(() => null);
-    if (now && Object.keys(bounds).some(key => now[key] !== bounds[key])) await chrome.windows.update(created.id,bounds).catch(() => {});
-    // A window manager that puts the new window in front anyway: hand the focus straight back.
-    const after = await lastFocused();
-    if (before?.focused && before.id !== created.id && after?.id === created.id && after.focused) await chrome.windows.update(before.id,{focused:true}).catch(() => {});
+    // A capture must show the page at the size the agent last saw.
+    await settleAgentWindow(created.id,bounds,before);
     await setAgentWindowOut(created.id);
     return true;
   } finally { done(); }
@@ -1837,6 +1866,7 @@ async function tabAction(job,tab,policy) {
     // From the Dock the window comes out behind the others, like for a capture, not in front of the user.
     if (opensBehind() && await surfaceAgentWindow(tab.windowId).catch(() => false)) tab = await chrome.tabs.get(tab.id);
     const resting = (await chrome.windows.get(tab.windowId)).state !== 'normal';
+    agentWindowResizedAt = Date.now();
     await chrome.windows.update(tab.windowId,{width:Math.round(a.width),height:Math.round(a.height),...(resting ? {state:'normal'} : {})});
     return {ok:true,execution:'executed',tabId:tab.id,width:Math.round(a.width),height:Math.round(a.height)};
   }

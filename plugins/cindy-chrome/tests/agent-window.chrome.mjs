@@ -87,3 +87,40 @@ test('nothing moves when the window is already out of the Dock', { timeout: 3000
   }, baseUrl);
   assert.deepEqual(result, { moved: false, same: true, state: 'normal', out: null });
 });
+
+test('a window kept on the desktop opens unfocused, stays out and reopens where it was put', { timeout: 30000 }, async t => {
+  const { worker, baseUrl } = await launchTabFixture(t, true);
+  const result = await worker.evaluate(async base => {
+    await chrome.storage.local.set({ cindyReadingPreferences: { agentWindowMode: 'desk' } });
+    const [origin] = await chrome.tabs.query({ url: base + '/ask' });
+    const first = await self.runFixtureJob('open', { url: base + '/page-1' }, 'task-a');
+    const opened = await chrome.windows.get(first.window);
+    const placed = { left: opened.left + 40, top: opened.top + 30, width: 820, height: 610 };
+    const remembered = new Promise(resolve => {
+      const check = async () => (await chrome.storage.local.get('agentWindowBounds')).agentWindowBounds?.width === placed.width ? resolve(true) : setTimeout(check, 50);
+      check();
+      setTimeout(() => resolve(false), 5000);
+    });
+    await chrome.windows.update(first.window, placed);
+    const saved = await remembered;
+    await self.runFixtureJob('unmark', { tabId: first.tabId, url: base + '/page-1' }, 'task-a');
+    const afterStop = (await chrome.windows.get(first.window)).state;
+    await chrome.windows.update(first.window, { state: 'minimized' });
+    const moved = (await chrome.windows.get(first.window)).state === 'minimized' && await surfaceAgentWindow(first.window);
+    const current = await agentWindow();
+    await restAgentWindow();
+    const afterRest = (await chrome.windows.get(current)).state;
+    await chrome.tabs.remove(first.tabId);
+    const second = await self.runFixtureJob('open', { url: base + '/page-2' }, 'task-a');
+    const reopened = await chrome.windows.get(second.window);
+    return {
+      state: opened.state, originShown: (await chrome.tabs.get(origin.id)).active, saved, afterStop, moved, afterRest,
+      newWindow: second.window !== current, sameSize: reopened.width === placed.width && reopened.height === placed.height, reopenedState: reopened.state,
+    };
+  }, baseUrl);
+  if (result.moved === false) return t.skip('this Chrome does not minimize windows');
+  assert.deepEqual(result, {
+    state: 'normal', originShown: true, saved: true, afterStop: 'normal', moved: true, afterRest: 'normal',
+    newWindow: true, sameSize: true, reopenedState: 'normal',
+  });
+});
