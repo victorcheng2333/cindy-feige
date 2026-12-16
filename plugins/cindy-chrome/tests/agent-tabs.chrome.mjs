@@ -108,3 +108,31 @@ test('a new group starts expanded after the previous collapsed group was release
   }, baseUrl);
   assert.deepEqual(result, { closed: true, remaining: 0, sameWindow: true, focused: true, style: ['Cindy', 'green', false] });
 });
+
+test('pages opened by Cindy tasks join the green Cindy group and legacy red groups turn green', { timeout: 25000 }, async t => {
+  const { worker, baseUrl } = await launchTabFixture(t, true);
+  const result = await worker.evaluate(async base => {
+    const first = await self.runFixtureJob('open', { url: base + '/channel-1' });
+    if (!first.ok) throw Error(first.error);
+    const groupId = (await chrome.tabs.get(first.tabId)).groupId;
+    const created = await chrome.tabGroups.get(groupId);
+    await chrome.tabGroups.update(groupId, { title: 'Cindy 自动操作', color: 'red' });
+    await restyleLegacyAgentGroups();
+    const migrated = await chrome.tabGroups.get(groupId);
+    await chrome.tabGroups.update(groupId, { title: 'Cindy automation', color: 'red' });
+    const second = await self.runFixtureJob('open', { url: base + '/channel-2' });
+    if (!second.ok) throw Error(second.error);
+    const joined = await chrome.tabs.get(second.tabId);
+    const reused = await chrome.tabGroups.get(joined.groupId);
+    return {
+      created: [created.title, created.color],
+      migrated: [migrated.title, migrated.color],
+      reused: [joined.groupId === groupId, reused.title, reused.color],
+    };
+  }, baseUrl);
+  assert.deepEqual(result, {
+    created: ['Cindy', 'green'],
+    migrated: ['Cindy', 'green'],
+    reused: [true, 'Cindy', 'green'],
+  });
+});

@@ -115,7 +115,7 @@ async function removeTabSafely(tab, stillSafeToClose = () => true) {
 }
 async function adoptRestoredAgentWindow() {
   if (typeof chrome.tabGroups?.query !== 'function') return null;
-  const groups = (await chrome.tabGroups.query({color:'red'}).catch(() => []) || []).filter(g => AGENT_GROUP_TITLES.has(g.title));
+  const groups = (await chrome.tabGroups.query({}).catch(() => []) || []).filter(isAgentGroup);
   if (!groups.length) return null;
   const byWindow = new Map();
   for (const g of groups) {
@@ -139,7 +139,7 @@ async function isCindyOnlyWindow(windowId) {
   const cindyWinId = await agentWindow();
   if (windowId === cindyWinId) return true;
   if (typeof chrome.tabGroups?.query !== 'function') return false;
-  const groups = (await chrome.tabGroups.query({windowId,color:'red'}).catch(() => []) || []).filter(g => AGENT_GROUP_TITLES.has(g.title));
+  const groups = (await chrome.tabGroups.query({windowId}).catch(() => []) || []).filter(isAgentGroup);
   if (!groups.length) return false;
   const groupIds = new Set(groups.map(g => g.id));
   const winTabs = await chrome.tabs.query({windowId}).catch(() => []);
@@ -187,9 +187,17 @@ async function openInAgentWindow(url) {
 const PAGE_ACCESS = {allowLocal:true};
 
 // ── Showing the user what the agent works on ─────────────────────────────────────────────────
-let agentGroupId = null, uiLocale = null;
-const AGENT_GROUP_TITLES = new Set(['Cindy automation', 'Cindy 自动操作', 'Cindy 自動操作']);
-const groupTitle = () => uiLocale === 'zh-CN' ? 'Cindy 自动操作' : uiLocale === 'zh-TW' ? 'Cindy 自動操作' : 'Cindy automation';
+let agentGroupId = null;
+const AGENT_GROUP_STYLE = {title:'Cindy',color:'green'};
+const LEGACY_AGENT_GROUP_TITLES = new Set(['Cindy automation', 'Cindy 自动操作', 'Cindy 自動操作']);
+const isLegacyAgentGroup = g => g?.color === 'red' && LEGACY_AGENT_GROUP_TITLES.has(g.title);
+const isAgentGroup = g => isLegacyAgentGroup(g) || (g?.color === AGENT_GROUP_STYLE.color && g?.title === AGENT_GROUP_STYLE.title);
+async function restyleLegacyAgentGroups() {
+  if (typeof chrome.tabGroups?.query !== 'function') return;
+  for (const g of await chrome.tabGroups.query({color:'red'}).catch(() => []) || []) {
+    if (isLegacyAgentGroup(g) && !g.shared) await chrome.tabGroups.update(g.id,AGENT_GROUP_STYLE).catch(() => {});
+  }
+}
 // Turning tab groups on from the options page groups the pages already in Cindy's window too.
 chrome.permissions?.onAdded?.addListener(async added => {
   if (!added.permissions?.includes('tabGroups')) return;
@@ -207,14 +215,15 @@ async function groupAgentTab(tab) {
     let groupId = agentGroupId;
     if (groupId != null) { try { if ((await chrome.tabGroups.get(groupId)).windowId !== tab.windowId) groupId = null; } catch { groupId = null; } }
     if (groupId == null && typeof chrome.tabGroups.query === 'function') {
-      const existing = await chrome.tabGroups.query({windowId:tab.windowId,color:'red'}).catch(() => []);
-      const match = (existing || []).find(g => AGENT_GROUP_TITLES.has(g.title));
+      const existing = await chrome.tabGroups.query({windowId:tab.windowId}).catch(() => []);
+      const match = (existing || []).find(isAgentGroup);
       if (match) groupId = match.id;
     }
     groupId = await chrome.tabs.group({tabIds:[tab.id],...(groupId != null ? {groupId} : {createProperties:{windowId:tab.windowId}})});
-    if (groupId !== agentGroupId) {
+    const current = await chrome.tabGroups.get(groupId).catch(() => null);
+    if (groupId !== agentGroupId || isLegacyAgentGroup(current)) {
       agentGroupId = groupId; await agentStore.set({agentGroup:groupId});
-      await chrome.tabGroups.update(groupId,{title:groupTitle(),color:'red'});
+      if (!current?.shared) await chrome.tabGroups.update(groupId,AGENT_GROUP_STYLE);
     }
   } catch {}
 }
@@ -2320,6 +2329,7 @@ chrome.runtime.onInstalled.addListener(chain);
 chrome.runtime.onInstalled.addListener(details => {
   if (!['install', 'update'].includes(details?.reason)) return;
   if(details.reason==='update')quietly(async()=>panelWork.upgradeGroups(details.previousVersion,await loadAgentTabs()));
+  if(details.reason==='update')quietly(restyleLegacyAgentGroups);
   const files = chrome.runtime.getManifest().content_scripts?.[0]?.js || [];
   if (!files.length) return;
   chrome.tabs.query({url: ['http://*/*', 'https://*/*']}).then(tabs => {
@@ -2632,9 +2642,6 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     chatService.stopOn(tabId).then(stopped=>{if(stopped)markAgentTab(tabId,'clear',null);reply({ok:stopped});},()=>reply({ok:false}));return true;
   }
   if(message?.type==='cindy-ui-locale'&&typeof message.locale==='string') {
-    // Cindy's interface language, reported by a content script: names the agent's tab group.
-    uiLocale=message.locale.slice(0,20);
-    if(agentGroupId!=null)chrome.tabGroups?.update(agentGroupId,{title:groupTitle()}).catch(()=>{});
     reply({ok:true});return;
   }
   if(message?.type==='cindy-learning') {
