@@ -67,6 +67,7 @@ const catalogs = vi.hoisted(() => {
     shareLoading: false,
     deviceError: {} as Record<string, string | null>,
     deviceLoading: {} as Record<string, boolean>,
+    hiddenProviders: {} as Record<string, boolean>,
     local: [provider('a-local', 'A Local', 'a-model')] as unknown[],
     byDevice: {
       'device-b': [provider('b-main', 'B Main', 'b-model')],
@@ -88,7 +89,7 @@ vi.mock('@/features/provider-share/providerShareStore', async (importOriginal) =
 }));
 
 vi.mock('@/hooks/useProviders', () => ({
-  useProviders: () => ({ providers: catalogs.local, providerOrder: [] }),
+  useProviders: () => ({ providers: catalogs.local, providerOrder: [], hiddenProviders: catalogs.hiddenProviders }),
 }));
 vi.mock('@/hooks/useDeviceProviders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useDeviceProviders')>()),
@@ -138,6 +139,7 @@ vi.mock('@/hooks/useRemoteClaudeSubscriptionUsage', () => ({
 import { ModelSelectorContent } from '@/components/new-chat/ModelSelector';
 import { CONTROLLED_MODEL_CATALOG_CHANNEL, CONTROLLED_MODEL_CATALOG_RETRY_SHARE, modelCatalogKey, parseModelCatalogKey } from '../../shared/controlledModelCatalog';
 import { prefetchDeviceProviders } from '@/hooks/useDeviceProviders';
+import { remoteProviderDisableKey } from '@cindy/model-providers';
 import { __resetForTest as resetEnginePrefs } from '@/state/modelEnginePrefs';
 import { __resetForTest as resetFavorites } from '@/state/modelFavorites';
 
@@ -185,6 +187,7 @@ beforeEach(() => {
   catalogs.shareLoading = false;
   catalogs.deviceError = {};
   catalogs.deviceLoading = {};
+  catalogs.hiddenProviders = {};
   capabilityRequests.calls = [];
   capabilityRequests.errorByKey = {};
   catalogs.byDevice['share:abc'] = [{ ...(catalogs.byDevice['share:abc'][0] as object), connected: true, hidden: false }];
@@ -405,6 +408,41 @@ describe('合并供应商列表', () => {
     } finally {
       catalogs.byDevice['share:abc'] = original;
     }
+  });
+});
+
+describe('合并供应商列表里隐藏其他电脑的供应商', () => {
+  const remoteOpen = () => screen.queryAllByRole('group', { name: 'C Open' });
+
+  it('其他电脑的供应商没隐藏时照常列出', () => {
+    renderPanel({ devices: [studio] }, { unifiedPanel: false, compactProviderList: true });
+    expect(remoteOpen()).toHaveLength(1);
+  });
+
+  it('在这台电脑上设为隐藏后不再列出', () => {
+    catalogs.hiddenProviders = { [remoteProviderDisableKey(studio.deviceId, 'c-open')]: true };
+    renderPanel({ devices: [studio] }, { unifiedPanel: false, compactProviderList: true });
+    expect(remoteOpen()).toHaveLength(0);
+    expect(screen.getAllByRole('group', { name: 'A Local' })).toHaveLength(1);
+  });
+
+  it('那台电脑自己隐藏的供应商也不列出', () => {
+    const original = catalogs.byDevice[studio.deviceId];
+    catalogs.byDevice[studio.deviceId] = [{ ...(original[0] as object), hidden: true }];
+    try {
+      renderPanel({ devices: [studio] }, { unifiedPanel: false, compactProviderList: true });
+      expect(remoteOpen()).toHaveLength(0);
+    } finally {
+      catalogs.byDevice[studio.deviceId] = original;
+    }
+  });
+
+  it('任务正在用的隐藏供应商仍然列出', () => {
+    catalogs.hiddenProviders = { [remoteProviderDisableKey(studio.deviceId, 'c-open')]: true };
+    renderPanel({ devices: [studio], selectedDeviceId: studio.deviceId }, {
+      unifiedPanel: false, compactProviderList: true, currentProviderId: 'c-open', modelId: 'c-model',
+    });
+    expect(remoteOpen()).toHaveLength(1);
   });
 });
 

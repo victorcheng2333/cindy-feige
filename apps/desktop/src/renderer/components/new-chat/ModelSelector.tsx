@@ -2254,8 +2254,13 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
         if (!previous.models.some((item) => item.id === model.id)) previous.models.push(model);
       }
     }
+    const hiddenInCombinedCatalog = (providerId: string): boolean =>
+      combinedCatalogs && !!remoteBrowse
+      && remoteDisable.isHidden(remoteBrowse.deviceId, providerId)
+      && !(remoteAgentDeviceId === remoteBrowse.deviceId && currentProviderIdProp === providerId);
     return [...merged.values()].filter((section) =>
       (!combinedCatalogs || !remoteBrowse || !remoteProviderGroups.hidden.has(remoteProviderEntryKey(remoteBrowse.deviceId, section.provider.id))) &&
+      !hiddenInCombinedCatalog(section.provider.id) &&
       (unifiedPanel || !remoteBrowse?.providerId || section.provider.id === remoteBrowse.providerId),
     ).map((section) => ({
       ...section,
@@ -2273,6 +2278,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     combinedCatalogs,
     remoteProviderGroups.hidden,
     remoteBrowse,
+    remoteDisable,
+    remoteAgentDeviceId,
+    currentProviderIdProp,
     unifiedPanel,
     agentKind,
     excludeChatBridgedCodex,
@@ -4109,7 +4117,8 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     ? (remoteAgentDevices ?? []).filter((device) => {
         const catalog = remoteDeviceCatalogs.get(device.deviceId);
         const offersAgent = remoteAgentGroups.some((group) => group.deviceId === device.deviceId &&
-          group.entries.some((entry) => !agentKind || entry.capabilities[agentKind]));
+          group.entries.some((entry) => group.providerIds.includes(entry.providerId)
+            && (!agentKind || entry.capabilities[agentKind])));
         const selectedForCurrentHarness = !browsing && device.deviceId === remoteAgentDeviceId && !currentRouteShownInGroup;
         const pendingShare = isProviderShareAgentDeviceId(device.deviceId) &&
           (catalog?.loading || Boolean(catalog?.error));
