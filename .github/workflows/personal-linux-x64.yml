@@ -3,7 +3,7 @@ name: Cindy Linux x86_64 (CN)
 on:
   workflow_dispatch:
   push:
-    branches: ['personal/linux-x64/**']
+    tags: ['personal-linux-x64-*']
 
 permissions:
   contents: read
@@ -42,7 +42,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - name: Build and smoke-test Cindy
-        run: xvfb-run -a dbus-run-session -- pnpm package -- --region cn --arch x64
+        run: xvfb-run -a dbus-run-session -- pnpm release:package -- --region cn --arch x64
       - name: Verify package and record checksum
         working-directory: apps/desktop/release/artifacts/cn/unversioned/linux-x64
         run: |
@@ -56,3 +56,26 @@ jobs:
           path: apps/desktop/release/artifacts/cn/unversioned/linux-x64/
           if-no-files-found: error
           compression-level: 0
+
+  prerelease:
+    needs: package
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: cindy-cn-linux-x64
+      - name: Publish personal Linux prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false \
+            --title "Cindy 中国大陆版 · Linux x86_64 · $GITHUB_REF_NAME" \
+            --notes "个人社区预览包，适用于 Ubuntu x86_64（amd64）。内部版本 0.0.0，不参与自动更新。构建提交 $GITHUB_SHA。安装前可用 sha256sum -c SHA256SUMS 校验。" \
+            cindy-unversioned-amd64.deb SHA256SUMS build-info.json
