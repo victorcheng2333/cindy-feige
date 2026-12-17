@@ -24662,16 +24662,24 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   };
   const agentPrewarmer = createAgentPrewarmer({
     start: (sessionId, createOpts) => withSendToSessionLock(sessionId, async () => {
-      if (hasLocalAgentVisibleRuntime(sessionId)) return false;
-      if (maker.getSession(sessionId)) return false;
-      if (agentSwitchPending.get(sessionId) || cindyMakeManager.isTaskPreparing(sessionId)) return false;
-      if (agentInputCoordinatorHolder?.hasPendingQueuedWork(sessionId)) return false;
+      const skip = (reason: string, fields: Record<string, unknown> = {}) => {
+        log.info('agent prewarm skipped', { sessionId, reason, ...fields });
+        return false;
+      };
+      if (hasLocalAgentVisibleRuntime(sessionId)) return skip('local-app-runtime');
+      if (maker.getSession(sessionId)) return skip('live');
+      if (agentSwitchPending.get(sessionId) || cindyMakeManager.isTaskPreparing(sessionId)) return skip('preparing');
+      if (agentInputCoordinatorHolder?.hasPendingQueuedWork(sessionId)) return skip('queued-input');
       const row = await readAgentPrewarmRow(sessionId);
-      if (!isAgentPrewarmEligible(row)) return false;
+      if (!isAgentPrewarmEligible(row)) {
+        return skip('ineligible', { source: row?.source ?? null, companionRole: row?.companionRole ?? null, agentKind: row?.agentKind ?? null });
+      }
       const co = buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
       await reconcileCreateOptsAgainstDb(sessionId, co);
-      if (co.remoteHostId || !isAgentDevicePrewarmEligible(co.agentKind, co.agentDeviceId)) return false;
-      return prewarmSessionRuntime(sessionId, co);
+      if (co.remoteHostId || !isAgentDevicePrewarmEligible(co.agentKind, co.agentDeviceId)) {
+        return skip('runtime-ineligible', { agentKind: co.agentKind ?? null });
+      }
+      return await prewarmSessionRuntime(sessionId, co) || skip('runtime-not-created');
     }),
     isLive: (sessionId) => maker.getSession(sessionId) !== undefined,
     closeIfUnused: (sessionId, stillUnused) => withSendToSessionLock(sessionId, async () => {

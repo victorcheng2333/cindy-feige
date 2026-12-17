@@ -14389,7 +14389,10 @@ function prewarmSession(
   const last = lastPrewarmRequest.get(sessionId);
   if (last && last.settings === settings && now - last.at < PREWARM_REQUEST_INTERVAL_MS) return;
   lastPrewarmRequest.set(sessionId, { at: now, settings });
-  void prewarmSessionFor(sessionId, createOpts).catch(() => undefined);
+  log.info('session prewarm requested', { sessionId });
+  void prewarmSessionFor(sessionId, createOpts).catch((error: unknown) => {
+    log.warn('session prewarm request failed', { sessionId, error: error instanceof Error ? error.message : String(error) });
+  });
 }
 
 function touchSessionUserSend(sessionId: string, workingDir: string, wasFirst: boolean, clientId: string): void {
