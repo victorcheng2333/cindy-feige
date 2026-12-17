@@ -632,6 +632,7 @@ export interface ComputerDriverStatus {
   installCommand: string;
   docsUrl: string;
   error?: string;
+  desktop?: { screen_locked: boolean; auto_unlock?: { available: boolean; hint: string } };
 }
 
 export type ComputerDriverPermissionPlatform = 'macos' | 'windows' | 'linux' | 'unsupported';

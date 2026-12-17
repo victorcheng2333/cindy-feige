@@ -122,6 +122,30 @@ describe('LockedUseController', () => {
     expect(state.locked).toBe(true);
   });
 
+  it('tells in advance whether it can unlock, without covering, unlocking or changing the last refusal', async () => {
+    let ready: 'ready' | 'off' | 'needs_setup' = 'ready';
+    const { state, controller } = setup({ ready: async () => ready });
+    await expect(controller.outlook()).resolves.toBe('ready');
+    state.viewer = true;
+    await expect(controller.outlook()).resolves.toBe('remote_viewer');
+    state.viewer = false;
+    ready = 'off';
+    await expect(controller.outlook()).resolves.toBe('off');
+    ready = 'needs_setup';
+    await expect(controller.outlook()).resolves.toBe('needs_setup');
+    expect(state.events).toEqual([]);
+    expect(controller.refusal()).toBeNull();
+
+    ready = 'ready';
+    state.unlockError = 'CREDENTIAL_UNLOCK_UNAVAILABLE';
+    await controller.prepare('task-1');
+    await expect(controller.outlook()).resolves.toBe('failed');
+    state.now += 60_000;
+    await expect(controller.outlook()).resolves.toBe('ready');
+    controller.touched();
+    await expect(controller.outlook()).resolves.toBe('paused');
+  });
+
   it('locks the Mac itself when ending the cover left it unlocked', async () => {
     const { state, controller } = setup({
       uncover: async (reason) => {

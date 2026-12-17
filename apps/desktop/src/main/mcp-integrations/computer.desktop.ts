@@ -7,7 +7,11 @@ import { resolveDesktopOutboundProxy } from '../maker-host/outbound-proxy-resolv
 import { createSharedPowerMonitorAdapter } from '../powerMonitorHub.js';
 import { createComputerRuntime } from './computer.js';
 
-let lockedDesktop: { prepare(sessionId: string | null): Promise<boolean>; hint(): string | undefined } | null = null;
+let lockedDesktop: {
+  prepare(sessionId: string | null): Promise<boolean>;
+  hint(): string | undefined;
+  outlook(): Promise<{ available: boolean; hint: string } | undefined>;
+} | null = null;
 export function setLockedDesktopPorts(ports: typeof lockedDesktop): void {
   lockedDesktop = ports;
 }
@@ -42,6 +46,7 @@ const computerRuntime = createComputerRuntime({
   resolveOutboundProxy: resolveDesktopOutboundProxy,
   prepareLockedDesktop: async (sessionId) => (lockedDesktop ? lockedDesktop.prepare(sessionId) : true),
   lockedDesktopHint: () => lockedDesktop?.hint(),
+  lockedDesktopOutlook: async () => lockedDesktop?.outlook(),
 });
 
 export function resetDesktopInputGuardStateForTests(): void {

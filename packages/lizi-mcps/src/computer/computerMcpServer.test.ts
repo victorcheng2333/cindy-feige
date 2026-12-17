@@ -235,6 +235,25 @@ describe('createComputerMcpServer', () => {
     await h.cleanup();
   });
 
+  it('passes the locked-desktop outlook through status and check_permissions', async () => {
+    const desktop = { screen_locked: true, auto_unlock: { available: true, hint: 'call list_windows' } };
+    const deps: ComputerMcpDeps = {
+      getStatus: vi.fn(async () => ({
+        installed: true, executablePath: 'cua-driver', version: '1', daemonRunning: true,
+        installCommand: '', docsUrl: '', desktop,
+      })),
+      callTool: vi.fn(),
+    };
+    const h = await makeHarness(deps);
+    try {
+      for (const name of ['status', 'check_permissions']) {
+        const payload = textPayload(await h.client.callTool({ name: 'call_tool', arguments: { name, args: {} } }));
+        expect(payload).toMatchObject({ ok: true, data: { desktop } });
+      }
+      expect(deps.callTool).not.toHaveBeenCalled();
+    } finally { await h.cleanup(); }
+  });
+
   it('checks permissions in read-only mode', async () => {
     const deps: ComputerMcpDeps = {
       getStatus: vi.fn(async () => ({

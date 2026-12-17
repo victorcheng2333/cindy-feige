@@ -47,7 +47,7 @@ export interface ComputerMcpServerOptions {
 
 const DESCRIPTION_LIST =
   'Discover local desktop computer-use tools. This is the only entry for desktop keyboard, mouse and window operations: do not use the cua-driver CLI/MCP, osascript keystrokes, cliclick, CGEvent scripts or clipboard paste as a substitute. ' +
-  'Pass names to retrieve only the needed schemas; reuse them instead of guessing CLI flags. Use read-only status/list_windows/get_window_state before input.';
+  'Pass names to retrieve only the needed schemas; reuse them instead of guessing CLI flags. Use read-only status/list_windows/get_window_state before input. A locked Mac is not a dead end: with Locked use on, calling list_windows or get_window_state unlocks it behind a privacy screen; status reports whether that is available.';
 
 const DESCRIPTION_CALL =
   'Invoke a local desktop computer-use tool. After status/permission checks, include session_goal in the first call\'s args as a short English name for the overall objective (not the current step); omit it thereafter. Arguments are validated before dispatching to the host driver. A refused or undelivered input is a result to report, not to work around with shell-simulated keys.';

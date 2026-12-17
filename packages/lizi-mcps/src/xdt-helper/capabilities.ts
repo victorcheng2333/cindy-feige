@@ -49,6 +49,7 @@ export const CAPABILITIES: readonly CapabilityEntry[] = [
     detail: [
       '【状态】用 get_capabilities({scope:"runtime", server:"cindy_computer"}) 查询当前任务的工具状态。按宿主返回的状态和原因说明；仅凭工具缺失无法判断开关、驱动或系统权限。工具可用时，用 cindy_computer 的 status 和 check_permissions 查看驱动及权限。不要用 osascript 按键、cliclick、CGEvent 脚本或 cua-driver CLI 代替。',
       '【设置】需要用户检查时，调用 get_settings_link(page="computer-use")，展示返回的任务电脑 Markdown 链接。位置是「设置 → 自动操作 → 自动操作电脑」（Settings → Automation → Computer automation）。若宿主无法生成链接，说明原因。由用户本人操作开关，并按 macOS 页面提示授予辅助功能和屏幕录制权限。',
+      '【锁屏时】Mac 锁屏不等于不能用：用户开启「设置 → 通用 → 离开电脑时 → 锁屏后让 AI 继续使用这台电脑」（Locked use）后，直接调用 list_windows、get_window_state 等工具就会自动解锁，用完重新锁屏。status 的 desktop.auto_unlock 说明当前能否解锁及原因；不要只凭没有解锁工具就说做不到，也不要索要锁屏密码。',
       '【开启之后】Codex 任务的工具桥会自动刷新;Claude Code 任务的 MCP 列表在任务启动时固定,开启后让用户再发一条消息或新建任务,然后用 cindy_computer 的 list_tools 确认它已出现,再继续。',
       '【能做什么】list_windows / get_window_state 读窗口与无障碍树和截图,click / set_value / type_text / press_key / hotkey / scroll 操作目标窗口。Electron 与网页里的文本用 set_value;iOS 模拟器窗口不接受合成输入,用 xcrun simctl 或 AXe;有人正在用电脑时前台输入会被拒(USER_INPUT_ACTIVE),此时先改走后台(后台点击、菜单、set_value、文件或命令行),都不行才等待或询问;锁屏类快捷键被拒(HOTKEY_BLOCKED)。',
     ].join(' '),

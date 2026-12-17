@@ -4109,7 +4109,7 @@ describe('computer mcp integration', () => {
 
   it('reports local task calls to Locked use before dispatch, never plugin calls', async () => {
     const prepare = vi.fn(async (_sessionId: string | null) => true);
-    setLockedDesktopPorts({ prepare, hint: () => undefined });
+    setLockedDesktopPorts({ prepare, hint: () => undefined, outlook: async () => undefined });
     try {
       mcpCallToolMock.mockResolvedValueOnce({ content: [{ type: 'text', text: '{"ok":true,"windows":[]}' }] });
       const deps = getComputerMcpDeps({ isComputerUseEnabled: () => true });
@@ -5491,6 +5491,29 @@ describe('foreground input while the person is using this computer', () => {
       .rejects.toMatchObject({ code: 'USER_INPUT_ACTIVE' });
     await expect(callComputerDriverTool('click', { ...target, x: 1, y: 1, delivery_mode: 'foreground' }, context))
       .rejects.toMatchObject({ code: 'USER_INPUT_ACTIVE' });
+  });
+
+  it('says in status whether a locked Mac can be unlocked, without triggering Locked use', async () => {
+    const prepare = vi.fn(async () => true);
+    const outlook = vi.fn(async () => ({ available: true, hint: 'call the tool' }));
+    setLockedDesktopPorts({ prepare, hint: () => undefined, outlook });
+    try {
+      const deps = getComputerMcpDeps();
+      resetDesktopInputGuardStateForTests();
+      powerMonitorState.idleState = 'idle';
+      expect(await deps.getStatus()).not.toHaveProperty('desktop');
+      expect(outlook).not.toHaveBeenCalled();
+      resetDesktopInputGuardStateForTests();
+      powerMonitorState.idleState = 'locked';
+      await expect(deps.getStatus()).resolves.toMatchObject({
+        desktop: { screen_locked: true, auto_unlock: { available: true, hint: 'call the tool' } },
+      });
+      expect(prepare).not.toHaveBeenCalled();
+    } finally {
+      powerMonitorState.idleState = 'active';
+      resetDesktopInputGuardStateForTests();
+      setLockedDesktopPorts(null);
+    }
   });
 
   it('reports the lock state from power events, else from the idle-state probe', async () => {

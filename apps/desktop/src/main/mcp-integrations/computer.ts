@@ -227,6 +227,7 @@ export interface ComputerRuntimePorts {
   beforeCall?(): Promise<void>;
   prepareLockedDesktop?(sessionId: string | null): Promise<boolean>;
   lockedDesktopHint?(): string | undefined;
+  lockedDesktopOutlook?(): Promise<{ available: boolean; hint: string } | undefined>;
   prepareIdleSample?(options?: { ifExpired?: boolean }): Promise<void> | void;
   getPath(name: 'home' | 'temp'): string;
   powerMonitor: {
@@ -4365,7 +4366,10 @@ function getComputerMcpDeps(options: ComputerMcpDepsOptions = {}): ComputerMcpDe
     },
     getStatus: async () => {
       await ensureRuntime();
-      return getComputerDriverStatus();
+      const status = await getComputerDriverStatus();
+      if (!isDesktopScreenLocked()) return status;
+      const autoUnlock = await ports.lockedDesktopOutlook?.();
+      return { ...status, desktop: { screen_locked: true, ...(autoUnlock ? { auto_unlock: autoUnlock } : {}) } };
     },
     callTool: async (name, args, context) => {
       const caller = context?.hostCaller;

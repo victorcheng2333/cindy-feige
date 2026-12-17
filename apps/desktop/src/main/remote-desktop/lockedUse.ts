@@ -11,6 +11,8 @@ export type LockedUseRefusal =
   | 'unavailable'
   | 'remote_viewer';
 
+export type LockedUseOutlook = 'ready' | Exclude<LockedUseRefusal, 'not_allowed' | 'unavailable'>;
+
 export type LockedUseResult = 'not_locked' | 'unlocked' | 'busy' | LockedUseRefusal;
 
 export interface LockedUseDeps {
@@ -59,6 +61,16 @@ export class LockedUseController {
 
   refusal(): LockedUseRefusal | null {
     return this.deps.screenLocked() ? this.lastRefusal : null;
+  }
+
+  async outlook(): Promise<LockedUseOutlook> {
+    const { deps } = this;
+    if (this.paused) return 'paused';
+    const ready = await deps.ready();
+    if (ready !== 'ready') return ready;
+    if (deps.now() < this.retryAt) return 'failed';
+    if (deps.remoteViewer() || (await deps.screenShared())) return 'remote_viewer';
+    return 'ready';
   }
 
   async prepare(sessionId: string | null): Promise<LockedUseResult> {

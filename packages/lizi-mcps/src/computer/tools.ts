@@ -150,7 +150,7 @@ export const WINDOW_READ_SCOPE = {
 const COMPUTER_TOOL_DEFINITIONS: readonly ComputerToolDef[] = [
   {
     name: 'status',
-    description: 'Check whether the local computer-use driver is installed and callable.',
+    description: 'Check whether the local computer-use driver is installed and callable. While the screen is locked it also reports desktop.auto_unlock: whether Cindy can unlock this Mac for the task.',
     readOnly: true,
     inputShape: {},
   },
@@ -624,6 +624,7 @@ export async function callComputerTool(
       permissionState: status.permissionState,
       permissions: status.permissions,
       daemonRunning: status.daemonRunning,
+      ...(status.desktop ? { desktop: status.desktop } : {}),
     };
   }
   return context ? deps.callTool(name, args, context) : deps.callTool(name, args);

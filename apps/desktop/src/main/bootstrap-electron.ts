@@ -808,7 +808,7 @@ import {
 import { registerAiVirtualDisplayIpc } from './ai-virtual-display';
 import { registerLocalNetworkIpc } from './local-network/index.js';
 import { isAwayCoverUp, registerAwayGuardIpc, startAwayGuard } from './remote-desktop/awayGuardService';
-import { lockedUseHint, prepareLockedDesktop, registerLockedUseIpc, startLockedUse } from './remote-desktop/lockedUseService';
+import { lockedUseHint, lockedUseOutlook, prepareLockedDesktop, registerLockedUseIpc, startLockedUse } from './remote-desktop/lockedUseService';
 import { remoteDesktop } from './remote-desktop/index';
 import { isSessionSharedTaskActive } from './device-link/sharedTaskDispatch.js';
 import { channelTurnRequesterIsOwner } from './im/shared/channelToolScope.js';
@@ -6341,7 +6341,7 @@ const registerIpcHandlers = () => {
         return row !== null && row !== undefined && !row.remoteHostId;
       },
     });
-    setLockedDesktopPorts({ prepare: prepareLockedDesktop, hint: lockedUseHint });
+    setLockedDesktopPorts({ prepare: prepareLockedDesktop, hint: lockedUseHint, outlook: lockedUseOutlook });
     startLinuxAwayCover();
     setPhysicalInputShielded(() => isAwayCoverUp() || isLinuxAwayCoverUp());
   }

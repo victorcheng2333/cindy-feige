@@ -163,6 +163,19 @@ describe('get_capabilities tool', () => {
     } finally { await h.cleanup(); }
   });
 
+  it.each(['locked use', '锁屏后让 AI 继续使用这台电脑', '锁屏时使用电脑 locked use 解锁 电脑控制', 'unlock mac'])(
+    '搜「%s」首个结果是锁屏后继续使用，并指向 cindy_computer 的 status', async (query) => {
+      const h = await connect(createXdtHelperMcpServer({ logger: makeLogger() }, sessionCtx));
+      try {
+        const found = parsePayload(await h.client.callTool({ name: 'list_tools', arguments: { query } })) as { items: Array<{ key: string }> };
+        expect(found.items[0]?.key).toBe('devices.locked-use');
+        const detail = parsePayload(await h.client.callTool({ name: 'list_tools', arguments: { key: 'devices.locked-use' } }));
+        expect(detail).toMatchObject({ ok: true, control: {
+          kind: 'delegate', next: { server: 'cindy_computer', tool: 'call_tool', args: { name: 'status' } },
+        } });
+      } finally { await h.cleanup(); }
+    });
+
   it('scope=help 先返回目录再按 key 返回整篇;宿主未注入时明确不可用', async () => {
     const productHelpDocs = [{ id: 'sidebar', title: 'Sidebar', summary: 'Find sessions.', content: 'Status — active / archived / all.' }];
     const call = async (server: McpServer, args: Record<string, unknown>) => {

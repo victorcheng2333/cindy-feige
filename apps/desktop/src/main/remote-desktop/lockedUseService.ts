@@ -25,6 +25,7 @@ const log = createLogger('remote-desktop:locked-use');
 const exec = promisify(execFile);
 const TICK_MS = 1_000;
 const STATUS_CACHE_MS = 30_000;
+const OUTLOOK_TIMEOUT_MS = 3_000;
 
 export interface LockedUseServiceDeps {
   enabled(): boolean;
@@ -104,6 +105,32 @@ const HINTS: Record<LockedUseRefusal, string> = {
 export function lockedUseHint(): string | undefined {
   const reason = controller?.refusal();
   return reason ? HINTS[reason] : undefined;
+}
+
+const READY_HINT = 'This Mac is locked, but Cindy can unlock it by itself (Locked use is on). Do not ask the person to unlock it first: call the computer tool you need, such as list_windows or get_window_state, from this task. Cindy covers the screens, unlocks, and locks again when the task stops, makes no computer tool call for 2 minutes, or someone touches the Mac. If a call still reports screen_locked, follow its hint.';
+const ACCESSIBILITY_HINT = 'Locked use is on, but Cindy lacks the Accessibility permission it needs to unlock this Mac. Only the owner can allow it in System Settings → Privacy & Security → Accessibility.';
+
+export async function lockedUseOutlook(): Promise<{ available: boolean; hint: string } | undefined> {
+  const target = controller;
+  if (!target) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), OUTLOOK_TIMEOUT_MS);
+  });
+  const read = async () => {
+    const outlook = await target.outlook();
+    if (outlook !== 'ready') return { available: false, hint: HINTS[outlook] };
+    if (!(await readNativeStatus()).accessibility) return { available: false, hint: ACCESSIBILITY_HINT };
+    return { available: true, hint: READY_HINT };
+  };
+  try {
+    return await Promise.race([read(), timeout]);
+  } catch (error) {
+    log.warn('locked use outlook unavailable', error);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function readLockedUseState(): Promise<LockedUseState> {
