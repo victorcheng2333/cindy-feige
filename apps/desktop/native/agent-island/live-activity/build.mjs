@@ -19,17 +19,52 @@ function log(message) {
   console.log(`[agent-activity] ${message}`);
 }
 
+function versionAtLeast(version, [minMajor, minMinor]) {
+  const [major = 0, minor = 0] = String(version || '').split('.').map((part) => Number.parseInt(part, 10) || 0);
+  return major > minMajor || (major === minMajor && minor >= minMinor);
+}
+
+function probeVersion(command, args) {
+  const probe = spawnSync(command, args, { encoding: 'utf8' });
+  return probe.status === 0 ? probe.stdout.trim() : '';
+}
+
+function macosSdkVersion() {
+  return probeVersion('xcrun', ['--sdk', 'macosx', '--show-sdk-version']);
+}
+
+function hostMacosVersion() {
+  return probeVersion('sw_vers', ['-productVersion']);
+}
+
 export function agentActivityBuildSkipReason(arch = process.arch) {
   if (process.platform !== 'darwin') return 'not macOS';
   if (process.env.CINDY_LIVE_ACTIVITY === '0') return 'CINDY_LIVE_ACTIVITY=0';
   if (arch !== 'arm64' && arch !== 'universal') return `unsupported arch ${arch} (macOS 27 is Apple silicon only)`;
-  const probe = spawnSync('xcrun', ['--sdk', 'macosx', '--show-sdk-version'], { encoding: 'utf8' });
-  const version = probe.status === 0 ? probe.stdout.trim() : '';
-  const [major = 0, minor = 0] = version.split('.').map((part) => Number.parseInt(part, 10) || 0);
-  if (major < MIN_SDK[0] || (major === MIN_SDK[0] && minor < MIN_SDK[1])) {
+  const version = macosSdkVersion();
+  if (!versionAtLeast(version, MIN_SDK)) {
     return `macOS SDK ${version || 'unknown'} < ${MIN_SDK.join('.')}`;
   }
   return null;
+}
+
+export function agentActivityPackagingBlocker({
+  platform = process.platform,
+  arch = process.arch,
+  env = process.env,
+  sdkVersion,
+  hostVersion,
+} = {}) {
+  if (platform !== 'darwin' || env.CINDY_LIVE_ACTIVITY === '0') return null;
+  if (arch !== 'arm64' && arch !== 'universal') return null;
+  hostVersion ??= hostMacosVersion();
+  if (!versionAtLeast(hostVersion, MIN_SDK)) return null;
+  sdkVersion ??= macosSdkVersion();
+  if (versionAtLeast(sdkVersion, MIN_SDK)) return null;
+  return `This Mac runs macOS ${hostVersion} but the active Xcode only has macOS SDK ${sdkVersion || 'unknown'} `
+    + `(< ${MIN_SDK.join('.')}), so the package would silently ship without Live Activity. `
+    + `Install an Xcode that includes the macOS ${MIN_SDK.join('.')} SDK (check with \`xcrun --sdk macosx --show-sdk-version\`), `
+    + 'or set CINDY_LIVE_ACTIVITY=0 to package without Live Activity on purpose.';
 }
 
 function nodeApiHeaders() {
@@ -50,6 +85,8 @@ function swiftc(args) {
 }
 
 export function buildAgentActivityAddon(output, arch = process.arch) {
+  const blocker = agentActivityPackagingBlocker({ arch });
+  if (blocker) throw new Error(`[agent-activity] ${blocker}`);
   const skip = agentActivityBuildSkipReason(arch);
   if (skip) {
     fs.rmSync(output, { force: true });
