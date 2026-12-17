@@ -29,7 +29,7 @@ import { logToolResultErrorCode } from "../tool-error-telemetry.js";
 import type { HostToolMcpServer } from '../host-tool-runtime.js';
 import { WindowSnapshotTracker } from "./snapshot-tracker.js";
 import { attachRequestedScreenshot, encodeScreenshotForModel } from "./inlineScreenshot.js";
-import { matchNamedTarget, NAMED_TARGET_PLACEHOLDER_TOKEN, NAMED_TARGET_POLL_MS, NAMED_TARGET_TOOLS, selectAppWindow, takeNamedTargetLocator, type NamedTargetCandidate, type NamedTargetLocator } from "./namedTarget.js";
+import { matchNamedTarget, NAMED_TARGET_PLACEHOLDER_TOKEN, normalizeRunStepShapes, NAMED_TARGET_POLL_MS, NAMED_TARGET_TOOLS, selectAppWindow, takeNamedTargetLocator, type NamedTargetCandidate, type NamedTargetLocator } from "./namedTarget.js";
 import { computerResultOutcome, isUnavailableDesktopObservation, isUnavailableWindowObservation, normalizeBatchAdvice, normalizeInputFailureAdvice, normalizePointerAdvice, refusalAdvice } from "./result.js";
 import {
   APP_CONTROL_DENIED_HINT,
@@ -52,7 +52,7 @@ const DESCRIPTION_LIST =
   'Pass names to retrieve only the needed schemas; reuse them instead of guessing CLI flags. Use read-only status/list_windows/get_window_state before input. A locked Mac is not a dead end: with Locked use on, calling list_windows or get_window_state unlocks it behind a privacy screen; status reports whether that is available.';
 
 const DESCRIPTION_CALL =
-  'Invoke a local desktop computer-use tool. After status/permission checks, include session_goal in the first call\'s args as a short English name for the overall objective (not the current step); omit it thereafter. Arguments are validated before dispatching to the host driver. A refused or undelivered input is a result to report, not to work around with shell-simulated keys.';
+  'Invoke a local desktop computer-use tool. After status/permission checks, include session_goal in the first call\'s args as a short English name for the overall objective (not the current step); omit it thereafter. Arguments are validated before dispatching to the host driver. A refused or undelivered input is a result to report, not to work around with shell-simulated keys. Act with one run_steps call per known flow instead of one action per call, naming the window by app and targets by role/name, e.g. {"name":"run_steps","args":{"app":"Calculator","steps":[{"tool":"click","args":{"role":"button","name":"7"}},{"tool":"click","args":{"role":"button","name":"Equals"}}],"observe":{}}}; get other schemas from list_tools.';
 
 const HOTKEY_ALIASES: Record<string, string> = {
   command: 'cmd', meta: 'cmd', super: 'win', windows: 'win', control: 'ctrl', option: 'alt',
@@ -200,6 +200,7 @@ interface ComputerDispatchOptions {
   preAuthorizedOutsidePaths?: Map<string, AuthorizedOutsidePath>;
   batchStep?: 'text_only_so_far' | 'after_window_step';
   keepElements?: boolean;
+  skipPostActionWait?: boolean;
 }
 
 type ComputerMcpTextResult = ReturnType<typeof textResult>;
@@ -595,7 +596,7 @@ export function createComputerMcpServer(
     }
 
     const schema = computerToolStrictSchema(def.name, def.inputShape);
-    const normalized = normalizeCompatibilityArgs(name, args ?? {});
+    const normalized = normalizeCompatibilityArgs(name, name === 'run_steps' ? normalizeRunStepShapes(args ?? {}) : args ?? {});
     if (normalized.conflict) {
       return compatibilityAliasConflictError(name, schema, normalized.conflict);
     }
@@ -745,7 +746,9 @@ export function createComputerMcpServer(
       const data = await callComputerTool(
         deps,
         name as ComputerMcpToolName,
-        parsedArgs,
+        dispatchOptions?.skipPostActionWait && NAMED_TARGET_TOOLS.has(name as ComputerMcpToolName)
+          ? { ...parsedArgs, post_action_wait: 'none' }
+          : parsedArgs,
         { ...callContext, signal },
       );
       if (name === 'get_desktop_state' && isUnavailableDesktopObservation(data)) {
@@ -1634,7 +1637,7 @@ export function createComputerMcpServer(
     signal: AbortSignal | undefined,
     session: string | undefined,
   ): Promise<
-    | { elementToken: string; candidate: NamedTargetCandidate }
+    | { elementToken: string; snapshotId?: string; candidate: NamedTargetCandidate }
     | { errorCode: string; data: Record<string, unknown> }
   > {
     const wanted = {
@@ -1652,7 +1655,7 @@ export function createComputerMcpServer(
         ...(locator.name !== undefined ? { query: locator.name } : {}),
         ...(session !== undefined ? { session } : {}),
       }, signal, { keepElements: true });
-      const payload = JSON.parse(read.content[0].text) as { ok?: boolean; errorCode?: string; data?: Record<string, unknown> };
+      const payload = JSON.parse(read.content[0].text) as { ok?: boolean; errorCode?: string; snapshot_id?: unknown; data?: Record<string, unknown> };
       if (read.isError === true || payload.ok === false) {
         return { errorCode: payload.errorCode ?? 'TARGET_READ_FAILED', data: {
           target: wanted, message: 'Cindy could not read the window to find this target.',
@@ -1660,7 +1663,13 @@ export function createComputerMcpServer(
         } };
       }
       const match = matchNamedTarget(payload.data?.elements, locator);
-      if (match.kind === 'found') return { elementToken: match.elementToken, candidate: match.candidate };
+      if (match.kind === 'found') {
+        return {
+          elementToken: match.elementToken,
+          ...(typeof payload.snapshot_id === 'string' ? { snapshotId: payload.snapshot_id } : {}),
+          candidate: match.candidate,
+        };
+      }
       if (match.kind === 'ambiguous') {
         return { errorCode: 'AMBIGUOUS_TARGET', data: {
           target: wanted, candidates: match.candidates, total: match.total,
@@ -1966,13 +1975,18 @@ export function createComputerMcpServer(
           stepResults.push({ step: index, tool: step.tool, ok: false, errorCode: resolution.errorCode, data: resolution.data });
           break;
         }
-        stepArgs = { ...step.args, element_token: resolution.elementToken };
+        stepArgs = {
+          ...step.args,
+          element_token: resolution.elementToken,
+          ...(resolution.snapshotId ? { snapshot_id: resolution.snapshotId } : {}),
+        };
         namedTarget = resolution.candidate;
       }
       attempted += 1;
       const result = await handleCallTool(step.tool, stepArgs, signal, {
         ...dispatchOptions,
         batchStep: windowStepDelivered && !namedTarget ? 'after_window_step' : 'text_only_so_far',
+        ...(preparedSteps[index + 1]?.locator ? { skipPostActionWait: true } : {}),
       });
       const payload = JSON.parse(result.content[0].text) as {
         ok?: boolean;

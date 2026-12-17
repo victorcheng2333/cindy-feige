@@ -102,7 +102,7 @@ async function harness(callTool: ComputerMcpDeps['callTool'], sessionId: string)
 }
 
 function driver(readElements: () => unknown[]) {
-  return vi.fn(async (name: string) => {
+  return vi.fn(async (name: string, _args?: Record<string, unknown>) => {
     if (name === 'list_windows') {
       return { windows: [{ pid: 10, window_id: 1, app_name: 'Notes', title: 'Groceries', is_on_screen: true }] };
     }
@@ -162,6 +162,25 @@ describe('run_steps named targets', () => {
       expect(await h.runSteps({ pid: 10, window_id: 1, steps: [{ tool: 'set_value', args: { name: 'Password', value: 'hunter2' } }] }))
         .toMatchObject({ ok: false, errorCode: 'SECURE_FIELD' });
       expect(callTool.mock.calls.map(([name]) => name)).toEqual(['get_window_state']);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
+  it('accepts the driver step shapes and skips the post-action wait only before another named step', async () => {
+    const callTool = driver(() => elements);
+    const h = await harness(callTool, 'named-shapes');
+    try {
+      expect(await h.runSteps({ app: 'Notes', steps: [
+        { tool: 'click', role: 'button', name: 'Save' },
+        { click: { role: 'textfield', name: 'Email' } },
+        { tool: 'press_key', args: { key: 'Tab' } },
+      ] })).toMatchObject({ ok: true, data: { succeeded: 3 } });
+      const actions = callTool.mock.calls.filter(([name]) => name === 'click' || name === 'press_key').map(([, args]) => args);
+      expect(actions[0]).toMatchObject({ element_token: 's1:1', post_action_wait: 'none' });
+      expect(actions[1]).toMatchObject({ element_token: 's1:3' });
+      expect(actions[1]).not.toHaveProperty('post_action_wait');
+      expect(actions[2]).not.toHaveProperty('post_action_wait');
     } finally {
       await h.cleanup();
     }

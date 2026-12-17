@@ -13,6 +13,10 @@ export const NAMED_TARGET_DEFAULT_TIMEOUT_MS = 3_000;
 export const NAMED_TARGET_MAX_TIMEOUT_MS = 10_000;
 export const NAMED_TARGET_POLL_MS = 250;
 export const NAMED_TARGET_PLACEHOLDER_TOKEN = 'named-target:pending';
+const STEP_TOOL_KEYS = new Set([
+  'click', 'double_click', 'right_click', 'drag', 'type_text', 'set_value', 'press_key', 'hotkey', 'scroll',
+  'invoke_menu', 'bring_to_front', 'set_window_frame',
+]);
 const MAX_CANDIDATES = 8;
 const CONTAINER_ROLES = new Set(['window', 'webarea', 'application', 'scrollarea']);
 
@@ -167,4 +171,25 @@ export function selectAppWindow(windows: unknown, app: string, windowTitle?: str
       ...(nonEmptyString(window.title) ? { title: truncate(window.title, 80) } : {}),
     })),
   };
+}
+
+function normalizeStepShape(step: unknown): unknown {
+  if (!step || typeof step !== 'object' || Array.isArray(step)) return step;
+  const record = step as Record<string, unknown>;
+  if (typeof record.tool === 'string') {
+    if ('args' in record) return step;
+    const { tool, ...fields } = record;
+    return { tool, args: fields };
+  }
+  const keys = Object.keys(record);
+  if (keys.length === 1 && STEP_TOOL_KEYS.has(keys[0]!)) {
+    const args = record[keys[0]!];
+    if (args && typeof args === 'object' && !Array.isArray(args)) return { tool: keys[0], args };
+  }
+  return step;
+}
+
+export function normalizeRunStepShapes(args: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(args.steps)) return args;
+  return { ...args, steps: args.steps.map(normalizeStepShape) };
 }
