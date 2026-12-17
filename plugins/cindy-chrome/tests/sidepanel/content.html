@@ -14,14 +14,14 @@ const visibility=value=>{hidden=value;document.dispatchEvent(new Event('visibili
 const query=document.querySelector.bind(document);
 document.querySelector=selector=>{if(selector==='video')scans++;return query(selector);};
 window.chrome={
-  runtime:{id:'test',getURL:file=>file,sendMessage:async m=>{messages.push(m);return {};},
+  runtime:{id:'test',getURL:file=>file,sendMessage:async m=>{messages.push(m);const op=m.type==='cindy-learning'&&m.request?.op;return op==='config'?{ok:true,locale:'en',features:[]}:op==='preferences'?{ok:true}:op==='translate'?{ok:true,translations:['translated']}:{};},
     onMessage:{addListener:fn=>{receive=fn;},removeListener:()=>{receive=null;}}},
   storage:{local:{get:async()=>{reads++;return {};}}}
 };
 const watch=action=>receive({type:'cindy-page',action},{id:'test'},()=>{});
 const reports=()=>messages.filter(m=>m.type==='cindy-selection');
-const select=()=>{
-  const range=document.createRange();range.selectNodeContents(document.getElementById('excerpt'));
+const select=(id='excerpt')=>{
+  const range=document.createRange();range.selectNodeContents(document.getElementById(id));
   getSelection().removeAllRanges();getSelection().addRange(range);
   document.dispatchEvent(new Event('selectionchange'));
 };
@@ -42,6 +42,12 @@ const select=()=>{
     check('a queued selection is not sent after the panel stops watching',reports().length===0);
     getSelection().removeAllRanges();watch('selection');select();await wait(450);
     check('a watched selection is sent exactly once',reports().length===1&&reports()[0].text==='A passage from this tab');
+    const editor=document.createElement('div');editor.contentEditable='true';editor.innerHTML='<p id="doc-line">A line in an online document</p>';
+    document.body.append(editor);select('doc-line');await wait(450);
+    check('a selection inside an online document editor is sent',reports().at(-1)?.text==='A line in an online document');
+    receive({type:'cindy-ui',action:'selection'},{id:'test'},()=>{});await wait(300);
+    check('translating a selection inside an online document editor sends its text',messages.some(m=>JSON.stringify(m).includes('"op":"translate"')&&JSON.stringify(m).includes('A line in an online document')));
+    editor.remove();getSelection().removeAllRanges();watch('unwatch');
     const player=document.createElement('div');player.id='movie_player';
     player.innerHTML='<video></video><div class="ytp-right-controls"></div>';
     document.body.append(player);

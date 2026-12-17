@@ -253,7 +253,7 @@
   api.storage?.onChanged?.addListener(onPreferencesChanged);
   function selection(){
     const s=window.getSelection();const node=s?.anchorNode?.parentElement;
-    if(!s||!node||node.closest('input,textarea,[contenteditable]')){selected='';selectedContext='';return;}
+    if(!s||!node||node.closest('input,textarea')){selected='';selectedContext='';return;}
     const value=s.toString().trim();if(value&&value.length<=20000){selected=value;selectedContext=(node.closest('p,li,article')?.innerText||node.innerText||'').slice(0,4000);lastResult='';}
   }
   let panelSetup=null,panelEpoch=0;
@@ -891,7 +891,7 @@
   // the extension until the user sends a question; nothing is reported when nothing changed.
   const pageSelectionText=()=>{
     const s=window.getSelection(),node=s?.anchorNode?.parentElement;
-    if(!s||s.isCollapsed||!node||node.closest('input,textarea,[contenteditable],[data-cindy]'))return '';
+    if(!s||s.isCollapsed||!node||node.closest('input,textarea,[data-cindy]'))return '';
     // Like a quote in the app: its lines kept, at most 4000 characters and an ellipsis.
     const text=s.toString().replace(/\r\n?/g,'\n').replace(/[^\S\n]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
     return text.length>4000?text.slice(0,4000)+'…':text;
