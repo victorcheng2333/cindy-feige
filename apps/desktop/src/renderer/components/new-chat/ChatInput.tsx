@@ -495,6 +495,7 @@ import {
   isRemoteOptimisticDataOwnerBoundaryError,
   isRemoteOptimisticSessionPurgedError,
   makerChatStore,
+  notePrewarmSkip,
   pluginEngineAgentSwitchIntent,
 } from '@/lib/makerChatStore';
 import {
@@ -2068,6 +2069,7 @@ export function ChatInput({
     editorProps: {
       clipboardTextSerializer: (slice) => serializeEditorSlice(editorRef.current, slice),
       handleTextInput: (view, from, _to, text) => {
+        notePrewarmSkip(companionTypingSessionIdRef.current ?? 'composer', onComposerTypingRef.current ? 'text-input' : 'text-input-no-handler');
         markComposerTypingActivity();
         pulseComposerTypingActive(companionTypingSessionIdRef.current);
         const leadingSlash = (from === 1 ? text : view.state.doc.textContent).startsWith('/');
