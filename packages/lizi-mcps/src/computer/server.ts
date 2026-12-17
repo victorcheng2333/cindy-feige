@@ -28,6 +28,8 @@ import {
 import { logToolResultErrorCode } from "../tool-error-telemetry.js";
 import type { HostToolMcpServer } from '../host-tool-runtime.js';
 import { WindowSnapshotTracker } from "./snapshot-tracker.js";
+import { attachRequestedScreenshot, encodeScreenshotForModel } from "./inlineScreenshot.js";
+import { matchNamedTarget, NAMED_TARGET_PLACEHOLDER_TOKEN, NAMED_TARGET_POLL_MS, NAMED_TARGET_TOOLS, selectAppWindow, takeNamedTargetLocator, type NamedTargetCandidate, type NamedTargetLocator } from "./namedTarget.js";
 import { computerResultOutcome, isUnavailableDesktopObservation, isUnavailableWindowObservation, normalizeBatchAdvice, normalizeInputFailureAdvice, normalizePointerAdvice, refusalAdvice } from "./result.js";
 import {
   APP_CONTROL_DENIED_HINT,
@@ -197,6 +199,7 @@ interface ComputerDispatchOptions {
   pathWorkingDirOverride?: string;
   preAuthorizedOutsidePaths?: Map<string, AuthorizedOutsidePath>;
   batchStep?: 'text_only_so_far' | 'after_window_step';
+  keepElements?: boolean;
 }
 
 type ComputerMcpTextResult = ReturnType<typeof textResult>;
@@ -552,7 +555,7 @@ export function createComputerMcpServer(
         inputSchema: computerToolJsonSchema(tool.name, tool.inputShape),
       })),
       workflow:
-        'Start with status and check_permissions. Reuse these schemas; CLI flags are not MCP arguments. Find the exact pid/window_id with list_windows, optionally query/workspace_root/process_name (for example, {"process_name":"Simulator"}); reuse known identities instead of guessing app names; read identity.hints for targets that need a different route. Inspect with get_window_state (include_screenshot:false for text), then use an action with observe:{} to return the next usable text snapshot in the same call (observe:{include_screenshot:true} for visual evidence), or postcondition for an explicit assertion. For short multi-step window sequences (up to 8 actions on the same window, e.g. filling several fields and clicking submit), use run_steps with one final observe:{}. Keep query/max_elements/max_depth stable; narrow with query and broaden only if needed. Window actions require pid; include window_id whenever known, always for coordinates within the window. Use invoke_menu for application menu bar items and set_window_frame to move/resize windows without moving the real pointer. Menu-bar/status items outside windows require get_desktop_state followed by an explicit desktop target and its capture_id for click/drag; foreground control requires user authorization. Never retry a refused window action automatically as desktop input. Prefer the latest element_token or snapshot_id plus element_index. Re-observe on STALE_SNAPSHOT. A delivered/unverifiable action is not proof of success: assess the observation before continuing. This MCP manages a stable session automatically; the native cua-driver CLI/MCP, osascript keystrokes, cliclick, CGEvent scripts and clipboard paste are not alternatives — if an input is refused (background_unavailable, type_text_incomplete, HOTKEY_BLOCKED, SECURE_FIELD), report it and stop. Text in Electron, browser or other web-content fields: use set_value on the field\'s element_token; foreground type_text there is unreliable. For closed web <select> or native AXPopUpButton dropdowns, prefer set_value with the fresh element_token and exact option text instead of background clicking the popup (select_menu_would_raise_window). iOS Simulator and Device Hub windows do not receive synthetic input: drive them with xcrun simctl or AXe instead. Prefer element actions; foreground input already activates its target, so do not also call bring_to_front unless the window must become visible or stay frontmost between calls. Foreground input and bring_to_front are refused while the person is using this computer (USER_INPUT_ACTIVE). Keep working without their pointer: background delivery, the element\'s window-local coordinates, double_click, invoke_menu, set_value, set_window_frame, or files and command-line tools for the same change; wait or ask them only when none of these can do it. Never replay input after cancellation or uncertain delivery. Record/replay only when explicitly requested.',
+        'Start with status and check_permissions. Reuse these schemas; CLI flags are not MCP arguments. Find the exact pid/window_id with list_windows, optionally query/workspace_root/process_name (for example, {"process_name":"Simulator"}); reuse known identities instead of guessing app names; read identity.hints for targets that need a different route. Inspect with get_window_state (include_screenshot:false for text), then use an action with observe:{} to return the next usable text snapshot in the same call (observe:{include_screenshot:true} for visual evidence), or postcondition for an explicit assertion. Act through run_steps by default, even for one action: up to 16 actions in one call with one final observe:{}, naming the window by app and each target by role/name so no list_windows or get_window_state round is needed first; only read the window first when you do not know what to act on. Prefer one call that finishes a known flow over one action per call. Keep query/max_elements/max_depth stable; narrow with query and broaden only if needed. Window actions require pid; include window_id whenever known, always for coordinates within the window. Use invoke_menu for application menu bar items and set_window_frame to move/resize windows without moving the real pointer. Menu-bar/status items outside windows require get_desktop_state followed by an explicit desktop target and its capture_id for click/drag; foreground control requires user authorization. Never retry a refused window action automatically as desktop input. Prefer the latest element_token or snapshot_id plus element_index. Re-observe on STALE_SNAPSHOT. A delivered/unverifiable action is not proof of success: assess the observation before continuing. This MCP manages a stable session automatically; the native cua-driver CLI/MCP, osascript keystrokes, cliclick, CGEvent scripts and clipboard paste are not alternatives — if an input is refused (background_unavailable, type_text_incomplete, HOTKEY_BLOCKED, SECURE_FIELD), report it and stop. Text in Electron, browser or other web-content fields: use set_value on the field\'s element_token; foreground type_text there is unreliable. For closed web <select> or native AXPopUpButton dropdowns, prefer set_value with the fresh element_token and exact option text instead of background clicking the popup (select_menu_would_raise_window). iOS Simulator and Device Hub windows do not receive synthetic input: drive them with xcrun simctl or AXe instead. Prefer element actions; foreground input already activates its target, so do not also call bring_to_front unless the window must become visible or stay frontmost between calls. Foreground input and bring_to_front are refused while the person is using this computer (USER_INPUT_ACTIVE). Keep working without their pointer: background delivery, the element\'s window-local coordinates, double_click, invoke_menu, set_value, set_window_frame, or files and command-line tools for the same change; wait or ask them only when none of these can do it. Never replay input after cancellation or uncertain delivery. Record/replay only when explicitly requested.',
     }),
   );
 
@@ -563,7 +566,12 @@ export function createComputerMcpServer(
       inputSchema: COMPUTER_CALL_TOOL_SCHEMA,
     },
     async ({ name, args }, extra) => {
-      const result = await handleCallTool(name, args, extra.signal);
+      const result = await attachRequestedScreenshot(
+        await handleCallTool(name, args, extra.signal),
+        name,
+        args ?? {},
+        { readFile: (path) => fs.readFile(path), encode: encodeScreenshotForModel },
+      );
       logToolResultErrorCode({
         logger: deps.logger,
         server: 'cindy_computer',
@@ -834,7 +842,7 @@ export function createComputerMcpServer(
                 name,
                 parsedData,
                 outcome.ok ? undefined : outcome.errorCode,
-                normalizeInputFailureAdvice(name, outcome.ok ? undefined : outcome.errorCode, normalizePointerAdvice(name, withoutDuplicateElements(name, data))),
+                normalizeInputFailureAdvice(name, outcome.ok ? undefined : outcome.errorCode, normalizePointerAdvice(name, dispatchOptions?.keepElements ? data : withoutDuplicateElements(name, data))),
               ),
               dispatchOptions?.batchStep ? 'in_batch' : parsedData,
             ),
@@ -1596,21 +1604,117 @@ export function createComputerMcpServer(
     return `${summary.slice(0, maxChars - 1)}…`;
   }
 
+  async function resolveRunStepsWindow(
+    app: string,
+    windowTitle: string | undefined,
+    signal: AbortSignal | undefined,
+    session: string | undefined,
+  ): Promise<{ pid: number; windowId: number } | { error: ComputerMcpTextResult }> {
+    const read = await handleCallTool('list_windows', { on_screen_only: true, ...(session !== undefined ? { session } : {}) }, signal);
+    const payload = JSON.parse(read.content[0].text) as { ok?: boolean; data?: { windows?: unknown } };
+    if (read.isError === true || payload.ok === false) return { error: read };
+    const match = selectAppWindow(payload.data?.windows, app, windowTitle);
+    if (match.kind === 'found') return { pid: match.pid, windowId: match.windowId };
+    if (match.kind === 'missing') {
+      return { error: textResult({ ok: false, errorCode: 'WINDOW_NOT_FOUND', data: {
+        tool: 'run_steps', app, ...(windowTitle !== undefined ? { window: windowTitle } : {}), visible_apps: match.apps,
+        message: 'No visible window matches app (the app name as list_windows shows it) and window.',
+      } }, true) };
+    }
+    return { error: textResult({ ok: false, errorCode: 'AMBIGUOUS_WINDOW', data: {
+      tool: 'run_steps', app, candidates: match.candidates,
+      message: 'Several visible windows match; add window (a title fragment) or pass pid and window_id.',
+    } }, true) };
+  }
+
+  async function resolveNamedTarget(
+    pid: number,
+    windowId: number,
+    locator: NamedTargetLocator,
+    signal: AbortSignal | undefined,
+    session: string | undefined,
+  ): Promise<
+    | { elementToken: string; candidate: NamedTargetCandidate }
+    | { errorCode: string; data: Record<string, unknown> }
+  > {
+    const wanted = {
+      ...(locator.role !== undefined ? { role: locator.role } : {}),
+      ...(locator.name !== undefined ? { name: locator.name } : {}),
+      ...(locator.nth !== undefined ? { nth: locator.nth } : {}),
+    };
+    const deadline = Date.now() + locator.timeoutMs;
+    for (;;) {
+      const read = await handleCallTool('get_window_state', {
+        pid,
+        window_id: windowId,
+        include_screenshot: false,
+        max_elements: 500,
+        ...(locator.name !== undefined ? { query: locator.name } : {}),
+        ...(session !== undefined ? { session } : {}),
+      }, signal, { keepElements: true });
+      const payload = JSON.parse(read.content[0].text) as { ok?: boolean; errorCode?: string; data?: Record<string, unknown> };
+      if (read.isError === true || payload.ok === false) {
+        return { errorCode: payload.errorCode ?? 'TARGET_READ_FAILED', data: {
+          target: wanted, message: 'Cindy could not read the window to find this target.',
+          ...(payload.data ? { read: payload.data } : {}),
+        } };
+      }
+      const match = matchNamedTarget(payload.data?.elements, locator);
+      if (match.kind === 'found') return { elementToken: match.elementToken, candidate: match.candidate };
+      if (match.kind === 'ambiguous') {
+        return { errorCode: 'AMBIGUOUS_TARGET', data: {
+          target: wanted, candidates: match.candidates, total: match.total,
+          message: 'Several elements match and nothing was sent; add nth (0-based), a role, or a fuller name.',
+        } };
+      }
+      if (Date.now() >= deadline) {
+        return { errorCode: 'TARGET_NOT_FOUND', data: {
+          target: wanted, waited_ms: locator.timeoutMs,
+          message: 'No element matched and nothing was sent; read the window with get_window_state and a query, then retry.',
+        } };
+      }
+      if (!(await waitForReplayDelay(NAMED_TARGET_POLL_MS, signal))) {
+        return { errorCode: 'REQUEST_CANCELLED', data: { target: wanted, message: 'Batch stopped because the request was cancelled.' } };
+      }
+    }
+  }
+
   async function runStepsWithGuards(
     parsedData: Record<string, unknown>,
     sessionId: string | undefined,
     signal: AbortSignal | undefined,
     dispatchOptions: ComputerDispatchOptions | undefined,
   ): Promise<ComputerMcpTextResult> {
-    const pid = parsedData.pid as number;
-    const windowId = parsedData.window_id as number;
     const rawSteps = parsedData.steps as Array<{ tool: ComputerMcpToolName; args?: Record<string, unknown> }>;
     const delayMs = typeof parsedData.delay_ms === 'number' ? parsedData.delay_ms : 0;
     const observe = parsedData.observe as Record<string, unknown> | undefined;
     const topSession = typeof parsedData.session === 'string' ? parsedData.session : undefined;
     const topSessionGoal = typeof parsedData.session_goal === 'string' ? parsedData.session_goal : undefined;
+    const appName = typeof parsedData.app === 'string' ? parsedData.app : undefined;
+    const windowTitle = typeof parsedData.window === 'string' ? parsedData.window : undefined;
+    let pid: number;
+    let windowId: number;
+    if (typeof parsedData.pid === 'number' && typeof parsedData.window_id === 'number') {
+      if (appName !== undefined || windowTitle !== undefined) {
+        return textResult({ ok: false, errorCode: 'INVALID_ARGS', data: {
+          tool: 'run_steps', message: 'Give pid and window_id, or app (optionally with window), not both.',
+        } }, true);
+      }
+      pid = parsedData.pid;
+      windowId = parsedData.window_id;
+    } else {
+      if (appName === undefined) {
+        return textResult({ ok: false, errorCode: 'INVALID_ARGS', data: {
+          tool: 'run_steps', message: 'run_steps needs pid and window_id, or app (optionally with window, a title fragment) to find the window.',
+        } }, true);
+      }
+      const found = await resolveRunStepsWindow(appName, windowTitle, signal, topSession);
+      if ('error' in found) return found.error;
+      pid = found.pid;
+      windowId = found.windowId;
+    }
 
-    const preparedSteps: Array<{ tool: ComputerMcpToolName; args: Record<string, unknown> }> = [];
+    const preparedSteps: Array<{ tool: ComputerMcpToolName; args: Record<string, unknown>; locator?: NamedTargetLocator }> = [];
     for (const [index, step] of rawSteps.entries()) {
       const stepDef = getComputerTool(step.tool);
       if (!stepDef) {
@@ -1623,7 +1727,17 @@ export function createComputerMcpServer(
           true,
         );
       }
-      const stepRawArgs = step.args ?? {};
+      const taken = takeNamedTargetLocator(step.args ?? {});
+      if ('error' in taken) {
+        return textResult({ ok: false, errorCode: 'INVALID_ARGS', data: { tool: 'run_steps', step: index, step_tool: step.tool, message: taken.error } }, true);
+      }
+      if (taken.locator && !NAMED_TARGET_TOOLS.has(step.tool)) {
+        return textResult({ ok: false, errorCode: 'INVALID_ARGS', data: {
+          tool: 'run_steps', step: index, step_tool: step.tool,
+          message: `${step.tool} steps cannot name their target by role/name; use ${[...NAMED_TARGET_TOOLS].join(', ')}.`,
+        } }, true);
+      }
+      const stepRawArgs = taken.locator ? { ...taken.args, element_token: NAMED_TARGET_PLACEHOLDER_TOKEN } : taken.args;
       if ('target' in stepRawArgs && stepRawArgs.target !== undefined) {
         return textResult(
           {
@@ -1795,7 +1909,7 @@ export function createComputerMcpServer(
           true,
         );
       }
-      preparedSteps.push({ tool: step.tool, args: validatedStepArgs });
+      preparedSteps.push({ tool: step.tool, args: validatedStepArgs, ...(taken.locator ? { locator: taken.locator } : {}) });
     }
 
     const observationScope = snapshotTracker.observationScope(sessionId, pid, windowId);
@@ -1803,6 +1917,7 @@ export function createComputerMcpServer(
       step: number;
       tool: ComputerMcpToolName;
       ok: boolean;
+      target?: NamedTargetCandidate;
       errorCode?: string;
       outcome?: unknown;
       unverified?: true;
@@ -1839,10 +1954,25 @@ export function createComputerMcpServer(
           true,
         );
       }
+      let stepArgs = step.args;
+      let namedTarget: NamedTargetCandidate | undefined;
+      if (step.locator) {
+        const resolution = await resolveNamedTarget(pid, windowId, step.locator, signal, topSession);
+        if ('errorCode' in resolution) {
+          attempted += 1;
+          failed += 1;
+          firstErrorCode = resolution.errorCode;
+          outcomeUnknownError = unverifiedSteps.length > 0;
+          stepResults.push({ step: index, tool: step.tool, ok: false, errorCode: resolution.errorCode, data: resolution.data });
+          break;
+        }
+        stepArgs = { ...step.args, element_token: resolution.elementToken };
+        namedTarget = resolution.candidate;
+      }
       attempted += 1;
-      const result = await handleCallTool(step.tool, step.args, signal, {
+      const result = await handleCallTool(step.tool, stepArgs, signal, {
         ...dispatchOptions,
-        batchStep: windowStepDelivered ? 'after_window_step' : 'text_only_so_far',
+        batchStep: windowStepDelivered && !namedTarget ? 'after_window_step' : 'text_only_so_far',
       });
       const payload = JSON.parse(result.content[0].text) as {
         ok?: boolean;
@@ -1863,6 +1993,7 @@ export function createComputerMcpServer(
         step: index,
         tool: step.tool,
         ok: !stepFailed,
+        ...(namedTarget ? { target: namedTarget } : {}),
         ...(typeof payload.errorCode === 'string' ? { errorCode: payload.errorCode } : {}),
         ...(payload.outcome ? { outcome: payload.outcome } : {}),
         ...(deliveredUnverified ? { unverified: true as const } : {}),

@@ -213,7 +213,7 @@ const COMPUTER_TOOL_DEFINITIONS: readonly ComputerToolDef[] = [
   {
     name: 'get_window_state',
     description:
-      'Inspect one exact window before acting. A tree_markdown row [N] is element_index N: act on it with the top-level snapshot_id plus element_index, or with its element_token. When the driver supplies them, data.ui_tree_revision identifies the observed tree and data.links pairs a Markdown row index with its destination URL. include_screenshot:false returns only the accessibility tree; request an image when visual grounding is needed. query, max_elements and max_depth bound the observation. Omit screenshot_out_file for a host-managed temporary image.',
+      'Inspect one exact window before acting. A tree_markdown row [N] is element_index N: act on it with the top-level snapshot_id plus element_index, or with its element_token. When the driver supplies them, data.ui_tree_revision identifies the observed tree and data.links pairs a Markdown row index with its destination URL. include_screenshot:false returns only the accessibility tree; request an image when visual grounding is needed. With include_screenshot:true (or observe:{include_screenshot:true} on an action) and no screenshot_out_file, the image comes back attached to this same result (data.screenshot_inline:true), so do not read screenshot_file_path separately. query, max_elements and max_depth bound the observation. Omit screenshot_out_file for a host-managed temporary image.',
     readOnly: true,
     inputShape: {
       pid: z.number().int().positive(),
@@ -453,10 +453,12 @@ const COMPUTER_TOOL_DEFINITIONS: readonly ComputerToolDef[] = [
   {
     name: 'run_steps',
     description:
-      'Execute 1 to 8 sequential window-scoped actions against one exact window through Cindy\'s normal per-step safety guards (snapshot freshness, password-field refusal, hotkey blocklist, user-input yield), with one optional final observe read. A step delivered without confirmed effect (most background keys and clicks) does not stop the batch; it is listed in unverified_steps and the batch outcome is unknown until the final read shows the result. Stops immediately on the first refusal, error, partial or suspected no-op input. Cannot target the whole desktop or nest run_steps/replay_trajectory.',
+      'The default way to act: execute 1 to 16 sequential window-scoped actions against one window in ONE call through Cindy\'s normal per-step safety guards (snapshot freshness, password-field refusal, hotkey blocklist, user-input yield), with one optional final observe read. Name the window with pid and window_id, or with app (the app name as list_windows shows it) plus an optional window title fragment, so no list_windows call is needed first. A click, double_click, right_click, type_text, set_value, press_key or scroll step can name its target in args with role (button, textfield, link, checkbox, row, ...; AX names also work) and/or name (its label: exact match wins over substring, case-insensitive), plus nth (0-based) when several match and timeout_ms (default 3000, max 10000): Cindy reads the window fresh right before that step, waits for the element to appear, and acts on it, so no get_window_state is needed first and one batch can cross screens. Several matches or no match stop the batch before anything is sent, listing the candidates. A named step re-reads the window, so element tokens from an earlier read become stale: after the first named step, name later targets too. A step delivered without confirmed effect (most background keys and clicks) does not stop the batch; it is listed in unverified_steps and the batch outcome is unknown until the final read shows the result. Stops immediately on the first refusal, error, partial or suspected no-op input. Cannot target the whole desktop or nest run_steps/replay_trajectory.',
     inputShape: {
-      pid: z.number().int().positive(),
-      window_id: z.number().int().nonnegative(),
+      pid: z.number().int().positive().optional(),
+      window_id: z.number().int().nonnegative().optional(),
+      app: z.string().min(1).max(200).optional().describe('App name as list_windows shows it; use instead of pid/window_id when exactly one visible window of that app matches.'),
+      window: z.string().min(1).max(200).optional().describe('Window title fragment that narrows app to one window.'),
       steps: z
         .array(
           z
@@ -467,9 +469,9 @@ const COMPUTER_TOOL_DEFINITIONS: readonly ComputerToolDef[] = [
             .strict(),
         )
         .min(1)
-        .max(8)
+        .max(16)
         .describe(
-          'Ordered window-scoped actions (max 8). Each step inherits the top-level pid and window_id when omitted. Do not pass per-step observe, postcondition, or desktop target.',
+          'Ordered window-scoped actions (max 16), each {tool, args}. Each step inherits the window. args are that tool\'s arguments; instead of element_token/element_index/x,y a step may give role and/or name (with optional nth, timeout_ms), e.g. {"tool":"click","args":{"role":"button","name":"Save"}}. Do not pass per-step observe, postcondition, or desktop target.',
         ),
       delay_ms: z
         .number()
