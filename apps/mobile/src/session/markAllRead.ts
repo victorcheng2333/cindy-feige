@@ -2,17 +2,23 @@ import type { RemoteSessionListItem } from '@cindy/maker-shared/session-list';
 
 export const MARK_ALL_READ_CONCURRENCY = 4;
 
-type MarkAllReadCandidate = Pick<RemoteSessionListItem, 'session' | 'pendingInteractionCount' | 'scheduleInfo' | 'liveActivity'>;
+type MarkAllReadCandidate = Pick<RemoteSessionListItem, 'session' | 'pendingInteractionCount' | 'scheduleInfo' | 'liveActivity'> & {
+  automationGroup?: { items: readonly MarkAllReadCandidate[] } | null;
+};
 
 export function isMarkAllReadCandidate(item: MarkAllReadCandidate): boolean {
   if (item.pendingInteractionCount > 0) return false;
-  return (item.scheduleInfo?.unreadCount ?? 0) > 0 || item.liveActivity?.attention === true;
+  if (item.liveActivity?.phase === 'running' || item.scheduleInfo?.running === true) return false;
+  return (item.scheduleInfo?.unreadCount ?? 0) > 0
+    || item.scheduleInfo?.hasUnreadFailedRun === true
+    || item.liveActivity?.attention === true;
 }
 
 export function selectMarkAllReadItems<T extends MarkAllReadCandidate>(items: readonly T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
-  for (const item of items) {
+  const rows = items.flatMap((item) => (item.automationGroup?.items.length ? item.automationGroup.items as readonly T[] : [item]));
+  for (const item of rows) {
     if (!isMarkAllReadCandidate(item)) continue;
     const session = item.session as { id: string; deviceLinkDeviceId?: string | null; canonicalDeviceId?: string | null };
     const key = `${session.deviceLinkDeviceId ?? session.canonicalDeviceId ?? ''}:${session.id}`;

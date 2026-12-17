@@ -40,6 +40,21 @@ describe("mark all read targets", () => {
       .toEqual(["mac-1:a", "mac-2:a"]);
   });
 
+  it("looks inside merged automation rows instead of only the primary run", () => {
+    const unread = { liveActivity: { attention: true } as Item["liveActivity"] };
+    const runs = [
+      item("run-waiting", { pendingInteractionCount: 1 }),
+      item("run-done", unread),
+      item("run-unread-schedule", { scheduleInfo: { unreadCount: 1 } as Item["scheduleInfo"] }),
+      item("run-failed", { scheduleInfo: { unreadCount: 0, hasUnreadFailedRun: true } as Item["scheduleInfo"] }),
+      item("run-running", { liveActivity: { attention: true, phase: "running" } as Item["liveActivity"] }),
+      item("run-quiet"),
+    ];
+    const grouped = { ...runs[0], pendingInteractionCount: 1, automationGroup: { items: runs } };
+    expect(selectMarkAllReadItems([grouped]).map((row) => row.session.id))
+      .toEqual(["run-done", "run-unread-schedule", "run-failed"]);
+  });
+
   it("never runs more than the concurrency limit at once and visits every item", async () => {
     let active = 0;
     let peak = 0;
