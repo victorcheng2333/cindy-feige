@@ -303,6 +303,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     catch{return url;}
   }
   const pageChatKey=key=>typeof key==='string'&&key.startsWith('webpage-chat:');
+  const requestIdOf=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value)?value:null;
   // Some sites hide a watermark of invisible characters in the page title (2026-12-10: a Feishu document's
   // title came out as a row of format characters in Cindy's task list); only the visible words are kept.
   const visibleTitle=text=>String(text||'').replace(/[\p{Cf}\u2028\u2029\u3164\uFFA0]/gu,'').replace(/\s+/g,' ').trim();
@@ -635,7 +636,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     if(ids.length)entry.sent=[...new Set([...(entry.sent||[]),...ids])].slice(-SENT_KEEP);
     if(!ids.length&&typeof text==='string'&&text.trim())entry.sentMarks=[...(entry.sentMarks||[]).filter(m=>m!==textMark(text.trim())),textMark(text.trim())].slice(-SENT_MARKS);
   }
-  async function clearPending(entry){if(entry.pending){pendingImages.delete(entry.pending.key);if(entry.pending.runId)entry.lastRunId=entry.pending.runId;}delete entry.pending;await persist();}
+  async function clearPending(entry){if(entry.pending){pendingImages.delete(entry.pending.key);if(entry.pending.runId){entry.lastRunId=entry.pending.runId;if(requestIdOf(entry.pending.requestId))entry.lastRequestId=entry.pending.requestId;else delete entry.lastRequestId;}}delete entry.pending;await persist();}
   async function cancelPending(entry,progress){
     if(!entry.pending)return;
     entry.pending.cancelRequested=true;await persist();
@@ -807,7 +808,8 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
           const pictures=pageChat&&caps.messageAttachments?picturesOf(args,Number.isInteger(caps.messageAttachments.maxCount)&&caps.messageAttachments.maxCount>0?caps.messageAttachments.maxCount:4):[];
           const key=crypto.randomUUID(),withImage=pictures.length>0;
           if(withImage)pendingImages.set(key,pictures);
-          entry.pending={key,...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{})};
+          entry.pending={key,...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{}),
+            ...(pageChat&&requestIdOf(args.requestId)?{requestId:args.requestId,chat:{routeKey,...(pageDigest?{page:pageDigest}:{}),...(leased?{lease:{...(lentTab?{tabId:lentTab}:{}),url:leases.get(entry.taskId)?.url||'',sites:leases.get(entry.taskId)?.sites||[]}}:{})}}:{})};
           entry.sends=(entry.sends||0)+1;delete entry.warm;
           await persist();
         }
@@ -845,6 +847,51 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       }
       throw Object.assign(Error(code||'TASK_TRANSLATION_ERROR'),{detail});
     }
+  }
+  // The plugin restarted under a side panel question (it was updated, or Cindy restarted) and the browser
+  // lost its request. The question is read on by its request id: from the run Cindy still holds, or the
+  // one it already finished. It is never sent again, so nothing on the page is done twice.
+  async function resumeRun(args,key,{active,progress}){
+    const s=await state(),entry=s.entries[key],requestId=args.requestId;
+    const live=entry?.pending?.requestId===requestId?entry.pending:null;
+    if(!entry||(!live&&(entry.lastRequestId!==requestId||!nonempty(entry.lastRunId))))fail('RUN_NOT_RECOVERED');
+    const task=await tasks.get({taskId:entry.taskId});
+    const fullTask=task.permissionMode==='bypassPermissions',askTask=!fullTask&&task.permissionMode!=='auto';
+    const work={after:entry.messageCursor,seen:new Set(),timeline:createTimeline(locale())};
+    let run;
+    if(live){
+      if(live.cancelRequested)fail('REQUEST_CANCELLED');
+      const was=live.chat?.lease;let lease=null;
+      if(was&&leaseTab){
+        lease={tabId:Number.isInteger(was.tabId)?was.tabId:undefined,url:typeof was.url==='string'?was.url:'',sites:Array.isArray(was.sites)?was.sites:[],version:1,applied:0,held:false};
+        leases.set(entry.taskId,lease);
+        if(!await settleLease(entry.taskId,lease)&&leases.get(entry.taskId)===lease){leases.delete(entry.taskId);onChain(entry.taskId,()=>giveBack(entry.taskId,lease));}
+      }
+      const release=()=>{if(lease&&leases.get(entry.taskId)===lease){leases.delete(entry.taskId);onChain(entry.taskId,()=>giveBack(entry.taskId,lease));}};
+      try{
+        await active();await progress('submitting-task');
+        run=await waitForRun(entry,await submitted(entry),active,progress,true,work,now()+timeout);
+      }catch(e){
+        release();
+        if(['REQUEST_CANCELLED','TIMEOUT','WAITED_TOO_LONG'].includes(e.code||e.message)){try{await cancelPending(entry,progress);}catch{fail('TASK_STOPPING');}}
+        throw e;
+      }
+      release();
+      if(run.status!=='completed'){await clearPending(entry);fail(run.status==='cancelled'?'REQUEST_CANCELLED':run.status==='interrupted'?'TASK_INTERRUPTED':'TASK_FAILED');}
+    }else{
+      run=await tasks.getRun({runId:entry.lastRunId});
+      if(run?.status!=='completed')fail('RUN_NOT_RECOVERED');
+      try{await readSteps(entry,run,work);}catch{}
+      work.timeline.finish(false);
+    }
+    const text=await output(entry,run);await active();
+    if(live){
+      entry.turns=(entry.turns||0)+1;
+      if(typeof live.chat?.routeKey==='string'){entry.routeKey=live.chat.routeKey;if(live.chat.page)entry.page=live.chat.page;}
+      await clearPending(entry);
+    }
+    const steps=work.timeline.steps(),timeline=work.timeline.items();
+    return {ok:true,text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{})};
   }
   const run=async (args,{active=async()=>{},progress=async()=>{}}={})=>{
     try{
@@ -896,6 +943,16 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       const r=await tasks.getRun({runId});
       return {ended:terminal.has(r?.status),status:typeof r?.status==='string'?r.status:'unknown'};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'STATE_UNAVAILABLE'));}
+  };
+  run.resume=async(args,{active=async()=>{},progress=async()=>{}}={})=>{
+    try{
+      await active();
+      const caps=await capabilities(),key=keyFor(args,caps);
+      if(!pageChatKey(key)||!requestIdOf(args?.requestId))fail('INVALID_INPUT');
+      return await withLock(key,active,progress,()=>resumeRun(args,key,{active,progress}));
+    }catch(e){
+      throw Object.assign(Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'RUN_NOT_RECOVERED')),{detail:e?.detail||detailOf(e)});
+    }
   };
   // The user took back a site while the chat answers: the tab it holds is lent again with the sites
   // left, so its next steps there are refused; a turn not yet started uses them too.

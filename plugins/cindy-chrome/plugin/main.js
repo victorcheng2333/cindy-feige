@@ -316,6 +316,7 @@ async function getLearningService() {
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),
     answerChat:args=>chat.answer(args),mediaChat:args=>chat.media(args),callChat:args=>chat.call(args),
     warmChat:args=>chat.prewarm(args.route?{...args,route:decodeRoute(args.route)}:args),
+    resumeChat:(args,options)=>chat.resume(args,options),
     userBubble:()=>fetch('/app-context').then(r=>r.json()).then(r=>typeof r.context?.userBubble==='string'?r.context.userBubble:'default')
   });});
   return learningService;
@@ -332,7 +333,7 @@ async function handleLearningHostMessage(msg){
   try {
     await sync();
     const service=await getLearningService();
-    result=await service.handle(clientId,request,async()=> (await node('learningActive',{id})).active===true,progress=>{stage=progress.stage;return node('learningProgress',{id,progress});});
+    result=await service.handle(clientId,request,async()=> (await node('learningActive',{id})).active===true,progress=>{stage=progress.stage;return node('learningProgress',{id,progress});},{id});
   }catch(e){result={ok:false,error:e.message||'LEARNING_UNAVAILABLE',stage,...(typeof e.detail==='string'&&e.detail?{detail:e.detail.slice(0,300)}:{})};}
   await node('learningResult',{id,result});
 }

@@ -959,6 +959,14 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async(m,id)=>{reads.push({...m,id});return {ok:true,text:'answer read on',model:'m',timeline:[{type:'step',kind:'page',detail:'B',status:'done'}]};}});
     await again.load();await wait(50);const revived=again._chats.get(fresh);
     check('a question that reached Cindy is read on after a restart, not asked again',reads.length===1&&reads[0].attach===true&&revived?.messages.at(-2)?.text==='asked before the restart'&&revived?.messages.at(-1)?.text==='answer read on'&&!revived.draft.includes('asked before the restart')&&!revived.pending,JSON.stringify({reads:reads.map(r=>r.attach),last:revived?.messages.slice(-2).map(m=>m.text),draft:revived?.draft}));
+    // The plugin restarted too and lost the request: the panel reads the same run on by its id, never asks again.
+    const resumeReads=[];
+    const resumed=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({features:['webpage-chat-v1','webpage-chat-resume-v1']}),cancel:()=>{},openTask:async()=>{},
+      request:async(m,id)=>{resumeReads.push({...m,id});return m.resume?{ok:true,text:'answer read on after the plugin restarted',model:'m'}:{ok:false,error:'REQUEST_EXPIRED'};}});
+    await resumed.load();await wait(80);const readBack=resumed._chats.get(fresh);
+    const askedId=resumeReads[0]?.id,resumeAsk=resumeReads[1];
+    check('an answer the plugin lost in a restart is read on under the same id, not asked again',resumeReads.length===2&&resumeReads[0].attach===true&&resumeAsk?.resume===true&&resumeAsk.id===askedId&&resumeAsk.request?.op==='task'&&resumeAsk.request.text==='resume'&&JSON.parse(resumeAsk.request.context).request===askedId&&readBack?.messages.at(-1)?.text==='answer read on after the plugin restarted'&&!readBack.pending,JSON.stringify({reads:resumeReads.map(r=>({attach:r.attach,resume:r.resume,id:r.id,op:r.request?.op})),last:readBack?.messages.at(-1)}));
     const lostRun=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
       config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async()=>({ok:false,error:'REQUEST_EXPIRED'})});
     await lostRun.load();await wait(50);const notRead=lostRun._chats.get(fresh);

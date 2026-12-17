@@ -11,7 +11,7 @@ function quotedOf(ctx,text){
   return {quotes,pageText:text.slice(head.length+sent.length).replace(/^\n/,'')};
 }
 // Host-side learning actions use declared Cindy capabilities, never provider credentials.
-export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,mediaChat,callChat,warmChat,userBubble,library,tasks,core,locale=()=> 'en',now=Date.now}) {
+export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,mediaChat,callChat,warmChat,resumeChat,userBubble,library,tasks,core,locale=()=> 'en',now=Date.now}) {
   const queues=new Map(),cache=new Map(),subtitleCache=createSubtitleCache({library,core});
   // Keep each slot until the Host call settles (including cancellation), so
   // seeks/retries and other tabs cannot pile up provider calls.
@@ -92,7 +92,14 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     const missing=turns.find(t=>!results.has(t.id));if(missing){await progress('validating');throw Error(failures.get(missing.id)||'SUBTITLE_FORMAT');}
     return {ok:true,cues:turns.flatMap(t=>results.get(t.id)),model:lastModel,cache:{state:cacheError?'unavailable':cacheHits===turns.length?'hit':'saved',...(cacheError?{error:cacheError}:{})}};
   }
-  async function handle(client,raw,isActive=async()=>true,onProgress=async()=>{}) {
+  // A side panel answer as it goes back to the browser, whether it was asked now or read on after a restart.
+  // The run's final timeline goes back whole: it is the record of what happened, not the last progress.
+  function chatAnswer(r){
+    if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
+    if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');
+    return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.inCindy===true&&typeof r.taskId==='string'&&r.taskId.length<=100?{inCindy:true,task:r.taskId,cursor:typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
+  }
+  async function handle(client,raw,isActive=async()=>true,onProgress=async()=>{},{id:requestId}={}) {
     if(!/^[a-f0-9-]{36}$/.test(client))throw Error('INVALID_PROFILE');
     const req=core.validate(raw);
     const laneMatch=typeof req.view==='string'&&/^(.*):lane([0-3])$/.exec(req.view);
@@ -100,7 +107,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     const active=async()=>{if(!await isActive())throw Error('REQUEST_CANCELLED');};
     const progress=(stage,detail={})=>onProgress({stage,...detail});
     await active();
-    if(req.op==='config'){const bundled=await extensionVersion?.().catch(()=>null);return {ok:true,locale:locale(),...(userBubble?{userBubble:await userBubble().catch(()=>'default')}:{}),languages:core.languages,...(typeof bundled==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(bundled)?{extensionVersion:bundled}:{}),features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1','webpage-chat-quotes-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(warmChat?['webpage-chat-warm-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};}
+    if(req.op==='config'){const bundled=await extensionVersion?.().catch(()=>null);return {ok:true,locale:locale(),...(userBubble?{userBubble:await userBubble().catch(()=>'default')}:{}),languages:core.languages,...(typeof bundled==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(bundled)?{extensionVersion:bundled}:{}),features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1','webpage-chat-quotes-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(resumeChat?['webpage-chat-resume-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(warmChat?['webpage-chat-warm-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};}
     if(req.op==='subtitle-cache-clear'){
       await subtitleCache.clear(client,req);for(const k of cache.keys())if(JSON.parse(k)[0]===client)cache.delete(k);
       return {ok:true};
@@ -202,12 +209,19 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quotes.length?{quotes}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(quotes.length?{quotes}:{}),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(typeof requestId==='string'&&/^[a-f0-9-]{36}$/.test(requestId)?{requestId}:{}),...(quotes.length?{quotes}:{}),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
       await active();
-      if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
-      if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');
-      // The run's final timeline goes back whole: it is the record of what happened, not the last progress.
-      return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.inCindy===true&&typeof r.taskId==='string'&&r.taskId.length<=100?{inCindy:true,task:r.taskId,cursor:typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
+      return chatAnswer(r);
+    }
+    // The plugin restarted under a side panel question: it is read on by the id it was asked with, never asked again.
+    if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='resume'){
+      if(!resumeChat)throw Error('UPDATE_CINDY');
+      let asked='';try{const c=JSON.parse(req.context||'{}')?.request;if(typeof c==='string'&&/^[a-f0-9-]{36}$/.test(c))asked=c;}catch{}
+      if(!asked)throw Error('INVALID_INPUT');
+      await active();
+      const r=await resumeChat({purpose:'webpage-chat',scope:scopeOf(client,req),requestId:asked},{active,progress});
+      await active();
+      return chatAnswer(r);
     }
     // An answer from the side panel to what the chat's run waits for (a confirmation or a question).
     if(req.op==='answer'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')){

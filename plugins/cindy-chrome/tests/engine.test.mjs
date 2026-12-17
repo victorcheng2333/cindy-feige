@@ -1324,3 +1324,39 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(h.log.some(x=>x[0]==='archive'&&x[1]===gone),'a warmed task never asked in is archived once the chat drops out');
   console.log('46 ok typing warms a chat\'s task up without showing it or asking the user');
 }
+// 47. the plugin restarts under a side panel answer: the answer is read on by its request id, never asked again
+{
+  const h=fakeHost({runMs:300}),st=mkStore(),sent=[];
+  const tasks={...h.tasks,send:async a=>{sent.push(a);return h.tasks.send(a);}};
+  let dead=false;
+  const first=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',interval:20,sleep:ms=>dead?new Promise(()=>{}):new Promise(r=>setTimeout(r,ms))});
+  const R='11111111-1111-4111-8111-111111111111',args={scope:'rs',source:{url:'https://r.com'},purpose:'webpage-chat'};
+  first({...args,question:'q',prompt:'FULL',followUp:'FOLLOW',page:'x',requestId:R}).catch(()=>{});
+  await new Promise(r=>setTimeout(r,80));dead=true;await new Promise(r=>setTimeout(r,40));
+  assert.equal(st.s.value.entries['webpage-chat:rs'].pending.requestId,R,'the question in flight keeps the id it was asked with');
+  const restarted=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const before=sent.length;
+  const r=await restarted.resume({...args,requestId:R});
+  assert.ok(r.ok&&r.text.startsWith('OUT:'),'the run Cindy still held is read to its end');
+  assert.equal(sent.length,before,'the question is not asked again');
+  assert.equal(st.s.value.entries['webpage-chat:rs'].pending,undefined);
+  const again=await restarted.resume({...args,requestId:R});
+  assert.equal(again.text,r.text,'an answer finished before the browser read it is read again');
+  assert.equal(sent.length,before);
+  await assert.rejects(restarted.resume({...args,requestId:'22222222-2222-4222-8222-222222222222'}),e=>e.message==='RUN_NOT_RECOVERED','another question is not passed off as this one');
+  await assert.rejects(restarted.resume({...args,requestId:'nope'}),e=>e.message==='INVALID_INPUT');
+  await restarted({...args,question:'q2',prompt:'FULL',followUp:'FOLLOW',page:'x',requestId:'33333333-3333-4333-8333-333333333333'});
+  assert.match(sent.at(-1).text,/FOLLOW$/,'the next question follows on from the answer read back');
+  await import(P+'/extension/learning-core.js');
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const C='00000000-0000-4000-8000-000000000001',view='page-chat:44444444-4444-4444-8444-444444444444',asked=[],models=[];
+  const service=createLearningService({model:async a=>{models.push(a);return {ok:true,text:'fresh',model:'m'};},resumeChat:async a=>{asked.push(a);return {ok:true,text:'kept',model:'m'};},core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  assert.ok((await service.handle(C,{op:'config'})).features.includes('webpage-chat-resume-v1'));
+  const kept=await service.handle(C,{op:'task',id:'55555555-5555-4555-8555-555555555555',view,text:'resume',context:JSON.stringify({request:R}),source:{url:'',title:''}});
+  assert.equal(kept.text,'kept');assert.equal(asked[0].requestId,R);assert.equal(asked[0].scope,C+'/'+view);
+  await service.handle(C,{op:'conversation',scenario:'webpage-chat',instruction:'q',text:'t',view,source:{url:'https://r.com',title:'R'}},undefined,undefined,{id:R});
+  assert.equal(models.at(-1).requestId,R,'a side panel question carries the id it was asked with');
+  const older=createLearningService({model:async()=>({ok:true,text:'x'}),core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  assert.ok(!(await older.handle(C,{op:'config'})).features.includes('webpage-chat-resume-v1'),'a plugin without it does not offer it');
+  console.log('47 ok an answer lost to a plugin restart is read on, not asked again');
+}

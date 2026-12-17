@@ -83,7 +83,7 @@
   const hostOf=url=>{try{const u=new URL(url);return /^https?:$/.test(u.protocol)?u.hostname.replace(/^www\./,''):'';}catch{return '';}};
   const siteOf=url=>{const host=hostOf(url).toLowerCase(),labels=host.split('.');return labels.length>2&&['m','mobile'].includes(labels[0])?labels.slice(1).join('.'):host;};
   // Other sites the user let one chat work on, beyond the page's own; a plain site name each.
-  const MAX_SITES=8,RUN_KEEP_MS=2*60*60*1000;
+  const MAX_SITES=8,RUN_KEEP_MS=2*60*60*1000,RESUME_PAUSE_MS=2000;
   // How a long chat began and what the user asked along the way, kept apart from the messages (which
   // keep only the last MAX_MESSAGES): each request shortened to ASK_MAX, at most ASKS_MAX of them.
   const GOAL_MAX=1000,ASK_MAX=160,ASKS_MAX=100,ASKED_ROOM=1500;
@@ -519,15 +519,14 @@
         // From here the run may act on the page: what it did is kept, whatever happens next, and a restart
         // of this worker reads the same run on rather than asking again.
         chat.pending.sent=true;chat.pending.stage='opening-task';persist();stream(chat);
-        const result=await request({
-          request:payload(),
-          tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,
+        const reading={
           // Words in flight are only what Cindy reports now: once a step starts they are narration in the timeline.
           onTabOpened:n=>reportOpened(chat,id,n),
           onProgress:p=>{if(!live())return;chat.pending.text=typeof p?.text==='string'?p.text:'';if(typeof p?.stage==='string')chat.pending.stage=p.stage;
             if(Array.isArray(p?.steps))chat.pending.steps=stepsOf(p.steps);if(Array.isArray(p?.timeline))chat.pending.timeline=timelineOf(p.timeline);chat.pending.waiting=p?.waiting===true;
             chat.pending.interaction=chat.pending.waiting?interactionOf(p?.interaction):null;stream(chat);},
-        },id);
+        };
+        const result=await readOn(chat,id,await request({request:payload(),tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,...reading},id),{tabId:tab?.id,...reading});
         if(!live())return;
         if(!result?.ok)throw Object.assign(Error(result?.error||'MODEL_UNAVAILABLE'),{detail:typeof result?.detail==='string'?result.detail.slice(0,300):undefined});
         // The answer arrived before the stop took effect: it is shown, and the queue stays where it is.
@@ -580,9 +579,9 @@
     async function reattach(chat){
       const p=chat.pending,id=p.id,live=()=>chat.pending?.id===id;
       try{
-        const result=await request({attach:true,request:{op:'conversation',scenario:'webpage-chat',instruction:p.question.slice(0,QUESTION_MAX)||'-',text:'-',source:{url:'',title:''}},chatId:chat.id,pageless:true,
-          onTabOpened:n=>reportOpened(chat,id,n),
-          onProgress:x=>{if(!live())return;p.text=typeof x?.text==='string'?x.text:'';if(typeof x?.stage==='string')p.stage=x.stage;if(Array.isArray(x?.steps))p.steps=stepsOf(x.steps);if(Array.isArray(x?.timeline))p.timeline=timelineOf(x.timeline);p.waiting=x?.waiting===true;p.interaction=p.waiting?interactionOf(x?.interaction):null;stream(chat);}},id);
+        const reading={onTabOpened:n=>reportOpened(chat,id,n),
+          onProgress:x=>{if(!live())return;p.text=typeof x?.text==='string'?x.text:'';if(typeof x?.stage==='string')p.stage=x.stage;if(Array.isArray(x?.steps))p.steps=stepsOf(x.steps);if(Array.isArray(x?.timeline))p.timeline=timelineOf(x.timeline);p.waiting=x?.waiting===true;p.interaction=p.waiting?interactionOf(x?.interaction):null;stream(chat);}};
+        const result=await readOn(chat,id,await request({attach:true,request:{op:'conversation',scenario:'webpage-chat',instruction:p.question.slice(0,QUESTION_MAX)||'-',text:'-',source:{url:'',title:''}},chatId:chat.id,pageless:true,...reading},id),{tabId:chat.tabId,...reading});
         if(!live()||p.stopping)return;
         if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');
         const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline),limited=limitedOf(p.full,result.permission),unasked=unaskedOf(limited,result.unasked);
@@ -595,6 +594,21 @@
         chat.messages.push(endedTurn(p,{failed:code}));chat.notice={error:code};
       }
       if(live()&&!p.stopping)finishTurn(chat);
+    }
+    // The plugin restarted under this answer (it was updated, or Cindy restarted) and lost the request. Cindy
+    // may still hold the run, or have finished it: it is read on under the same id, which Stop still reaches,
+    // and never asked again. A plugin just starting up is given a few seconds to come back.
+    async function readOn(chat,id,result,reading){
+      const pause=ms=>new Promise(r=>setTimeout(r,ms)),following=()=>chat.pending?.id===id&&!chat.pending.stopping;
+      for(let tries=0;result?.ok===false&&result.error==='REQUEST_EXPIRED'&&tries<3&&following();tries++){
+        if(tries)await pause(RESUME_PAUSE_MS);
+        const cfg=await config().catch(()=>null);
+        if(!following())break;
+        if(!cfg)continue;
+        if(!cfg.features?.includes('webpage-chat-resume-v1'))break;
+        result=await request({request:{op:'task',id:uuid(),text:'resume',context:JSON.stringify({request:id}),source:{url:'',title:''}},chatId:chat.id,resume:true,...(Number.isInteger(reading.tabId)?{tabId:reading.tabId}:{}),onTabOpened:reading.onTabOpened,onProgress:reading.onProgress},id);
+      }
+      return result;
     }
     // What a turn did, kept as an answer when it ended without one: its words so far and each step, a step
     // whose result never came back is not called done.
