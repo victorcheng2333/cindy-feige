@@ -4,6 +4,7 @@ import { launchTabFixture } from './chrome-fixture.mjs';
 
 async function openMinimizedAgentWindow(worker, baseUrl) {
   return worker.evaluate(async base => {
+    await chrome.storage.local.set({ cindyReadingPreferences: { agentWindowMode: 'dock' } });
     const first = await self.runFixtureJob('open', { url: base + '/page-1' }, 'task-a');
     const second = await self.runFixtureJob('open', { url: base + '/page-2' }, 'task-a');
     if (!first.ok || !second.ok || first.window !== second.window) throw Error('pages not opened in one window');
@@ -79,6 +80,7 @@ test('a window the user went to stays where it is', { timeout: 30000 }, async t 
 test('nothing moves when the window is already out of the Dock', { timeout: 30000 }, async t => {
   const { worker, baseUrl } = await launchTabFixture(t, true);
   const result = await worker.evaluate(async base => {
+    await chrome.storage.local.set({ cindyReadingPreferences: { agentWindowMode: 'dock' } });
     const opened = await self.runFixtureJob('open', { url: base + '/page-1' }, 'task-a');
     await chrome.windows.update(opened.window, { state: 'normal' });
     const moved = await surfaceAgentWindow(opened.window);
@@ -123,4 +125,26 @@ test('a window kept on the desktop opens unfocused, stays out and reopens where 
     state: 'normal', originShown: true, saved: true, afterStop: 'normal', moved: true, afterRest: 'normal',
     newWindow: true, sameSize: true, reopenedState: 'normal',
   });
+});
+
+test('a window left in the Dock comes out behind the others once the desktop is the choice', { timeout: 30000 }, async t => {
+  const { worker, baseUrl } = await launchTabFixture(t, true);
+  const opened = await openMinimizedAgentWindow(worker, baseUrl);
+  if (opened.state !== 'minimized') return t.skip('this Chrome does not minimize windows');
+  const result = await worker.evaluate(async ({ windowId, base }) => {
+    const mac = /Mac/.test(navigator.platform);
+    await chrome.storage.local.set({ cindyReadingPreferences: mac ? {} : { agentWindowMode: 'desk' } });
+    const [origin] = await chrome.tabs.query({ url: base + '/ask' });
+    const third = await self.runFixtureJob('open', { url: base + '/page-3' }, 'task-a');
+    const win = await chrome.windows.get(third.window);
+    const tab = await chrome.tabs.get(third.tabId);
+    await self.runFixtureJob('unmark', { tabId: third.tabId }, 'task-a');
+    await restAgentWindow();
+    return {
+      state: win.state, shown: tab.active, current: third.window === await agentWindow(),
+      originShown: (await chrome.tabs.get(origin.id)).active, afterRest: (await chrome.windows.get(third.window)).state,
+      leftDock: mac ? third.window !== windowId : true,
+    };
+  }, { ...opened, base: baseUrl });
+  assert.deepEqual(result, { state: 'normal', shown: true, current: true, originShown: true, afterRest: 'normal', leftDock: true });
 });

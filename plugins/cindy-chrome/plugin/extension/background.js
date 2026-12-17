@@ -156,7 +156,8 @@ async function agentWindow() {
   return adoptRestoredAgentWindow();
 }
 async function openInAgentWindow(url) {
-  const windowId = await agentWindow();
+  let windowId = await agentWindow();
+  if (windowId != null && await agentWindowStaysOut()) windowId = await keepAgentWindowOnDesk(windowId);
   let tab;
   // If the user has Cindy's window open (to watch or to sign in), a new page must not jump in front of
   // what they are doing there: it opens behind. In the minimized window it simply becomes the shown tab.
@@ -210,7 +211,14 @@ const windowBounds = from => Object.fromEntries(['left','top','width','height'].
 // The user's choice in the side panel settings: Cindy's window waits in the Dock, or stays on the desktop.
 async function agentWindowStaysOut() {
   const stored = await chrome.storage.local.get('cindyReadingPreferences').catch(() => ({}));
-  return stored.cindyReadingPreferences?.agentWindowMode === 'desk';
+  const mode = stored.cindyReadingPreferences?.agentWindowMode;
+  return mode === 'desk' || (mode !== 'dock' && opensBehind());
+}
+async function keepAgentWindowOnDesk(windowId) {
+  if ((await chrome.windows.get(windowId).catch(() => null))?.state !== 'minimized') return windowId;
+  if (opensBehind() && await surfaceAgentWindow(windowId).catch(() => false)) return agentWindow();
+  await chrome.windows.update(windowId,{state:'normal',focused:false}).catch(() => {});
+  return windowId;
 }
 // Chrome may open a window at its usual size instead of the one asked for, and a window manager may
 // put it in front anyway: correct the size and hand the focus straight back.

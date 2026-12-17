@@ -1455,7 +1455,7 @@
     const art=el('div','setting-art');
     if(chrome.permissions)group3.append(controls,art);
     const windowRow=el('label','setting-row tab-placement'),windowMode=el('select','setting-select'),windowText=el('span','setting-text'),windowHint=el('small');
-    const onMac=/Mac/.test(navigator.platform),dockName=onMac?copy.dockMac:copy.dockOther,savedWindowMode=()=>prefs.agentWindowMode==='desk'?'desk':'dock';
+    const onMac=/Mac/.test(navigator.platform),dockName=onMac?copy.dockMac:copy.dockOther,savedWindowMode=()=>prefs.agentWindowMode==='desk'||prefs.agentWindowMode==='dock'?prefs.agentWindowMode:onMac?'desk':'dock';
     windowMode.id='agent-window-mode';windowMode.setAttribute('aria-label',copy.agentWindow);
     for(const [value,name] of [['dock',copy.agentWindowDock.replace('{{dock}}',dockName)],['desk',copy.agentWindowDesk]]){
       const option=el('option',undefined,name);option.value=value;windowMode.append(option);

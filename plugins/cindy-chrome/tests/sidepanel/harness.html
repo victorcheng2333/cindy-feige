@@ -199,7 +199,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await choose('window');
     check('the original separate window is available on request',localStore.cindyReadingPreferences.panelTabMode==='window'&&!style.closest('label').hidden);
     const desk=$('agent-window-mode');
-    check('the window for Cindy tasks waits out of the way by default',desk?.value==='dock'&&/程序坞|任务栏/.test(desk.closest('label').textContent));
+    const deskByDefault=/Mac/.test(navigator.platform);
+    check('the window for Cindy tasks stays on the desktop by default on a Mac and waits in the taskbar elsewhere',deskByDefault?desk?.value==='desk'&&desk.closest('label').textContent.includes('不会自动收起'):desk?.value==='dock'&&/任务栏/.test(desk.closest('label').textContent));
+    desk.value='dock';desk.dispatchEvent(new Event('change'));await until(()=>!desk.disabled);
+    check('waiting in the Dock can still be chosen',localStore.cindyReadingPreferences.agentWindowMode==='dock'&&/程序坞|任务栏/.test(desk.closest('label').querySelector('small').textContent));
     desk.value='desk';desk.dispatchEvent(new Event('change'));await until(()=>!desk.disabled);
     check('keeping that window on the desktop is saved and explained',localStore.cindyReadingPreferences.agentWindowMode==='desk'&&desk.closest('label').querySelector('small').textContent.includes('不会自动收起'));
     const version=d().querySelector('.extension-version');
