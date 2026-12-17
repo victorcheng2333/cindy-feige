@@ -14359,6 +14359,14 @@ function prewarmSettingsKey(createOpts: AgentInputCreateOpts): string {
   ]);
 }
 
+const notedPrewarmSkips = new Set<string>();
+export function notePrewarmSkip(sessionId: string, reason: string): void {
+  const key = `${sessionId}:${reason}`;
+  if (notedPrewarmSkips.has(key)) return;
+  notedPrewarmSkips.add(key);
+  log.info('session prewarm skipped', { sessionId, reason });
+}
+
 function prewarmSession(
   sessionId: string,
   model: string,
@@ -14366,15 +14374,18 @@ function prewarmSession(
   permissionMode: string,
   workingDir: string,
 ): void {
-  if (!sessionId || !workingDir) return;
+  if (!sessionId || !workingDir) {
+    notePrewarmSkip(sessionId, 'no-working-dir');
+    return;
+  }
   const current = getOrCreateState(sessionId);
-  if (
-    current.agentStatus.isRunning ||
-    current.isStreaming ||
-    current.pendingQueue.length > 0 ||
-    current.agentSwitchIntent ||
-    remoteOptimisticSendRecords(sessionId)?.size
-  ) {
+  const busy = current.agentStatus.isRunning ? 'running'
+    : current.isStreaming ? 'streaming'
+      : current.pendingQueue.length > 0 ? 'queued'
+        : current.agentSwitchIntent ? 'switching'
+          : remoteOptimisticSendRecords(sessionId)?.size ? 'remote-send' : null;
+  if (busy) {
+    notePrewarmSkip(sessionId, busy);
     return;
   }
   const createOpts = buildCreateOptsForCurrentSession(

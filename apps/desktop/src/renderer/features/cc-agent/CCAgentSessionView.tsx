@@ -11,7 +11,7 @@ import { SessionProjectSettingsDialog } from './sidebar/SessionProjectMenuButton
 import { acquireQueueEditLock, releaseQueueEditLock, type QueueEditLockOwner } from '@/components/new-chat/pendingQueueLocks';
 import { PendingIncomingRepliesBar } from '@/components/new-chat/PendingIncomingRepliesBar';
 import { isIncomingTaskQueueEntry } from '@/components/chat/pendingQueueItems';
-import { getLiveErrorMessageClientId } from '@/lib/makerChatStore';
+import { getLiveErrorMessageClientId, notePrewarmSkip } from '@/lib/makerChatStore';
 import { buildUserMessageAttachmentPayload } from '@/lib/messageAttachmentPayload';
 import { findDismissedErrorTailMessage, findErrorTailMessage } from '@/lib/errorTailMessage';
 import { PendingQueueBubble } from '@/components/chat/PendingQueueBubble';
@@ -4944,12 +4944,18 @@ function CCAgentSessionContent({
   const typedWhileAwaitingCreationRef = useRef(false);
 
   const handleComposerTyping = useCallback(() => {
-    if (readOnly || cindyMakeInputLocked || worktreePreparing) return;
+    if (readOnly || cindyMakeInputLocked || worktreePreparing) {
+      if (sessionId) notePrewarmSkip(sessionId, readOnly ? 'read-only' : cindyMakeInputLocked ? 'input-locked' : 'worktree-preparing');
+      return;
+    }
     if (awaitingCreation) {
       typedWhileAwaitingCreationRef.current = true;
       return;
     }
-    if (!confirmedSessionId || !session?.workingDir) return;
+    if (!confirmedSessionId || !session?.workingDir) {
+      if (sessionId) notePrewarmSkip(sessionId, !confirmedSessionId ? 'unconfirmed' : 'no-session-working-dir');
+      return;
+    }
     makerChatStore.prewarmSession(
       confirmedSessionId,
       session.model,
@@ -4957,7 +4963,7 @@ function CCAgentSessionContent({
       session.permissionMode,
       session.workingDir,
     );
-  }, [awaitingCreation, cindyMakeInputLocked, confirmedSessionId, readOnly, session, worktreePreparing]);
+  }, [awaitingCreation, cindyMakeInputLocked, confirmedSessionId, readOnly, session, sessionId, worktreePreparing]);
 
   useEffect(() => {
     if (awaitingCreation || worktreePreparing || !confirmedSessionId || !session?.workingDir || readOnly || cindyMakeInputLocked) return;
