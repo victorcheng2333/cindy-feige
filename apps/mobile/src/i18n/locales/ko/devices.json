@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "기기 관리",
-      "automationGenerated": "자동화로 생성됨"
+      "automationGenerated": "자동화로 생성됨",
+      "markAllRead": "모두 읽음으로 표시",
+      "markAllReadCount_one": "읽지 않은 작업 {{count}}개",
+      "markAllReadCount_other": "읽지 않은 작업 {{count}}개",
+      "markAllReadFailed_one": "작업 {{count}}개를 읽음으로 표시하지 못했습니다. 잠시 후 다시 시도하세요",
+      "markAllReadFailed_other": "작업 {{count}}개를 읽음으로 표시하지 못했습니다. 잠시 후 다시 시도하세요"
     },
     "search": {
       "placeholder": "제목 또는 내용 검색…",

@@ -162,6 +162,7 @@ import { useProjectAliases } from './hooks/useProjectAliases';
 import { useCollapsedProjects } from './hooks/useCollapsedProjects';
 import { useSessionDisplayRunningState } from './hooks/useSessionDisplayRunningState';
 import { useOrcaWorkerAttentionWatcher } from './hooks/useOrcaWorkerAttentionWatcher';
+import { useMarkAllTasksRead } from './hooks/useMarkAllTasksRead';
 import { useMarkSessionsRead } from './hooks/useMarkSessionsRead';
 import { markScheduleRunsReadAndSync } from '../scheduler/lib/scheduleRunReadSync';
 import { markCompletedTaskHandled, shouldKeepCompletedTaskActive } from './lib/taskInboxCompletion';
@@ -1749,6 +1750,31 @@ function ExpandedView({
         && (!session.deviceLinkDeviceId || !isSharedTaskPeer(session.deviceLinkDeviceId)));
     return sidebarSessionsWithHiddenProjectsAsDialogues(scoped, hiddenProjectKeys, projectKeyScope);
   }, [allSessionsForAttention, remoteProjectSessions, selectedMachineId, hiddenProjectKeys, projectKeyScope]);
+  const markAllReadTargets = useMemo(
+    () => statusIndependentSidebarSessions.filter(session =>
+      resolveCollapsedProjectAttentionTone({
+        sessions: [session],
+        runningSessionIds: displayRunningSessionIds,
+        notifications: sidebarNotifications,
+        attentionKinds,
+        urgentSessionIds: urgentSet,
+        remoteUnreadScheduleRows,
+        remotePhaseOf: (sessionId, deviceId) => getRemoteSessionActivity(sessionId, deviceId)?.phase,
+      }) !== null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- remoteActivityRevision re-reads remote phases
+    [statusIndependentSidebarSessions, displayRunningSessionIds, sidebarNotifications, attentionKinds, urgentSet,
+      remoteUnreadScheduleRows, remoteActivityRevision],
+  );
+  const markAllTasksRead = useMarkAllTasksRead();
+  const handleMarkAllTasksRead = useStableCallback(() => {
+    void markAllTasksRead(markAllReadTargets);
+  });
+  const markAllReadAction = useMemo(
+    () => markAllReadTargets.length > 0
+      ? { label: t('ccAgent.sidebar.markAllTasksRead.action'), onClick: handleMarkAllTasksRead }
+      : null,
+    [markAllReadTargets.length, handleMarkAllTasksRead, t],
+  );
   const inboxSourceSessions = useMemo(
     () => filterSidebarTasks(
       statusIndependentSidebarSessions,
@@ -4056,6 +4082,7 @@ function ExpandedView({
                   allKnownProjects={visibleProjectUniverse}
                   dialogueCount={dialogueFilterCount}
                   pluginHarnesses={pluginHarnessOptions}
+                  markAllRead={markAllReadAction}
                   allProjectKeysForOrder={gcProjectKeys}
                   remoteProjectCatalogsForOrder={remoteRecentWorkdirs}
                   filter={filter}

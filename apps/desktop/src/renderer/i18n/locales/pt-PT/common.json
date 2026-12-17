@@ -21793,6 +21793,15 @@
         "createdByTaskNamed": "Aberta pela tarefa «{{title}}»",
         "createdByRemoteTask": "Aberta por uma tarefa em {{device}}",
         "createdByRemoteTaskNamed": "Aberta por «{{title}}» em {{device}}"
+      },
+      "markAllTasksRead": {
+        "action": "Marcar tudo como lido",
+        "done_one": "{{count}} tarefa marcada como lida",
+        "done_other": "{{count}} tarefas marcadas como lidas",
+        "done_many": "{{count}} tarefas marcadas como lidas",
+        "failed_one": "Não foi possível marcar como lidas as tarefas de {{count}} computador. Tente novamente mais tarde.",
+        "failed_other": "Não foi possível marcar como lidas as tarefas de {{count}} computadores. Tente novamente mais tarde.",
+        "failed_many": "Não foi possível marcar como lidas as tarefas de {{count}} computadores. Tente novamente mais tarde."
       }
     },
     "rename": {

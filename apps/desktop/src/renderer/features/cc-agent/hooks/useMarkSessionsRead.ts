@@ -21,7 +21,11 @@ const log = createLogger('sessionReadActions');
 export function useMarkSessionsRead() {
   const { t } = useTranslation();
   const markSessionsRead = useCallback(
-    async (sessionIds: readonly string[], deviceId: string | undefined, { announce }: { announce: boolean }) => {
+    async (
+      sessionIds: readonly string[],
+      deviceId: string | undefined,
+      { announce, silent = false }: { announce: boolean; silent?: boolean },
+    ) => {
       const owner = deviceId ? undefined : getDataOwnerGeneration();
       if (owner && !owner.dataOwnerId) return false;
       clearSessionAttentionMany(
@@ -51,7 +55,7 @@ export function useMarkSessionsRead() {
           const synced = await readAndSyncRemoteScheduleIndex(deviceId);
           if (synced.status !== 'ok') {
             log.warn('remote schedule index sync superseded', { deviceId, status: synced.status });
-            toast.error(
+            if (!silent) toast.error(
               announce
                 ? t('ccAgent.layout.markAllReadFailed', {
                     error: formatScheduleReadSyncError(t, { failed: [], refreshResult: synced.status }),
@@ -63,7 +67,7 @@ export function useMarkSessionsRead() {
           index = synced.index;
         } catch (error) {
           log.warn('remote schedule index read failed', { deviceId, error });
-          toast.error(
+          if (!silent) toast.error(
             announce
               ? t('ccAgent.layout.markAllReadFailed', {
                   error: formatScheduleReadSyncError(t, {
@@ -86,12 +90,12 @@ export function useMarkSessionsRead() {
         deviceId,
       );
       if (owner && !isDataOwnerGenerationCurrent(owner)) return false;
-      if (announce && processed.length > 0 && firstError === undefined) {
+      if (announce && !silent && processed.length > 0 && firstError === undefined) {
         toast.success(t('ccAgent.layout.markedAsRead', { count: processed.length }));
       }
       if (failed.length > 0 || firstError !== undefined) {
         log.warn('mark schedule runs read failed', { deviceId, failed, firstError, refreshResult });
-        toast.error(
+        if (!silent) toast.error(
           announce
             ? t('ccAgent.layout.markAllReadFailed', {
                 error: formatScheduleReadSyncError(t, { failed, firstError, refreshResult }),

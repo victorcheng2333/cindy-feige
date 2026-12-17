@@ -782,7 +782,14 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "Gerir dispositivos",
-      "automationGenerated": "Criada por automatização"
+      "automationGenerated": "Criada por automatização",
+      "markAllRead": "Marcar tudo como lido",
+      "markAllReadCount_one": "{{count}} tarefa não lida",
+      "markAllReadCount_other": "{{count}} tarefas não lidas",
+      "markAllReadCount_many": "{{count}} tarefas não lidas",
+      "markAllReadFailed_one": "Não foi possível marcar {{count}} tarefa como lida. Tente novamente mais tarde.",
+      "markAllReadFailed_other": "Não foi possível marcar {{count}} tarefas como lidas. Tente novamente mais tarde.",
+      "markAllReadFailed_many": "Não foi possível marcar {{count}} tarefas como lidas. Tente novamente mais tarde."
     },
     "search": {
       "placeholder": "Pesquisar títulos ou conteúdo…",

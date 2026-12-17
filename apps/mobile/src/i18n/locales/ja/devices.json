@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "デバイスを管理",
-      "automationGenerated": "自動化により作成"
+      "automationGenerated": "自動化により作成",
+      "markAllRead": "すべて既読にする",
+      "markAllReadCount_one": "未読のタスク {{count}} 件",
+      "markAllReadCount_other": "未読のタスク {{count}} 件",
+      "markAllReadFailed_one": "{{count}} 件のタスクを既読にできませんでした。後でもう一度お試しください",
+      "markAllReadFailed_other": "{{count}} 件のタスクを既読にできませんでした。後でもう一度お試しください"
     },
     "search": {
       "placeholder": "タイトルまたは内容を検索…",

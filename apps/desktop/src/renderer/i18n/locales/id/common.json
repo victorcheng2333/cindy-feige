@@ -21498,6 +21498,13 @@
         "createdByTaskNamed": "Dibuka oleh tugas “{{title}}”",
         "createdByRemoteTask": "Dibuka oleh tugas di {{device}}",
         "createdByRemoteTaskNamed": "Dibuka oleh “{{title}}” di {{device}}"
+      },
+      "markAllTasksRead": {
+        "action": "Tandai semua sudah dibaca",
+        "done_one": "{{count}} tugas ditandai sudah dibaca",
+        "done_other": "{{count}} tugas ditandai sudah dibaca",
+        "failed_one": "Tugas di {{count}} komputer tidak dapat ditandai sudah dibaca. Coba lagi nanti.",
+        "failed_other": "Tugas di {{count}} komputer tidak dapat ditandai sudah dibaca. Coba lagi nanti."
       }
     },
     "rename": {

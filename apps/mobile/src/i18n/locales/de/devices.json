@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "Geräte verwalten",
-      "automationGenerated": "Durch Automatisierung erstellt"
+      "automationGenerated": "Durch Automatisierung erstellt",
+      "markAllRead": "Alle als gelesen markieren",
+      "markAllReadCount_one": "{{count}} ungelesene Aufgabe",
+      "markAllReadCount_other": "{{count}} ungelesene Aufgaben",
+      "markAllReadFailed_one": "{{count}} Aufgabe konnte nicht als gelesen markiert werden. Versuche es später erneut.",
+      "markAllReadFailed_other": "{{count}} Aufgaben konnten nicht als gelesen markiert werden. Versuche es später erneut."
     },
     "search": {
       "placeholder": "Titel oder Inhalte durchsuchen…",

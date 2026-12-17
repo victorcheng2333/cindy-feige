@@ -216,6 +216,7 @@ export interface ProjectsSectionProps {
   allKnownProjects: ProjectNodeData[];
   dialogueCount?: number;
   pluginHarnesses?: readonly SidebarPluginHarness[];
+  markAllRead?: { label: string; onClick: () => void } | null;
   allProjectKeysForOrder: readonly string[];
   remoteProjectCatalogsForOrder?: RemoteProjectCatalogs;
   filter: UseSidebarFilterReturn;
@@ -277,6 +278,7 @@ export function ProjectsSection({
   allKnownProjects,
   dialogueCount = 0,
   pluginHarnesses,
+  markAllRead = null,
   allProjectKeysForOrder,
   remoteProjectCatalogsForOrder,
   filter,
@@ -1267,6 +1269,7 @@ export function ProjectsSection({
         dialogueCount={dialogueCount}
         pluginHarnesses={pluginHarnesses}
         hasRemoteDevices={deviceGroupingAvailable}
+        markAllRead={markAllRead}
         fold={
           taskListMode === 'tasks' && hasMainListContent && foldState !== null
             ? {

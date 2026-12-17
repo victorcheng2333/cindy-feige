@@ -21401,6 +21401,13 @@
         "createdByTaskNamed": "「{{title}}」 작업에서 생성됨",
         "createdByRemoteTask": "{{device}}의 작업에서 생성됨",
         "createdByRemoteTaskNamed": "{{device}}의 「{{title}}」 작업에서 생성됨"
+      },
+      "markAllTasksRead": {
+        "action": "모두 읽음으로 표시",
+        "done_one": "작업 {{count}}개를 읽음으로 표시했습니다",
+        "done_other": "작업 {{count}}개를 읽음으로 표시했습니다",
+        "failed_one": "컴퓨터 {{count}}대의 작업을 읽음으로 표시하지 못했습니다. 잠시 후 다시 시도하세요",
+        "failed_other": "컴퓨터 {{count}}대의 작업을 읽음으로 표시하지 못했습니다. 잠시 후 다시 시도하세요"
       }
     },
     "rename": {

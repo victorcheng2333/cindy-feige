@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "管理设备",
-      "automationGenerated": "由自动化创建"
+      "automationGenerated": "由自动化创建",
+      "markAllRead": "全部标为已读",
+      "markAllReadCount_one": "{{count}} 个未读任务",
+      "markAllReadCount_other": "{{count}} 个未读任务",
+      "markAllReadFailed_one": "有 {{count}} 个任务没能标为已读，请稍后重试",
+      "markAllReadFailed_other": "有 {{count}} 个任务没能标为已读，请稍后重试"
     },
     "search": {
       "placeholder": "搜索标题或内容…",

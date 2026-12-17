@@ -28,6 +28,7 @@ import {
 import { isExplicitRemoteNotFoundError, isMissingRemoteSessionRow, isWorktreeChannelNotAllowedError } from '@/session/newSessionWorktree';
 import { createMobileMakerTransport } from '@/device-link/mobileMakerTransport';
 import { markSessionScheduleRunsRead } from '@/session/scheduleRunRead';
+import { MARK_ALL_READ_CONCURRENCY, runWithConcurrency } from '@/session/markAllRead';
 import { sessionMayHaveScheduleRuns } from '@/session/scheduleIndex';
 import type { SessionMetaPatch } from '@/device-link/mobileMakerTransport';
 import {
@@ -829,11 +830,14 @@ export function useSessionListActions(options?: {
       allowOfflineQueue?: boolean;
       onConfirmed?: () => void;
       cachedUnreadRunIds?: readonly string[];
+      suppressFailureAlert?: boolean;
     },
   ): Promise<boolean> => {
     const devices = resolveSessionWriteDevices(session.id, session, preferredRpcDeviceId);
     if (!devices) {
-      Alert.alert(t('devices.list.alert.actionFailed'), t('devices.list.error.sessionDeviceNotFound'));
+      if (!options?.suppressFailureAlert) {
+        Alert.alert(t('devices.list.alert.actionFailed'), t('devices.list.error.sessionDeviceNotFound'));
+      }
       return Promise.resolve(false);
     }
     const owner = getMobileAuthOwner();
@@ -978,7 +982,9 @@ export function useSessionListActions(options?: {
         if (optimistic.cleared && !attentionSucceeded) {
           remoteSessionStore.revertOptimisticSessionAttention?.(session.id, incomingEpochAtSwipe, receiptVersion);
         }
-        Alert.alert(t('devices.list.alert.actionFailed'), humanizeRemoteError(err));
+        if (!options?.suppressFailureAlert) {
+          Alert.alert(t('devices.list.alert.actionFailed'), humanizeRemoteError(err));
+        }
         return false;
       },
     );
@@ -992,6 +998,28 @@ export function useSessionListActions(options?: {
       cachedUnreadRunIds: getCachedUnreadRunIdsRef.current?.(session.id),
     });
   }, [createSwipeHapticReceipt, executeMarkSessionRead]);
+
+  const markAllSessionsReadInFlightRef = useRef(false);
+  const markAllSessionsRead = useCallback(async (sessions: readonly RemoteSession[]): Promise<void> => {
+    if (sessions.length === 0 || markAllSessionsReadInFlightRef.current) return;
+    markAllSessionsReadInFlightRef.current = true;
+    let failed = 0;
+    try {
+      await runWithConcurrency(sessions, MARK_ALL_READ_CONCURRENCY, async (session) => {
+        const succeeded = await executeMarkSessionRead(session, undefined, {
+          allowOfflineQueue: true,
+          suppressFailureAlert: true,
+          cachedUnreadRunIds: getCachedUnreadRunIdsRef.current?.(session.id),
+        }).catch(() => false);
+        if (!succeeded) failed += 1;
+      });
+    } finally {
+      markAllSessionsReadInFlightRef.current = false;
+    }
+    if (failed > 0) {
+      Alert.alert(t('devices.list.alert.actionFailed'), t('devices.list.menu.markAllReadFailed', { count: failed }));
+    }
+  }, [executeMarkSessionRead, t]);
 
   const markSessionUnread = useCallback(async (session: RemoteSession): Promise<boolean> => {
     const devices = resolveSessionWriteDevices(session.id, session, preferredRpcDeviceId);
@@ -1208,6 +1236,7 @@ export function useSessionListActions(options?: {
         : false,
     }),
     markSessionUnread,
+    markAllSessionsRead,
     aiRenameBusy: generatingFor !== null && generatingFor === renameSessionTarget?.id,
     generateAiRename: renameSessionTarget && (generatingFor === renameSessionTarget.id
       || (generatingFor === null && canGenerateTitle(renameSessionTarget)))

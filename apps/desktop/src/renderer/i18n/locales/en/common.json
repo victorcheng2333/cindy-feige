@@ -21535,6 +21535,13 @@
         "createdByTaskNamed": "Opened by session “{{title}}”",
         "createdByRemoteTask": "Opened by a session on {{device}}",
         "createdByRemoteTaskNamed": "Opened by “{{title}}” on {{device}}"
+      },
+      "markAllTasksRead": {
+        "action": "Mark all as read",
+        "done_one": "Marked {{count}} session as read",
+        "done_other": "Marked {{count}} sessions as read",
+        "failed_one": "Couldn't mark sessions as read on {{count}} computer. Try again later.",
+        "failed_other": "Couldn't mark sessions as read on {{count}} computers. Try again later."
       }
     },
     "rename": {

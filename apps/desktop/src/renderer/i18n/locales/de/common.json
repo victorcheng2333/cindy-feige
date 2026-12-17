@@ -21537,6 +21537,13 @@
         "createdByTaskNamed": "Von Aufgabe „{{title}}“ geöffnet",
         "createdByRemoteTask": "Von einer Aufgabe auf {{device}} geöffnet",
         "createdByRemoteTaskNamed": "Von „{{title}}“ auf {{device}} geöffnet"
+      },
+      "markAllTasksRead": {
+        "action": "Alle als gelesen markieren",
+        "done_one": "{{count}} Aufgabe als gelesen markiert",
+        "done_other": "{{count}} Aufgaben als gelesen markiert",
+        "failed_one": "Aufgaben auf {{count}} Computer konnten nicht als gelesen markiert werden. Versuche es später erneut.",
+        "failed_other": "Aufgaben auf {{count}} Computern konnten nicht als gelesen markiert werden. Versuche es später erneut."
       }
     },
     "rename": {

@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "理裝置",
-      "automationGenerated": "自運所立"
+      "automationGenerated": "自運所立",
+      "markAllRead": "盡標已讀",
+      "markAllReadCount_one": "未讀差事 {{count}}",
+      "markAllReadCount_other": "未讀差事 {{count}}",
+      "markAllReadFailed_one": "{{count}} 差事未能標讀，請稍後再試",
+      "markAllReadFailed_other": "{{count}} 差事未能標讀，請稍後再試"
     },
     "search": {
       "placeholder": "尋標題或內容…",

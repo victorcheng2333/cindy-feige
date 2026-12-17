@@ -21401,6 +21401,13 @@
         "createdByTaskNamed": "由任務「{{title}}」建立",
         "createdByRemoteTask": "由 {{device}} 上的任務建立",
         "createdByRemoteTaskNamed": "由 {{device}} 上的任務「{{title}}」建立"
+      },
+      "markAllTasksRead": {
+        "action": "全部標為已讀",
+        "done_one": "已將 {{count}} 個任務標為已讀",
+        "done_other": "已將 {{count}} 個任務標為已讀",
+        "failed_one": "{{count}} 台電腦上的任務未能標為已讀，請稍後再試",
+        "failed_other": "{{count}} 台電腦上的任務未能標為已讀，請稍後再試"
       }
     },
     "rename": {

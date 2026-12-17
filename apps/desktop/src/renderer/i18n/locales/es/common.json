@@ -21793,6 +21793,15 @@
         "createdByTaskNamed": "Abierta por la tarea «{{title}}»",
         "createdByRemoteTask": "Abierta por una tarea en {{device}}",
         "createdByRemoteTaskNamed": "Abierta por «{{title}}» en {{device}}"
+      },
+      "markAllTasksRead": {
+        "action": "Marcar todo como leído",
+        "done_one": "Se marcó {{count}} tarea como leída",
+        "done_other": "Se marcaron {{count}} tareas como leídas",
+        "done_many": "Se marcaron {{count}} tareas como leídas",
+        "failed_one": "No se pudieron marcar como leídas las tareas de {{count}} equipo. Vuelve a intentarlo más tarde.",
+        "failed_other": "No se pudieron marcar como leídas las tareas de {{count}} equipos. Vuelve a intentarlo más tarde.",
+        "failed_many": "No se pudieron marcar como leídas las tareas de {{count}} equipos. Vuelve a intentarlo más tarde."
       }
     },
     "rename": {

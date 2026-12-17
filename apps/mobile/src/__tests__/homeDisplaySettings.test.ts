@@ -562,7 +562,7 @@ describe('task info and retained Home behavior', () => {
     }));
     const projectFilterUniverse = buildMobileHomeFilterIndex({ sessions });
     const options = surfaceValue('homeDisplayPullDownActions', { useMemo, projectFilterUniverse,
-      selectedDeviceId: null, teammateOptions: [], pluginSourceOptions: [], pluginHarnessOptions: [], displayMenuState: {}, t: (key: string) => key,
+      selectedDeviceId: null, teammateOptions: [], pluginSourceOptions: [], pluginHarnessOptions: [], displayMenuState: {}, markAllReadSessions: [], t: (key: string) => key,
       buildHomeDisplayPullDownActions: (value: unknown) => value });
     expect(options.dialogueCount).toBe(5);
   });

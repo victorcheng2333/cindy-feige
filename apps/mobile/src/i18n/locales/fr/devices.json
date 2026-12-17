@@ -782,7 +782,14 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "Gérer les appareils",
-      "automationGenerated": "Créée par une automatisation"
+      "automationGenerated": "Créée par une automatisation",
+      "markAllRead": "Tout marquer comme lu",
+      "markAllReadCount_one": "{{count}} tâche non lue",
+      "markAllReadCount_other": "{{count}} tâches non lues",
+      "markAllReadCount_many": "{{count}} tâches non lues",
+      "markAllReadFailed_one": "Impossible de marquer {{count}} tâche comme lue. Réessayez plus tard.",
+      "markAllReadFailed_other": "Impossible de marquer {{count}} tâches comme lues. Réessayez plus tard.",
+      "markAllReadFailed_many": "Impossible de marquer {{count}} tâches comme lues. Réessayez plus tard."
     },
     "search": {
       "placeholder": "Rechercher dans les titres ou le contenu…",

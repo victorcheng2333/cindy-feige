@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("lucide-react-native", () => ({ ListChecks: () => null }));
+vi.mock("lucide-react-native", () => ({ CheckCheck: () => null, ListChecks: () => null }));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "android" },

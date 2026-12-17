@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "Kelola perangkat",
-      "automationGenerated": "Dibuat oleh otomasi"
+      "automationGenerated": "Dibuat oleh otomasi",
+      "markAllRead": "Tandai semua sudah dibaca",
+      "markAllReadCount_one": "{{count}} tugas belum dibaca",
+      "markAllReadCount_other": "{{count}} tugas belum dibaca",
+      "markAllReadFailed_one": "{{count}} tugas tidak dapat ditandai sudah dibaca. Coba lagi nanti.",
+      "markAllReadFailed_other": "{{count}} tugas tidak dapat ditandai sudah dibaca. Coba lagi nanti."
     },
     "search": {
       "placeholder": "Cari judul atau konten…",

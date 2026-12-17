@@ -21401,6 +21401,13 @@
         "createdByTaskNamed": "タスク「{{title}}」から作成",
         "createdByRemoteTask": "{{device}} 上のタスクから作成",
         "createdByRemoteTaskNamed": "{{device}} 上のタスク「{{title}}」から作成"
+      },
+      "markAllTasksRead": {
+        "action": "すべて既読にする",
+        "done_one": "{{count}} 件のタスクを既読にしました",
+        "done_other": "{{count}} 件のタスクを既読にしました",
+        "failed_one": "{{count}} 台のコンピュータでタスクを既読にできませんでした。後でもう一度お試しください",
+        "failed_other": "{{count}} 台のコンピュータでタスクを既読にできませんでした。後でもう一度お試しください"
       }
     },
     "rename": {

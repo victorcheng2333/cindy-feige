@@ -774,7 +774,12 @@
       "groupChrome": "Chrome",
       "chromeFolder": "Chrome",
       "manageDevices": "Manage devices",
-      "automationGenerated": "Created by automation"
+      "automationGenerated": "Created by automation",
+      "markAllRead": "Mark all as read",
+      "markAllReadCount_one": "{{count}} unread session",
+      "markAllReadCount_other": "{{count}} unread sessions",
+      "markAllReadFailed_one": "Couldn't mark {{count}} session as read. Try again later.",
+      "markAllReadFailed_other": "Couldn't mark {{count}} sessions as read. Try again later."
     },
     "search": {
       "placeholder": "Search titles or content…",

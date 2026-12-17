@@ -21793,6 +21793,15 @@
         "createdByTaskNamed": "Ouverte par la tâche « {{title}} »",
         "createdByRemoteTask": "Ouverte par une tâche sur {{device}}",
         "createdByRemoteTaskNamed": "Ouverte par « {{title}} » sur {{device}}"
+      },
+      "markAllTasksRead": {
+        "action": "Tout marquer comme lu",
+        "done_one": "{{count}} tâche marquée comme lue",
+        "done_other": "{{count}} tâches marquées comme lues",
+        "done_many": "{{count}} tâches marquées comme lues",
+        "failed_one": "Impossible de marquer comme lues les tâches de {{count}} ordinateur. Réessayez plus tard.",
+        "failed_other": "Impossible de marquer comme lues les tâches de {{count}} ordinateurs. Réessayez plus tard.",
+        "failed_many": "Impossible de marquer comme lues les tâches de {{count}} ordinateurs. Réessayez plus tard."
       }
     },
     "rename": {

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { CheckCheck, type LucideIcon } from 'lucide-react';
 
 import { useTaskListMode } from '@/hooks/useTaskListMode';
 import { cn } from '@/lib/utils';
@@ -27,6 +27,7 @@ export function MainListScopeHeader({
   pluginHarnesses,
   hasRemoteDevices,
   fold = null,
+  markAllRead = null,
 }: {
   filter: UseSidebarFilterReturn;
   allKnownProjects: ProjectNodeData[];
@@ -38,6 +39,10 @@ export function MainListScopeHeader({
     Icon: LucideIcon;
     onClick: () => void;
     disabled: boolean;
+  } | null;
+  markAllRead?: {
+    label: string;
+    onClick: () => void;
   } | null;
 }): ReactNode {
   const { mode } = useTaskListMode();
@@ -53,6 +58,25 @@ export function MainListScopeHeader({
         </div>
         <div className="flex shrink-0 items-center gap-0.5 -mt-px">
           <div className="flex items-center gap-0.5 -mt-px">
+            {markAllRead ? (
+              <div className={HEADER_HOVER_ACTION_CLASS}>
+                <Tip text={markAllRead.label} side="bottom">
+                  <button
+                    type="button"
+                    onClick={markAllRead.onClick}
+                    aria-label={markAllRead.label}
+                    data-testid="sidebar-mark-all-read"
+                    className={cn(
+                      'flex h-7 w-7 items-center justify-center rounded-lg',
+                      'text-[var(--sidebar-list-muted)]',
+                      'transition-colors hover:text-[var(--sidebar-nav-text)]',
+                    )}
+                  >
+                    <CheckCheck size={14} strokeWidth={2} />
+                  </button>
+                </Tip>
+              </div>
+            ) : null}
             {fold ? (
               <div className={HEADER_HOVER_ACTION_CLASS}>
                 <Tip text={fold.label} side="bottom">

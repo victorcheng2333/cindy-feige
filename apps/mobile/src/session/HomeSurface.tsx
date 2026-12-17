@@ -175,12 +175,14 @@ import {
 } from '@/platform/chrome';
 import {
   buildHomeDisplayPullDownActions,
+  HOME_MARK_ALL_READ_ACTION,
   homeDisplayActionPatch,
   type HomeDisplayMenuState,
   type HomeDisplayPatch,
   homeScopeCollections,
   openHomeRemoteCollection,
 } from '@/session/homeChromeMenus';
+import { selectMarkAllReadItems } from '@/session/markAllRead';
 import { useConversationSearchFilterMenu } from '@/session/useConversationSearchFilterMenu';
 import { HomeDisplayMenu } from '@/session/HomeDisplayMenu';
 import type { NativePullDownAction } from '@/platform/chrome/NativePullDownMenu';
@@ -911,6 +913,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     showSessionOptions,
     swipeRegistry,
     toggleSessionPinned,
+    markAllSessionsRead,
   } = useSessionListActions({
     animateListChange,
     forkNavigation: screenFocused && active ? {
@@ -4452,8 +4455,13 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
     return [...titles].map(([key, title]) => ({ key, title: title || fallback }))
       .sort((left, right) => left.title.localeCompare(right.title) || left.key.localeCompare(right.key));
   }, [pluginEngineCacheVersion, projectFilterUniverse, t]);
+  const markAllReadSessions = useMemo(
+    () => selectMarkAllReadItems(mobileHomeSessionItems(filteredHome)).map((item) => item.session as RemoteSession),
+    [filteredHome],
+  );
   const homeDisplayPullDownActions = useMemo(
     () => buildHomeDisplayPullDownActions({
+      unreadCount: markAllReadSessions.length,
       dialogueCount: projectFilterUniverse.dialogueCount,
       projects: projectFilterUniverse.projects.map((project) => ({
         count: project.sessionCount,
@@ -4467,13 +4475,17 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       state: displayMenuState,
       t,
     }),
-    [displayMenuState, teammateOptions, pluginSourceOptions, pluginHarnessOptions, projectFilterUniverse.dialogueCount, projectFilterUniverse.projects, selectedDeviceId, t],
+    [displayMenuState, teammateOptions, pluginSourceOptions, pluginHarnessOptions, projectFilterUniverse.dialogueCount, projectFilterUniverse.projects, selectedDeviceId, markAllReadSessions.length, t],
   );
   const handleDisplayAction = useCallback((id: string) => {
+    if (id === HOME_MARK_ALL_READ_ACTION) {
+      void markAllSessionsRead(markAllReadSessions);
+      return;
+    }
     const patch = homeDisplayActionPatch(id, displayMenuState);
     if (!patch) return;
     applyDisplayView(patch);
-  }, [applyDisplayView, displayMenuState]);
+  }, [applyDisplayView, displayMenuState, markAllReadSessions, markAllSessionsRead]);
   const stableDisplayActions = useStableValue(homeDisplayPullDownActions, pullDownActionsEqual);
   const handleDisplayActionRef = useRef(handleDisplayAction);
   handleDisplayActionRef.current = handleDisplayAction;

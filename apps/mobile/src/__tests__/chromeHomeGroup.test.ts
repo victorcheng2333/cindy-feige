@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-vi.mock('lucide-react-native', () => ({ ListChecks: () => null }));
+vi.mock('lucide-react-native', () => ({ CheckCheck: () => null, ListChecks: () => null }));
 import { i18n } from '@/i18n';
 import type { NativePullDownAction } from '@/platform/chrome';
 import { buildHomeDisplayPullDownActions, homeDisplayActionPatch, type HomeDisplayMenuState } from '@/session/homeChromeMenus';

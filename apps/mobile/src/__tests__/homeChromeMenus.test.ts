@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("lucide-react-native", () => ({ ListChecks: () => null }));
+vi.mock("lucide-react-native", () => ({ CheckCheck: () => null, ListChecks: () => null }));
 import type { NativePullDownAction } from "@/platform/chrome";
 import {
   buildHomeDisplayPullDownActions,
@@ -76,6 +76,7 @@ describe("home chrome menus", () => {
     extra: {
       teammates?: readonly { key: string; title: string; subtitle?: string }[];
       pluginHarnesses?: readonly { key: string; title: string }[];
+      unreadCount?: number;
     } = {},
   ) =>
     buildHomeDisplayPullDownActions({
@@ -96,6 +97,19 @@ describe("home chrome menus", () => {
     }
     return undefined;
   };
+
+  it("offers mark all as read first only while some task is unread", () => {
+    expect(find(build(), "markAllRead")).toBeUndefined();
+    expect(find(build({}, { unreadCount: 0 }), "markAllRead")).toBeUndefined();
+    const actions = build({}, { unreadCount: 7 });
+    expect(actions[0]?.id).toBe("markAllRead");
+    expect(find(actions, "markAllRead")?.subactions?.[0]).toMatchObject({
+      id: "markAllRead",
+      title: "devices.list.menu.markAllRead",
+      subtitle: "devices.list.menu.markAllReadCount:7",
+    });
+    expect(homeDisplayActionPatch("markAllRead", displayState)).toBeNull();
+  });
 
   it.each([
     ["tasks", "taskListMode.inbox", "devices.list.menu.taskListMode.enterInbox", "inbox"],

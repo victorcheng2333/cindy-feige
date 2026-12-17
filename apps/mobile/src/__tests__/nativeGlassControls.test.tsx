@@ -92,6 +92,7 @@ vi.mock("lucide-react-native", () => {
   const Icon = () => null;
   return {
     CircleAlert: Icon,
+    CheckCheck: Icon,
     ListChecks: Icon,
     LogOut: Icon,
     Monitor: Icon,

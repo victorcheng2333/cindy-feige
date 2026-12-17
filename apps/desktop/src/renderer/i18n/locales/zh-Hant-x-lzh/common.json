@@ -21401,6 +21401,13 @@
         "createdByTaskNamed": "差事「{{title}}」所立",
         "createdByRemoteTask": "{{device}} 上差事所立",
         "createdByRemoteTaskNamed": "{{device}} 上差事「{{title}}」所立"
+      },
+      "markAllTasksRead": {
+        "action": "盡標已讀",
+        "done_one": "已標 {{count}} 差事為已讀",
+        "done_other": "已標 {{count}} 差事為已讀",
+        "failed_one": "{{count}} 機之差事未能標讀，請稍後再試",
+        "failed_other": "{{count}} 機之差事未能標讀，請稍後再試"
       }
     },
     "rename": {

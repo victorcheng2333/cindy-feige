@@ -1,4 +1,4 @@
-import { ListChecks } from "lucide-react-native";
+import { CheckCheck, ListChecks } from "lucide-react-native";
 import { parsePluginSessionSource, type PluginSessionFilter, type PluginSessionSource } from "@cindy/maker-shared/mcp-apps";
 import type {
   ChromeActionMenuItem,
@@ -176,6 +176,8 @@ function sortLabelKey(sortBy: HomeListSortBy): string {
   return `${MENU}.sortBy.${sortBy}`;
 }
 
+export const HOME_MARK_ALL_READ_ACTION = "markAllRead";
+
 export function buildHomeDisplayPullDownActions(input: {
   state: HomeDisplayMenuState;
   projects: readonly HomeDisplayMenuProject[];
@@ -183,9 +185,11 @@ export function buildHomeDisplayPullDownActions(input: {
   plugins?: readonly PluginSessionSource[];
   pluginHarnesses?: readonly HomeDisplayMenuPluginHarness[];
   dialogueCount: number;
+  unreadCount?: number;
   t: Translate;
 }): NativePullDownAction[] {
   const { state, t } = input;
+  const unreadCount = input.unreadCount ?? 0;
   const inboxMode = state.taskListMode === 'inbox';
   const groupSummary = [
     state.hasDeviceGroups && state.groupDevice ? t(`${MENU}.groupDevice`) : null,
@@ -411,6 +415,13 @@ export function buildHomeDisplayPullDownActions(input: {
 
   const nextMode = inboxMode ? "tasks" : "inbox";
   return [
+    ...(unreadCount > 0 ? [section(HOME_MARK_ALL_READ_ACTION, [{
+      id: HOME_MARK_ALL_READ_ACTION,
+      title: t(`${MENU}.markAllRead`),
+      subtitle: t(`${MENU}.markAllReadCount`, { count: unreadCount }),
+      image: "checkmark.circle",
+      icon: CheckCheck,
+    }])] : []),
     section("mode", [{
       id: `taskListMode.${nextMode}`,
       title: t(nextMode === "inbox" ? `${MENU}.taskListMode.enterInbox` : `${MENU}.taskListMode.leaveInbox`),
