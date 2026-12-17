@@ -154,6 +154,15 @@ describe('Agent prewarm lifecycle', () => {
       expect(isAgentPrewarmEligible(row(patch))).toBe(false);
     });
 
+    it('prewarms the owner chat and DM threads with a teammate, not its automated work', () => {
+      expect(isAgentPrewarmEligible(row({ source: 'bot', companionRole: 'canonical' }))).toBe(true);
+      expect(isAgentPrewarmEligible(row({ source: 'bot', companionRole: 'thread', agentDeviceId: 'other-computer' }))).toBe(true);
+      for (const companionRole of ['history', 'delegation', 'group', 'channel', 'routine', 'collab', null, undefined]) {
+        expect(isAgentPrewarmEligible(row({ source: 'bot', companionRole }))).toBe(false);
+      }
+      expect(isAgentPrewarmEligible(row({ source: 'bot', companionRole: 'canonical', agentDeviceId: 'share:abc' }))).toBe(false);
+    });
+
     it('prewarms an Orca lead session but not a worker', () => {
       expect(isAgentPrewarmEligible(row({ orcaRole: 'lead' }))).toBe(true);
       expect(isAgentPrewarmEligible(row({ orcaRole: 'worker' }))).toBe(false);

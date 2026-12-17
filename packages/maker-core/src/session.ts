@@ -2333,6 +2333,11 @@ export class Session {
     return this.getStatus() === 'active' && this.handle.hasReclaimedSharedRun?.() === true;
   }
 
+  rewarmReleasedRemoteRun(): boolean {
+    if (!this.handle.rewarmReleasedRemoteRun || !this.isIdleForRuntimeRecycling()) return false;
+    return this.handle.rewarmReleasedRemoteRun();
+  }
+
   isTurnRunning(options?: { excludePreparingSend?: boolean }): boolean {
     return (
       (this.sendReservation !== null && !(options?.excludePreparingSend && this.isPreDispatchReservation())) ||

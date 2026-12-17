@@ -1819,6 +1819,20 @@ async function prepareAndStartRemoteAgentSession(
   const handle = (controller as RemoteAgentHandleController | null)!.handle;
   if (deps.recoverSharedReconnect) {
     handle.hasReclaimedSharedRun = () => linkState === 'released' && idleReclaimedByHost;
+  } else {
+    handle.rewarmReleasedRemoteRun = () => {
+      if (stateNow() !== 'released' || activeNow() || reconnecting || releasing || inflight
+        || controller?.hasActiveTurn()) return false;
+      deps.log?.info('remote agent rewarming a released run', { kind, sessionRef: opts.sessionId?.slice(0, 8) });
+      void ensureConnected().catch((error: unknown) => {
+        deps.log?.warn('remote agent rewarm failed', {
+          kind,
+          sessionRef: opts.sessionId?.slice(0, 8),
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return true;
+    };
   }
   return handle;
 }

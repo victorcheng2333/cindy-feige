@@ -1461,6 +1461,7 @@ import {
   type SharedReconnectRecovery,
 } from './makerSendTransaction.js';
 import { createAgentPrewarmer, isAgentDevicePrewarmEligible, isAgentPrewarmEligible } from './agentPrewarm.js';
+import { createRemoteWakeRewarm } from './remoteWakeRewarm.js';
 import { prewarmPluginTaskSession } from './pluginTaskPrewarmCore.js';
 import { isProvisionalSession } from '../localDb/provisionalSessions.js';
 import {
@@ -5103,6 +5104,7 @@ let botDirectMessageServiceHolder: BotDirectMessageService | null = null;
 let botGroupChatServiceHolder: BotGroupChatService | null = null;
 function settleCompanionOwner(): void { void botGroupChatServiceHolder?.chatServer; }
 let unsubscribeCompanionCloudBroadcast: (() => void) | null = null;
+let remoteWakeRewarm: { dispose(): void } | null = null;
 const companionArrivalNotices = (botId: string) => activeCompanionCloud()?.arrivalNotices(botId) ?? [];
 const listCompanionDevices = async () => (await handleListDevices(deviceDirectoryDeps())).devices;
 async function companionCloudPeerVersion(deviceId: string, receive = false): Promise<number> {
@@ -24640,25 +24642,31 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     log,
   });
 
+  const agentPrewarmRowColumns = {
+    status: sessions.status,
+    source: sessions.source,
+    workingDir: sessions.workingDir,
+    remoteHostId: sessions.remoteHostId,
+    agentKind: sessions.agentKind,
+    agentDeviceId: sessions.agentDeviceId,
+    orcaRole: sessions.orcaRole,
+    companionRole: sql<string | null>`(SELECT l.role FROM bot_session_links l WHERE l.session_id = ${sessions.id} AND l.archived_at IS NULL LIMIT 1)`,
+  };
+  const readAgentPrewarmRow = async (sessionId: string) => {
+    const [row] = await getDbClient().drizzle
+      .select(agentPrewarmRowColumns)
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .limit(1);
+    return row;
+  };
   const agentPrewarmer = createAgentPrewarmer({
     start: (sessionId, createOpts) => withSendToSessionLock(sessionId, async () => {
       if (hasLocalAgentVisibleRuntime(sessionId)) return false;
       if (maker.getSession(sessionId)) return false;
       if (agentSwitchPending.get(sessionId) || cindyMakeManager.isTaskPreparing(sessionId)) return false;
       if (agentInputCoordinatorHolder?.hasPendingQueuedWork(sessionId)) return false;
-      const [row] = await getDbClient().drizzle
-        .select({
-          status: sessions.status,
-          source: sessions.source,
-          workingDir: sessions.workingDir,
-          remoteHostId: sessions.remoteHostId,
-          agentKind: sessions.agentKind,
-          agentDeviceId: sessions.agentDeviceId,
-          orcaRole: sessions.orcaRole,
-        })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId))
-        .limit(1);
+      const row = await readAgentPrewarmRow(sessionId);
       if (!isAgentPrewarmEligible(row)) return false;
       const co = buildCreateOptsWithStderr({ ...(createOpts as CreateOpts), id: sessionId });
       await reconcileCreateOptsAgainstDb(sessionId, co);
@@ -24677,6 +24685,53 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       if (!live || live.isTurnRunning()) return;
       await live.closeIfIdle();
     }),
+    setTimer: (fn, ms) => {
+      const timer = setTimeout(fn, ms);
+      timer.unref?.();
+      return timer;
+    },
+    clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    log,
+  });
+  const rewarmReleasedRemoteSession = async (sessionId: string, reason: 'typing' | 'wake'): Promise<boolean> => {
+    try {
+      const live = maker.getSession(sessionId);
+      if (!live) return false;
+      const row = await readAgentPrewarmRow(sessionId);
+      if (!row?.agentDeviceId || !isAgentPrewarmEligible(row)) return false;
+      if (agentInputCoordinatorHolder?.hasPendingQueuedWork(sessionId)) return false;
+      if (maker.getSession(sessionId) !== live || !live.rewarmReleasedRemoteRun()) return false;
+      log.info('remote agent rewarm requested', { sessionId, reason });
+      return true;
+    } catch (error) {
+      log.warn('remote agent rewarm request failed', {
+        sessionId,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  };
+  remoteWakeRewarm?.dispose();
+  remoteWakeRewarm = createRemoteWakeRewarm({
+    onResume: (listener) => {
+      const stopResume = onPowerMonitorEvent('resume', listener);
+      const stopNetwork = watchNetworkChanges(listener);
+      return () => { stopResume(); stopNetwork(); };
+    },
+    listCandidates: async () => {
+      const ids = maker.listActiveSessions().map((session) => session.id);
+      if (ids.length === 0) return [];
+      const rows = await getDbClient().drizzle
+        .select({ ...agentPrewarmRowColumns, id: sessions.id, userSendAt: sessions.userSendAt })
+        .from(sessions)
+        .where(inArray(sessions.id, ids));
+      return rows
+        .filter((row) => !!row.agentDeviceId && isAgentPrewarmEligible(row))
+        .map((row) => ({ sessionId: row.id, companion: row.source === 'bot', userSendAt: row.userSendAt ?? null }));
+    },
+    rewarm: (sessionId) => rewarmReleasedRemoteSession(sessionId, 'wake'),
+    now: Date.now,
     setTimer: (fn, ms) => {
       const timer = setTimeout(fn, ms);
       timer.unref?.();
@@ -25567,6 +25622,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }));
         return { accepted: true, piRuntimePrepared: true, ...(request.pendingPiRoute ? { pendingRouteApplied: true as const } : {}) };
       }
+      if (maker.getSession(sid)) void rewarmReleasedRemoteSession(sid, 'typing');
       void agentPrewarmer.request(sid, createOpts);
       return { accepted: true };
     },

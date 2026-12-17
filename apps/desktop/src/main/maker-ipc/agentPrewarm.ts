@@ -9,6 +9,7 @@ export const AGENT_PREWARM_SESSION_SOURCES: ReadonlySet<string> = new Set([
   'plugin',
   'side-chat',
 ]);
+export const AGENT_PREWARM_COMPANION_ROLES: ReadonlySet<string> = new Set(['canonical', 'thread']);
 
 export interface AgentPrewarmSessionRow {
   status: string | null;
@@ -18,6 +19,12 @@ export interface AgentPrewarmSessionRow {
   agentKind: string | null;
   agentDeviceId: string | null;
   orcaRole: string | null;
+  companionRole?: string | null;
+}
+
+function isAgentPrewarmSource(row: AgentPrewarmSessionRow): boolean {
+  if (row.source === 'bot') return !!row.companionRole && AGENT_PREWARM_COMPANION_ROLES.has(row.companionRole);
+  return AGENT_PREWARM_SESSION_SOURCES.has(row.source ?? 'user');
 }
 
 export function isAgentPrewarmEligible(row: AgentPrewarmSessionRow | undefined): boolean {
@@ -28,7 +35,7 @@ export function isAgentPrewarmEligible(row: AgentPrewarmSessionRow | undefined):
     !row.remoteHostId &&
     isAgentDevicePrewarmEligible(row.agentKind, row.agentDeviceId) &&
     row.orcaRole !== 'worker' &&
-    AGENT_PREWARM_SESSION_SOURCES.has(row.source ?? 'user')
+    isAgentPrewarmSource(row)
   );
 }
 

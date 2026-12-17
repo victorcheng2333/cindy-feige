@@ -6577,6 +6577,27 @@ describe('shared startup lease budget', () => {
     }
   });
 
+  it('rewarms an idle-reclaimed run in the background so the next send reuses it', async () => {
+    const f = fixture(); f.state.ready = true;
+    const handle = await f.open('historical');
+    const session = new Session({ id: 'historical', agentKind: 'codex', workDir: project,
+      handle, capabilities: {} as never, logger: historyLogger as never, turnStallMs: 0 });
+    try {
+      expect(session.rewarmReleasedRemoteRun()).toBe(false);
+      const run = [...f.runs.values()].at(-1)!;
+      f.emit(run, { t: 'closed', reason: 'ended', idleReclaimed: true });
+      await flush();
+      expect(f.calls.filter(call => call.op === 'open')).toHaveLength(1);
+      expect(session.rewarmReleasedRemoteRun()).toBe(true);
+      expect(session.rewarmReleasedRemoteRun()).toBe(false);
+      await vi.waitFor(() => expect(f.calls.filter(call => call.op === 'open')).toHaveLength(2));
+      await flush();
+      expect(session.rewarmReleasedRemoteRun()).toBe(false);
+      expect(await session.send('after rewarm')).toMatchObject({ accepted: true });
+      expect(f.calls.filter(call => call.op === 'open')).toHaveLength(2);
+    } finally { await session.close(); }
+  });
+
   it('closes the ended run MCP instance before reconnecting an idle-reclaimed task', async () => {
     const f = fixture(); f.state.ready = true;
     const handle = await f.open('historical');

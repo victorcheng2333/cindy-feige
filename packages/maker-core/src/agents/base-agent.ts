@@ -1562,6 +1562,7 @@ export interface AgentSessionHandle {
     model: string, options: RemoteRuntimeAxes & { providerId: string },
   ): Promise<AppliedRemoteRuntimeSelection>;
   hasReclaimedSharedRun?(): boolean;
+  rewarmReleasedRemoteRun?(): boolean;
   readonly disabledSkillPaths?: readonly string[];
   getCodexContextWindowInfo?(): Promise<CodexContextWindowInfo | null>;
   readMcpServerTools?(serverName: string): Promise<AgentMcpServerToolsReport | null>;
