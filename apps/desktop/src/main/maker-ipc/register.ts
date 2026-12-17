@@ -1460,7 +1460,7 @@ import {
   TRUSTED_DESKTOP_QUEUE_ORIGIN,
   type SharedReconnectRecovery,
 } from './makerSendTransaction.js';
-import { createAgentPrewarmer, isAgentDevicePrewarmEligible, isAgentPrewarmEligible } from './agentPrewarm.js';
+import { AGENT_PREWARM_COMPANION_ROLE_SQL, createAgentPrewarmer, isAgentDevicePrewarmEligible, isAgentPrewarmEligible } from './agentPrewarm.js';
 import { createRemoteWakeRewarm } from './remoteWakeRewarm.js';
 import { prewarmPluginTaskSession } from './pluginTaskPrewarmCore.js';
 import { isProvisionalSession } from '../localDb/provisionalSessions.js';
@@ -24650,7 +24650,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     agentKind: sessions.agentKind,
     agentDeviceId: sessions.agentDeviceId,
     orcaRole: sessions.orcaRole,
-    companionRole: sql<string | null>`(SELECT l.role FROM bot_session_links l WHERE l.session_id = ${sessions.id} AND l.archived_at IS NULL LIMIT 1)`,
+    companionRole: sql<string | null>`${sql.raw(AGENT_PREWARM_COMPANION_ROLE_SQL)}`,
   };
   const readAgentPrewarmRow = async (sessionId: string) => {
     const [row] = await getDbClient().drizzle

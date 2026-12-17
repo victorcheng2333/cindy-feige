@@ -4944,7 +4944,6 @@ function CCAgentSessionContent({
   const typedWhileAwaitingCreationRef = useRef(false);
 
   const handleComposerTyping = useCallback(() => {
-    notePrewarmSkip(sessionId ?? 'none', 'typing-seen');
     if (readOnly || cindyMakeInputLocked || worktreePreparing) {
       if (sessionId) notePrewarmSkip(sessionId, readOnly ? 'read-only' : cindyMakeInputLocked ? 'input-locked' : 'worktree-preparing');
       return;

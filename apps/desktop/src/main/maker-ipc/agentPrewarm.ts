@@ -10,6 +10,8 @@ export const AGENT_PREWARM_SESSION_SOURCES: ReadonlySet<string> = new Set([
   'side-chat',
 ]);
 export const AGENT_PREWARM_COMPANION_ROLES: ReadonlySet<string> = new Set(['canonical', 'thread']);
+export const AGENT_PREWARM_COMPANION_ROLE_SQL =
+  '(SELECT l.role FROM bot_session_links l WHERE l.session_id = "sessions"."id" AND l.archived_at IS NULL LIMIT 1)';
 
 export interface AgentPrewarmSessionRow {
   status: string | null;

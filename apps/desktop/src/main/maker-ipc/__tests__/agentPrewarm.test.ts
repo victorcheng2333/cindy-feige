@@ -1,6 +1,8 @@
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AGENT_PREWARM_COMPANION_ROLE_SQL,
   createAgentPrewarmer,
   isAgentDevicePrewarmEligible,
   isAgentPrewarmEligible,
@@ -184,5 +186,18 @@ describe('Agent prewarm lifecycle', () => {
     expect(stillUnused()).toBe(true);
     prewarmer.markUsed('racing');
     expect(stillUnused()).toBe(false);
+  });
+});
+
+describe('companion role lookup', () => {
+  it('reads the live link of each selected task, not the link row id', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY);
+      CREATE TABLE bot_session_links (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, archived_at INTEGER);
+      INSERT INTO sessions (id) VALUES ('mate'), ('task'), ('old');
+      INSERT INTO bot_session_links VALUES ('link-1', 'mate', 'canonical', NULL), ('link-2', 'old', 'thread', 5);`);
+    const rows = db.prepare(`SELECT "id", ${AGENT_PREWARM_COMPANION_ROLE_SQL} AS role FROM "sessions" ORDER BY "id"`).all();
+    expect(rows).toEqual([{ id: 'mate', role: 'canonical' }, { id: 'old', role: null }, { id: 'task', role: null }]);
+    db.close();
   });
 });
