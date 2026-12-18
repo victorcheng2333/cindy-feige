@@ -52,7 +52,8 @@ macOS 为 ZIP（包含 `.app`），Windows 为 Setup.exe，Linux 为 deb。
 
 macOS 打包需要 Node 22（`engines` 要求 ≥22.12）。在 Node 26 下 electron-packager 解压
 Electron 时进程会悄无声息地退出，最终报 `packaged Cindy source metadata missing`；遇到
-时先把 Node 22（如 Homebrew 的 `/opt/homebrew/opt/node@22/bin`）放到 `PATH` 最前面重打。
+时先把 nodejs.org 官方发行的 Node 22 放到 `PATH` 最前面重打。不要用 Homebrew 的 node@22：它动态链接
+libnode、缺少单文件可执行的标记，打包远程守护进程时报 `Could not find the sentinel NODE_SEA_FUSE_…`。
 
 打包时 Forge 进程的 Node 堆上限默认取本机内存的一半（按整 GiB 取，8–16 GiB）；显式设置的
 `NODE_OPTIONS` 堆上限仍优先，入口见 `apps/desktop/scripts/ci/package-lib.mjs` 的

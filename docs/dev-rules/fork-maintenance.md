@@ -54,8 +54,11 @@
 
 - 打包按 [个人打包](desktop-development.md#个人打包)：在仓库根目录运行
   `NODE_OPTIONS=--max-old-space-size=12288 pnpm package -- --region cn`。装依赖、跑测试、打包和签名
-  统一用 Node 22（`export PATH="/opt/homebrew/opt/node@22/bin:$PATH"`）：Node 25 过不了 Expo 58 的
-  引擎检查，Node 26 打包会静默中断。
+  统一用 nodejs.org 官方发行的 Node 22（如仓库内已忽略的 `tmp/official-node/node-v22.22.2-darwin-arm64/bin`，
+  `export PATH="$PWD/tmp/official-node/node-v22.22.2-darwin-arm64/bin:$PATH"`）：Node 25 过不了 Expo 58 的
+  引擎检查，Node 26 打包会静默中断；Homebrew 的 node@22 动态链接 libnode、缺少单文件可执行的标记，
+  打包远程守护进程时报 `Could not find the sentinel NODE_SEA_FUSE_…`。目录不存在时从 nodejs.org 下载对应架构的
+  `node-v22.x-darwin-<arch>.tar.xz`，核对 `SHASUMS256.txt` 后解压到该处。
 - 同架构的多台 Mac 只构建和签名一次，再把同一个签名包分发过去，不在每台电脑上重新编译。流程见
   [跨机传包与替换](desktop-development.md#跨机传包与替换macos)：源电脑经 Cindy 里配好的 SSH 主机，
   把签名包和最新的 `install-local-build.mjs`、`install-local-build-worker.sh` 推到目标电脑的
