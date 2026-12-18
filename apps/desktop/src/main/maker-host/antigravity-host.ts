@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, isolatedBotProfile, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { getUserDataDir } from '../userDataPath.js';
@@ -13,6 +13,7 @@ import { resolveBetterSqliteNativeBinding } from '../localDb/betterSqliteFactory
 import * as agySettingsStore from './antigravity-proxy-settings-store.js';
 import { antigravityStateDir, retainAntigravityTaskState } from './antigravity-state.js';
 import { getPiExtraSpawnConfig } from '../mcp-integrations/piEnvironment.desktop.js';
+import { agyMcpBridgeContext } from './agyMcpBridgeContext.js';
 import hostSystemPrompt from './host-system-prompt.md?raw';
 import antigravitySystemPrompt from './antigravity-system-prompt.md?raw';
 import { readUserPrompt } from './user-prompt-settings-store.js';
@@ -843,23 +844,7 @@ export function buildAntigravityAgent(
         if (opts.deviceHosted) {
           return { stateDir, dispose: release, servers: [], ...env };
         }
-        const bridge = await getPiExtraSpawnConfig(providers, logger, {
-          agentKind: 'antigravity',
-          sessionId: opts.sessionId,
-          sessionInstanceId: opts.sessionInstanceId,
-          workingDir: opts.workingDir,
-          vendorOptions: opts.vendorOptions,
-          memoryEnabled: memory.enabled,
-          memoryScopeKey: memory.scopeKey,
-          allowedServerNames: memory.enabled
-            ? ['cindy_helper', 'cindy', 'cindy_computer', 'cindy_memory']
-            : ['cindy_helper', 'cindy', 'cindy_computer'],
-          ...(isolatedBotProfile(opts.botRuntimeProfile)?.mcpPolicy
-            ? { botMcpPolicy: isolatedBotProfile(opts.botRuntimeProfile)!.mcpPolicy }
-            : {}),
-          mcpCallerKind: 'unknown',
-          mcpCallerAttested: false,
-        });
+        const bridge = await getPiExtraSpawnConfig(providers, logger, agyMcpBridgeContext(opts, memory));
         if (owner !== getActiveAppSession().generation) {
           bridge?.disposeSessionCtx?.();
           throw new Error('The Antigravity task owner changed during ACP setup.');

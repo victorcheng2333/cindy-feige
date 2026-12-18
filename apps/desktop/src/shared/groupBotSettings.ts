@@ -1,9 +1,10 @@
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared/branding';
 import type { BotModelRoute } from './botModelChain.js';
 
 export type GroupBotProjectMode = 'follow' | 'project' | 'none';
 export type GroupBotWhoCanAsk = 'all' | 'trusted';
 export type GroupBotGuestPermission = 'chat' | 'read-only-project' | 'auto' | 'same-as-owner';
-export type GroupBotModelAgentKind = 'claude-code' | 'codex' | 'pi' | 'acp';
+export type GroupBotModelAgentKind = 'claude-code' | 'codex' | 'pi' | 'acp' | 'antigravity';
 
 export interface GroupBotModelRouteOverride {
   agentKind: GroupBotModelAgentKind;
@@ -57,7 +58,7 @@ export interface GroupBotProjectOption {
 }
 
 export interface GroupBotProfileFallback {
-  agentKind: GroupBotModelAgentKind | 'antigravity';
+  agentKind: GroupBotModelAgentKind;
   model: string;
   providerId?: string | null;
   agentDeviceId?: string | null;
@@ -72,7 +73,7 @@ export function extractGroupBotProfileFallback(capabilities: unknown): GroupBotP
     : null;
   const source = primary ?? caps;
   const harness = source.harness;
-  const agentKind: GroupBotProfileFallback['agentKind'] = harness === 'codex' || harness === 'pi' || harness === 'acp' || harness === 'antigravity'
+  const agentKind: GroupBotModelAgentKind = harness === 'codex' || harness === 'pi' || harness === 'acp' || harness === 'antigravity'
     ? harness : 'claude-code';
   return {
     agentKind,
@@ -117,6 +118,14 @@ export const DEFAULT_GROUP_BOT_RUNTIME_STATE: Readonly<GroupBotRuntimeState> = O
   lastOwnerSeq: null,
 });
 
+export function isLocalAgyGroupRoute(route: { providerId?: unknown; agentDeviceId?: unknown }): boolean {
+  return isBuiltinAgyProviderId(route.providerId) && (route.agentDeviceId === undefined || route.agentDeviceId === null);
+}
+
+export function isGroupRouteDisguisingAgy(route: { agentKind?: unknown; providerId?: unknown }): boolean {
+  return route.agentKind !== 'antigravity' && (route.providerId === 'antigravity' || isAgyAccountProviderId(route.providerId));
+}
+
 export function normalizeGroupBotSettings(raw?: Partial<GroupBotSettings> | null): GroupBotSettings {
   const projectMode: GroupBotProjectMode =
     raw?.projectMode === 'project' || raw?.projectMode === 'none' ? raw.projectMode : 'follow';
@@ -125,7 +134,9 @@ export function normalizeGroupBotSettings(raw?: Partial<GroupBotSettings> | null
     : null;
   const rawRoute = raw?.modelRoute;
   const modelRoute: GroupBotModelRouteOverride | null = rawRoute
-    && (rawRoute.agentKind === 'claude-code' || rawRoute.agentKind === 'codex' || rawRoute.agentKind === 'pi' || rawRoute.agentKind === 'acp')
+    && (rawRoute.agentKind === 'claude-code' || rawRoute.agentKind === 'codex' || rawRoute.agentKind === 'pi' || rawRoute.agentKind === 'acp'
+      || (rawRoute.agentKind === 'antigravity' && isLocalAgyGroupRoute(rawRoute)))
+    && !isGroupRouteDisguisingAgy(rawRoute)
     && typeof rawRoute.model === 'string' && rawRoute.model.trim()
     ? {
         agentKind: rawRoute.agentKind,

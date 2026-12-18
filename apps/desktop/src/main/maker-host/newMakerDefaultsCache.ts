@@ -13,7 +13,7 @@ import {
   type PluginEnginePermissionModeId,
 } from '../../shared/pluginEngines.js';
 import { isSharedPermissionMode, resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
-import { normalizeCompanionModelRouteExceptAgy, type CompanionModelRouteExceptAgy, type ModelRoute } from '@cindy/maker-shared/model-route';
+import { normalizeCompanionModelRoute, normalizeCompanionModelRouteExceptAgy, type CompanionModelRoute, type ModelRoute } from '@cindy/maker-shared/model-route';
 import { EMPTY_APP_DEFAULT_MODEL_OVERLAY, type AppDefaultModelOverlay } from '../../shared/appDefaultModelSelection.js';
 import { isDataOwnerPushStamp, type DataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import { sanitizeAgentDeviceId } from '../../shared/agentDeviceId.js';
@@ -54,7 +54,7 @@ export interface NewMakerDraftSnapshot {
   providerModelMemory?: ProviderModelMemorySnapshot;
   agentDeviceModelMemory?: Record<string, ProviderModelMemorySnapshot>;
   selectedRoute?: ModelRoute;
-  selectedAppDefaultRoute?: CompanionModelRouteExceptAgy;
+  selectedAppDefaultRoute?: CompanionModelRoute;
   selectedOverlay?: AppDefaultModelOverlay;
   selectedModelGroup?: ModelGroupSelection;
   permissionMode?: string;
@@ -114,7 +114,7 @@ export function syncNewMakerDraftCache(
   const record = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
   if (!record(p.lastByVendor) || !record(p.fastModeByModel) || !record(p.effortByModel)) return false;
   const route = normalizeCompanionModelRouteExceptAgy(p.selectedRoute);
-  const appDefaultRoute = normalizeCompanionModelRouteExceptAgy(p.selectedAppDefaultRoute);
+  const appDefaultRoute = normalizeCompanionModelRoute(p.selectedAppDefaultRoute);
   const rawOverlay = record(p.selectedOverlay) ? (p.selectedOverlay as unknown as Record<string, unknown>) : null;
   const rawPluginModel = rawOverlay && record(rawOverlay.pluginModel)
     ? (rawOverlay.pluginModel as Record<string, unknown>)
@@ -316,10 +316,10 @@ export function sanitizeRemoteSelectedPluginEngine(
 }
 
 function selectedAgentKindFromRoute(
-  route: CompanionModelRouteExceptAgy | undefined,
+  route: CompanionModelRoute | undefined,
 ): RemoteNewMakerDefaults['selectedAgentKind'] {
   if (route?.harness === 'claude') return 'claude-code';
-  if (route?.harness === 'codex' || route?.harness === 'pi') return route.harness;
+  if (route?.harness === 'codex' || route?.harness === 'pi' || route?.harness === 'antigravity') return route.harness;
   return undefined;
 }
 
@@ -330,7 +330,7 @@ function selectedAgentDeviceForVendor(
   const route = cache?.selectedAppDefaultRoute;
   const deviceId = route?.agentDeviceId;
   const ownerScope = selectedRouteOwner;
-  if (!route || route.harness === 'acp' || !deviceId || !ownerScope) return undefined;
+  if (!route || route.harness === 'acp' || route.harness === 'antigravity' || !deviceId || !ownerScope) return undefined;
   const routeAgentKind: 'claude-code' | 'codex' | 'pi' = route.harness === 'claude' ? 'claude-code' : route.harness;
   if ((routeAgentKind === 'claude-code' ? 'cc' : routeAgentKind) !== vendor) return undefined;
   if (!sanitizeAgentDeviceId(deviceId)) return undefined;
@@ -412,7 +412,7 @@ export function getSelectedNewMakerRoute(ownerScope: string): ModelRoute | undef
   return selectedRouteOwner === ownerScope ? cache?.selectedRoute : undefined;
 }
 
-export function getSelectedAppDefaultRoute(ownerScope: string): CompanionModelRouteExceptAgy | undefined {
+export function getSelectedAppDefaultRoute(ownerScope: string): CompanionModelRoute | undefined {
   if (selectedRouteOwner !== ownerScope || !cache) return undefined;
   if (cache.selectedAppDefaultRoute) return cache.selectedAppDefaultRoute;
   const plugin = cache.selectedPluginEngine;

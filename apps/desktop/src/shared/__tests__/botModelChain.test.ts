@@ -236,6 +236,13 @@ describe('Agy as a teammate model', () => {
     expect(normalizeBotModelChain(JSON.parse(serializeModelRoutes([{ ...agy, fastMode: false, agentDeviceId: 'other-mac' } as never])))).toEqual([]);
   });
 
+  it('falls back from an Agy route to the next model in its smart route', () => {
+    const current = { harness: 'antigravity' as const, model: 'gemini-4-neon', providerId: 'antigravity', effort: '', fastMode: false, modelGroup: 'g' };
+    const codex = { harness: 'codex' as const, model: 'gpt', providerId: 'openai', effort: '', fastMode: false, modelGroup: 'g' };
+    expect(selectBotFallbackRoute([current, codex], current, [], null, () => undefined).route).toEqual(codex);
+    expect(selectBotFallbackRoute([codex, current], codex, [], null, () => undefined).route).toEqual(current);
+  });
+
   it('leaves new-task and app defaults without Agy', () => {
     expect(normalizeModelRoute(agy)).toBeNull();
     expect(normalizeCompanionModelRouteExceptAgy(agy)).toBeNull();

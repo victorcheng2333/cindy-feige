@@ -38,6 +38,8 @@ export function normalizeModelRoute(value: unknown): ModelRoute | null {
 
 export type CompanionModelRouteExceptAgy = Exclude<CompanionModelRoute, { harness: 'antigravity' }>;
 
+export type LocalModelRoute = Exclude<CompanionModelRoute, { harness: 'acp' }>;
+
 export function normalizeCompanionModelRouteExceptAgy(value: unknown): CompanionModelRouteExceptAgy | null {
   const route = normalizeCompanionModelRoute(value);
   return route && route.harness !== 'antigravity' ? route : null;

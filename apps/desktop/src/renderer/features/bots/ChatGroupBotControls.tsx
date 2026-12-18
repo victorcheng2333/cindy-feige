@@ -43,12 +43,12 @@ const PROJECT_FOLLOW = '__follow__';
 const PROJECT_NONE = '__none__';
 const IDLE_LIMIT_CHOICES = [3, 5, 10, 20] as const;
 
-function vendorKeyFor(kind: GroupBotModelAgentKind): 'cc' | 'codex' | 'pi' {
-  return kind === 'codex' ? 'codex' : kind === 'pi' ? 'pi' : 'cc';
+function vendorKeyFor(kind: GroupBotModelAgentKind): 'cc' | 'codex' | 'pi' | 'antigravity' {
+  return kind === 'codex' || kind === 'pi' || kind === 'antigravity' ? kind : 'cc';
 }
 
 function agentKindOfVendor(vendor: string): GroupBotModelAgentKind {
-  return vendor === 'cc' ? 'claude-code' : vendor === 'pi' ? 'pi' : 'codex';
+  return vendor === 'cc' ? 'claude-code' : vendor === 'pi' || vendor === 'antigravity' ? vendor : 'codex';
 }
 
 function baseNameOf(dir: string | null | undefined): string {
@@ -59,12 +59,6 @@ function baseNameOf(dir: string | null | undefined): string {
 }
 
 export type ChatGroupBotProfileFallback = GroupBotProfileFallback;
-
-type OverridableProfileFallback = GroupBotProfileFallback & { agentKind: GroupBotModelAgentKind };
-
-function overridableProfileFallback(profile: GroupBotProfileFallback | undefined): OverridableProfileFallback | undefined {
-  return profile && profile.agentKind !== 'antigravity' ? profile as OverridableProfileFallback : undefined;
-}
 
 export interface ChatGroupBotRemoteTarget {
   deviceId: string;
@@ -103,13 +97,14 @@ export function ChatGroupBotControls({
   const [memberQuery, setMemberQuery] = useState('');
   const [optimisticAccess, setOptimisticAccess] = useState<'none' | 'chat' | 'tools' | null>(null);
 
-  const effectiveBotProfile = overridableProfileFallback(botProfile ?? view?.botProfile);
+  const effectiveBotProfile = botProfile ?? view?.botProfile;
   const modelDeviceId = (view?.settings.modelRoute ?? effectiveBotProfile)?.agentDeviceId ?? null;
   const routeDevices = useModelRouteDevices({ controlledDeviceId: remoteDeviceId, leadAgentDeviceId: modelDeviceId });
   const pickerAgentKind = (view?.settings.modelRoute?.agentKind ?? effectiveBotProfile?.agentKind ?? 'claude-code');
   const pickerAgents = useModelPickerAgents(
     pickerAgentKind === 'acp' ? 'codex' : pickerAgentKind,
     modelDeviceId ?? remoteDeviceId ?? undefined,
+    { includeAntigravity: !modelDeviceId || modelDeviceId === remoteDeviceId },
   );
   const selectorDeviceId = remoteDeviceId
     ? modelCatalogKey(
@@ -468,6 +463,7 @@ export function ChatGroupBotControls({
                   const nextAgentDeviceId = agentDevice?.deviceId && agentDevice.deviceId !== remoteDeviceId
                     ? agentDevice.deviceId
                     : null;
+                  if (engine === 'antigravity' && nextAgentDeviceId) return false;
                   handleModelRouteChange({
                     agentKind: agentKindOfVendor(engine),
                     model: modelId,

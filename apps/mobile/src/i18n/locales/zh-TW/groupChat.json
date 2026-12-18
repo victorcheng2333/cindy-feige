@@ -233,7 +233,8 @@
       "GROUP_ASSISTANT_UNAVAILABLE": "{{name}} 的電腦上現在沒有在線的 Cindy，暫時沒法替你工作。\n開啟並連線電腦上的 Cindy 後再試。",
       "GROUP_ASSISTANT_DEVICE_REQUIRED": "{{name}} 還沒選定這個群的執行電腦。\n先選一台電腦，選好後會自動繼續處理。",
       "GROUP_ASSISTANT_DEVICE_OFFLINE": "{{name}} 為這個群選的執行電腦已離線。\n請先確認那台電腦上的 Cindy 已上線，或改選其他電腦。",
-      "READ_ONLY_ENGINE_UNSUPPORTED": "{{name}} 目前的模型不支援唯讀查閱專案，這次無法回覆。請該夥伴的所屬成員在本群組為它改用其電腦上的 Codex、Claude Code 或 Pi 模型。"
+      "READ_ONLY_ENGINE_UNSUPPORTED": "{{name}} 目前的模型不支援唯讀查閱專案，這次無法回覆。請該夥伴的所屬成員在本群組為它改用其電腦上的 Codex、Claude Code 或 Pi 模型。",
+      "CHAT_ONLY_ENGINE_UNSUPPORTED": "{{name}} 目前的模型無法只聊天、不使用工具，這次無法回覆。請該夥伴的所屬成員在本群組為它改用 Codex、Claude Code 或 Pi 模型，或允許訪客使用工具。"
     }
   },
   "plan": {

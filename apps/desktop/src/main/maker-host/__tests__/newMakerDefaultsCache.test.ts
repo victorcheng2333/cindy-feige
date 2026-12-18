@@ -372,6 +372,23 @@ describe('getRemoteNewMakerDefaults (device-link 远程草稿镜像)', () => {
     });
   });
 
+  it('keeps a local Agy app default and reports it to the phone, while the new-task route stays without Agy', () => {
+    const owner = { dataOwnerId: 'AGY', ownerGeneration: 1 };
+    const agy = { harness: 'antigravity' as const, providerId: 'antigravity', model: 'gemini-4-neon', effort: 'high', fastMode: false };
+    expect(syncNewMakerDraftCache({
+      ownerStamp: owner,
+      selectedRoute: agy as never,
+      selectedAppDefaultRoute: agy,
+      lastByVendor: { cc: { model: 'claude-opus-5-5', effort: 'high', providerId: 'anthropic' } },
+      effortByModel: {},
+      fastModeByModel: {},
+    }, owner, 'AGY:1', false)).toBe(true);
+    expect(getSelectedAppDefaultRoute('AGY:1')).toEqual(agy);
+    expect(getSelectedNewMakerRoute('AGY:1')).toBeUndefined();
+    expect(getRemoteNewMakerDefaults('claude-code').selectedAgentKind).toBe('antigravity');
+    expect(getRemoteNewMakerDefaults('claude-code').selectedAgentDevice).toBeUndefined();
+  });
+
   it('selectedAgentDevice 没有该设备的记忆时沿用路由自带的 effort / fastMode', () => {
     const owner = { dataOwnerId: 'F', ownerGeneration: 2 };
     syncNewMakerDraftCache({

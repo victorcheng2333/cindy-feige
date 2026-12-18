@@ -16,6 +16,7 @@ vi.mock('../botLinkedProjectStoreCore.js', () => ({
 
 import {
   createGroupBotSettingsService,
+  groupBotSettingsPatchSchema,
   noteGroupBotOwnerActivity,
   readAllGroupBotSettings,
   readGroupBotSettingsEntry,
@@ -55,6 +56,25 @@ describe('groupBotSettingsStore', () => {
       guestPaused: false,
       lastOwnerSeq: null,
     });
+  });
+
+  it('keeps a group override to this computer\'s Agy and rejects Agy elsewhere or disguised as another engine', () => {
+    const agy = { agentKind: 'antigravity' as const, model: 'gemini-4-neon', providerId: 'antigravity-a1b2c3d4', effort: 'high' };
+    expect(groupBotSettingsPatchSchema.safeParse({ modelRoute: agy }).success).toBe(true);
+    expect(saveGroupBotSettingsPatch(GROUP_ID, BOT_ID, { modelRoute: agy }).settings.modelRoute).toMatchObject(agy);
+    expect(readGroupBotSettingsEntry(GROUP_ID, BOT_ID).settings.modelRoute).toMatchObject({ agentKind: 'antigravity' });
+    for (const bad of [
+      { ...agy, agentDeviceId: 'other-mac' },
+      { ...agy, providerId: 'openai' },
+      { ...agy, providerId: null },
+      { ...agy, agentKind: 'claude-code' as const },
+      { ...agy, agentKind: 'codex' as const, providerId: 'antigravity' },
+    ]) {
+      expect(groupBotSettingsPatchSchema.safeParse({ modelRoute: bad }).success).toBe(false);
+      expect(normalizeGroupBotSettings({ modelRoute: bad }).modelRoute).toBeNull();
+    }
+    expect(extractGroupBotProfileFallback({ modelChain: [{ harness: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity' }] }))
+      .toMatchObject({ agentKind: 'antigravity', model: 'gemini-4-neon' });
   });
 
   it('persists patches atomically and normalizes bounds', () => {

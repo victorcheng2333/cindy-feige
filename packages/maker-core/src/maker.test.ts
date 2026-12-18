@@ -458,6 +458,24 @@ describe('application-owned session lifecycle', () => {
     } finally { await maker.shutdown(); }
     expect(handle.close).toHaveBeenCalledOnce();
   });
+  it('does not start Agy when preparation sets hard read-only access', async () => {
+    const start = vi.fn(async () => createHandle({ id: 'must-not-launch' }));
+    const maker = new Maker({
+      agents: { antigravity: createAgent(start, 'antigravity') } as never,
+      storage: createStorage(),
+      logger: createLogger(),
+      lifecycleHooks: { prepareStartOptions: (_, opts) => { opts.readOnlyTools = true; } },
+    });
+    try {
+      await expect(maker.createSession({
+        id: 'group-readonly-agy', agentKind: 'antigravity', model: 'gemini-4-neon', workingDir: '/repo',
+      })).rejects.toThrow('Read-only project access requires a supported local engine');
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      await maker.shutdown();
+    }
+  });
+
   it('does not start an agent on another computer when preparation sets hard read-only access', async () => {
     const startDeviceAgentSession = vi.fn(async () => createHandle({ id: 'must-not-launch' }));
     const maker = new Maker({

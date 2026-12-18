@@ -11,7 +11,7 @@ import {
   type ProviderView,
 } from '@cindy/model-providers';
 import type { resolveNewMakerDefaultTuple } from '../../shared/newMakerDefaultTuple.js';
-import type { CompanionModelRoute, ModelRoute } from '@cindy/maker-shared/model-route';
+import type { CompanionModelRoute, LocalModelRoute, ModelRoute } from '@cindy/maker-shared/model-route';
 import { listPluginEngineViews } from './pluginEnginesIpc.js';
 import {
   PLUGIN_ENGINE_DEFAULT_MODEL,
@@ -129,7 +129,7 @@ export function parseAppDefaultModelChoiceId(id: string): {
   try { parsed = JSON.parse(id); } catch { return null; }
   if (!Array.isArray(parsed) || (parsed.length !== 3 && parsed.length !== 4)) return null;
   const [harness, providerId, model, deviceId] = parsed;
-  if (harness !== 'claude' && harness !== 'codex' && harness !== 'pi' && harness !== 'acp') return null;
+  if (harness !== 'claude' && harness !== 'codex' && harness !== 'pi' && harness !== 'acp' && harness !== 'antigravity') return null;
   if (providerId !== null && (typeof providerId !== 'string' || !providerId)) return null;
   if (typeof model !== 'string' || !model.trim()) return null;
   if (parsed.length === 4) {
@@ -140,8 +140,8 @@ export function parseAppDefaultModelChoiceId(id: string): {
 }
 
 function resolveAvailableLocalRoute(
-  args: Parameters<typeof resolveNewMakerDefaultTuple>[0] & { preferredRoute?: ModelRoute | null },
-): ModelRoute | null {
+  args: Parameters<typeof resolveNewMakerDefaultTuple>[0] & { preferredRoute?: LocalModelRoute | null },
+): LocalModelRoute | null {
   const preferred = args.preferredRoute;
   if (!preferred || preferred.agentDeviceId || args.providersLoading || !args.availableAgentsLoaded) return null;
   const agent = preferred.harness === 'claude' ? 'claude-code' : preferred.harness;
@@ -155,11 +155,11 @@ function resolveAvailableLocalRoute(
 }
 
 function resolveSupportedFastMode(
-  agent: 'claude-code' | 'codex' | 'pi',
+  agent: 'claude-code' | 'codex' | 'pi' | 'antigravity',
   model: { supportsFastMode?: boolean; supportsUltrafastMode?: boolean },
   requested: boolean | 'ultrafast' | undefined,
 ): boolean | 'ultrafast' {
-  if (!requested || model.supportsFastMode !== true) return false;
+  if (!requested || agent === 'antigravity' || model.supportsFastMode !== true) return false;
   if (requested === 'ultrafast') {
     return agent === 'codex' && model.supportsUltrafastMode === true ? 'ultrafast' : false;
   }
@@ -168,7 +168,7 @@ function resolveSupportedFastMode(
 
 export function availableAppDefaultModels(input: {
   providers: readonly ProviderView[];
-  currentRoute?: ModelRoute | null;
+  currentRoute?: LocalModelRoute | null;
   tuning?: (agent: 'claude-code' | 'codex' | 'pi' | 'antigravity', providerId: string, model: string) => { effort?: string; fastMode?: boolean | 'ultrafast' };
   availableAgents: ReadonlySet<'cc' | 'codex' | 'pi' | 'antigravity'>;
   enabled: NonNullable<Parameters<typeof resolveAvailableLocalRoute>[0]['isModelEnabled']>;
@@ -176,10 +176,10 @@ export function availableAppDefaultModels(input: {
   const current = resolveAvailableLocalRoute({ providers: input.providers, providersLoading: false,
     availableAgents: input.availableAgents, availableAgentsLoaded: true,
     preferredRoute: input.currentRoute ?? undefined, isModelEnabled: input.enabled });
-  return input.providers.flatMap(provider => (['claude-code', 'codex', 'pi'] as const).flatMap(agent =>
+  return input.providers.flatMap(provider => (['claude-code', 'codex', 'pi', 'antigravity'] as const).flatMap(agent =>
     (provider.models[agent] ?? []).flatMap(model => {
       const remembered = input.tuning?.(agent, provider.id, model.id);
-      const route: ModelRoute = { harness: agent === 'claude-code' ? 'claude' : agent,
+      const route: LocalModelRoute = { harness: agent === 'claude-code' ? 'claude' : agent,
         providerId: provider.id, model: model.id,
         effort: model.defaultEffort && model.efforts.includes(model.defaultEffort) ? model.defaultEffort : '',
         fastMode: false };
@@ -714,7 +714,7 @@ export interface TaskModelSelection {
   fastMode?: boolean | 'ultrafast';
 }
 
-export async function resolveTaskModelSelection(selection: TaskModelSelection): Promise<ModelRoute> {
+export async function resolveTaskModelSelection(selection: TaskModelSelection): Promise<LocalModelRoute> {
   const { builtinAvailable } = await readLocalSelection();
   const option = builtinAvailable.find(entry => entry.id === selection.id);
   if (!option) throw new Error('任务模型已不可用，请重新查询可用模型');
@@ -790,7 +790,6 @@ export async function resolveAvailableTaskModels(routes: readonly BotModelRoute[
       if (route.effort && (!isPluginEngineEffort(route.effort) || !offered?.efforts?.includes(route.effort))) return null;
       return route;
     }
-    if (route.harness === 'antigravity') return null;
     if (route.agentDeviceId) {
       const { readRemoteProviderRoute } = await import('../remote-agent/controller/deviceCatalog.desktop.js');
       const assertOwner = () => {

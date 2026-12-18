@@ -84,6 +84,25 @@ beforeEach(() => {
 });
 afterEach(() => { configureAppDefaultModelSelection(null); configureAppDefaultModelLocations(null); configureTaskModelGroupPreview(null); vi.useRealTimers(); });
 
+it('accepts this computer\'s Agy models for a teammate and lists them as app defaults, without fast mode', async () => {
+  host.agents = ['codex', 'antigravity'];
+  host.visibilityOverride = (_agent, _provider, model) => model === 'gemini-4-neon';
+  host.providers.mockImplementation(async () => [{ id: 'antigravity', source: 'builtin', connected: true, agents: ['antigravity'],
+    routing: { antigravity: { upstream: 'https://antigravity.google', authStrategy: 'none' } },
+    models: { antigravity: [{ id: 'gemini-4-neon', status: 'active', mode: 'chat', defaultEnabled: true,
+      efforts: ['low', 'high'], defaultEffort: 'high', supportsFastMode: true }] } }] as ProviderView[]);
+  const agy = { harness: 'antigravity' as const, providerId: 'antigravity', model: 'gemini-4-neon', effort: 'high', fastMode: false };
+  expect(await validateTaskModel(agy)).toBe(true);
+  expect(await resolveAvailableTaskModels([agy, { ...agy, model: 'retired' }])).toEqual([agy, null]);
+  const id = JSON.stringify(['antigravity', 'antigravity', 'gemini-4-neon']);
+  expect((await inspectTeammateModelChoices()).available).toContainEqual(expect.objectContaining({
+    id, route: agy, supportsUltrafastMode: false,
+  }));
+  expect(await resolveTaskModelSelection({ id, fastMode: false })).toMatchObject({ harness: 'antigravity', fastMode: false });
+  host.agents = ['codex'];
+  expect(await validateTaskModel(agy)).toBe(false);
+});
+
 it('validates and lists offered local plugin engines even without a connected built-in account', async () => {
   const plugin = { harness: 'acp' as const, providerId: 'acp-plugin:sample:engine', model: 'chosen', effort: 'high', fastMode: false };
   host.pluginEngines.mockReturnValue([{ providerId: plugin.providerId, name: 'Sample', availability: { state: 'available' },

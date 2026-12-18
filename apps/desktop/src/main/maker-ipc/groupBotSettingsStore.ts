@@ -8,6 +8,8 @@ import {
   GROUP_BOT_IDLE_LIMIT_MAX,
   GROUP_BOT_IDLE_LIMIT_MIN,
   GROUP_BOT_SYSTEM_PROMPT_MAX_CHARS,
+  isGroupRouteDisguisingAgy,
+  isLocalAgyGroupRoute,
   normalizeGroupBotRuntimeState,
   normalizeGroupBotSettings,
   type GroupBotProfileFallback,
@@ -31,13 +33,15 @@ export const groupBotKeySchema = z.object({
 });
 
 const modelRouteSchema = z.object({
-  agentKind: z.enum(['claude-code', 'codex', 'pi', 'acp']),
+  agentKind: z.enum(['claude-code', 'codex', 'pi', 'acp', 'antigravity']),
   model: z.string().min(1),
   providerId: z.string().nullable().optional(),
   effort: z.string().nullable().optional(),
   fastMode: z.boolean().optional(),
   modelGroup: z.string().nullable().optional(),
   agentDeviceId: z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).nullable().optional(),
+}).refine(route => (route.agentKind !== 'antigravity' || isLocalAgyGroupRoute(route)) && !isGroupRouteDisguisingAgy(route), {
+  message: 'Agy runs only on this computer with its own model source',
 }).nullable();
 
 const settingsSchema = z.object({

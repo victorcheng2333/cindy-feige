@@ -1517,6 +1517,12 @@ export function readAppDefaultModelRoute(draft: NewMakerDraft): BotModelRoute | 
       ...(localModelGroup ? { modelGroup: localModelGroup } : {}),
     };
   }
+  if ((draft.localBuiltinVendor ?? draft.vendor) === 'antigravity') {
+    const prefs = draft.lastByVendor.antigravity;
+    if (!prefs?.model || prefs.modelSelectionPending) return null;
+    return { harness: 'antigravity', model: prefs.model, providerId: prefs.providerId ?? 'antigravity',
+      effort: prefs.effort ?? '', fastMode: false };
+  }
   const local = readLocalBuiltinFallbackRoute(draft);
   return local?.model ? { ...local, ...(localModelGroup ? { modelGroup: localModelGroup } : {}) } : null;
 }

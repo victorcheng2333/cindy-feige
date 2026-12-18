@@ -312,6 +312,7 @@ export class AntigravityAgent extends BaseAgent {
       if (opts.remoteHostId || opts.reviewMode || opts.vendorOptions?.orcaRole) {
         throw new Error('Agy requires an ordinary desktop task.');
       }
+      if (opts.readOnlyTools) throw new Error('Agy cannot open a project read-only.');
       if (hosted?.guest) {
         throw new Error('Agy remote execution is available for your own computers only.');
       }

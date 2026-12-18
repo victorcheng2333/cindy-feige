@@ -125,6 +125,7 @@ export interface BotGroupChatServiceDeps {
     projectDir?: string;
     continueConversation?: boolean;
     modelRoute?: import('../../shared/groupBotSettings.js').GroupBotModelRouteOverride | null;
+    toolsDisabled?: boolean;
   }) => Promise<LaneResult>;
   taskName: (room: string, participant: string, subject?: string) => { title: string; topic?: GroupTaskTopic };
   refineTopicTitle?: (sessionId: string, initialTitle: string | undefined, topic: GroupTaskTopic) => void;

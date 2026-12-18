@@ -86,6 +86,17 @@ describe('applyAgentDeviceModelChoice', () => {
     });
   });
 
+  it('treats a local Agy choice on the new-task page as the app default, but not as the new-task route', async () => {
+    const { draft } = await loadStores();
+    draft.switchVendor('antigravity', { userSelected: true });
+    draft.patchVendorPrefs('antigravity', { model: 'gemini-4-neon', effort: 'high', providerId: 'antigravity-a1b2c3d4' });
+    const current = draft.getDraft();
+    expect(draft.readAppDefaultModelRoute(current)).toEqual({
+      harness: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity-a1b2c3d4', effort: 'high', fastMode: false,
+    });
+    expect(draft.readLocalBuiltinFallbackRoute(current)).toBeNull();
+  });
+
   it('选择被保存，重新打开后仍是默认', async () => {
     const first = await loadStores();
     first.draft.applyAgentDeviceModelChoice({

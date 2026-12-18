@@ -2,6 +2,7 @@ import { removeAntigravityTaskState } from '../maker-host/antigravity-state.js';
 import { antigravityModelDiscoveryFailure, readAntigravityConnection, readAntigravityCliState, readAntigravityCliVersion, updateAntigravityCli } from '../maker-host/antigravity-host.js';
 import { agyAccountSourceModelDiscoveryFailure, isAgyPoolAlias, readAgyAccountSourceConnection } from '../maker-host/antigravity-accounts.js';
 import { awaitAgyStoredModelDiscovery } from '../maker-host/agyStoredModelReadiness.js';
+import { isLocalAgyRouteOffered } from '../maker-host/agyRouteAvailability.js';
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { assertAntigravityTaskCreationAllowed, isSameAccountTaskController } from '../localDb/ipc/antigravityTaskCreation.js';
 import { retireClaudeAccount, finalizeDeletedClaudeAccount, readClaudeAccountRecord, claudeAccountHome } from '../maker-host/claude-account-auth.js';
@@ -22163,7 +22164,6 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const [controlSession] = controlSessionId === sessionId ? [{ remoteHostId: row.remoteHostId }]
       : await getDbClient().drizzle.select({ remoteHostId: sessions.remoteHostId })
         .from(sessions).where(eq(sessions.id, controlSessionId)).limit(1);
-    if (currentHarness === 'antigravity') return { isBot: true, candidate: null };
     const currentRoute: Pick<BotModelRoute, 'harness' | 'model' | 'providerId' | 'agentDeviceId'> = {
       harness: currentHarness, model: current.model, providerId: current.providerId, agentDeviceId: current.agentDeviceId,
     };
@@ -22309,10 +22309,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const agents = getPluginModelPickerAgents();
     const bot = await readBotFallbackCandidate(sessionId, current, sessionId, route =>
       !route.agentDeviceId && !!route.providerId && !scheduledBillingHold(route.providerId) &&
-      route.harness !== 'acp' && route.harness !== 'antigravity' && isPluginModelPickerRouteAvailable({
+      route.harness !== 'acp' && (route.harness === 'antigravity' ? isLocalAgyRouteOffered(views, route) : isPluginModelPickerRouteAvailable({
         agentKind: route.harness === 'claude' ? 'cc' : route.harness,
         model: route.model, providerId: route.providerId, effort: route.effort, fastMode: route.fastMode,
-      }, views, agents));
+      }, views, agents)));
     return bot.candidate;
   };
 

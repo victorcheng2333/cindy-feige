@@ -209,7 +209,10 @@ export interface ChatExecutionRun {
   lifecycle: ReturnType<typeof createChatExecutionLifecycle<BotGroupLaneTerminal>>;
 }
 class ReadOnlyEngineUnsupportedError extends Error {
-  constructor(readonly threadRootId: string | undefined) { super('READ_ONLY_ENGINE_UNSUPPORTED'); }
+  constructor(
+    readonly threadRootId: string | undefined,
+    readonly code: 'READ_ONLY_ENGINE_UNSUPPORTED' | 'CHAT_ONLY_ENGINE_UNSUPPORTED' = 'READ_ONLY_ENGINE_UNSUPPORTED',
+  ) { super(code); }
 }
 const TURN_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const LANE_SWEEP_MS = 10_000;
@@ -1094,8 +1097,11 @@ export function createChatExecutionCore(ports: ChatExecutionCorePorts) {
           ...(digest ? { personalDigest: true } : {}),
           ...(run.plan?.kind === 'talk' ? { talkPlanId: run.plan.id }
             : run.plan ? { plan: { planId: run.plan.id, workDir: run.workspace?.workDir ?? '', sessionId: run.workspace?.ownerSessionId ?? undefined } } : {}),
-          ...(threadRootId ? { threadRootId } : {}) });
-        if (!lane.ok && lane.errorCode === 'READ_ONLY_ENGINE_UNSUPPORTED') throw new ReadOnlyEngineUnsupportedError(threadRootId);
+          ...(threadRootId ? { threadRootId } : {}),
+          ...(toolsOff ? { toolsDisabled: true } : {}) });
+        if (!lane.ok && (lane.errorCode === 'READ_ONLY_ENGINE_UNSUPPORTED' || lane.errorCode === 'CHAT_ONLY_ENGINE_UNSUPPORTED')) {
+          throw new ReadOnlyEngineUnsupportedError(threadRootId, lane.errorCode);
+        }
         if (!lane.ok && lane.errorCode === 'EFFORT_UNSUPPORTED') {
           if (!execution.mask_owner_id && member?.ownerActorId === ports.selfId && member.state === 'joined' && !isAssistant(member)) {
             run.unsupportedStartEffort = { roomId, botId: bot.id, sourceMessageId: execution.source_message_id,
@@ -1489,7 +1495,7 @@ export function createChatExecutionCore(ports: ChatExecutionCorePorts) {
       changed(s.room.id);
     } catch (error) {
       if (error instanceof ReadOnlyEngineUnsupportedError) {
-        await postCapabilityNotice(run, 'READ_ONLY_ENGINE_UNSUPPORTED', error.threadRootId);
+        await postCapabilityNotice(run, error.code, error.threadRootId);
         if (!run.plan) {
           await settleExecution(run, { sessionId: '', activeInputClientId: run.clientId, outcome: 'done', resultText: 'NO_REPLY' }, true);
           return;

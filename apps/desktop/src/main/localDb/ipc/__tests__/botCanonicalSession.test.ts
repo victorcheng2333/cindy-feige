@@ -2977,6 +2977,31 @@ describe('Bot canonical Session lifecycle', () => {
     }
   });
 
+  it('runs an Agy teammate for the owner but refuses read-only and chat-only guest turns before creating a session', async () => {
+    h.sqlite!.exec("CREATE TABLE bot_group_members(group_id TEXT, bot_id TEXT); INSERT INTO bot_group_members VALUES ('room','bot-1')");
+    const agy = { harness: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity', effort: 'high', fastMode: false };
+    h.sqlite!.prepare("UPDATE bot_profile_versions SET capabilities_json = ? WHERE bot_id = 'bot-1'")
+      .run(JSON.stringify({ ...agy, modelChain: [agy] }));
+    const sessionCount = () => (h.sqlite!.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n;
+    const before = sessionCount();
+    await expect(ensureBotGroupLaneSession({
+      botId: 'bot-1', groupId: 'room', title: 'Group RO', projectDir: '/development',
+      chatAccess: { mode: 'tools', revision: 2, guestPolicy: 'ro' },
+    })).resolves.toMatchObject({ ok: false, errorCode: 'READ_ONLY_ENGINE_UNSUPPORTED' });
+    await expect(ensureBotGroupLaneSession({
+      botId: 'bot-1', groupId: 'room', title: 'Group chat', chatAccess: { mode: 'chat', revision: 2 }, toolsDisabled: true,
+    })).resolves.toMatchObject({ ok: false, errorCode: 'CHAT_ONLY_ENGINE_UNSUPPORTED' });
+    expect(sessionCount()).toBe(before);
+
+    const ownerLane = await ensureBotGroupLaneSession({ botId: 'bot-1', groupId: 'room', title: 'Group', chatAccess: { mode: 'owner', revision: 1 } });
+    if (!ownerLane.ok) throw new Error(ownerLane.message);
+    expect(h.sqlite!.prepare('SELECT agent_kind, provider_id FROM sessions WHERE id = ?').get(ownerLane.sessionId))
+      .toEqual({ agent_kind: 'antigravity', provider_id: 'antigravity' });
+    await expect(ensureBotGroupLaneSession({
+      botId: 'bot-1', groupId: 'room', title: 'Group', chatAccess: { mode: 'owner', revision: 1 }, toolsDisabled: true,
+    })).resolves.toMatchObject({ ok: false, errorCode: 'CHAT_ONLY_ENGINE_UNSUPPORTED' });
+  });
+
   it('refuses a read-only guest lane on an engine that cannot open the project read-only, before creating a session', async () => {
     h.sqlite!.exec("CREATE TABLE bot_group_members(group_id TEXT, bot_id TEXT); INSERT INTO bot_group_members VALUES ('room','bot-1')");
     h.sqlite!.prepare("UPDATE bot_profile_versions SET capabilities_json = ? WHERE bot_id = 'bot-1'")
