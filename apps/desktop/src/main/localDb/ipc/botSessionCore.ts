@@ -25,7 +25,8 @@ export function botSessionPayload(row: OpenedSessionRow) {
 }
 
 export function botSessionAgentKind(config: { harness?: unknown }): 'cc' | 'codex' | 'pi' | 'antigravity' | 'acp' {
-  return config.harness === 'codex' || config.harness === 'pi' || config.harness === 'acp' ? config.harness : 'cc';
+  return config.harness === 'codex' || config.harness === 'pi' || config.harness === 'acp' || config.harness === 'antigravity'
+    ? config.harness : 'cc';
 }
 
 function defaultBotModelForConfig(config: Record<string, unknown>): string {

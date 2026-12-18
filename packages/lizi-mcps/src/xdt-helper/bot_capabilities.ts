@@ -114,7 +114,7 @@ export interface BotCapabilityCallbacks {
 export type TeammateCapabilityKind = "skill" | "mcp" | "toolset" | "feature";
 
 export interface AppDefaultModelRoute {
-  harness: 'claude' | 'codex' | 'pi' | 'acp'; providerId: string | null;
+  harness: 'claude' | 'codex' | 'pi' | 'acp' | 'antigravity'; providerId: string | null;
   model: string; effort: string; fastMode: boolean | 'ultrafast';
   agentDeviceId?: string | null;
   modelGroup?: string;

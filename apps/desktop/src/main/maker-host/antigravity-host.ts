@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, isolatedBotProfile, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { getUserDataDir } from '../userDataPath.js';
@@ -854,6 +854,9 @@ export function buildAntigravityAgent(
           allowedServerNames: memory.enabled
             ? ['cindy_helper', 'cindy', 'cindy_computer', 'cindy_memory']
             : ['cindy_helper', 'cindy', 'cindy_computer'],
+          ...(isolatedBotProfile(opts.botRuntimeProfile)?.mcpPolicy
+            ? { botMcpPolicy: isolatedBotProfile(opts.botRuntimeProfile)!.mcpPolicy }
+            : {}),
           mcpCallerKind: 'unknown',
           mcpCallerAttested: false,
         });

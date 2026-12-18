@@ -57,7 +57,7 @@ const mirror = (selectedRoute: CompanionModelRoute = route, requestId?: string) 
         effortByModel: {},
       }
     : {
-        selectedRoute: selectedRoute.harness === 'acp' ? undefined : selectedRoute,
+        selectedRoute: selectedRoute.harness === 'acp' || selectedRoute.harness === 'antigravity' ? undefined : selectedRoute,
         lastByVendor: {},
         fastModeByModel: {},
         effortByModel: {},

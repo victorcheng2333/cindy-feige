@@ -7,6 +7,7 @@ import {
   AgentStartupStoppedError,
   BaseAgent,
   TurnPermissionPolicyUnsupportedError,
+  isolatedBotProfile,
   type AgentDeps,
   type AgentSessionHandle,
   type SendOptions,
@@ -304,10 +305,11 @@ export class AntigravityAgent extends BaseAgent {
     let warmup: McpWarmup | undefined;
     let endpoint: ReturnType<typeof startAgyAcpProcess> | undefined;
     let releaseStoppedResources: Promise<void> | undefined;
-    let mode: PermissionMode = opts.permissionMode === 'plan' ? 'default' : opts.permissionMode ?? 'auto';
+    let mode: PermissionMode = opts.permissionMode === 'plan' || opts.permissionMode === 'ask'
+      ? 'default' : opts.permissionMode ?? 'auto';
     try {
       const hosted = opts.deviceHosted;
-      if (opts.remoteHostId || opts.reviewMode || opts.vendorOptions?.orcaRole || opts.botRuntimeProfile) {
+      if (opts.remoteHostId || opts.reviewMode || opts.vendorOptions?.orcaRole) {
         throw new Error('Agy requires an ordinary desktop task.');
       }
       if (hosted?.guest) {
@@ -345,16 +347,20 @@ export class AntigravityAgent extends BaseAgent {
             projectDirectory: opts.makerMemoryProjectDir,
           })
         : undefined;
-      const hostedRoster = hosted ? deviceHostedGhostRoster(hosted, opts.ghostRosterSnapshot, () => '') : '';
+      const isolatedBot = isolatedBotProfile(opts.botRuntimeProfile);
+      const hostedRoster = hosted && !isolatedBot ? deviceHostedGhostRoster(hosted, opts.ghostRosterSnapshot, () => '') : '';
       const systemPromptAppend = [
-        this.agyDeps.runtimeConfig.systemPrompt,
+        opts.botProfilePrompt,
+        isolatedBot ? undefined : this.agyDeps.runtimeConfig.systemPrompt,
         hosted && hostedMcp
           ? buildAntigravityRemoteInstructions(hosted, hostedMcp.serverNames, cwd)
           : this.agyDeps.localSystemPrompt,
+        opts.botProfileContextPrompt,
         memory?.rules,
         memory?.index,
         hostedRoster,
-        opts.userPrompt ?? (hosted ? undefined : this.agyDeps.runtimeConfig.userPrompt),
+        opts.botUserProfilePrompt,
+        isolatedBot ? undefined : opts.userPrompt ?? (hosted ? undefined : this.agyDeps.runtimeConfig.userPrompt),
       ].map(part => part?.trim()).filter(Boolean).join('\n\n');
 
       let extraDirs = [...(opts.extraDirs ?? [])];
@@ -426,12 +432,12 @@ export class AntigravityAgent extends BaseAgent {
       const marker = path.join(stateDir, 'cindy-acp-session-id');
       const saved = opts.resumeSessionId ? await readAcpIdentity(marker) : undefined;
       const resumeSessionId = saved === opts.resumeSessionId ? saved : undefined;
-      const sessionSkills = !hosted && !resumeSessionId
+      const sessionSkills = !hosted && !resumeSessionId && !isolatedBot
         ? await this.readSessionSkills(cwd, this.agyDeps.logger)
         : [];
       const skillBriefing = formatPluginEngineSkillList(sessionSkills);
       const skillCommandNames = collectPluginEngineSkillNames(sessionSkills);
-      const expandSlashInvocation = hosted || !this.agyDeps.listSessionSkills
+      const expandSlashInvocation = hosted || isolatedBot || !this.agyDeps.listSessionSkills
         ? undefined
         : (text: string) => expandPluginEngineSkillInvocation(
             text,
@@ -627,7 +633,8 @@ export class AntigravityAgent extends BaseAgent {
           await setModel(model, settings?.effort);
         },
         setEffort: effort => session.setEffort(effort),
-        setPermissionMode: async (permission: PermissionMode) => {
+        setPermissionMode: async (requested: PermissionMode) => {
+          const permission: PermissionMode = requested === 'ask' ? 'default' : requested;
           if (!isAntigravityPermissionMode(permission)) throw new Error('Unsupported Agy permission mode.');
           if (!liveCapabilities.permissionModes.some(option => option.id === permission)) {
             throw new Error('The ACP agent does not offer the selected permission mode.');

@@ -39,7 +39,7 @@ function referencedNames(raw: unknown, ids: string[] | undefined): Record<string
   }
   return Object.keys(names).length ? names : undefined;
 }
-const portableRoute = (route: BotModelRoute) => !route.agentDeviceId;
+const portableRoute = (route: BotModelRoute) => !route.agentDeviceId && route.harness !== 'antigravity';
 const withoutModelGroup = ({ modelGroup: _group, ...route }: BotModelRoute): BotModelRoute => route;
 function carriedTaskModel(value: unknown): BotModelRoute | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;

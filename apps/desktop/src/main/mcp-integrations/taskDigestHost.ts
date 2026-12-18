@@ -157,13 +157,13 @@ function routeFromProfile(
   };
 }
 
-type BuiltinBotHarness = Exclude<BotHarness, 'acp'>;
+type BuiltinBotHarness = Exclude<BotHarness, 'acp' | 'antigravity'>;
 const toBotHarness = (harness: TaskDigestRoute['harness']): BuiltinBotHarness => (harness === 'claude-code' ? 'claude' : harness);
 const toDigestHarness = (harness: BuiltinBotHarness): TaskDigestRoute['harness'] => (harness === 'claude' ? 'claude-code' : harness);
 const toAgentKind = (harness: BuiltinBotHarness): AgentKind => (harness === 'claude' ? 'claude-code' : harness);
 
 function verifiedRouteWindow(harness: BotHarness, model: string, providerId: string | null): number | null {
-  if (harness === 'acp') return null;
+  if (harness === 'acp' || harness === 'antigravity') return null;
   const catalog = getActiveCatalog();
   return lookupVerifiedContextWindow(
     (agentKind, modelId, pid) => resolveConfiguredContextWindow(catalog, agentKind as AgentKind, pid, modelId),
@@ -396,7 +396,7 @@ export function createDesktopTaskDigestDeps(host: DesktopTaskDigestHost): TaskDi
           currentContextWindow: usage.contextWindow ?? verifiedRouteWindow(harness, current.model, current.provider_id),
           windowOf: (candidate) => verifiedRouteWindow(candidate.harness, candidate.model, candidate.providerId),
         });
-        return next && next.harness !== 'acp'
+        return next && next.harness !== 'acp' && next.harness !== 'antigravity'
           ? {
               harness: toDigestHarness(next.harness),
               model: next.model,

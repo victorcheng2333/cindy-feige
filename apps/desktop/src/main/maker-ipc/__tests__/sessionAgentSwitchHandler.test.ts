@@ -122,8 +122,21 @@ describe('Antigravity model selection', () => {
     const asking = makeDeps({ getSessionRow: async () => makeRow({ source: 'plugin', permissionMode: 'ask' }) });
     await expect(performSessionAgentSwitch(asking.deps, selection)).resolves.toMatchObject({ switched: true });
     expect(asking.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({ agentKind: 'antigravity', permissionMode: 'default' }));
-    const bot = makeDeps({ getSessionRow: async () => makeRow({ source: 'bot', permissionMode: 'auto' }) });
-    await expect(performSessionAgentSwitch(bot.deps, selection)).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+    const im = makeDeps({ getSessionRow: async () => makeRow({ source: 'im', permissionMode: 'auto' }) });
+    await expect(performSessionAgentSwitch(im.deps, selection)).rejects.toThrow('UNSUPPORTED_CAPABILITY');
+  });
+
+  it('moves a teammate conversation to agy, keeping its ask-first permission; team leads stay refused', async () => {
+    const asking = makeDeps({ getSessionRow: async () => makeRow({ source: 'bot', permissionMode: 'ask' }) });
+    await expect(performSessionAgentSwitch(asking.deps, selection)).resolves.toMatchObject({ switched: true });
+    const askingPatch = vi.mocked(asking.deps.applyAgentSwitchToDb).mock.calls[0]?.[1];
+    expect(askingPatch).toMatchObject({ agentKind: 'antigravity', providerId: 'antigravity' });
+    expect(askingPatch).not.toHaveProperty('permissionMode');
+    const plain = makeDeps({ getSessionRow: async () => makeRow({ source: 'desktop', permissionMode: 'ask' }) });
+    await expect(performSessionAgentSwitch(plain.deps, selection)).resolves.toMatchObject({ switched: true });
+    expect(vi.mocked(plain.deps.applyAgentSwitchToDb).mock.calls[0]?.[1]).toMatchObject({ permissionMode: 'auto' });
+    const lead = makeDeps({ getSessionRow: async () => makeRow({ source: 'bot', orcaRemoteLead: '{"leadSessionId":"lead-1"}' }) });
+    await expect(performSessionAgentSwitch(lead.deps, selection)).rejects.toThrow('UNSUPPORTED_CAPABILITY');
   });
 
   it('supports same-account remote Agy destinations while moving shared-provider tasks home', async () => {

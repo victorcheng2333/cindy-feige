@@ -22309,7 +22309,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
     const agents = getPluginModelPickerAgents();
     const bot = await readBotFallbackCandidate(sessionId, current, sessionId, route =>
       !route.agentDeviceId && !!route.providerId && !scheduledBillingHold(route.providerId) &&
-      route.harness !== 'acp' && isPluginModelPickerRouteAvailable({
+      route.harness !== 'acp' && route.harness !== 'antigravity' && isPluginModelPickerRouteAvailable({
         agentKind: route.harness === 'claude' ? 'cc' : route.harness,
         model: route.model, providerId: route.providerId, effort: route.effort, fastMode: route.fastMode,
       }, views, agents));

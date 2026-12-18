@@ -6,6 +6,7 @@ import { SettingsRow } from '@/components/ui/settings-rows';
 import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
 import type { AgentKind } from '@/hooks/useAgentCapabilities';
 import { useSelectableDevices } from '@/hooks/useControllableDevices';
+import { useAvailableAgents } from '@/hooks/useAvailableAgents';
 import { useDeviceProviders } from '@/hooks/useDeviceProviders';
 import {
   findPluginEngine,
@@ -41,15 +42,17 @@ import { isProviderShareAgentDeviceId } from '../../../shared/providerShare';
 import { useBotTranslation } from './botPronounContext';
 import { ResetGroupButton } from '@/components/ui/reset-buttons';
 
-function vendorFor(harness: BotHarness): 'cc' | 'codex' | 'pi' {
+type BotVendor = 'cc' | 'codex' | 'pi' | 'antigravity';
+
+function vendorFor(harness: BotHarness): BotVendor {
   return harness === 'claude' ? 'cc' : harness === 'acp' ? 'pi' : harness;
 }
 
-function harnessFor(vendor: 'cc' | 'codex' | 'pi' | 'acp'): BotHarness {
+function harnessFor(vendor: BotVendor | 'acp'): BotHarness {
   return vendor === 'cc' ? 'claude' : vendor;
 }
 
-function agentKindFor(vendor: 'cc' | 'codex' | 'pi'): AgentKind {
+function agentKindFor(vendor: BotVendor): AgentKind {
   return vendor === 'cc' ? 'claude-code' : vendor;
 }
 
@@ -90,8 +93,14 @@ export function BotModelChainEditor({
   const onChange = (next: BotModelRoute[]) => {
     if (!disabled) onValueChange(next);
   };
-  const visibleVendors = (['pi', 'codex', 'cc'] as const)
-    .filter((vendor) => !hiddenVendors.includes(vendor));
+  const agyAllowed = !remote && !deviceId && !hiddenVendors.includes('antigravity');
+  const { availableVendors } = useAvailableAgents(undefined, agyAllowed);
+  const agyAvailable = agyAllowed
+    && (availableVendors.has('antigravity') || routes.some((route) => route.harness === 'antigravity'));
+  const visibleVendors: BotVendor[] = [
+    ...(['pi', 'codex', 'cc'] as const).filter((vendor) => !hiddenVendors.includes(vendor)),
+    ...(agyAvailable ? ['antigravity' as const] : []),
+  ];
   const unifiedAgents = visibleVendors.map(agentKindFor);
   const selfDeviceId = useOptionalAuthDeviceId();
   const { devices: selectableDevices } = useSelectableDevices();
@@ -342,10 +351,13 @@ export function BotModelChainEditor({
             onSelectMerged: selectPluginModel,
           } : undefined}
           onUnifiedSelect={(selection) => {
-            if (selection.engine === 'antigravity' || !visibleVendors.includes(selection.engine)) return false;
+            if (!visibleVendors.includes(selection.engine)) return false;
+            const agy = selection.engine === 'antigravity';
+            if (agy && selection.agentDevice) return false;
             const patch: Partial<BotModelRoute> = {
               harness: harnessFor(selection.engine),
-              ...(route.agentDeviceId || selection.agentDevice ? { agentDeviceId: selection.agentDevice?.deviceId ?? null } : {}),
+              ...(agy ? { agentDeviceId: undefined }
+                : route.agentDeviceId || selection.agentDevice ? { agentDeviceId: selection.agentDevice?.deviceId ?? null } : {}),
               providerId: selection.providerId,
               model: selection.modelId,
               effort: selection.effort ?? '',

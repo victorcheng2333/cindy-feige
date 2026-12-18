@@ -57,7 +57,7 @@ export interface GroupBotProjectOption {
 }
 
 export interface GroupBotProfileFallback {
-  agentKind: GroupBotModelAgentKind;
+  agentKind: GroupBotModelAgentKind | 'antigravity';
   model: string;
   providerId?: string | null;
   agentDeviceId?: string | null;
@@ -72,7 +72,8 @@ export function extractGroupBotProfileFallback(capabilities: unknown): GroupBotP
     : null;
   const source = primary ?? caps;
   const harness = source.harness;
-  const agentKind: GroupBotModelAgentKind = harness === 'codex' || harness === 'pi' || harness === 'acp' ? harness : 'claude-code';
+  const agentKind: GroupBotProfileFallback['agentKind'] = harness === 'codex' || harness === 'pi' || harness === 'acp' || harness === 'antigravity'
+    ? harness : 'claude-code';
   return {
     agentKind,
     model: typeof source.model === 'string' ? source.model : '',

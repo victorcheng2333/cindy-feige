@@ -187,6 +187,51 @@ describe('Agy ACP-only sessions', () => {
     });
   });
 
+  it('runs a teammate with its own persona and memory, without the owner\'s instructions, asking before actions', async () => {
+    const botRuntimeProfile = {
+      botId: 'bot-1', profileVersion: 3,
+      skillPolicy: { mode: 'allowlist', configured: [], catalog: [] },
+      mcpPolicy: { mode: 'allowlist', configured: [], catalog: [] },
+      toolsetPolicy: { mode: 'allowlist', configured: [], catalog: [] },
+    } as unknown as NonNullable<StartSessionOptions['botRuntimeProfile']>;
+    const teammate = {
+      botRuntimeProfile,
+      botProfilePrompt: 'Teammate persona',
+      botProfileContextPrompt: 'Teammate context',
+      botUserProfilePrompt: 'About the owner',
+      makerMemoryIndexSnapshot: 'Teammate memory index',
+      userPrompt: 'Owner personal instructions',
+      permissionMode: 'ask' as const,
+    };
+    await withAgy(async start => {
+      const isolated = new AgyProcess('teammate');
+      const handle = await start(teammate);
+      const append = (isolated.requests.find(request => request.method === 'session/new')?.params._meta as
+        { antigravity: { systemPrompt: { append: string } } }).antigravity.systemPrompt.append;
+      expect(append).toBe('Teammate persona\n\nFixture local shell notes\n\nTeammate context\n\nAbout the owner');
+      expect(handle.initialPermissionMode).toBe('default');
+      await handle.setPermissionMode?.('ask');
+      expect((await sendTurn(handle)).at(-1)).toMatchObject({ type: 'done' });
+
+      const project = new AgyProcess('teammate-project');
+      await start({ ...teammate, botRuntimeProfile: { ...botRuntimeProfile, projectContext: true } });
+      expect(project.requests.find(request => request.method === 'session/new')?.params._meta).toEqual({
+        antigravity: { systemPrompt: { append: [
+          'Teammate persona', 'Fixture product instructions', 'Fixture local shell notes', 'Teammate context',
+          'About the owner', 'Owner personal instructions',
+        ].join('\n\n') } },
+      });
+    });
+  });
+
+  it('still refuses review, team and SSH tasks', async () => {
+    await withAgy(async start => {
+      await expect(start({ reviewMode: true } as Partial<StartSessionOptions>)).rejects.toThrow('ordinary desktop task');
+      await expect(start({ vendorOptions: { orcaRole: 'worker' } })).rejects.toThrow('ordinary desktop task');
+      await expect(start({ remoteHostId: 'ssh-1' })).rejects.toThrow('ordinary desktop task');
+    });
+  });
+
   it('keeps Auto via Cindy review when Agy only advertises Default', async () => {
     await withAgy(async start => {
       const child = new AgyProcess('fixed-model', 'Ready', false, {

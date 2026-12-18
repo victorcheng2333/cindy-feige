@@ -1,4 +1,4 @@
-import { serializeModelRoutes } from '@cindy/maker-shared/model-route';
+import { normalizeCompanionModelRouteExceptAgy, normalizeModelRoute, serializeModelRoutes } from '@cindy/maker-shared/model-route';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -6,6 +6,7 @@ import {
   nextBotModelRoute,
   normalizeBotModelChain,
   normalizeBotProfileModelChain,
+  parseRemoteBotModelChain,
   primaryBotModelRoute,
   selectBotFallbackRoute,
 } from '../botModelChain';
@@ -212,4 +213,32 @@ it('round-trips host, remote and shared plugin models and rejects damaged source
   expect(normalizeBotModelChain([
     { ...plugin, harness: 'claude' }, { ...plugin, providerId: 'source' },
   ])).toEqual([]);
+});
+
+describe('Agy as a teammate model', () => {
+  const agy = { harness: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity', effort: 'high', fastMode: true };
+
+  it('keeps a local Agy route with its own model source and turns off fast mode', () => {
+    expect(normalizeBotModelChain([agy])).toEqual([{ ...agy, fastMode: false }]);
+    expect(normalizeBotModelChain([{ ...agy, providerId: 'antigravity-a1b2c3d4' }])[0]).toMatchObject({
+      harness: 'antigravity', providerId: 'antigravity-a1b2c3d4',
+    });
+    expect(normalizeBotProfileModelChain({ modelChain: [agy] })).toMatchObject({ harness: 'antigravity', model: 'gemini-4-neon' });
+    expect(parseRemoteBotModelChain([agy])).toEqual([{ ...agy, fastMode: false }]);
+  });
+
+  it('rejects Agy on another computer, without its own source, or disguised as another engine', () => {
+    expect(normalizeBotModelChain([{ ...agy, agentDeviceId: 'other-mac' }])).toEqual([]);
+    expect(normalizeBotModelChain([{ ...agy, providerId: null }])).toEqual([]);
+    expect(normalizeBotModelChain([{ ...agy, providerId: 'openai' }])).toEqual([]);
+    expect(normalizeBotModelChain([{ ...agy, harness: 'claude' }])).toEqual([]);
+    expect(normalizeBotModelChain([{ ...agy, harness: 'codex', providerId: 'antigravity-a1b2c3d4' }])).toEqual([]);
+    expect(normalizeBotModelChain(JSON.parse(serializeModelRoutes([{ ...agy, fastMode: false, agentDeviceId: 'other-mac' } as never])))).toEqual([]);
+  });
+
+  it('leaves new-task and app defaults without Agy', () => {
+    expect(normalizeModelRoute(agy)).toBeNull();
+    expect(normalizeCompanionModelRouteExceptAgy(agy)).toBeNull();
+    expect(normalizeCompanionModelRouteExceptAgy({ ...agy, harness: 'codex', providerId: 'openai' })).toMatchObject({ harness: 'codex' });
+  });
 });

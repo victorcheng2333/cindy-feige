@@ -1,3 +1,5 @@
+import { isBuiltinAgyProviderId } from './branding.js';
+
 const ACP_PLUGIN_PROVIDER_PREFIX = 'acp-plugin:';
 
 function isPluginEngineProviderId(value: unknown): value is string {
@@ -17,7 +19,9 @@ export interface ModelRoute {
   modelGroup?: string;
 }
 
-export type CompanionModelRoute = ModelRoute | (Omit<ModelRoute, 'harness'> & { harness: 'acp' });
+export type CompanionModelRoute = ModelRoute
+  | (Omit<ModelRoute, 'harness'> & { harness: 'acp' })
+  | (Omit<ModelRoute, 'harness'> & { harness: 'antigravity' });
 
 const MODEL_GROUP_ID_MAX = 64;
 
@@ -29,13 +33,19 @@ function modelGroupId(value: unknown): string | null {
 
 export function normalizeModelRoute(value: unknown): ModelRoute | null {
   const route = normalizeCompanionModelRoute(value);
-  return route?.harness === 'acp' ? null : route;
+  return route?.harness === 'acp' || route?.harness === 'antigravity' ? null : route;
+}
+
+export type CompanionModelRouteExceptAgy = Exclude<CompanionModelRoute, { harness: 'antigravity' }>;
+
+export function normalizeCompanionModelRouteExceptAgy(value: unknown): CompanionModelRouteExceptAgy | null {
+  const route = normalizeCompanionModelRoute(value);
+  return route && route.harness !== 'antigravity' ? route : null;
 }
 
 export function normalizeCompanionModelRoute(value: unknown): CompanionModelRoute | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   let record = value as Record<string, unknown>;
-  if (record.harness === 'antigravity') return null;
   if (typeof record.providerId === 'string' && record.providerId.startsWith(REMOTE_SOURCE_PREFIX)) {
     try {
       const source: unknown = JSON.parse(record.providerId.slice(REMOTE_SOURCE_PREFIX.length));
@@ -63,7 +73,18 @@ export function normalizeCompanionModelRoute(value: unknown): CompanionModelRout
       ...(modelGroup ? { modelGroup } : {}),
     };
   }
-  if (providerId?.startsWith(ACP_PLUGIN_PROVIDER_PREFIX)) return null;
+  if (record.harness === 'antigravity') {
+    if (!isBuiltinAgyProviderId(providerId) || agentDeviceId) return null;
+    return {
+      harness: 'antigravity',
+      model: record.model.trim(),
+      providerId,
+      effort: typeof record.effort === 'string' ? record.effort : '',
+      fastMode: false,
+      ...(modelGroup ? { modelGroup } : {}),
+    };
+  }
+  if (providerId?.startsWith(ACP_PLUGIN_PROVIDER_PREFIX) || isBuiltinAgyProviderId(providerId)) return null;
   return {
     harness: record.harness === 'codex' || record.harness === 'pi' ? record.harness : 'claude',
     model: record.model.trim(),

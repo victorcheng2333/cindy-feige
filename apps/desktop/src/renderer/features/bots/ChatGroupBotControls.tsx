@@ -60,6 +60,12 @@ function baseNameOf(dir: string | null | undefined): string {
 
 export type ChatGroupBotProfileFallback = GroupBotProfileFallback;
 
+type OverridableProfileFallback = GroupBotProfileFallback & { agentKind: GroupBotModelAgentKind };
+
+function overridableProfileFallback(profile: GroupBotProfileFallback | undefined): OverridableProfileFallback | undefined {
+  return profile && profile.agentKind !== 'antigravity' ? profile as OverridableProfileFallback : undefined;
+}
+
 export interface ChatGroupBotRemoteTarget {
   deviceId: string;
   botId?: string;
@@ -97,7 +103,7 @@ export function ChatGroupBotControls({
   const [memberQuery, setMemberQuery] = useState('');
   const [optimisticAccess, setOptimisticAccess] = useState<'none' | 'chat' | 'tools' | null>(null);
 
-  const effectiveBotProfile = botProfile ?? view?.botProfile;
+  const effectiveBotProfile = overridableProfileFallback(botProfile ?? view?.botProfile);
   const modelDeviceId = (view?.settings.modelRoute ?? effectiveBotProfile)?.agentDeviceId ?? null;
   const routeDevices = useModelRouteDevices({ controlledDeviceId: remoteDeviceId, leadAgentDeviceId: modelDeviceId });
   const pickerAgentKind = (view?.settings.modelRoute?.agentKind ?? effectiveBotProfile?.agentKind ?? 'claude-code');

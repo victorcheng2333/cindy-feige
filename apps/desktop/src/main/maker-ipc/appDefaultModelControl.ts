@@ -790,6 +790,7 @@ export async function resolveAvailableTaskModels(routes: readonly BotModelRoute[
       if (route.effort && (!isPluginEngineEffort(route.effort) || !offered?.efforts?.includes(route.effort))) return null;
       return route;
     }
+    if (route.harness === 'antigravity') return null;
     if (route.agentDeviceId) {
       const { readRemoteProviderRoute } = await import('../remote-agent/controller/deviceCatalog.desktop.js');
       const assertOwner = () => {

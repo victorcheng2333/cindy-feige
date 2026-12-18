@@ -178,6 +178,30 @@ describe('BotModelChainEditor', () => {
     });
   });
 
+  it('offers Agy only when this computer has it, and saves an Agy route that stays on this computer', () => {
+    const onChange = vi.fn();
+    render(<BotModelChainEditor value={[primary]} onChange={onChange} />);
+    expect(modelSelectorProps.mock.lastCall?.[0].unifiedAgents).toEqual(['pi', 'codex', 'claude-code']);
+    cleanup();
+    roster.availableVendors = new Set(['cc', 'codex', 'pi', 'antigravity']);
+    render(<BotModelChainEditor value={[{ ...primary, agentDeviceId: 'other-mac' }]} onChange={onChange} />);
+    const props = modelSelectorProps.mock.lastCall?.[0];
+    expect(props.unifiedAgents).toEqual(['pi', 'codex', 'claude-code', 'antigravity']);
+    expect(props.onUnifiedSelect({ providerId: 'antigravity', modelId: 'gemini-4-neon', effort: 'high', engine: 'antigravity',
+      fast: false, favoriteUid: null, agentDevice: { deviceId: 'other-mac' } })).toBe(false);
+    expect(props.onUnifiedSelect({ providerId: 'antigravity', modelId: 'gemini-4-neon', effort: 'high', engine: 'antigravity',
+      fast: false, favoriteUid: null })).toBe(true);
+    const saved = onChange.mock.lastCall?.[0]?.[0];
+    expect(saved).toMatchObject({ harness: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon', effort: 'high' });
+    expect(saved?.agentDeviceId).toBeUndefined();
+  });
+
+  it('keeps Agy out of remote teammate settings', () => {
+    roster.availableVendors = new Set(['cc', 'codex', 'pi', 'antigravity']);
+    render(<BotModelChainEditor value={[primary]} onChange={vi.fn()} deviceId="remote-host" />);
+    expect(modelSelectorProps.mock.lastCall?.[0].unifiedAgents).not.toContain('antigravity');
+  });
+
   it('blocks picker callbacks and the restore-default control when disabled', () => {
     const route = { harness: 'codex' as const, model: 'saved-model', providerId: 'openai', effort: '', fastMode: false };
     const onChange = vi.fn();

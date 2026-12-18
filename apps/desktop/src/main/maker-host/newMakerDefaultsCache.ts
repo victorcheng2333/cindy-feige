@@ -13,7 +13,7 @@ import {
   type PluginEnginePermissionModeId,
 } from '../../shared/pluginEngines.js';
 import { isSharedPermissionMode, resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
-import { normalizeCompanionModelRoute, type CompanionModelRoute, type ModelRoute } from '@cindy/maker-shared/model-route';
+import { normalizeCompanionModelRouteExceptAgy, type CompanionModelRouteExceptAgy, type ModelRoute } from '@cindy/maker-shared/model-route';
 import { EMPTY_APP_DEFAULT_MODEL_OVERLAY, type AppDefaultModelOverlay } from '../../shared/appDefaultModelSelection.js';
 import { isDataOwnerPushStamp, type DataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import { sanitizeAgentDeviceId } from '../../shared/agentDeviceId.js';
@@ -54,7 +54,7 @@ export interface NewMakerDraftSnapshot {
   providerModelMemory?: ProviderModelMemorySnapshot;
   agentDeviceModelMemory?: Record<string, ProviderModelMemorySnapshot>;
   selectedRoute?: ModelRoute;
-  selectedAppDefaultRoute?: CompanionModelRoute;
+  selectedAppDefaultRoute?: CompanionModelRouteExceptAgy;
   selectedOverlay?: AppDefaultModelOverlay;
   selectedModelGroup?: ModelGroupSelection;
   permissionMode?: string;
@@ -113,8 +113,8 @@ export function syncNewMakerDraftCache(
     || p.ownerStamp.ownerGeneration !== activeOwner.ownerGeneration) return false;
   const record = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value);
   if (!record(p.lastByVendor) || !record(p.fastModeByModel) || !record(p.effortByModel)) return false;
-  const route = normalizeCompanionModelRoute(p.selectedRoute);
-  const appDefaultRoute = normalizeCompanionModelRoute(p.selectedAppDefaultRoute);
+  const route = normalizeCompanionModelRouteExceptAgy(p.selectedRoute);
+  const appDefaultRoute = normalizeCompanionModelRouteExceptAgy(p.selectedAppDefaultRoute);
   const rawOverlay = record(p.selectedOverlay) ? (p.selectedOverlay as unknown as Record<string, unknown>) : null;
   const rawPluginModel = rawOverlay && record(rawOverlay.pluginModel)
     ? (rawOverlay.pluginModel as Record<string, unknown>)
@@ -316,7 +316,7 @@ export function sanitizeRemoteSelectedPluginEngine(
 }
 
 function selectedAgentKindFromRoute(
-  route: CompanionModelRoute | undefined,
+  route: CompanionModelRouteExceptAgy | undefined,
 ): RemoteNewMakerDefaults['selectedAgentKind'] {
   if (route?.harness === 'claude') return 'claude-code';
   if (route?.harness === 'codex' || route?.harness === 'pi') return route.harness;
@@ -412,7 +412,7 @@ export function getSelectedNewMakerRoute(ownerScope: string): ModelRoute | undef
   return selectedRouteOwner === ownerScope ? cache?.selectedRoute : undefined;
 }
 
-export function getSelectedAppDefaultRoute(ownerScope: string): CompanionModelRoute | undefined {
+export function getSelectedAppDefaultRoute(ownerScope: string): CompanionModelRouteExceptAgy | undefined {
   if (selectedRouteOwner !== ownerScope || !cache) return undefined;
   if (cache.selectedAppDefaultRoute) return cache.selectedAppDefaultRoute;
   const plugin = cache.selectedPluginEngine;

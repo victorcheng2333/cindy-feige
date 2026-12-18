@@ -25,6 +25,14 @@ describe('portable companion capabilities', () => {
     expect(companionCapabilitiesPatch({ mcpServers: ['a'], mcpServerNames: { a: 'Wiki' } })).toMatchObject({ mcpServers: ['a'], mcpServerNames: { a: 'Wiki' } });
   });
 
+  it('keeps an Agy model on this computer only: never uploaded, and dropped from what another computer sends', () => {
+    const agy = { harness: 'antigravity' as const, model: 'gemini-4-neon', providerId: 'antigravity', effort: '', fastMode: false };
+    expect(portableCompanionCapabilities({}, [agy]).modelChain).toBeUndefined();
+    expect(portableCompanionCapabilities({}, [agy, route('m1')]).modelChain).toEqual([route('m1')]);
+    expect(parseCompanionCapabilities({ modelChain: [agy] })?.modelChain).toBeUndefined();
+    expect(companionCapabilitiesPatch({})).not.toHaveProperty('modelChain');
+  });
+
   it('carries only the model chain the owner chose, without routes that run on another computer', () => {
     const chosen = [route('m1'), route('m2', { agentDeviceId: 'phone-1' })];
     expect(portableCompanionCapabilities({}, chosen).modelChain).toEqual([route('m1')]);
