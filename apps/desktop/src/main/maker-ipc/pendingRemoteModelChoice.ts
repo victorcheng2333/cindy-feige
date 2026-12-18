@@ -8,7 +8,7 @@ export function sanitizePendingManualModelChoice(raw: unknown): PendingAgentSwit
   const value = raw as Record<string, unknown>;
   const { targetAgentKind, targetAgentDeviceId, model, providerId, effort, fastMode, thinking, confirmedContextWindow } = value;
   if (targetAgentKind !== 'claude-code' && targetAgentKind !== 'codex' &&
-      targetAgentKind !== 'pi' && targetAgentKind !== 'acp') return;
+      targetAgentKind !== 'pi' && targetAgentKind !== 'antigravity' && targetAgentKind !== 'acp') return;
   if (!id(model) || (providerId !== null && providerId !== undefined && !id(providerId))) return;
   if (targetAgentDeviceId !== null &&
     (typeof targetAgentDeviceId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(targetAgentDeviceId))) return;

@@ -1,6 +1,7 @@
 import { removeAntigravityTaskState } from '../maker-host/antigravity-state.js';
 import { antigravityModelDiscoveryFailure, readAntigravityConnection, readAntigravityCliState, readAntigravityCliVersion, updateAntigravityCli } from '../maker-host/antigravity-host.js';
-import { agyAccountSourceModelDiscoveryFailure, readAgyAccountSourceConnection } from '../maker-host/antigravity-accounts.js';
+import { agyAccountSourceModelDiscoveryFailure, isAgyPoolAlias, readAgyAccountSourceConnection } from '../maker-host/antigravity-accounts.js';
+import { awaitAgyStoredModelDiscovery } from '../maker-host/agyStoredModelReadiness.js';
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { assertAntigravityTaskCreationAllowed, isSameAccountTaskController } from '../localDb/ipc/antigravityTaskCreation.js';
 import { retireClaudeAccount, finalizeDeletedClaudeAccount, readClaudeAccountRecord, claudeAccountHome } from '../maker-host/claude-account-auth.js';
@@ -14060,10 +14061,17 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         : sessionId ? await readSessionAgentDeviceId(sessionId) : null;
       return agentDeviceId ? undefined : assertModelRouteUsable(agent, model, providerId, remoteHostId);
     },
-    assertStoredLocalModelAvailable: async (agent, model, providerId) => assertStoredLocalModelAvailable(
-      await getDesktopProviderService().listProviders({ allowSideEffects: false, catalog: getActiveCatalog() }),
-      agent, model, providerId,
-    ),
+    assertStoredLocalModelAvailable: async (agent, model, providerId) => {
+      await awaitAgyStoredModelDiscovery({
+        readMainConnection: readAntigravityConnection,
+        readAccountSourceConnection: readAgyAccountSourceConnection,
+        isPoolAlias: isAgyPoolAlias,
+      }, agent, providerId);
+      return assertStoredLocalModelAvailable(
+        await getDesktopProviderService().listProviders({ allowSideEffects: false, catalog: getActiveCatalog() }),
+        agent, model, providerId,
+      );
+    },
     assertAgentDeviceRouteUsable,
     describeAgentDevice,
     assertAntigravityHandoffDirectories: async (sessionId) => {

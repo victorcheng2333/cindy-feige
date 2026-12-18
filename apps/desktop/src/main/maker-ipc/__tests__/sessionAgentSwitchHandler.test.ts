@@ -336,6 +336,31 @@ describe('persistent local manual model choices', () => {
     expect(cold.get('s1')).toMatchObject({ preparation: 'failed' });
     expect(await store.read('s1')).toMatchObject({ choice: { kind: 'manual' } });
   });
+
+  it.each(['antigravity', 'antigravity-a1b2c3d4'])('keeps a local Agy switch across restart and lands it on the next send (%s)', async providerId => {
+    const store = testModelChoiceStore(() => 'owner');
+    const agy = { ...validParams, targetAgentKind: 'antigravity', model: 'gemini-4-neon', providerId };
+    const { deps } = makeDeps({ pendingSwitches: createPendingAgentSwitchRegistry(store),
+      getSessionRow: async () => makeRow({ agentKind: 'cc', agentDeviceId: null }),
+    });
+    await expect(performSessionAgentSwitch(deps, agy)).resolves.toMatchObject({ switched: false });
+    expect(await store.read('s1')).toMatchObject({ choice: { kind: 'manual', intent: {
+      targetAgentDeviceId: null, targetAgentKind: 'antigravity', model: 'gemini-4-neon', providerId,
+    } } });
+    expect(deps.applyAgentSwitchToDb).not.toHaveBeenCalled();
+
+    const assertStoredLocalModelAvailable = vi.fn(async () => undefined);
+    const cold = createPendingAgentSwitchRegistry(store);
+    const restarted = { ...deps, pendingSwitches: cold, assertStoredLocalModelAvailable };
+    await expect(restarted.pendingSwitches.restore!('s1')).resolves.toBeUndefined();
+    expect(cold.get('s1')).toMatchObject({ targetAgentKind: 'antigravity', model: 'gemini-4-neon', providerId });
+    await applyPendingAgentSwitchIfIdle(restarted, 's1');
+    expect(assertStoredLocalModelAvailable).toHaveBeenCalledExactlyOnceWith('antigravity', 'gemini-4-neon', providerId);
+    expect(deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({
+      agentKind: 'antigravity', model: 'gemini-4-neon', providerId, sdkSessionId: null,
+    }), expect.objectContaining({ binding: null, expected: expect.stringContaining('"targetAgentKind":"antigravity"') }));
+    expect(await store.read('s1')).toBeNull();
+  });
 });
 
 it.each(['same-computer-new-model', 'another-computer', 'canceled'] as const)(
