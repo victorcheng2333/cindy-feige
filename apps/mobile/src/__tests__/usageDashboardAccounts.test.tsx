@@ -19,6 +19,7 @@ const moneyDisplay = vi.hoisted(() => ({ currency: 'original' as 'original' | 'U
 vi.mock('@/settings/moneyDisplayPreferences', () => ({
   useMoneyDisplayPreferences: () => moneyDisplay,
 }));
+vi.mock('@/components/MobilePrimitives', () => ({ MainWindowOptionButton: ({ label }: { label: string }) => <button>{label}</button> }));
 vi.mock('@/session/MobileProviderMark', () => ({
   MobileProviderMark: ({ logoKind }: { logoKind?: string }) =>
     logoKind ? <u data-logo-kind={logoKind} /> : null,
@@ -42,6 +43,7 @@ vi.mock('lucide-react-native', () => ({ ChevronRight: () => null }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }));
 vi.mock('@/components/AppText', () => ({ Text: ({ children }: { children?: ReactNode }) => <span>{children}</span> }));
 vi.mock('react-native', () => ({
+  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   View: ({ children, style, accessibilityLabel }: { children?: ReactNode; style?: { backgroundColor?: string }; accessibilityLabel?: string }) =>
     <div data-fill={style?.backgroundColor} aria-label={accessibilityLabel}>{children}</div>,
   Pressable: ({ children }: { children?: ReactNode }) => <button>{children}</button>,
@@ -66,6 +68,19 @@ function render(membershipKind: string, sources: Source[]) {
 }
 
 describe('usage overview for different account types', () => {
+  it('limits the drawer preview after grouping and keeps the original account list for All models', () => {
+    const accounts = Array.from({ length: 5 }, (_, i) => ({ ...subscription, id: String(i), name: 'Plan ' + i }));
+    const snapshot = snapshotOf(accounts, { routing: { defaultScope: 'merged', allModelsLabel: 'All models',
+      scopes: [{ id: 'merged', label: 'Providers', sources: [{ ...subscription, accountCount: 5 }] }] } });
+    sync.state = { kind: 'snapshot', snapshot, deviceName: 'Studio' };
+    const drawer = () => renderToStaticMarkup(<DrawerUsage onOpen={() => {}} />);
+    expect(drawer()).toContain('×5');
+    expect(drawer()).not.toMatch(/Plan 0|\+1/);
+    snapshot.routing!.defaultScope = 'all';
+    expect(drawer()).toContain('Plan 0');
+    expect(drawer()).toContain('+1');
+  });
+
   it('shows a plan without inventing an account balance', () => {
     const html = render('personal', [subscription]);
     expect(new DOMParser().parseFromString(html, 'text/html').body.textContent).toContain('68%');

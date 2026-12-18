@@ -3,7 +3,7 @@ import { ModelSpeedIcon } from "./ModelSpeedIcon";
 import { ModelQuotaBar } from "./ModelQuotaBar";
 import { QuotaLeftPie } from "./QuotaLeftPie";
 import { quickSpeedFast, quickSpeedOf, subtitleWithoutEffort } from "./modelQuickConfig";
-import { ErrorNotice } from "@/components/ErrorNotice";
+import { ErrorNotice, ErrorNoticeAction } from "@/components/ErrorNotice";
 import type { ReactNode } from "react";
 import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
@@ -579,6 +579,11 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
     if ((p.query?.length ?? 0) > 0) cancelInitialScroll();
     modelListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, [p.query, p.filter, activeSubTab, p.browsingAgent]);
+  useEffect(() => {
+    if (!p.error || p.errorDisclosure?.expanded) return;
+    cancelInitialScroll();
+    modelListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [p.error, p.errorDisclosure?.expanded]);
   const scrollToSelected = () => {
     const targetIndex = selectedIndexRef.current;
     const itemCount = modelItemsLengthRef.current;
@@ -1954,6 +1959,11 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
       />
     </Group>
   ) : null;
+  const failureNotice = p.error ? (
+    <ErrorNotice message={p.error} actions={p.errorDisclosure ? (
+      <ErrorNoticeAction label={p.errorDisclosure.label} onPress={p.errorDisclosure.onPress} testID="picker.errorDetails" />
+    ) : undefined} />
+  ) : null;
   const warningNoticeBanner = p.warningNotice ? (
     <Text style={styles.warningNoticeText} testID={`${p.testID}.warningNotice`}>
       {p.warningNotice}
@@ -2157,7 +2167,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                     ListHeaderComponent={
                       p.error || p.warningNotice ? (
                         <View>
-                          {p.error ? <ErrorNotice message={p.error} /> : null}
+                          {failureNotice}
                           {warningNoticeBanner}
                         </View>
                       ) : undefined
@@ -2176,7 +2186,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
               : undefined
           }
         >
-          {!showSecondary && p.error ? <ErrorNotice message={p.error} /> : null}
+          {!showSecondary ? failureNotice : null}
           {listPage}
         </SheetSurface>
       </View>
@@ -2201,7 +2211,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                 disabled={p.busy || options.row.disabled} testID={`${p.testID}.useModel`} />
             ) : undefined}
           >
-            {p.error ? <ErrorNotice message={p.error} /> : null}
+            {failureNotice}
             {page === "harness" && options
                 ? harnessPage
                 : options

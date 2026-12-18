@@ -393,7 +393,7 @@ function notifyRestoredSession(updated: ReturnType<typeof sessionToCamel>, owner
     workspaceKind: updated.workspaceKind,
   });
   if (isOwnerScopeCurrent(ownerScope)) {
-    broadcastSessionPatched(sid, { status: 'active', snoozedUntil: null, snoozedAt: null, archivedAt: null }, ownerScope);
+    broadcastSessionPatched(sid, { status: 'active', snoozedUntil: null, snoozedAt: null, archivedAt: null, lastTurnInboxPolicy: null }, ownerScope);
   }
   scheduleWorktreeRecycleForStatusChange(sid, 'active');
   notifyGhostSessionStatusChange(sid, 'active', updated.workingDir);
@@ -2060,6 +2060,7 @@ export async function setSessionsStatusInDb(
       snoozedUntil: null,
       snoozedAt: null,
       archivedAt: item.archivedAt == null ? null : new Date(item.archivedAt).toISOString(),
+      ...(item.status === 'active' && { lastTurnInboxPolicy: null }),
     }, ownerScope);
     scheduleWorktreeRecycleForStatusChange(item.sessionId, item.status, {
       ownerScope,

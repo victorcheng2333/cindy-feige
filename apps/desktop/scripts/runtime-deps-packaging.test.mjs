@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { it, expect } from 'vitest';
 import { copyRuntimeDependencyTrees } from '../forge-runtime-deps';
 import { prunePackagedMigrationSnapshots } from '../forge-prune-runtime';
+import { stageBetaRecoveryMetadata } from '../forge-beta-recovery';
 import { createMigrationRuntimeManifest } from '../src/main/localDb/migrationRunner';
 
 it('ships the DOM parser required by bundled browser recipes outside the workspace', () => {
@@ -106,6 +107,12 @@ it('removes only generated snapshots from the packaged migration metadata', () =
     }
     expect(removed).toBeGreaterThan(0);
     expect(createMigrationRuntimeManifest(target)).toEqual(createMigrationRuntimeManifest(source));
+    stageBetaRecoveryMetadata(root);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'beta-recovery.json'), 'utf8'))).toEqual({
+      protocol: 1, schema: createMigrationRuntimeManifest(target).migrations.at(-1).seq,
+    });
+    fs.writeFileSync(path.join(target, 'meta', '_journal.json'), '{"entries":[]}');
+    expect(() => stageBetaRecoveryMetadata(root)).toThrow('Packaged migration journal');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

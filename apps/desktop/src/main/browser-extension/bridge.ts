@@ -1665,6 +1665,10 @@ export class BrowserExtensionBridge {
   private updatePaused = false;
   private readonly activeActions = new Set<Promise<BrowserExtensionJobResult>>();
 
+  activeOperationCount(): number {
+    return this.jobs.size + this.activeActions.size;
+  }
+
   pauseForUpdate(): { settled: Promise<unknown>; release: () => void } {
     this.updatePaused = true;
     return {

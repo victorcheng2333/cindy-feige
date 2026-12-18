@@ -375,11 +375,23 @@ export function MobileComposerInputRow({
           {textInputElement}
         </TextInputWrapper>
       ) : textInputElement)}
-      {collapsedPlaceholder ? <Text
-        accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none"
-        numberOfLines={1} ellipsizeMode="tail"
-        style={[styles.input, styles.inputGeometricSingleLine, inputStyle, StyleSheet.absoluteFill, { color: placeholderTextColor }]}
-      >{placeholder}</Text> : null}
+      {collapsedPlaceholder ? (
+        <View
+          accessible={false}
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, styles.collapsedPlaceholderOverlay]}
+        >
+          <Text
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            pointerEvents="none"
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[styles.input, styles.inputGeometricSingleLine, styles.collapsedPlaceholderText, inputStyle, { color: placeholderTextColor }]}
+          >{placeholder}</Text>
+        </View>
+      ) : null}
       {collapsedPreview ? <Text
         accessible={false} importantForAccessibility="no-hide-descendants" pointerEvents="none"
         numberOfLines={1} ellipsizeMode="tail"
@@ -804,6 +816,13 @@ const makeMobileComposerInputRowStyles = (colors: ThemeColors) => ({
   },
   inputFrameSingleLine: {
     alignItems: 'center',
+  },
+  collapsedPlaceholderOverlay: {
+    alignItems: 'center',
+    flexDirection: 'row',
+  },
+  collapsedPlaceholderText: {
+    minWidth: 0,
   },
   pasteWrapper: {
     flex: 1,

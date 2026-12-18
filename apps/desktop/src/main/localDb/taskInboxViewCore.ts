@@ -6,6 +6,7 @@ import { inferBotTemplatePresetId } from '@cindy/maker-shared/bot-template-prese
 import {
   isTeammateOwnInboxTask,
   liveTaskPriorityRank,
+  parseTurnInboxPolicy,
   taskInboxSection,
   taskSnoozeUntil,
   type TaskInboxSection,
@@ -83,6 +84,7 @@ export interface TaskInboxRow {
   inboxHandledAt: number | null;
   activeTurnStartedAt: number | null;
   lastTurnEndedAt: number | null;
+  lastTurnInboxPolicy?: string | null;
   clearedAt: number | null;
   createdAt: number;
   updatedAt?: number | null;
@@ -499,6 +501,7 @@ export async function queryVisibleTaskInboxRows(
       inboxHandledAt: sessions.inboxHandledAt,
       activeTurnStartedAt: sessions.activeTurnStartedAt,
       lastTurnEndedAt: sessions.lastTurnEndedAt,
+      lastTurnInboxPolicy: sessions.lastTurnInboxPolicy,
       clearedAt: sessions.clearedAt,
       createdAt: sessions.createdAt,
       updatedAt: sessions.updatedAt,
@@ -676,6 +679,7 @@ export async function projectTaskInboxView<V extends TaskInboxViewMode = TaskInb
                 lastActivityAt: toIso(row.lastActivityAt),
                 inboxHandledAt: toIso(row.inboxHandledAt),
                 imInboxBound: isBoundInboxSession(row),
+                lastTurnInboxPolicy: parseTurnInboxPolicy(row.lastTurnInboxPolicy),
               },
               {
                 waiting: waiting || errored,

@@ -1,4 +1,5 @@
-export type SubagentProvider = 'claude-code' | 'codex' | 'pi' | 'acp' | 'antigravity';
+export const SUBAGENT_PROVIDERS = ['claude-code', 'codex', 'pi', 'acp', 'antigravity'] as const;
+export type SubagentProvider = (typeof SUBAGENT_PROVIDERS)[number];
 
 export const SUBAGENT_SIDEBAR_PROVIDERS = ['pi', 'acp', 'antigravity'] as const satisfies readonly SubagentProvider[];
 

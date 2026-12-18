@@ -47,6 +47,7 @@ import {
   fetchCodexWebUsageSnapshot,
 } from '../usage/codexWebUsage.js';
 import { app } from 'electron';
+import { onQuit } from '../lifecycle.js';
 import { onPowerMonitorEvent } from '../powerMonitorHub.js';
 import { requireAppCapability } from '../appCapabilities.js';
 import { emptyUsageHistoryPayload, readUsageHistory } from '../usage/usageHistory.js';
@@ -504,7 +505,14 @@ export function registerMakerUsageIpc(maker: Maker): void {
       snapshot: connected ? snapshot : null,
     });
   });
-  app.once('will-quit', () => { clearInterval(timer); unobserve(); unobservePool(); unobserveAntigravityQuota(); stopResume(); flushSubscriptionCapacityStore(); });
+  onQuit('maker-usage', () => {
+    clearInterval(timer);
+    unobserve();
+    unobservePool();
+    unobserveAntigravityQuota();
+    stopResume();
+    flushSubscriptionCapacityStore();
+  });
   checkEnabled();
 
   const usageTaskDeltaCache = createUsageTaskDeltaCache();

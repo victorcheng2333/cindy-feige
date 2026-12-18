@@ -21,7 +21,7 @@ import {
   extractAgySubagentConversationId,
   formatAgentTaskTitle,
   isAgySubagentToolName,
-  isClaudeSubagentToolName,
+  isClaudeSubagentResult,
   isSubagentResultError,
   subagentSpawnReceiptName,
   subagentSpawnResultIndicatesRunning,
@@ -288,11 +288,8 @@ export const AgentTaskCard = memo(function AgentTaskCard({
             ? 'antigravity'
             : 'claude-code');
   const isAgySubagent = isSubagent && provider === 'antigravity';
-  const claudeProtocolResult =
-    isSubagent
-    && (toolCall?.toolName !== undefined
-      ? isClaudeSubagentToolName(toolCall.toolName)
-      : provider === 'claude-code');
+  const claudeProtocolResult = isSubagent && isClaudeSubagentResult(toolCall?.toolName, provider);
+  const launchReceipt = subagentSpawnResultIndicatesRunning(toolCall?.toolName, result, provider);
 
   const status = isWorkflow
     ? (update?.status ?? historyFileStatus ?? (result ? 'completed' : 'running'))
@@ -301,7 +298,7 @@ export const AgentTaskCard = memo(function AgentTaskCard({
         durableStatus,
         resultIsLaunchReceipt:
           subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result) !== undefined
-          || subagentSpawnResultIndicatesRunning(toolCall?.toolName, result),
+          || launchReceipt,
         resultIsError: claudeProtocolResult && isSubagentResultError(result),
       });
   const reportedStatus = reportedActivityLabel(update?.reportedActivity, t);
@@ -323,11 +320,8 @@ export const AgentTaskCard = memo(function AgentTaskCard({
       readInputString(toolCall?.toolInput, ['Prompt', 'prompt', 'description', 'task']),
   );
   const spawnReceiptName = subagentSpawnReceiptName(toolCall?.toolName, toolCall?.toolInput, result);
-  const resultIsPiLaunchReceipt = isPiDurableSubagent
-    && subagentSpawnResultIndicatesRunning(toolCall?.toolName, result);
-  const resultIsHiddenLaunchReceipt = !isPiDurableSubagent
-    && (provider === 'claude-code' || provider === 'antigravity')
-    && subagentSpawnResultIndicatesRunning(toolCall?.toolName, result);
+  const resultIsPiLaunchReceipt = isPiDurableSubagent && launchReceipt;
+  const resultIsHiddenLaunchReceipt = (claudeProtocolResult || isAgySubagent) && launchReceipt;
   const summary = spawnReceiptName
     ? (update
         ? detailText(update.summary)

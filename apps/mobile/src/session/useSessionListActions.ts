@@ -17,9 +17,10 @@ import { useDeviceLinkActions } from '@/device-link/useDeviceLinkActions';
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent } from '@/auth/authOwnerGeneration';
 import { captureMobileRemoteControlScope } from '@/device-link/accessRevoked';
 import { humanizeRemoteError } from '@/device-link/remoteStatus';
-import { removeMissingHomeSession } from '@/session/mobileHomeListCache';
+import { cacheConfirmedHomeSessionStatus, removeMissingHomeSession } from '@/session/mobileHomeListCache';
 import {
   getMobileOfflineInboxIntent,
+  isInboxActivityConflict,
   isOfflineInboxTransientError,
   queueMobileOfflineInboxComplete,
   queueMobileOfflineInboxSnooze,
@@ -108,6 +109,7 @@ export function useSessionListActions(options?: {
   animateListChange?: (apply: () => void) => void;
   preferredRpcDeviceId?: string;
   forkNavigation?: { scope: string; open(session: RemoteSession): void };
+  onInboxActivityChanged?: (session: RemoteSession) => void;
   hasActiveAutomation?: (session: RemoteSession) => boolean;
   inboxMode?: boolean;
   isInboxMode?: () => boolean;
@@ -121,6 +123,8 @@ export function useSessionListActions(options?: {
   getCachedUnreadRunIds?: (sessionId: string) => readonly string[];
 }) {
   const animateListChange = options?.animateListChange;
+  const onInboxActivityChangedRef = useRef(options?.onInboxActivityChanged);
+  onInboxActivityChangedRef.current = options?.onInboxActivityChanged;
   const hasActiveAutomationRef = useRef(options?.hasActiveAutomation);
   hasActiveAutomationRef.current = options?.hasActiveAutomation;
   const isInboxModeRef = useRef<() => boolean>(() => false);
@@ -203,7 +207,8 @@ export function useSessionListActions(options?: {
     const devices = resolveSessionWriteDevices(session.id, session, preferredRpcDeviceId);
     if (!devices) throw new Error(t('devices.list.error.sessionDeviceNotFound'));
     const { rpcDeviceId, shardId } = devices;
-    const cacheUserId = getMobileAuthOwner().accountId;
+    const cacheOwner = getMobileAuthOwner();
+    const cacheUserId = cacheOwner.accountId;
     const removing = patch.status === 'deleted' || patch.status === 'archived';
     const deletionCurrent = removing ? captureMobileRemoteControlScope(rpcDeviceId) : () => true;
     if (!deletionCurrent()) return false;
@@ -297,7 +302,13 @@ export function useSessionListActions(options?: {
           throw error;
         })),
         patch.status === 'deleted' ? 1 : undefined,
-      )), () => write.isLatest() && deletionCurrent(), error => !!missingTargetError && error === missingTargetError);
+      ).then(confirmed => {
+        if (confirmed && (patch.status === 'archived' || patch.status === 'active')) {
+          void cacheConfirmedHomeSessionStatus(cacheUserId, shardId, session.id, confirmed,
+            () => isMobileAuthOwnerCurrent(cacheOwner) && deletionCurrent());
+        }
+        return confirmed;
+      })), () => write.isLatest() && deletionCurrent(), error => !!missingTargetError && error === missingTargetError);
       if (patch.snoozedUntil !== undefined && write.isLatest() && updated?.snoozedUntil !== patch.snoozedUntil) {
         throw new Error('UNSUPPORTED_CAPABILITY');
       }
@@ -740,13 +751,19 @@ export function useSessionListActions(options?: {
     runSwipeAction(session, session.pinnedAt ? 'unpin' : 'pin');
   }, [runSwipeAction]);
 
-  const recordInboxHandled = useCallback(async (session: RemoteSession, reopen = false): Promise<boolean> => {
+  const recordInboxHandled = useCallback(async (
+    session: RemoteSession,
+    reopen = false,
+    onRequestWritten?: () => void,
+  ): Promise<boolean> => {
     if (session.inboxHandledAt === undefined) return true;
     const devices = resolveSessionWriteDevices(session.id, session, preferredRpcDeviceId);
     if (!devices) {
       Alert.alert(t('devices.list.alert.actionFailed'), t('devices.list.error.sessionDeviceNotFound'));
       return false;
     }
+    const current = captureMobileRemoteControlScope(devices.rpcDeviceId);
+    if (!current()) return false;
     const inboxHandled = reopen && session.inboxHandledAt
       ? { reopen: session.inboxHandledAt }
       : session.lastActivityAt ?? session.userSendAt ?? null;
@@ -755,7 +772,14 @@ export function useSessionListActions(options?: {
         devices.rpcDeviceId,
         'local-db:sessions:patch-meta',
         [session.id, { inboxHandled }],
+        {
+          preSend: () => {
+            if (!current()) throw new Error('RECEIPT_SUPERSEDED');
+          },
+          onRequestWritten,
+        },
       ));
+      if (!current()) return false;
       if (reopen ? updated?.inboxHandledAt !== null : typeof updated?.inboxHandledAt !== 'string') {
         Alert.alert(t('devices.list.alert.actionFailed'));
         return false;
@@ -763,6 +787,12 @@ export function useSessionListActions(options?: {
       remoteSessionStore.applySessionPatch(devices.shardId, session.id, { inboxHandledAt: updated.inboxHandledAt });
       return true;
     } catch (err) {
+      if (!current()) return false;
+      if (isInboxActivityConflict(err)) {
+        remoteSessionStore.requestReseed(devices.shardId);
+        if (!reopen) onInboxActivityChangedRef.current?.(session);
+        return false;
+      }
       Alert.alert(t('devices.list.alert.actionFailed'), humanizeRemoteError(err));
       return false;
     }
@@ -1132,15 +1162,28 @@ export function useSessionListActions(options?: {
       }
       return;
     }
+    const swipeEpoch = remoteSessionStore.getSessionActivityIncomingEpoch(session.id);
+    const completeInPlace = async (endPreview: (succeeded: boolean) => void) => {
+      const stillSameTurn = () => remoteSessionStore.getSessionActivityIncomingEpoch(session.id) === swipeEpoch;
+      let succeeded = false;
+      try {
+        if (!stillSameTurn()) return;
+        if (session.inboxHandledAt !== undefined) {
+          if (!await recordInboxHandled(session, false, haptic.fireOnce) || !stillSameTurn()) return;
+          const latest = remoteSessionStore.getSessions().find(row => row.id === session.id);
+          if (!latest || latest.status !== 'active'
+            || (latest.lastActivityAt ?? latest.userSendAt) !== (session.lastActivityAt ?? session.userSendAt)) return;
+        }
+        succeeded = await executeMarkSessionRead(session, haptic.fireOnce, { clearAttentionLocally: true })
+          && stillSameTurn();
+      } finally {
+        endPreview(succeeded);
+        if (!succeeded || staysInCurrentListOnRead) closeRow?.();
+        finishComplete(succeeded);
+      }
+    };
     if (session.imInboxBound || session.pinnedAt || hasActiveAutomationRef.current?.(session)) {
-      const endPreview = beginInboxPreview();
-      void executeMarkSessionRead(session, () => haptic.fireOnce(), { clearAttentionLocally: true })
-        .then(async (read) => read && recordInboxHandled(session))
-        .then((succeeded) => {
-          endPreview(succeeded);
-          if (!succeeded || staysInCurrentListOnRead) closeRow?.();
-          finishComplete(succeeded);
-        });
+      void completeInPlace(beginInboxPreview());
       return;
     }
     if (session.orcaRole === 'lead') {
@@ -1156,13 +1199,7 @@ export function useSessionListActions(options?: {
         })
           .then((names) => {
             if (names.length > 0) {
-              void executeMarkSessionRead(session, () => haptic.fireOnce(), { clearAttentionLocally: true })
-                .then(async (read) => read && recordInboxHandled(session))
-                .then((succeeded) => {
-                  endPreview(succeeded);
-                  if (!succeeded || staysInCurrentListOnRead) closeRow?.();
-                  finishComplete(succeeded);
-                });
+              void completeInPlace(endPreview);
               return;
             }
             runSwipeAction(session, 'archive', {

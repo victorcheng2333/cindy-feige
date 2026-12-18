@@ -15,6 +15,7 @@ import {
   readPiSubagentTranscriptPage,
 } from '@cindy/maker-core/pi-subagent-runs';
 import {
+  SUBAGENT_PROVIDERS,
   type SubagentCapabilities,
   type SubagentProvider,
   type SubagentRunDetailResponse,
@@ -376,15 +377,6 @@ export function createSubagentReadService(ports: SubagentReadServicePorts) {
       if (written !== null) fingerprints.set(key, fingerprint);
     }
   }
-
-  const SUBAGENT_PROVIDERS = [
-    'claude-code',
-    'acp',
-    'codex',
-    'pi',
-    'antigravity',
-  ] as const satisfies readonly SubagentProvider[];
-
   const isParentPiSessionLive = ports.isParentPiSessionLive ?? (() => true);
 
   function maskUnavailableResume<

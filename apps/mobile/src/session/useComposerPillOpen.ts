@@ -11,29 +11,33 @@ export function useComposerPillOpen(enabled: boolean, focus: () => void) {
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const focusRef = useRef(focus);
   focusRef.current = focus;
-  useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
-  const open = useCallback(() => {
+  const clearTimers = useCallback(() => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+  }, []);
+  useEffect(() => clearTimers, [clearTimers]);
+  const finishOpening = useCallback(() => {
+    clearTimers();
+    setOpening(false);
+  }, [clearTimers]);
+  const open = useCallback((canFocus?: () => boolean) => {
     if (timers.current.length > 0) return;
     setOpening(true);
     setOpenCount(count => count + 1);
     timers.current.push(setTimeout(() => {
-      focusRef.current();
-      timers.current.push(setTimeout(() => {
-        timers.current = [];
-        setOpening(false);
-      }, FOCUS_GRACE_MS));
+      timers.current.push(setTimeout(finishOpening, FOCUS_GRACE_MS));
+      if (!canFocus || canFocus()) focusRef.current();
     }, FALLBACK_FOCUS_MS));
-  }, []);
-  const cancelOpening = useCallback(() => {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
-    setOpening(false);
-  }, []);
+  }, [finishOpening]);
+  const cancelOpening = finishOpening;
+  const onCollapsedPress = useCallback(() => open(), [open]);
   const active = enabled && reduceMotion === false;
   return {
     opening,
     cancelOpening,
-    onCollapsedPress: active ? open : undefined,
+    finishOpening,
+    onCollapsedPress: active ? onCollapsedPress : undefined,
+    openForEdit: enabled ? open : undefined,
     expandToken: active ? String(openCount) : undefined,
   };
 }

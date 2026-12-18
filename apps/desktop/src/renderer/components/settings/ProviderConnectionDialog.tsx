@@ -2,7 +2,7 @@ import { VERTEX_SERVICE_ACCOUNT_PREFIX } from '@cindy/model-providers';
 import { clearGlmFlashDiscovery } from '../../../shared/glmRealtimeDiscovery';
 import { isLegacySub2apiCatalog } from '../../../shared/sub2apiCatalog';
 import { useFirstRunGuideConnectionDialog } from '@/features/first-run-guide/firstRunGuideStore';
-import { withSpeechApiPresets } from '../../../shared/speechProviderSetup';
+import { isRealtimeModel, withSpeechApiPresets } from '../../../shared/speechProviderSetup';
 import { ProviderNameSearch } from './ProviderNameSearch';
 import { providerSearchChoices, type ProviderSearchTarget } from './providerSearch';
 import { useDialogExit } from '@/hooks/useDialogExit';
@@ -195,6 +195,17 @@ interface ImageGenerationReloadConfirmation {
 }
 
 type ModelRow = ProviderRuntimeModelConfig;
+
+function copyReasoningSettings(model?: ModelRow) {
+  if (model?.reasoning === undefined) return {};
+  const { reasoning, reasoningEfforts, reasoningDefaultEffort } = model;
+  return {
+    reasoning,
+    ...(reasoningEfforts !== undefined ? { reasoningEfforts: [...reasoningEfforts] } : {}),
+    ...(reasoningDefaultEffort ? { reasoningDefaultEffort } : {}),
+  };
+}
+
 interface ModelPickerState {
   agent: DialogAgentKind;
   models: ModelRow[];
@@ -1427,6 +1438,11 @@ export function ProviderConnectionDialog({
   const fixedTemplateEndpoint = activeTab !== 'pi' && templateBound && !endpointTemplate?.includes('{');
   const displayedBaseUrl = fixedTemplateEndpoint && f.catalogPresetId === 'google-gemini-api'
     ? resolveProviderConnectionProbeRoute(activeTab, f, presets)?.baseUrl ?? f.baseUrl : f.baseUrl;
+  const realtimeBaseUrl = authMode === 'apiKey' ? URL.parse(displayedBaseUrl) : null;
+  const showRealtimeHttpsHint = realtimeBaseUrl?.protocol === 'http:' &&
+    !realtimeBaseUrl.username && !realtimeBaseUrl.password && !realtimeBaseUrl.search && !realtimeBaseUrl.hash &&
+    !isLoopbackProviderUrl(displayedBaseUrl) &&
+    f.models.some(model => model.id.trim() && !model.missingUpstream && isRealtimeModel(model));
   const canShowImageGenerationAdvanced =
     activeTab === 'codex' && canRuntimeUseNativeImageGeneration(f);
   useEffect(() => {
@@ -1675,15 +1691,7 @@ export function ProviderConnectionDialog({
             ...(m.supportsImageInput !== undefined
               ? { supportsImageInput: m.supportsImageInput }
               : {}),
-            ...(m.reasoning !== undefined
-              ? {
-                  reasoning: m.reasoning,
-                  reasoningEfforts: [...(m.reasoningEfforts ?? [])],
-                  ...(m.reasoningDefaultEffort
-                    ? { reasoningDefaultEffort: m.reasoningDefaultEffort }
-                    : {}),
-                }
-              : {}),
+            ...copyReasoningSettings(m),
           }))
           .filter((m) => m.id.length > 0);
         const glmFlashUnavailable = 'glmFlashProbe' in result && result.glmFlashProbe === 'unavailable';
@@ -1722,15 +1730,7 @@ export function ProviderConnectionDialog({
               ...(cur?.supportsImageInput !== undefined
                 ? { supportsImageInput: cur.supportsImageInput }
                 : {}),
-              ...(cur?.reasoning !== undefined
-                ? {
-                    reasoning: cur.reasoning,
-                    reasoningEfforts: [...(cur.reasoningEfforts ?? [])],
-                    ...(cur.reasoningDefaultEffort
-                      ? { reasoningDefaultEffort: cur.reasoningDefaultEffort }
-                      : {}),
-                  }
-                : {}),
+              ...copyReasoningSettings(cur),
             };
           }),
         ];
@@ -1781,14 +1781,9 @@ export function ProviderConnectionDialog({
       const contextWindow = latest?.contextWindow ?? m.contextWindow;
       const defaultEnabled = latest?.defaultEnabled ?? m.defaultEnabled;
       const supportsImageInput = latest ? latest.supportsImageInput : m.supportsImageInput;
-      const reasoning = latest ? latest.reasoning : m.reasoning;
-      const reasoningEfforts = latest ? latest.reasoningEfforts : m.reasoningEfforts;
       const interfaceId = latest ? latest.interfaceId : m.interfaceId;
       const api = latest ? latest.api : m.api;
       const piApi = latest ? latest.piApi : m.piApi;
-      const reasoningDefaultEffort = latest
-        ? latest.reasoningDefaultEffort
-        : m.reasoningDefaultEffort;
       return {
         id: m.id,
         name: latest?.name.trim() ? latest.name.trim() : m.name,
@@ -1810,13 +1805,7 @@ export function ProviderConnectionDialog({
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         ...(typeof defaultEnabled === 'boolean' ? { defaultEnabled } : {}),
         ...(supportsImageInput !== undefined ? { supportsImageInput } : {}),
-        ...(reasoning !== undefined
-          ? {
-              reasoning,
-              reasoningEfforts: [...(reasoningEfforts ?? [])],
-              ...(reasoningDefaultEffort ? { reasoningDefaultEffort } : {}),
-            }
-          : {}),
+        ...copyReasoningSettings(latest ?? m),
       };
     });
     for (const m of previousModels) {
@@ -1845,15 +1834,7 @@ export function ProviderConnectionDialog({
           ...(m.supportsImageInput !== undefined
             ? { supportsImageInput: m.supportsImageInput }
             : {}),
-          ...(m.reasoning !== undefined
-            ? {
-                reasoning: m.reasoning,
-                reasoningEfforts: [...(m.reasoningEfforts ?? [])],
-                ...(m.reasoningDefaultEffort
-                  ? { reasoningDefaultEffort: m.reasoningDefaultEffort }
-                  : {}),
-              }
-            : {}),
+          ...copyReasoningSettings(m),
         });
       }
     }
@@ -1967,15 +1948,7 @@ export function ProviderConnectionDialog({
           ...(m.supportsImageInput !== undefined
             ? { supportsImageInput: m.supportsImageInput }
             : {}),
-          ...(m.reasoning !== undefined
-            ? {
-                reasoning: m.reasoning,
-                reasoningEfforts: [...(m.reasoningEfforts ?? [])],
-                ...(m.reasoningDefaultEffort
-                  ? { reasoningDefaultEffort: m.reasoningDefaultEffort }
-                  : {}),
-              }
-            : {}),
+          ...copyReasoningSettings(m),
         }))
         .filter((m) => m.id && m.name);
       const requestPath = a === 'pi' ? '' : rf.requestPath.trim();
@@ -2592,6 +2565,7 @@ export function ProviderConnectionDialog({
                 id={fieldId(`${activeTab}:baseUrl`)}
                 label={t('settings.providers.custom.fields.baseUrl')}
                 error={errorFor(`${activeTab}:baseUrl`)}
+                hint={showRealtimeHttpsHint ? t('settings.providers.connection.realtimeHttpsRequired') : undefined}
                 labelAction={!simpleAdding && !templateBound && (
                   <Button data-settings-search-action="Open runtime fill for this connection draft"
                     ref={runtimeFillTriggerRef}

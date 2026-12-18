@@ -1348,7 +1348,6 @@ describe('ModelSelector trigger variants', () => {
       act(() => notifyComposerResize?.());
       expect(within(trigger()).getByText('超高')).toBeTruthy();
 
-      Object.defineProperty(squeezed, 'clientWidth', { configurable: true, value: 72 });
       providersRef.providers = [
         {
           id: 'anthropic',
@@ -1375,6 +1374,7 @@ describe('ModelSelector trigger variants', () => {
       const fastProps = { ...props, fastMode: true };
       view.rerender(React.createElement(ModelSelector, fastProps));
       expect(trigger().querySelector('.lucide-zap')).not.toBeNull();
+      Object.defineProperty(squeezed, 'clientWidth', { configurable: true, value: 72 });
       act(() => notifyComposerResize?.());
       expect(within(trigger()).queryByText('超高')).toBeNull();
       Object.defineProperty(squeezed, 'clientWidth', { configurable: true, value: 128 });

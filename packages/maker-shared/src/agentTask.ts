@@ -1,3 +1,5 @@
+import { PEER_APP_UNAVAILABLE_REMOTE_ERROR_MARKERS } from './deviceLinkContract.js';
+
 export type AgentTaskStatus = 'running' | 'completed' | 'failed' | 'stopped';
 export type AgentTaskTerminalStatus = Exclude<AgentTaskStatus, 'running'>;
 
@@ -10,6 +12,7 @@ export function isRemoteSubagentControlUpdateRequired(error: unknown): boolean {
 }
 
 export const MAPPED_REMOTE_TRANSIENT_ERROR_MARKERS = [
+  ...PEER_APP_UNAVAILABLE_REMOTE_ERROR_MARKERS,
   'DbClient not ready',
   'NOT_CONNECTED',
   'DEVICE_OFFLINE',
@@ -313,6 +316,13 @@ export function isClaudeSubagentToolName(toolName: string | undefined): boolean 
   return toolName === 'Agent' || toolName === 'Task';
 }
 
+export function isClaudeSubagentResult(
+  toolName: string | undefined,
+  provider: AgentTaskUpdate['provider'] = 'claude-code',
+): boolean {
+  return provider === 'claude-code' && (toolName === undefined || isClaudeSubagentToolName(toolName));
+}
+
 export const PI_SUBAGENT_THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 
 export function commonObservedThinking(tasks: readonly { observedThinking?: string | null }[]): string | null {
@@ -533,6 +543,7 @@ export function subagentSpawnReceiptName(
 export function subagentSpawnResultIndicatesRunning(
   toolName: string | undefined,
   result: string | null | undefined,
+  provider?: AgentTaskUpdate['provider'],
 ): boolean {
   const trimmed = typeof result === 'string'
     ? result.trim().replace(/\r\n/g, '\n')
@@ -544,7 +555,7 @@ export function subagentSpawnResultIndicatesRunning(
   if (isAgySubagentToolName(toolName) && extractAgySubagentConversationId(trimmed) !== undefined) {
     return true;
   }
-  if ((toolName === 'Agent' || toolName === 'Task')
+  if (toolName !== undefined && isClaudeSubagentResult(toolName, provider)
     && (
       trimmed === 'Async agent launched successfully.'
       || (
@@ -590,15 +601,14 @@ export function buildAgentTaskCardModel(input: {
         : isAgySubagentToolName(toolName)
           ? 'antigravity'
           : 'claude-code');
-  const claudeProtocolResult = toolName !== undefined
-    ? isClaudeSubagentToolName(toolName)
-    : providerFallback === 'claude-code';
+  const claudeProtocolResult = isClaudeSubagentResult(toolName, providerFallback);
+  const launchReceipt = subagentSpawnResultIndicatesRunning(toolName, result, providerFallback);
   const status = deriveAgentTaskStatus(update?.status, result, {
     persistedStatus,
     durableStatus,
     resultIsLaunchReceipt:
       subagentSpawnReceiptName(toolName, toolInput, result) !== undefined
-      || subagentSpawnResultIndicatesRunning(toolName, result),
+      || launchReceipt,
     resultIsError: claudeProtocolResult && isSubagentResultError(result),
   });
   const provider = providerFallback;
@@ -613,9 +623,7 @@ export function buildAgentTaskCardModel(input: {
   );
   const spawnReceiptName = subagentSpawnReceiptName(toolName, toolInput, result);
   const spawnedAgentName = update ? undefined : formatAgentTaskTitle(provider, spawnReceiptName);
-  const launchReceiptHidden =
-    ((toolName === 'Agent' || toolName === 'Task') || isAgySubagentToolName(toolName))
-    && subagentSpawnResultIndicatesRunning(toolName, result);
+  const launchReceiptHidden = (claudeProtocolResult || isAgySubagentToolName(toolName)) && launchReceipt;
   const summary = spawnReceiptName || launchReceiptHidden
     ? detailText(update?.summary)
     : detailText(result, update?.summary);

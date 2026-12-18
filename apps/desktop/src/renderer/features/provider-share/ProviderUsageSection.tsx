@@ -762,6 +762,18 @@ function PartyTable({
                               ? `${t('providerShare.manage.members.joined', { date: time.date(Date.parse(member.joinedAt)) })} · ${lastUsed}`
                               : lastUsed}
                           </span>
+                          {member?.tokenLimit?.enabled && member.tokenLimit.limitTokens !== null && (
+                            <span className="truncate text-12 tabular-nums text-[var(--text-secondary)]">
+                              {member.tokenLimit.usedTokens !== null
+                                ? t('providerShare.memberTokenLimit.rowSummary', {
+                                    used: formatShareTokens(member.tokenLimit.usedTokens),
+                                    limit: formatShareTokens(member.tokenLimit.limitTokens),
+                                  })
+                                : t('providerShare.memberTokenLimit.rowSummaryUnavailable', {
+                                    limit: formatShareTokens(member.tokenLimit.limitTokens),
+                                  })}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -788,6 +800,7 @@ function PartyTable({
                             onRemove={() => memberActions.onRemove(member)}
                             onEditNote={(trigger) => memberActions.onEditNote(member, trigger)}
                             onModelAccess={memberActions.onModelAccess ? (trigger) => memberActions.onModelAccess!(member, trigger) : undefined}
+                            onTokenLimit={memberActions.onTokenLimit ? (trigger) => memberActions.onTokenLimit!(member, trigger) : undefined}
                           />
                         )}
                       </td>

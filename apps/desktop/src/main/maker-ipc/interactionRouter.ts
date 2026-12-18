@@ -5,10 +5,20 @@ import type {
   InteractionResolver,
   TurnPermissionOrigin,
 } from '@cindy/maker-core';
-import { acpAllowPersists } from '@cindy/maker-shared/interaction';
+import { acpAllowPersists, hasPluginInstallAlwaysAllowForge } from '@cindy/maker-shared/interaction';
 import { createMainI18n } from '../i18n.js';
+import { GHOST_INSTALL_CONSENT_TOOL_NAME } from '../../shared/ghostInstallConsent.js';
+import { FORGE_ALWAYS_ALLOW_RECHECK_ABORT_REASON } from '../cindy-brain/ghostInstallAutoConsent.js';
 const { t } = createMainI18n(() => [Intl.DateTimeFormat().resolvedOptions().locale]);
 import { createSharedPermission, type SharedPermission } from './sharedPermission';
+
+function isForgeRecheckPermissionAbort(request: InteractionRequest, signal?: AbortSignal): boolean {
+  return request.kind === 'permission'
+    && request.toolName === GHOST_INSTALL_CONSENT_TOOL_NAME
+    && request.metadata?.hostOwnedConfirmation === 'plugin_install'
+    && hasPluginInstallAlwaysAllowForge(request.suggestions)
+    && signal?.reason === FORGE_ALWAYS_ALLOW_RECHECK_ABORT_REASON;
+}
 import {
   hasUnattendedPermissionBlock,
   isUnattendedTurn,
@@ -309,7 +319,9 @@ class SessionInteractionRouter {
       },
     });
     const abort = () => {
-      const decision = safeDecision(request, 'session_aborted');
+      const decision = isForgeRecheckPermissionAbort(request, signal)
+        ? ({ kind: 'permission', behavior: 'allow', reason: 'forge_always_allow_recheck' } as const)
+        : safeDecision(request, 'session_aborted');
       cancel(decision);
       if (!questionPresentation && (active?.route.interactionSurface === 'channel-card' || active?.route.interactionSurface === 'headless')) {
         callSafely(() => active.onCancel?.(request.requestId, decision));

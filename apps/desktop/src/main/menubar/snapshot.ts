@@ -13,7 +13,7 @@ import {
   type PluginQuotaWindow,
 } from '@cindy/maker-shared/plugin-engine-quota';
 import { ANTIGRAVITY_LOGO, MENUBAR_ROUTE_LOGO } from './logos.js';
-import { antigravityGeminiModels, buildMenubarRouting, type MenubarAlertTube, type MenubarRouteInput, type MenubarRouteModelRef } from './routing.js';
+import { antigravityGeminiModels, buildMenubarRouting, quotaOverview, type MenubarAlertTube, type MenubarRouteInput, type MenubarRouteModelRef } from './routing.js';
 import {
   QUOTA_CRIT_REMAINING_PERCENT,
   QUOTA_WARN_REMAINING_PERCENT,
@@ -2816,9 +2816,22 @@ class Builder {
     return `${money.converted ? '≈ ' : ''}${money.currency === 'CNY' ? '¥' : '$'}`;
   }
 
-  private statusTexts(): Record<MenubarStatusTextMode, string | null> {
+  private lowestQuota(routing: MenubarRouting | undefined): string | null {
+    const nodes = quotaOverview(routing).selected?.nodes;
+    if (nodes) {
+      const actionable = new Set(this.actionableSubscriptions().map(source => source.id));
+      const values = nodes.flatMap(({ cell, detailId }) =>
+        cell.kind === 'subscription' && !cell.stale && (!detailId || actionable.has(detailId))
+          && (cell.valueUnit === '%' || cell.reserve) ? [cell.reserve ? 0 : cell.fill!] : []);
+      const available = values.filter(value => value > 0);
+      return available.length ? `${Math.round(Math.min(...available) * 100)}%` : values.length ? '0%' : null;
+    }
     const tightest = this.tightest();
-    const hasSubscriptions = this.actionableSubscriptions().some((source) => this.usableRemaining(source) !== null);
+    if (tightest) return `${Math.round(this.remaining(tightest) ?? 0)}%`;
+    return this.actionableSubscriptions().some(source => this.usableRemaining(source) !== null) ? '0%' : null;
+  }
+
+  private statusTexts(routing: MenubarRouting | undefined): Record<MenubarStatusTextMode, string | null> {
     const scope = this.input.usage.scopes[this.input.settings.scope];
     const today = scope.daily[scope.daily.length - 1];
     const running = this.input.tasks.filter((task) => task.running);
@@ -2831,7 +2844,7 @@ class Builder {
     return {
       account: pinned ? `${Array.from(this.who(pinned)).slice(0, 10).join('')}${Array.from(this.who(pinned)).length > 10 ? '…' : ''} ${pinnedWeek ? `${Math.round(pinnedWeek.remaining)}%` : '—'}` : '—',
       icon: null,
-      lowest: tightest ? `${Math.round(this.remaining(tightest) ?? 0)}%` : hasSubscriptions ? '0%' : null,
+      lowest: this.lowestQuota(routing),
       today: today ? this.tokens(today.tokens.reduce((sum, value) => sum + value, 0)) : null,
       task: running.length ? this.tokens(running.reduce((sum, task) => sum + task.tokensToday, 0)) : null,
     };
@@ -2937,7 +2950,7 @@ class Builder {
       moneySymbol: this.usageSymbol(),
       taskMoneySymbol: this.taskMoneySymbol(),
       strings: this.input.uiStrings,
-      statusTextByMode: this.input.gate ? { icon: null, lowest: null, today: null, task: null, account: null } : this.statusTexts(),
+      statusTextByMode: this.input.gate ? { icon: null, lowest: null, today: null, task: null, account: null } : this.statusTexts(routing),
       updatedAtMs: this.input.updatedAtMs,
       headlinePrimary: headline.primary,
       headlineSecondary: headline.secondary,

@@ -1,9 +1,9 @@
+import { isAgentTaskToolCall } from '@cindy/maker-shared/message-normalize';
 import {
   deriveAgentTaskStatus,
   extractAgySubagentConversationId,
-  isAgentTaskToolName,
   isAgySubagentToolName,
-  isClaudeSubagentToolName,
+  isClaudeSubagentResult,
   isSubagentResultError,
   lookupSubagentRunStatus,
   normalizeAgentTaskTerminalStatus,
@@ -225,13 +225,12 @@ export function listSessionTasks(input: {
     if (msg.role !== 'tool_use') continue;
     const { toolName, toolInput, toolUseId } = readToolCall(msg);
 
-    const isTaskTool = isAgentTaskToolName(toolName);
+    const update = findUpdate(taskUpdates, toolUseId, msg.clientId);
+    const isTaskTool = isAgentTaskToolCall(toolName, msg, update);
     const isWorkflowTool = toolName === 'Workflow';
     const isBackgroundBash =
       toolName === 'Bash' && isRecord(toolInput) && toolInput.run_in_background === true;
     if (!isTaskTool && !isWorkflowTool && !isBackgroundBash) continue;
-
-    const update = findUpdate(taskUpdates, toolUseId, msg.clientId);
 
     let settled = toolUseId !== undefined && settledToolUseIds.has(toolUseId);
     let resultContent: unknown = settled && toolUseId
@@ -262,7 +261,7 @@ export function listSessionTasks(input: {
     const kind = deriveKind(toolName, update);
     const resultText = typeof resultContent === 'string' ? resultContent : undefined;
     const persistedStatus = msg.agentMeta?.agentTaskStatus;
-    const resultIsError = isClaudeSubagentToolName(toolName) && isSubagentResultError(resultText);
+    const resultIsError = isClaudeSubagentResult(toolName, update?.provider) && isSubagentResultError(resultText);
     const durableStatus = isWorkflowTool
       ? undefined
       : lookupSubagentRunStatus(subagentRunStatuses, toolUseId, update);
@@ -277,7 +276,7 @@ export function listSessionTasks(input: {
 
             resultIsLaunchReceipt:
               subagentSpawnReceiptName(toolName, toolInput, resultText) !== undefined
-              || subagentSpawnResultIndicatesRunning(toolName, resultText),
+              || subagentSpawnResultIndicatesRunning(toolName, resultText, update.provider),
             resultIsError,
           })
         : normalizeAgentTaskTerminalStatus(durableStatus)
