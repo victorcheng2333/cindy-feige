@@ -169,6 +169,7 @@ import { fillMessage } from './messageFill.js';
 import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js';
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
+import { createLocalizedToolRowWording } from '../agent-island/toolWording.js';
 import { getPluginTaskTeam, openPluginTask } from './pluginTaskCore.js';
 import { getGatewayModelPricing, getGatewayModelPricingForModel } from '../usage/modelPricing.js';
 import {
@@ -20074,6 +20075,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const snapshot = getCurrentDbClientSnapshot();
         if (!snapshot) throw new PluginTaskError('HOST_NOT_READY', 'Task storage is unavailable', true);
         return readPluginTaskMessages(pluginId, request, { service, drainPersistQueue, readHistory: getMessagesForHistory,
+          wording: createLocalizedToolRowWording(),
           assertAccountCurrent: () => {
             if (snapshot !== getCurrentDbClientSnapshot()) throw new PluginTaskError('PERMISSION_DENIED', 'Account changed');
           },

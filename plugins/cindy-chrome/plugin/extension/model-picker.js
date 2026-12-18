@@ -15,15 +15,15 @@
   // Pi is left out of the side panel for now; plugin (ACP) engines cannot run side panel chats.
   const HIDDEN_ENGINES=new Set(['pi','acp']);
   const COPY={
-    en:{effort:'Reasoning effort',engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
+    en:{effort:'Reasoning effort',engine:'Engine',noEngineModels:'No models for this engine yet.',search:'Search models…',clearSearch:'Clear search',back:'Back',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',noMatch:'No matching models',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
       efforts:{none:'Off',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum',ultra:'Ultra'},compact:{xhigh:'Extra',max:'Max'}},
-    'zh-CN':{effort:'推理强度',engine:'引擎',noEngineModels:'这个引擎下还没有可用的模型。',search:'搜索模型…',recent:'最近',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
+    'zh-CN':{effort:'推理强度',engine:'引擎',noEngineModels:'这个引擎下还没有可用的模型。',search:'搜索模型或设备…',clearSearch:'清空搜索',back:'返回',recent:'最近使用',favorites:'收藏',all:'全部',list:'模型列表',noFavorites:'还没有收藏——把鼠标停到模型行上，点 ☆ 存到这里',noRecent:'还没有最近使用——选一个模型后，它会出现在这里',noMatch:'没有匹配的模型',loading:'正在读取模型…',failed:'读取模型失败。',retry:'重试',configure:'配置模型',save:'存为收藏',unsave:'取消收藏',customize:'自定义',context:'上下文',faster:'更快',smarter:'更智能',recommended:'推荐',fast:'快速 · 优先加速 · 消耗更多配额',recommendedSetup:'推荐配置',customized:'已自定义',reset:'恢复推荐',savedSetup:'收藏配置',prefsDenied:'在 Cindy 中允许 Cindy Chrome 读取模型收藏后，这里会显示你的收藏和最近使用。',prefsUnsupported:'更新 Cindy 后，这里会显示你的收藏和最近使用。',prefsUnavailable:'打开 Cindy 后即可读取你的收藏和最近使用。',updateCindy:'更新 Cindy 后即可在这里选择模型。',favoriteFailed:'收藏没有改成功。',
       efforts:{none:'关闭',minimal:'最小',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高',ultra:'极致'},compact:{}},
   };
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   function svg(size,viewBox='0 0 24 24'){const s=document.createElementNS(NS,'svg');s.setAttribute('viewBox',viewBox);s.setAttribute('width',size);s.setAttribute('height',size);s.setAttribute('aria-hidden','true');return s;}
   function path(parent,d,attrs={}){const p=document.createElementNS(NS,'path');p.setAttribute('d',d);for(const [k,v] of Object.entries({fill:'currentColor',...attrs}))p.setAttribute(k,v);parent.append(p);return p;}
-  const LUCIDE={search:['m21 21-4.34-4.34','M11 3a8 8 0 1 0 0 16 8 8 0 1 0 0-16'],history:['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8','M3 3v5h5','M12 7v5l4 2'],star:['M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'],grid:['M3 3h7v7H3z','M14 3h7v7h-7z','M14 14h7v7h-7z','M3 14h7v7H3z'],sliders:['M10 5H3','M12 19H3','M14 3v4','M16 17v4','M21 12h-9','M21 19h-5','M21 5h-7','M8 10v4','M8 12H3'],plus:['M5 12h14','M12 5v14'],check:['M20 6 9 17l-5-5'],down:['m6 9 6 6 6-6'],zap:['M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z']};
+  const LUCIDE={search:['m21 21-4.34-4.34','M11 3a8 8 0 1 0 0 16 8 8 0 1 0 0-16'],x:['M18 6 6 18','m6 6 12 12'],back:['m15 18-6-6 6-6'],history:['M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8','M3 3v5h5','M12 7v5l4 2'],star:['M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'],grid:['M3 3h7v7H3z','M14 3h7v7h-7z','M14 14h7v7h-7z','M3 14h7v7H3z'],sliders:['M10 5H3','M12 19H3','M14 3v4','M16 17v4','M21 12h-9','M21 19h-5','M21 5h-7','M8 10v4','M8 12H3'],plus:['M5 12h14','M12 5v14'],check:['M20 6 9 17l-5-5'],down:['m6 9 6 6 6-6'],zap:['M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z']};
   function lucide(name,size,{fill=false,stroke=2}={}){const s=svg(size);for(const d of LUCIDE[name])path(s,d,{fill:fill?'currentColor':'none',stroke:'currentColor','stroke-width':stroke,'stroke-linecap':'round','stroke-linejoin':'round'});return s;}
 
   // ---- Brand and engine marks (same data and rules as the app's ModelIconMark/ProviderMark) ----
@@ -82,7 +82,7 @@
   // Engines in the order the app's engine bar shows them.
   const ENGINE_ORDER=['cc','codex','antigravity'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status}){
-    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',rows=[];
+    let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,searchWrap=null,searchInput=null,searchClear=null,footer=null,flyout=null,engine='cc',query='',rows=[];
     const engineOf=(row,cfg)=>row.engines.find(e=>e.agent===cfg?.agent)||row.engines[0];
     const engines=()=>{const all=new Set(rows.filter(r=>r.visible).flatMap(r=>r.engines.map(e=>e.agent)));return [...ENGINE_ORDER.filter(a=>all.has(a)),...[...all].filter(a=>!ENGINE_ORDER.includes(a))];};
     const isPicked=(row,sel=selected())=>!!sel&&sel.agent===engine&&sel.providerId===row.providerId&&sel.modelId===row.modelId;
@@ -117,15 +117,22 @@
       box.setAttribute('aria-expanded',String(!!host));
     }
 
-    // ---- Panel: engine bar, one list (this computer, then each remote computer), configure ----
+    // ---- Panel: engine bar, search, favorites/recents + grouped list, configure ----
     function open(){
-      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;rows=catalog(data().models);
+      if(host||trigger.disabled)return;copy=COPY[getLocale()]||COPY.en;rows=catalog(data().models);query='';
       const sel=selected(),available=engines();engine=sel&&available.includes(sel.agent)?sel.agent:(available.includes('cc')?'cc':available[0]||'cc');
       host=el('div','mp-host');host.setAttribute('role','dialog');host.setAttribute('aria-label',copy.list);panel=el('div','mp-panel');inner=el('div','mp-inner');
       bar=el('div','mp-engines');bar.setAttribute('role','tablist');bar.setAttribute('aria-label',copy.engine);
+      searchWrap=el('div','mp-search-wrap');
+      const sIcon=el('span','mp-search-icon');sIcon.append(lucide('search',13));
+      searchInput=el('input','mp-search');searchInput.type='search';searchInput.placeholder=copy.search;searchInput.setAttribute('aria-label',copy.search);
+      searchClear=el('button','mp-search-clear');searchClear.type='button';searchClear.title=copy.clearSearch;searchClear.setAttribute('aria-label',copy.clearSearch);searchClear.hidden=true;searchClear.append(lucide('x',12));
+      searchClear.onclick=()=>{query='';searchInput.value='';searchClear.hidden=true;draw();panel.style.height=fit()+'px';searchInput.focus();};
+      searchInput.oninput=()=>{query=searchInput.value;searchClear.hidden=!query;closeFlyout();draw();panel.style.height=fit()+'px';list.scrollTop=0;};
+      searchWrap.append(sIcon,searchInput,searchClear);
       list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
       footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
-      inner.append(bar,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
+      inner.append(bar,searchWrap,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
       paintTrigger();draw();place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
     }
@@ -144,9 +151,9 @@
     function fit(){
       const t=trigger.getBoundingClientRect();list.style.height='auto';
       list.style.height=Math.min(LIST_MAX,Math.max(LIST_MIN,list.scrollHeight))+'px';
-      const gaps=[bar,list].reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
+      const gaps=[bar,searchWrap,list].filter(Boolean).reduce((n,x)=>{const c=getComputedStyle(x);return n+parseFloat(c.marginTop)+parseFloat(c.marginBottom);},0);
       const above=t.top-14,below=innerHeight-t.bottom-14;
-      const height=Math.min(bar.offsetHeight+parseFloat(list.style.height)+footer.offsetHeight+gaps+2,560,Math.max(above,below));
+      const height=Math.min(bar.offsetHeight+(searchWrap?.offsetHeight||0)+parseFloat(list.style.height)+footer.offsetHeight+gaps+2,560,Math.max(above,below));
       host.style.bottom=(above>=height?innerHeight-t.top+6:below-height+8)+'px';
       return height;
     }
@@ -160,7 +167,7 @@
       document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',outside,true);document.removeEventListener('keydown',keys,true);window.removeEventListener('resize',close);
       const h=host,p=panel,t=trigger.getBoundingClientRect();
       h.inert=true;h.style.pointerEvents='none';
-      host=panel=inner=list=bar=footer=glide=glideRow=null;
+      host=panel=inner=list=bar=searchWrap=searchInput=searchClear=footer=glide=glideRow=null;query='';
       p.classList.remove('settled');p.classList.add('closing');Object.assign(p.style,{width:t.width+'px',height:t.height+'px',borderRadius:t.height/2+'px',transform:`translateY(${t.height+6}px)`});
       setTimeout(()=>{h.remove();},matchMedia('(prefers-reduced-motion: reduce)').matches?0:240);
       paintTrigger();
@@ -168,8 +175,19 @@
     function outside(e){if(!host)return;if(host.contains(e.target)||trigger.contains(e.target)||flyout?.contains(e.target))return;close();}
     function keys(e){
       if(e.isComposing||e.keyCode===229)return;
-      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(flyout){const row=flyout.row;closeFlyout();row?.focus();}else{close();trigger.focus();}return;}
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopPropagation();
+        if(flyout){const row=flyout.row;closeFlyout();row?.focus();}
+        else if(query&&searchInput){query='';searchInput.value='';if(searchClear)searchClear.hidden=true;draw();panel.style.height=fit()+'px';searchInput.focus();}
+        else{close();trigger.focus();}
+        return;
+      }
       if(flyout||e.metaKey||e.ctrlKey||e.altKey)return;
+      if(e.target===searchInput){
+        if(e.key==='ArrowDown'){e.preventDefault();(list.querySelector('.mp-row.selected')||list.querySelector('.mp-row'))?.focus();return;}
+        if(e.key==='Enter'){const first=list.querySelector('.mp-row');if(first){e.preventDefault();first.click();}return;}
+        return;
+      }
       const tab=e.target.closest?.('.mp-engine-tab');
       const row=e.target.closest?.('.mp-row');
       if(!tab&&(!row||e.target!==row))return;
@@ -212,6 +230,26 @@
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
       const shown=rows.filter(r=>r.visible&&r.engines.some(e=>e.agent===engine));
+      const q=query.trim().toLowerCase();
+      const filtered=q?shown.filter(r=>[r.name,r.provider,r.remote?.provider,r.remote?.device,r.modelId].some(v=>typeof v==='string'&&v.toLowerCase().includes(q))):shown;
+      if(searchWrap)searchWrap.hidden=d.state!=='ready'||!shown.length;
+      if(!q){
+        const favItems=(d.favorites||[]).filter(f=>f.agent===engine).map(f=>{const r=resolve(f);return r&&r.visible?{fav:f,row:r}:null;}).filter(Boolean);
+        const favConfigs=favItems.map(x=>configOf(x.fav));
+        const recentItems=(d.recents||[]).filter(r=>r.agent===engine).map(r=>{const row=resolve(r);return row&&row.visible?{rec:r,row}:null;}).filter(Boolean)
+          .filter(x=>!favConfigs.some(fc=>fc.providerId===x.row.providerId&&fc.modelId===x.row.modelId&&fc.agent===x.rec.agent)).slice(0,3);
+        if(favItems.length){
+          const h=el('div','mp-section');h.append(el('span','mp-section-title',copy.favorites));
+          list.append(h);
+          for(const {fav,row} of favItems)list.append(rowEl(row,{kind:'favorite',cfg:configOf(fav),uid:fav.uid,anchor:'fav:'+fav.uid}));
+        }
+        if(recentItems.length){
+          if(list.querySelector('.mp-row'))list.append(el('div','mp-divider'));
+          const h=el('div','mp-section');h.append(el('span','mp-section-title',copy.recent));
+          list.append(h);
+          for(const {rec,row} of recentItems)list.append(rowEl(row,{kind:'recent',cfg:configOf(rec),anchor:'recent:'+row.key}));
+        }
+      }
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
       // Like the Mac picker: no separate computer heading, each group names its provider and, on the right, its computer.
       const group=items=>{
@@ -220,9 +258,10 @@
         if(first.remote)h.append(el('span','mp-section-device',first.remote.device));
         list.append(h);for(const row of items)list.append(rowEl(row));
       };
-      byProvider(shown.filter(r=>!r.remote)).forEach(group);
-      byProvider(shown.filter(r=>r.remote)).forEach(group);
+      byProvider(filtered.filter(r=>!r.remote)).forEach(group);
+      byProvider(filtered.filter(r=>r.remote)).forEach(group);
       if(!shown.length)list.append(el('div','mp-empty',copy.noEngineModels));
+      else if(!filtered.length)list.append(el('div','mp-empty',copy.noMatch));
       const hl=el('span','mp-glide');list.prepend(hl);glide=hl;
       const choices=Array.from(list.querySelectorAll('.mp-row'));
       const active=choices.find(r=>r.dataset.anchor===anchor)||list.querySelector('.mp-row.selected')||choices[0];
@@ -251,20 +290,24 @@
     }
     function scrollToSelected(){const r=list?.querySelector('.mp-row.selected');if(r)list.scrollTop=Math.max(0,r.offsetTop+r.offsetHeight/2-list.clientHeight*.35);}
 
-    function rowEl(row){
-      const cfg=rowConfig(row),picked=isPicked(row),e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
-      const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=-1;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=row.key;
+    function rowEl(row,opts={}){
+      const kind=opts.kind||'model',uid=opts.uid;
+      const cfg=opts.cfg||rowConfig(row),sel=selected();
+      const picked=kind==='favorite'?(!!sel&&sel.favoriteUid===uid):kind==='recent'?false:isPicked(row,sel);
+      const e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
+      const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=-1;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=opts.anchor||row.key;
       r.setAttribute('aria-label',[row.name,row.remote?.device||row.provider,effort&&effortText(effort)].filter(Boolean).join(' · '));
       const line=el('div','mp-line'),icon=el('span','mp-icon');icon.append(modelMark(row,13));
       const name=el('span','mp-name',row.name);name.title=row.name;line.append(icon,name);
+      if(kind!=='model'&&row.remote)line.append(el('span','mp-row-device',row.remote.device));
       if(effort){const t=el('span','mp-effort',effortText(effort));t.title=copy.efforts[effort]||effort;line.append(t);}
       if(cfg.fast){const z=el('span','mp-fast');z.append(lucide('zap',12,{fill:true,stroke:1.5}));line.append(z);}
       line.append(el('span','mp-fill'));
-      if(e.efforts.length>=2||e.supportsFastMode){const c=el('button','mp-customize');c.type='button';c.title=copy.customize;r.setAttribute('aria-keyshortcuts','ArrowLeft');c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=ev=>{ev.stopPropagation();openFlyout(r,{kind:'model',cfg,row});};line.append(c);}
+      if(e.efforts.length>=2||e.supportsFastMode){const c=el('button','mp-customize');c.type='button';c.title=copy.customize;r.setAttribute('aria-keyshortcuts','ArrowLeft');c.setAttribute('aria-label',copy.customize);c.append(lucide('sliders',14));c.onclick=ev=>{ev.stopPropagation();openFlyout(r,{kind:kind==='favorite'?'favorite':'model',cfg,row,uid});};line.append(c);}
       if(picked)line.append(lucide('check',14));
       r.append(line);
-      r.onclick=()=>{select(cfg);close();status.done();};
-      r.oncontextmenu=ev=>{ev.preventDefault();openFlyout(r,{kind:'model',cfg,row});};
+      r.onclick=()=>{select({...cfg,...(kind==='favorite'?{favoriteUid:uid}:{})});close();status.done();};
+      r.oncontextmenu=ev=>{ev.preventDefault();openFlyout(r,{kind:kind==='favorite'?'favorite':'model',cfg,row,uid});};
       return r;
     }
 
@@ -283,7 +326,10 @@
       };
       function paint(){
         card.replaceChildren();const engine=engineOf(row,cfg),d=data(),prefsOk=d.preferences==='ok';
-        const head=el('div','mf-head');head.append(el('div','mf-name',row.name));
+        const head=el('div','mf-head');
+        const back=el('button','mf-back');back.type='button';back.title=copy.back;back.setAttribute('aria-label',copy.back);back.append(lucide('back',15));
+        back.onclick=()=>{const target=card.row;closeFlyout();target?.focus();};
+        head.append(back,el('div','mf-name',row.name));
         if(prefsOk){const saved=kind==='favorite'||(d.favorites||[]).some(f=>sameConfig(configOf(f),cfg));const star=el('button','mp-star'+(saved?' filled':''));star.type='button';star.title=saved?copy.unsave:copy.save;star.setAttribute('aria-label',star.title);star.append(lucide('star',14,{fill:saved}));
           star.onclick=async()=>{if(star.disabled)return;star.disabled=true;try{if(saved){const f=(d.favorites||[]).find(f=>kind==='favorite'?f.uid===uid:sameConfig(configOf(f),cfg));if(f)await favorite({kind:'remove',expected:f});if(kind==='favorite'){closeFlyout();draw();return;}}else await favorite({kind:'add',item:cfg});}catch{status.error(copy.favoriteFailed);}finally{star.disabled=false;}paint();draw();};head.append(star);}
         card.append(head);
@@ -303,8 +349,9 @@
       }
       const focusControl=()=> (card.querySelector('.mf-thumb')||card.querySelector('.mf-fast')||card.querySelector('button'))?.focus({preventScroll:true});
       paint();host.append(card);
-      const p=panel.getBoundingClientRect(),r=rowNode.getBoundingClientRect(),w=Math.min(264,p.width-16);
-      card.style.width=w+'px';card.style.left=Math.max(8,p.left+8)+'px';
+      const p=panel.getBoundingClientRect(),r=rowNode.getBoundingClientRect(),narrow=p.width<360,w=narrow?Math.max(220,p.width-16):Math.min(280,p.width-16);
+      card.classList.toggle('narrow',narrow);
+      card.style.width=w+'px';card.style.left=Math.max(8,p.left+(p.width-w)/2)+'px';
       card.style.top=Math.min(Math.max(p.top+8,r.top-12),Math.max(8,p.bottom-card.offsetHeight-8))+'px';
       moveGlide(rowNode);focusControl();
     }

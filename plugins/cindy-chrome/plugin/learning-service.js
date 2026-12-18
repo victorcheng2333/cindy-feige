@@ -97,7 +97,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
   function chatAnswer(r){
     if(!r?.ok)throw Error(r?.errorCode||'MODEL_UNAVAILABLE');
     if(typeof r.text!=='string'||!r.text.trim()||r.text.length>400000)throw Error('BAD_MODEL_OUTPUT');
-    return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(r.inCindy===true&&typeof r.taskId==='string'&&r.taskId.length<=100?{inCindy:true,task:r.taskId,cursor:typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
+    return {ok:true,text:r.text,model:r.model,...(Array.isArray(r.steps)&&r.steps.length?{steps:r.steps}:{}),...(Array.isArray(r.timeline)&&r.timeline.length?{timeline:r.timeline}:{}),...(Number.isFinite(r.worked)&&r.worked>=0?{worked:Math.min(Math.round(r.worked),36e5)}:{}),...(r.inCindy===true&&typeof r.taskId==='string'&&r.taskId.length<=100?{inCindy:true,task:r.taskId,cursor:typeof r.cursor==='string'&&r.cursor.length<=200?r.cursor:null}:{}),...(['full','review','ask'].includes(r.permission)?{permission:r.permission,...(r.permission==='ask'&&typeof r.unasked==='string'&&/^[A-Z][A-Z_]{0,39}$/.test(r.unasked)?{unasked:r.unasked}:{})}:{})};
   }
   async function handle(client,raw,isActive=async()=>true,onProgress=async()=>{},{id:requestId}={}) {
     if(!/^[a-f0-9-]{36}$/.test(client))throw Error('INVALID_PROFILE');

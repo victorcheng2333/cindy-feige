@@ -5,7 +5,7 @@
 <script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
-let projectsOn=false;
+let projectsOn=false,manyProjects=false;
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
 const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[],callsAsked=[];
@@ -138,7 +138,9 @@ window.fakeChrome={
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{
       const op=m.request?.op;
-      if(op==='models'&&JSON.parse(m.request.context||'{}').projects===true)return {ok:true,projects:[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'}]};
+      if(op==='models'&&JSON.parse(m.request.context||'{}').projects===true)return {ok:true,projects:manyProjects
+        ?[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'},{id:'/Users/u/cindy-feige',label:'cindy-feige'},{id:'/Users/u/notes',label:'notes'},{id:'/Users/u/xdial',label:'XDial'}]
+        :[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'}]};
       if(op==='models')return {ok:true,preferences:'ok',favorites:[],recents:[{providerId:'anthropic',modelId:'claude-sonnet-5-5',agent:'cc'}],
         models:[...['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}})),
           {name:'Pi model',provider:'Pi',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'pi',providerId:'pi-x',model:'pi-1',effort:'',fastMode:false}}]};
@@ -771,10 +773,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // The composer's switch, the same two modes as a task in Cindy: auto-review by default, or full access.
     // It is one choice for every chat, not tied to a site, so the menu has no site line above it.
     const fullOn=()=>localStore.cindyAgentMode==='full';
-    check('chats run with auto-review by default',d().querySelector('#act .act-label')?.textContent==='自动审批'&&!fullOn());
+    check('chats run with auto-review by default',d().getElementById('act').getAttribute('aria-label').includes('Auto')&&!d().querySelector('#act .act-label')&&!fullOn());
     d().getElementById('act').click();await wait(40);
     const actItems=[...d().querySelectorAll('#menu .menu-item')];
-    check('the switch offers auto-review or full access, worded as in Cindy, with no site above them',actItems.length===2&&actItems[0].textContent.includes('自动审批')&&actItems[0].textContent.includes('由 AI 模型审批')&&actItems[0].textContent.includes('包括付款')&&actItems[1].textContent.includes('完全访问')&&actItems[1].textContent.includes('不再询问')&&!actItems[1].textContent.includes('付款仍会')&&!d().getElementById('menu').textContent.includes('a.example'),d().getElementById('menu').textContent);
+    check('the switch offers auto-review or full access, worded as in Cindy, with no site above them',actItems.length===2&&actItems[0].textContent.includes('Auto')&&actItems[0].textContent.includes('由 AI 模型审批')&&actItems[0].textContent.includes('必要时由你确认')&&actItems[1].textContent.includes('Full')&&actItems[1].textContent.includes('常规操作直接允许')&&!actItems[1].textContent.includes('付款仍会')&&!d().getElementById('menu').textContent.includes('a.example'),d().getElementById('menu').textContent);
     const bar=d().querySelector('header.bar'),historyButton=d().getElementById('history');
     check('the panel header has no translate button, and its buttons stay on the right',!d().getElementById('tools')&&!bar.textContent.includes('翻译')&&historyButton.getBoundingClientRect().left>bar.getBoundingClientRect().width/2,JSON.stringify({tools:!!d().getElementById('tools'),text:bar.textContent,left:historyButton.getBoundingClientRect().left,width:bar.getBoundingClientRect().width}));
     const modeMenu=d().getElementById('menu'),press=node=>{node.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true}));node.click();};
@@ -784,7 +786,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     press(d().getElementById('act'));await wait(40);
     check('and once more opens it again',!modeMenu.hidden&&d().querySelectorAll('#menu .menu-item').length===2);
     actItems[1]?.click();await wait(60);
-    check('full access is kept for every chat and shown',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().querySelector('#act .act-label')?.textContent==='完全访问'&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
+    check('full access is kept for every chat and shown',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().getElementById('act').getAttribute('aria-label').includes('Full')&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
     await submit(f,'Fill the form for me');
     const fullCtx=JSON.parse(requests.at(-1).request.context);
     check('a question says the chat has full access',fullCtx.full===true,requests.at(-1).request.context);
@@ -818,7 +820,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     $('history').click();await until(()=>syncs.length>syncCount,25);
     check('returning to the conversation catches up immediately',syncs.length===syncCount+1);
     d().getElementById('act').click();await wait(40);[...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(60);
-    check('auto-review can be chosen again',!fullOn()&&d().querySelector('#act .act-label')?.textContent==='自动审批');
+    check('auto-review can be chosen again',!fullOn()&&d().getElementById('act').getAttribute('aria-label').includes('Auto'));
     await wait(answerDelay+200);
     // An agent at work: its tool calls show as the app's work group, and a pending OK points to Cindy.
     {
@@ -1203,19 +1205,28 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // Projects: none means a chat in Chats; a chosen project is kept for the next questions and panels.
     unmount(f);projectsOn=true;delete localStore.cindyProject;
     f=await mount();await wait(500);
-    check('the project button starts on Chats',!$('project').hidden&&$('project').textContent.includes('对话'),$('project').hidden+' '+$('project').textContent);
+    check('the project button starts on Chats',!$('project').hidden&&$('project').getAttribute('aria-label').includes('对话'),$('project').hidden+' '+$('project').getAttribute('aria-label'));
     $('project').click();await wait(200);
     const projectRows=[...d().querySelectorAll('#menu .menu-item')];
     check('the project menu offers Chats and the user\'s projects',projectRows.map(r=>r.querySelector('.menu-label')?.textContent).join(',')==='对话,app,site',projectRows.map(r=>r.textContent).join('|'));
     projectRows.find(r=>r.textContent.includes('app'))?.click();await wait(100);
-    check('a chosen project is kept',localStore.cindyProject?.id==='/Users/u/app'&&$('project').textContent.includes('app'),JSON.stringify(localStore.cindyProject));
+    check('a chosen project is kept and shown below the composer',localStore.cindyProject?.id==='/Users/u/app'&&$('project').getAttribute('aria-label').includes('app')&&$('project').textContent.includes('app')&&$('project').closest('#composer')===null,JSON.stringify([localStore.cindyProject,$('project').textContent]));
     await submit(f,'In the project');await until(()=>requests.at(-1)?.request.instruction==='In the project');
     check('a question carries the chosen project',JSON.parse(requests.at(-1)?.request.context||'{}').project==='/Users/u/app',requests.at(-1)?.request.context?.slice(0,200));
     await wait(400);unmount(f);
     f=await mount();await wait(500);
-    check('a new panel starts on the project chosen last',$('project').textContent.includes('app'),$('project').textContent);
+    check('a new panel starts on the project chosen last',$('project').getAttribute('aria-label').includes('app'),$('project').getAttribute('aria-label'));
     $('project').click();await wait(200);
     [...d().querySelectorAll('#menu .menu-item')][0]?.click();await wait(100);
+    manyProjects=true;
+    $('project').click();await wait(200);
+    const projectSearch=d().querySelector('#menu .menu-search');
+    if(projectSearch){projectSearch.value='feige';projectSearch.dispatchEvent(new Event('input'));await wait(40);}
+    const filteredProjects=[...d().querySelectorAll('#menu .menu-item')].map(r=>r.querySelector('.menu-label')?.textContent);
+    check('project menu shows search box at 5+ projects and filters by name',!!projectSearch&&filteredProjects.join(',')==='cindy-feige',JSON.stringify([!!projectSearch,filteredProjects]));
+    if(projectSearch)projectSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    if(projectSearch)projectSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    manyProjects=false;await wait(40);
     await submit(f,'Back to chats');await until(()=>requests.at(-1)?.request.instruction==='Back to chats');
     check('choosing Chats sends no project',localStore.cindyProject===null&&!('project' in JSON.parse(requests.at(-1)?.request.context||'{}')),requests.at(-1)?.request.context?.slice(0,200));
     await until(()=>!d().querySelector('.assistant-live'));
@@ -1270,6 +1281,48 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
     $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
     check('Tab leaves the permission menu without committing the highlighted mode',$('menu').hidden&&localStore.cindyAgentMode===previousMode);
+    // New UI/UX checks: top context pill, queue edit, history site filter + running badge, settings sections & prompt edit, step/think expand, user-shot lightbox.
+    check('top bar shows the attached page context during an active chat',!$('bar-context').hidden&&$('bar-context').textContent.includes(tabs[1].title),$('bar-context').textContent);
+    const queuedBefore=d().querySelectorAll('.queued').length;
+    await type(f,'');
+    d().querySelector('.queued .queued-edit')?.click();await wait(80);
+    check('editing a queued question moves it back into the input box',d().querySelectorAll('.queued').length===queuedBefore-1&&$('question').value==='Question 1',JSON.stringify([d().querySelectorAll('.queued').length,$('question').value]));
+    $('history').click();await until(()=>d().querySelector('.history-scope')&&!$('history-view').hidden);
+    check('history shows a pulsing badge for running chats and offers site filtering',!!d().querySelector('.history-running-badge')&&d().querySelectorAll('.history-scope-tab').length===2,$('bar-context').hidden+'');
+    check('top bar context hides while browsing history',$('bar-context').hidden);
+    d().querySelector('.history-scope-tab[data-scope="site"]')?.click();await wait(40);
+    check('filtering history by this site keeps only matching chats',d().querySelectorAll('.history-row').length>=1&&[...d().querySelectorAll('.history-row')].every(r=>r.textContent.includes('a.example')));
+    $('history').click();await wait(40);
+    $('settings').click();await until(()=>!$('settings-view').hidden);
+    check('settings are grouped under clear section titles',d().querySelectorAll('#settings-view .setting-section-title').length>=3,[...d().querySelectorAll('#settings-view .setting-section-title')].map(n=>n.textContent).join('|'));
+    const pName=d().querySelector('.prompt-form input'),pBody=d().querySelector('.prompt-form textarea'),pSubmit=d().querySelector('.prompt-form button[type="submit"]');
+    pName.value='速览';pName.dispatchEvent(new Event('input'));pBody.value='三句话总结';pBody.dispatchEvent(new Event('input'));pSubmit.click();await wait(40);
+    const editPromptBtn=[...d().querySelectorAll('.prompt-row')].at(-1)?.querySelector('button[aria-label="编辑指令"]');
+    editPromptBtn?.click();await wait(30);
+    pBody.value='五句话总结';pBody.dispatchEvent(new Event('input'));pSubmit.click();await wait(40);
+    check('custom quick prompts can be edited in place',[...d().querySelectorAll('.prompt-row')].some(r=>r.textContent.includes('速览')&&r.textContent.includes('五句话总结')),d().querySelector('.prompt-list')?.textContent);
+    $('settings').click();await wait(40);
+    const activeBusy=requests.at(-1);
+    activeBusy.onProgress({stage:'model',timeline:[{type:'think',ms:1800,text:'Considering the whole page layout before answering.'},{type:'step',kind:'search',detail:'long query about chrome sidepanel UX',status:'running'}]});
+    await wait(50);
+    check('live search step updates the activity header and preserves thinking summary',d().querySelector('.assistant-live .work-label')?.textContent==='正在搜索'&&d().querySelector('.assistant-live .work-note-think')?.textContent.includes('Considering the whole page'),d().querySelector('.assistant-live')?.textContent?.slice(0,200));
+    const thinkNote=d().querySelector('.assistant-live .work-note-think');
+    thinkNote?.click();
+    check('clicking a thinking summary expands it in place',thinkNote?.classList.contains('expanded'));
+    const stepRow=d().querySelector('.assistant-live .work-tail .work-step');
+    stepRow?.click();
+    check('clicking a step expands its detail in place',stepRow?.hasAttribute('data-expanded'));
+    activeBusy.onProgress({stage:'model',timeline:[
+      {type:'step',kind:'find',detail:'nonexistent',label:'搜索 nonexistent',status:'done',empty:true},
+      {type:'step',kind:'run',detail:'Run the unit tests',label:'Run the unit tests',status:'running'},
+    ]});
+    await wait(50);
+    const tailRows=[...d().querySelectorAll('.assistant-live .work-tail .work-step')];
+    check('host step label renders directly without duplicate verb prefix and marks empty state',
+      tailRows.length===2&&tailRows[0].dataset.empty==='1'&&tailRows[0].querySelector('.work-text')?.textContent==='搜索 nonexistent'&&tailRows[1].querySelector('.work-text')?.textContent==='Run the unit tests'&&!tailRows[1].querySelector('.work-verb'),
+      tailRows.map(r=>r.textContent+':'+r.dataset.empty).join('|'));
+    const userShot=d().querySelector('.turn.user .user-shot');
+    if(userShot){userShot.click();await wait(30);check('clicking a sent picture opens the lightbox preview',!!d().querySelector('dialog.md-lightbox[open]'));d().querySelector('dialog.md-lightbox .md-lightbox-close')?.click();await wait(20);}
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 })();

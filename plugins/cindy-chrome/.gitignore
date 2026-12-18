@@ -1,2 +1,3 @@
 plugin/native-host/bin/
 *.cindy
+.shots/

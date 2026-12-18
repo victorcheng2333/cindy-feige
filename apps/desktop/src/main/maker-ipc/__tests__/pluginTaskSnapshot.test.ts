@@ -122,6 +122,7 @@ function compile(text: string, deps: Record<string, unknown>) {
     applyPluginTaskModelRoute,
     resolvePluginTaskReadRoute,
     readPluginTaskMessages,
+    createLocalizedToolRowWording: () => undefined,
     builtinAgentKindOrNull,
     agentSwitchPending: { get: () => undefined },
     maker: { getSession: () => undefined },

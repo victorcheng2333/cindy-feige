@@ -13,6 +13,7 @@ export interface SidePanelProgress {
   timeline?: RelayTimelineItem[];
   waiting?: true;
   interaction?: RelayInteraction;
+  workStartedAt?: number;
 }
 
 export interface RelayWaitClock {
@@ -34,16 +35,22 @@ export function sidePanelProgress(p: {
   timeline?: unknown;
   waiting?: unknown;
   interaction?: unknown;
+  workStartedAt?: unknown;
 }): SidePanelProgress {
   const steps = parseRelayProgressSteps(p.steps);
   const timeline = parseRelayProgressTimeline(p.timeline);
   const waiting = p.waiting === true;
   const interaction = waiting ? parseRelayInteraction(p.interaction) : undefined;
+  const workStartedAt =
+    typeof p.workStartedAt === 'number' && Number.isSafeInteger(p.workStartedAt) && p.workStartedAt > 0
+      ? p.workStartedAt
+      : undefined;
   return {
     ...(steps ? { steps } : {}),
     ...(timeline ? { timeline } : {}),
     ...(waiting ? { waiting: true as const } : {}),
     ...(interaction ? { interaction } : {}),
+    ...(workStartedAt !== undefined ? { workStartedAt } : {}),
   };
 }
 
@@ -52,7 +59,8 @@ export function relayProgressChanged(previous: ProgressView, next: ProgressView)
     || JSON.stringify(previous.steps ?? null) !== JSON.stringify(next.steps ?? null)
     || JSON.stringify(previous.timeline ?? null) !== JSON.stringify(next.timeline ?? null)
     || !!previous.waiting !== !!next.waiting
-    || JSON.stringify(previous.interaction ?? null) !== JSON.stringify(next.interaction ?? null);
+    || JSON.stringify(previous.interaction ?? null) !== JSON.stringify(next.interaction ?? null)
+    || previous.workStartedAt !== next.workStartedAt;
 }
 
 export function relayWaitedMs(item: RelayWaitClock, now: number): number {

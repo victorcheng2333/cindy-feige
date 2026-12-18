@@ -117,10 +117,11 @@
     const out=[];
     for(const item of list.slice(0,MAX_TIMELINE+1)){
       if(item?.type==='text'&&typeof item.text==='string'&&item.text.trim())out.push({type:'text',text:str(item.text,600)});
-      else if(item?.type==='step'&&TIMELINE_KINDS.has(item.kind)&&STEP_STATES.has(item.status))out.push({type:'step',kind:item.kind,detail:str(item.detail,240),status:item.status,
+      else if(item?.type==='step'&&TIMELINE_KINDS.has(item.kind)&&STEP_STATES.has(item.status))out.push({type:'step',kind:item.kind,detail:str(item.detail,240),...(typeof item.label==='string'&&item.label.trim()?{label:str(item.label.trim(),240)}:{}),status:item.status,
+        ...(item.status==='done'&&item.empty===true?{empty:true}:{}),
         ...(Number.isFinite(item.ms)&&item.ms>=0?{ms:Math.round(Math.min(item.ms,36e5))}:{}),...((item.status==='failed'&&typeof item.error==='string'&&item.error.trim())||(item.status==='skipped'&&item.error==='REVIEW_REQUIRED')||(item.status==='unknown'&&item.error==='STEP_HALTED')?{error:str(item.error,160)}:{}),
         ...(item.status==='failed'&&item.error==='PAGE_OUT_OF_SCOPE'&&siteName(item.site)?{site:item.site}:{})});
-      else if(item?.type==='think'&&Number.isFinite(item.ms)&&item.ms>=1000)out.push({type:'think',ms:Math.round(Math.min(item.ms,36e5))});
+      else if(item?.type==='think'){const ms=Number.isFinite(item.ms)&&item.ms>0?Math.round(Math.min(item.ms,36e5)):0,text=typeof item.text==='string'&&item.text.trim()?str(item.text.trim(),600):'';if(ms>=1000||text)out.push({type:'think',ms,...(text?{text}:{})});}
       else if(item?.type==='more'&&Number.isInteger(item.count)&&item.count>0)out.push({type:'more',count:Math.min(item.count,9999)});
     }
     return out;
@@ -263,7 +264,7 @@
       const own=siteOf(chat.url),allowed=chat.sites||[];
       return [...(last.timeline||[])].reverse().find(i=>i.type==='step'&&i.error==='PAGE_OUT_OF_SCOPE'&&i.site&&i.site!==own&&!allowed.includes(i.site))?.site||null;
     };
-    const view=chat=>chat&&{id:chat.id,...(chat.inCindy?{inCindy:true}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,messages:chat.messages,draft:chat.draft,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
+    const view=chat=>chat&&{id:chat.id,...(chat.inCindy?{inCindy:true}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,favicon:chat.favicon,messages:chat.messages,draft:chat.draft,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
       pending:chat.pending&&{id:chat.pending.id,opened:chat.pending.opened||0,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
       canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
@@ -523,6 +524,7 @@
           // Words in flight are only what Cindy reports now: once a step starts they are narration in the timeline.
           onTabOpened:n=>reportOpened(chat,id,n),
           onProgress:p=>{if(!live())return;chat.pending.text=typeof p?.text==='string'?p.text:'';if(typeof p?.stage==='string')chat.pending.stage=p.stage;
+            if(Number.isSafeInteger(p?.workStartedAt)&&p.workStartedAt>0&&p.workStartedAt<=now()+5000&&now()-p.workStartedAt<36e5)chat.pending.started=p.workStartedAt;
             if(Array.isArray(p?.steps))chat.pending.steps=stepsOf(p.steps);if(Array.isArray(p?.timeline))chat.pending.timeline=timelineOf(p.timeline);chat.pending.waiting=p?.waiting===true;
             chat.pending.interaction=chat.pending.waiting?interactionOf(p?.interaction):null;stream(chat);},
         };
@@ -536,7 +538,8 @@
         const sofar=chat.pending.timeline.slice();while(sofar.at(-1)?.type==='text')sofar.pop();
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
         const limited=limitedOf(full,result.permission),unasked=unaskedOf(limited,result.unasked);
-        chat.messages.push({role:'assistant',...answerOf(result.text),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked:now()-chat.pending.started}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        const worked=Number.isFinite(result.worked)&&result.worked>=0?Math.min(Math.round(result.worked),36e5):Math.max(0,now()-chat.pending.started);
+        chat.messages.push({role:'assistant',...answerOf(result.text),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
         chat.notice=page?.truncated?{key:'partial'}:limited?{key:limitedNotice(limited,unasked)}:notice;
         adoptCindy(chat,result);
       }catch(error){
@@ -861,6 +864,21 @@
         case 'unqueue':{
           const at=chat?(typeof m.id==='string'?chat.queue.findIndex(q=>q.id===m.id):-1):-1;
           if(at>=0){chat.queue.splice(at,1);if(!chat.queue.length)chat.queuePaused=null;publish(chat);save();}return;
+        }
+        case 'editQueue':{
+          const at=chat?(typeof m.id==='string'?chat.queue.findIndex(q=>q.id===m.id):-1):-1;
+          if(at<0)return;
+          const [picked]=chat.queue.splice(at,1);
+          if(!chat.queue.length)chat.queuePaused=null;
+          chat.draft=picked.question;chat.restore=uuid();
+          for(const q of picked.quotes||[])addQuote(chat,q);
+          if(picked.tabs?.length){const seen=new Set(chat.tabs.map(t=>t.id));chat.tabs=[...chat.tabs,...picked.tabs.filter(t=>!seen.has(t.id))].slice(0,MAX_TABS);}
+          if(picked.shots?.length){const back=picked.shots.filter(s=>uploaded(s)||samePage(s.url,chat.url));const merged=[...back,...chat.shots.filter(s=>!back.includes(s))];chat.shots=merged.slice(0,MAX_IMAGES);}
+          publish(chat);save();return;
+        }
+        case 'shotFull':{
+          const shot=chat&&typeof m.shotId==='string'?chat.shots.find(s=>s.id===m.shotId):null;
+          post(client,{type:'shotFull',id:m.id,base64:shot?.base64||null});return;
         }
         case 'edit':{
           // Take the last question back to change it; its answer goes with it.

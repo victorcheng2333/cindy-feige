@@ -18,6 +18,7 @@
 | `apps/desktop/src/main/browser-extension/side-panel-relay.ts` | 侧边栏进度（步骤、时间线、等用户回答）、扩展能力声明、等用户的时间不计入超时 |
 | `apps/desktop/src/main/browser-extension/tab-leases.ts` | 标签页借用记录，以及当前任务的权限模式 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
+| `apps/desktop/src/main/maker-ipc/pluginTaskWorkPresentation.ts` | 在插件读取任务消息时复用 `@cindy/maker-shared` 生成与 App 一致的步骤文案、状态和思考标题（不透传命令行原文） |
 | `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskPrewarmCore.ts` | 侧边栏输入时预热插件任务：在发送锁内应用待切换的路由，出锁后交给 App 的预热器启动会话（不阻塞、不发送） |
 | `apps/desktop/src/shared/agentDevicePrewarm.ts` | 哪些引擎能在用户自己的另一台电脑上预热（Agy、Claude Code、Codex；模型共享不预热），App 输入框与插件任务共用 |
@@ -68,13 +69,14 @@
 
 | 文件 | 接入内容 |
 | --- | --- |
-| `browser-extension/relay-protocol.ts` | 等用户的时长 `waitForUser`、`answer` 操作、图片、步骤/时间线/等待项的解析，以及 `unknown` + `STEP_HALTED`（上游很少改这个文件） |
+| `browser-extension/relay-protocol.ts` | 等用户的时长 `waitForUser`、`answer` 操作、图片、步骤/时间线（含可选 `label`、`empty`）/等待项的解析，以及 `unknown` + `STEP_HALTED`（上游很少改这个文件） |
 | `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite`。仅为受保护的 `open` 接受可选的 `sourceTabId` 和 `temporaryRead`。前者只选窗口，后者标识临时读取 |
 | `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它。用 `getSidebarReadScope` 提供当前授权给临时读取队列 |
 | `packages/browser-control-runtime/src/types.ts` | `BrowserControlRequest.temporaryRead` 仅用于传递内部临时读取标记，普通打开和保留页面不携带 |
 | `packages/lizi-mcps/src/types.ts`、`providers.ts`、`browser/tools.ts` | 通过绑定的会话获得侧栏读取范围，仅在有授权且无需保留新页时使用 `withSidebarReadSlot`。读取途中更换授权时停止向其他后端派发 |
 | `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab`（可以不带 `tabId`：没有网页的对话只借用户的浏览器）/ `releaseTab`；插件停用时释放租约 |
-| `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线 |
+| `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线；`readMessages` 传入 `createLocalizedToolRowWording()` |
+| `maker-ipc/pluginTaskMessagesCore.ts` | `readPluginTaskMessages` 经 `presentPluginTaskMessages` 给消息附上可选 `work` 展示文案与状态 |
 | `maker-ipc/pluginTaskService.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `setNotificationsMuted`、`interaction`、`answer` 三个任务操作的定义和校验 |
 | `maker-ipc/register.ts`、`cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts`、`shared/ghostPageBridge.ts` | 插件任务操作 `readMedia`、`callPlugin`；`register.ts` 的任务视图多一个 `waitingForUser` |
 | `localDb/sessionQueries.ts`、`localDb/mapper.ts`、`renderer/lib/ccAgent.types.ts` | 任务列表查询选出 `chromeChat`，映射到 `Session.chromeChat` |

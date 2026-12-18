@@ -1360,3 +1360,78 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok(!(await older.handle(C,{op:'config'})).features.includes('webpage-chat-resume-v1'),'a plugin without it does not offer it');
   console.log('47 ok an answer lost to a plugin restart is read on, not asked again');
 }
+
+// 48. Agy stores a call under its title: the side panel names the real tool, never the title
+{
+  const {createTimeline,toolStep}=await import(P+'/translation-task.js');
+  const agy=(toolName,input)=>toolStep(toolName,{...input,acpKind:input.acpKind});
+  assert.deepEqual(agy('"\\"Opus 5.6\\" release" on Web',{query:'"Opus 5.6" release',acpKind:'search'}),{kind:'search',detail:'"Opus 5.6" release'});
+  assert.deepEqual(agy('"oklab" on Web',{query:'oklab'}),{kind:'search',detail:'oklab'},'an older record without its kind is still a search');
+  assert.deepEqual(agy('TOKEN=abc git push origin main',{CommandLine:'TOKEN=abc git push origin main',toolSummary:'推送到 main',acpKind:'execute'}),{kind:'run',detail:'推送到 main'});
+  assert.deepEqual(agy('curl -H "Authorization: Bearer abc" https://x',{CommandLine:'curl -H "Authorization: Bearer abc" https://x',acpKind:'execute'}),{kind:'run',detail:'curl'});
+  assert.deepEqual(agy('File src/secret/plan.md',{Path:'/Users/a/src/secret/plan.md',StartLine:1,EndLine:9,acpKind:'read'}),{kind:'read',detail:'plan.md'});
+  assert.deepEqual(agy('File src/a.ts',{Path:'/p/src/a.ts',Target:'old body',Replacement:'new body'}),{kind:'edit',detail:'a.ts'});
+  assert.equal(agy('MCP Tool list_tools',{ServerName:'cindy_browser',ToolName:'list_tools',Arguments:{},acpKind:'execute'}),null);
+  assert.equal(agy('Run update_steps',{steps:[],acpKind:'other'}),null,'plan bookkeeping is not a step');
+  assert.deepEqual(agy('Run mcp_cindy_memory_call_tool',{name:'memory_search',args:{query:'x'},toolSummary:'Search memory',acpKind:'other'}),{kind:'tool',detail:'Search memory'});
+  assert.deepEqual(agy('Run mcp_cindy_helper_call_tool',{acpMcpServer:'cindy_helper',acpMcpTool:'call_tool',name:'get_capabilities',args:{},acpKind:'other'}),{kind:'tool',detail:'get capabilities'});
+  assert.deepEqual(agy('Run invoke_subagent',{Prompt:'whole prompt',Role:'Independent Reviewer',TypeName:'research',acpKind:'other'}),{kind:'agent',detail:'Independent Reviewer'});
+  assert.equal(agy('rm -rf ~/very private/path && echo done',{acpKind:'other'}),null,'an unknown title is never shown');
+  assert.deepEqual(toolStep('mcp__cindy_helper__call_tool',{name:'get_capabilities',args:{key:'x'}}),{kind:'tool',detail:'get capabilities'},'a gateway is named by the tool it reaches');
+  let t=9000;
+  const use=(id,toolName,input)=>({role:'tool_use',toolUseId:id,createdAt:t+=100,content:{toolUseId:id,toolName,input:{...input,acpKind:'execute'}}});
+  const back=(id,content)=>({role:'tool_result',toolUseId:id,createdAt:t+=300,content});
+  const browser=(id,args)=>use(id,'MCP Tool call_tool',{ServerName:'cindy_browser',ToolName:'call_tool',Arguments:{name:'browser',args}});
+  const tl=createTimeline('zh-CN');
+  for(const m of [
+    {role:'thinking',createdAt:t,content:{kind:'thinking',text:'Checking the market\n\nthen the rules.',durationMs:3660}},
+    {role:'thinking',createdAt:t+=10,content:{kind:'thinking',text:'',durationMs:400}},
+    {role:'thinking',createdAt:t+=10,content:{kind:'thinking',text:'hidden',durationMs:2000,isRedacted:true}},
+    use('p','update_plan',{plan:[{step:'查盘口',status:'in_progress'}]}),
+    use('l','MCP Tool list_tools',{ServerName:'cindy_browser',ToolName:'list_tools',Arguments:{}}),
+    back('l',{ok:true,tools:[]}),
+    browser('s',{action:'snapshot',targetId:'t1'}),
+    back('s',{ok:true,action:'snapshot',data:{title:'Polymarket',snapshot:'- a "下一版 Claude Opus" [ref=168ff8de5bbb]'}}),
+    browser('c',{action:'act',request:{kind:'click',ref:'168ff8de5bbb'},targetId:'t1'}),
+    back('c',{ok:true,action:'act',data:{kind:'click'}}),
+    {role:'tool_use',toolUseId:'w',createdAt:t+=100,content:{toolUseId:'w',toolName:'"opus" on Web',input:{query:'opus',acpKind:'search'}}},
+    back('w','done'),
+  ])tl.add(m);
+  tl.finish();
+  const items=tl.items(),json=JSON.stringify(items);
+  assert.deepEqual(items.map(i=>i.type==='step'?i.kind+':'+i.status+':'+i.detail:i.type+':'+(i.text||'')),['think:Checking the market then the rules.','think:','page:done:Polymarket','click:done:下一版 Claude Opus','search:done:opus'],json);
+  assert.ok(!json.includes('hidden'),'a redacted thought stays hidden');
+  console.log('48 ok Agy calls are named by the tool they stand for');
+}
+
+// 49. Host-provided work presentation (label, state, thinking title) and Cindy-timestamp duration
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const tl=createTimeline('zh-CN');
+  tl.add({role:'thinking',createdAt:10_000,content:{text:'Let me check.\n**检查插件步骤文案**\n细节...',durationMs:2200},work:{title:'检查插件步骤文案',durationMs:2200}});
+  tl.add({role:'tool_use',toolUseId:'c1',createdAt:12_500,content:{toolName:'Read',input:{file_path:'/repo/WorkGroupBlock.tsx'}},work:{label:'读取 WorkGroupBlock.tsx',kind:'read'}});
+  tl.add({role:'tool_result',toolUseId:'c1',createdAt:13_000,content:'ok',work:{state:'completed'}});
+  tl.add({role:'tool_use',toolUseId:'c2',createdAt:13_100,content:{toolName:'Grep',input:{pattern:'missing'}},work:{label:'搜索 missing',kind:'find'}});
+  tl.add({role:'tool_result',toolUseId:'c2',createdAt:13_400,content:'   ',work:{state:'empty'}});
+  tl.add({role:'tool_use',toolUseId:'c3',createdAt:13_500,content:{toolName:'Bash',input:{command:'pnpm test',description:'Run the unit tests'}},work:{label:'Run the unit tests',kind:'run'}});
+  tl.add({role:'tool_result',toolUseId:'c3',createdAt:15_000,content:'ok',work:{state:'error'}});
+  tl.add({role:'tool_use',toolUseId:'b1',createdAt:15_100,content:{toolName:'mcp__cindy_browser__call_tool',input:{name:'browser',args:{action:'snapshot',targetId:'t1'}}},work:{label:'使用 cindy_browser · call tool',kind:'browse'}});
+  tl.add({role:'tool_result',toolUseId:'b1',createdAt:15_600,content:{ok:true,action:'snapshot',data:{title:'GitHub PR'}}});
+  tl.finish();
+  const items=tl.items();
+  assert.equal(items[0].type,'think');
+  assert.equal(items[0].text,'检查插件步骤文案','uses Cindy thinking phase title');
+  assert.equal(items[1].label,'读取 WorkGroupBlock.tsx');
+  assert.equal(items[1].status,'done');
+  assert.equal(items[2].label,'搜索 missing');
+  assert.equal(items[2].empty,true,'empty tool result carries empty flag');
+  assert.equal(items[3].label,'Run the unit tests');
+  assert.equal(items[3].status,'failed','host error state settles non-browser step as failed');
+  assert.equal(items[4].kind,'page','browser step keeps fine-grained page kind');
+  assert.equal(items[4].label,undefined,'browser step does not adopt generic MCP label');
+  assert.equal(items[4].detail,'GitHub PR');
+  assert.equal(tl.startedAt(9_500),9_500);
+  assert.equal(tl.worked(9_500,18_000),8_500,'worked duration uses Cindy message timestamps');
+  assert.equal(tl.worked(undefined,undefined),5_600,'falls back to first/last work timestamps');
+  console.log('49 ok host work presentation and Cindy-based worked duration');
+}

@@ -1,6 +1,8 @@
+import type { ToolRowWording } from '@cindy/maker-shared/message-presentation';
 import type { PluginTaskRequest } from '../../shared/pluginTasks.js';
 import type { getMessagesForHistory } from '../localDb/chatHistoryReader.js';
 import { PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
+import { presentPluginTaskMessages } from './pluginTaskWorkPresentation.js';
 
 export async function readPluginTaskMessages(
   pluginId: string,
@@ -10,6 +12,7 @@ export async function readPluginTaskMessages(
     assertAccountCurrent(): void;
     drainPersistQueue(): Promise<unknown>;
     readHistory: typeof getMessagesForHistory;
+    wording?: ToolRowWording;
   },
 ) {
   const { service } = deps;
@@ -41,6 +44,6 @@ export async function readPluginTaskMessages(
   await assertReadTask();
   deps.assertAccountCurrent();
   return { ...(progressRun ? { progressForRun: progressRun.runId } : {}),
-    items: page.items.map(({ id, clientId, role, content, toolUseId, createdAt }) => ({ id: clientId ?? id, role, content, ...(toolUseId ? { toolUseId } : {}), createdAt })),
+    items: presentPluginTaskMessages(page.items, deps.wording),
     nextCursor: page.nextCursor ? JSON.stringify(page.nextCursor) : null };
 }

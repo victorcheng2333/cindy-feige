@@ -1583,6 +1583,7 @@ export class BrowserExtensionBridge {
       timeline?: unknown;
       waiting?: unknown;
       interaction?: unknown;
+      workStartedAt?: unknown;
     };
     if (!item.result && (RELAY_PROGRESS_STAGES as readonly unknown[]).includes(p.stage)) {
       const previous = item.progress;

@@ -39,16 +39,39 @@ export function withHostCodes(tasks){
 // command, files or question) so the user can see what they are approving, and keeps it in memory only.
 export const STEP_KINDS=['search','fetch','run','read','find','edit','browse','agent','tool'];
 export const STEP_MAX=40;
-const QUIET_TOOLS=/^(ToolSearch|TodoWrite|TodoRead|TaskCreate|TaskUpdate|TaskList|TaskGet|TaskOutput|EnterPlanMode|ExitPlanMode|Skill|list_tools|update_plan|ListMcpResources|ReadMcpResource|AskUserQuestion|ask_user_question)$/;
+const QUIET_TOOLS=/^(ToolSearch|TodoWrite|TodoRead|TaskCreate|TaskUpdate|TaskList|TaskGet|TaskOutput|EnterPlanMode|ExitPlanMode|Skill|list_tools|update_plan|update_steps|manage_task|manage_subagents|schedule|send_message|ask_question|ListMcpResources|ReadMcpResource|AskUserQuestion|ask_user_question)$/;
 const STEP_RULES=[
   ['search',/^(WebSearch|web_search|google_web_search|search_web)$/,i=>i.query],
-  ['fetch',/^(WebFetch|web_fetch|fetch|fetch_url|read_url)$/,i=>pageAddress(i.url)],
+  ['fetch',/^(WebFetch|web_fetch|fetch|fetch_url|read_url|read_url_content)$/,i=>pageAddress(i.url||i.Url)],
   ['run',/^(Bash|shell|exec_command|run_shell_command|local_shell|command_execution|run_command|BashOutput)$/,i=>i.description||programOf(Array.isArray(i.command)?(/^(ba|z|da)?sh$/.test(baseName(i.command[0]))?i.command.at(-1):i.command[0]):i.command??i.cmd)],
   ['read',/^(Read|read_file|view_file|NotebookRead|read_many_files|view)$/,i=>baseName(i.file_path||i.path||i.absolute_path||i.notebook_path)],
   ['find',/^(Grep|Glob|grep|glob|search_files|list_directory|LS|ls|find_files|search_file_content)$/,i=>i.pattern||i.query||i.path],
   ['edit',/^(Write|Edit|MultiEdit|NotebookEdit|apply_patch|write_file|replace|edit_file|create_file)$/,i=>baseName(i.file_path||i.path||i.notebook_path)||(typeof i.input==='string'?(i.input.match(/\*\*\* (?:Update|Add) File: (.+)/)?.[1]||''):'')],
-  ['agent',/^(Agent|Task|spawn_agent|delegate)$/,i=>i.description],
+  ['agent',/^(Agent|Task|spawn_agent|delegate|invoke_subagent)$/,i=>i.description||i.Role],
 ];
+const objectOf=value=>{if(typeof value==='string'){try{value=JSON.parse(value);}catch{return {};}}return value&&typeof value==='object'&&!Array.isArray(value)?value:{};};
+const ACP_KINDS={search:'search_web',fetch:'fetch_url',read:'read_file',edit:'edit_file',execute:'run_command'};
+// Agy and other ACP engines store a call under its title (a command line, `"query" on Web`,
+// `File path`, `MCP Tool call_tool`, `Run name`) with the real target in its input. The call is read
+// back as the tool it stands for, and its title is never shown: it may be a whole command line.
+export function nativeCall(name,input){
+  const title=typeof name==='string'?name:'',given=objectOf(input);
+  const {acpKind,acpPath,acpMcpServer,acpMcpTool,toolSummary,...rest}=given;
+  const summary=typeof toolSummary==='string'?toolSummary:'';
+  const call=(tool,args=rest)=>({name:tool,input:args,summary});
+  if(typeof given.ServerName==='string'&&typeof given.ToolName==='string')return call(`mcp__${given.ServerName}__${given.ToolName}`,objectOf(given.Arguments));
+  if(typeof acpMcpServer==='string'&&typeof acpMcpTool==='string')return call(`mcp__${acpMcpServer}__${acpMcpTool}`);
+  const run=title.match(/^Run\s+([A-Za-z][\w.-]*)$/)?.[1];
+  if(run){const mcp=run.match(/^mcp_(.+?)_(call_tool|run_tool|list_tools)$/);return call(mcp?`mcp__${mcp[1]}__${mcp[2]}`:run.replace(/^mcp_/,''));}
+  if(/^".*" on Web$/s.test(title)||acpKind==='search'&&typeof given.query==='string')return call('search_web');
+  if(typeof given.CommandLine==='string')return call('run_command',{command:given.CommandLine,description:summary});
+  if(typeof given.Path==='string'){
+    if(acpKind==='edit'||['Replacement','Target','Content','Edits','changes'].some(key=>key in given))return call('edit_file',{path:given.Path});
+    if(acpKind==='read'||/^File\s/.test(title))return call('read_file',{path:given.Path});
+  }
+  if(/^[A-Za-z][\w.-]{0,127}$/.test(title))return call(title,acpKind===undefined&&acpPath===undefined&&toolSummary===undefined?given:rest);
+  return call(ACP_KINDS[acpKind]||'',acpKind==='execute'?{description:summary}:rest);
+}
 const oneLine=(value,max=200)=>typeof value==='string'?cut(value.replace(/\s+/g,' ').trim(),max):'';
 const baseName=path=>typeof path==='string'?path.split(/[\\/]/).filter(Boolean).pop()||'':'';
 const pageAddress=url=>{try{const u=new URL(url);return /^https?:$/.test(u.protocol)?u.host+(u.pathname==='/'?'':u.pathname):'';}catch{return '';}};
@@ -58,8 +81,9 @@ const programOf=command=>{
   const name=baseName(word);return /^[A-Za-z0-9._+-]{1,40}$/.test(name)?name:'';
 };
 export function toolStep(name,input){
-  const full=typeof name==='string'?name:'';if(!full)return null;
-  const server=full.match(/^mcp__(.+?)__/)?.[1]||'',tool=server?full.slice(server.length+7):full,args=input&&typeof input==='object'?input:{};
+  const native=nativeCall(name,input),full=native.name;
+  if(!full)return native.summary?{kind:'tool',detail:oneLine(native.summary,80)}:null;
+  const server=full.match(/^mcp__(.+?)__/)?.[1]||'',tool=server?full.slice(server.length+7):full,args=native.input;
   if(QUIET_TOOLS.test(tool))return null;
   if(/browser/i.test(server)||/^browser_/.test(tool)){
     const inner=typeof args.name==='string'?args.name:tool;
@@ -68,7 +92,9 @@ export function toolStep(name,input){
     return {kind:'browse',detail:oneLine([inner.replace(/_/g,' '),pageAddress(given.url)].filter(Boolean).join(' · '))};
   }
   for(const [kind,pattern,pick] of STEP_RULES)if(pattern.test(tool))return {kind,detail:oneLine(pick(args))};
-  return {kind:'tool',detail:oneLine(tool.replace(/_/g,' '),80)};
+  // An MCP gateway (call_tool, run_tool) is named by the tool it reaches, or by the engine's own summary.
+  const reached=/^(call_tool|run_tool)$/.test(tool)&&typeof args.name==='string'?args.name:tool;
+  return {kind:'tool',detail:oneLine(native.summary||reached.replace(/_/g,' '),80)};
 }
 // Cut to at most max UTF-16 units, never through a character: Cindy checks lengths in those units.
 const cut=(value,max)=>{if(typeof value!=='string')return '';if(value.length<=max)return value;const end=/[\uD800-\uDBFF]/.test(value[max-1])?max-1:max;return value.slice(0,end);};
@@ -78,7 +104,7 @@ const cut=(value,max)=>{if(typeof value!=='string')return '';if(value.length<=ma
 export const TIMELINE_MAX=80;
 // How long a run may wait for the user's answer, on top of its working time.
 export const WAIT_FOR_USER_MAX=30*60*1000;
-const TIMELINE_TEXT_MAX=600,TIMELINE_TEXT_TOTAL=4000,TIMELINE_ERROR_MAX=160;
+const TIMELINE_TEXT_MAX=600,TIMELINE_TEXT_TOTAL=4000,TIMELINE_ERROR_MAX=160,TIMELINE_THINK_MAX=300,TIMELINE_MS_MAX=3_600_000;
 export const TIMELINE_KINDS=[...new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS])];
 const BROWSER_ACTIONS={snapshot:'page',read:'page',readResult:'page',navigate:'open',open:'open',tabs:'tabs',focus:'tabs',close:'close',screenshot:'shot',pdf:'shot',upload:'upload'};
 const ACT_KINDS={click:'click',clickCoords:'click',type:'type',fill:'type',press:'key',select:'choose',hover:'hover',drag:'drag',scroll:'scroll',wait:'wait',close:'close'};
@@ -162,9 +188,10 @@ function readBatch(pages,zh){
   }};
 }
 export function createTimeline(locale='en'){
-  const items=[],open=[],names=new Map();let narration=0,dropped=0;
+  const items=[],open=[],names=new Map();let narration=0,dropped=0,firstAt=0,lastAt=0;
+  const touch=(start,end=start)=>{if(start>0&&(!firstAt||start<firstAt))firstAt=start;if(end>lastAt)lastAt=end;};
   // A long run keeps its newest items: what runs now, the last failure and a held step stay in view.
-  const push=item=>{items.push(item);while(items.length>TIMELINE_MAX){const gone=items.shift();if(gone.type==='step')dropped++;else if(gone.type==='text')narration-=gone.text.length;}return item;};
+  const push=item=>{items.push(item);while(items.length>TIMELINE_MAX){const gone=items.shift();if(gone.type==='step')dropped++;else if(typeof gone.text==='string')narration-=gone.text.length;}return item;};
   const learn=(json,depth=0)=>{
     // A step can end with a fresh snapshot of the page (afterSnapshot); later steps use its refs.
     if(depth<2&&json?.afterSnapshot&&typeof json.afterSnapshot==='object')learn(unfold(json.afterSnapshot),depth+1);
@@ -177,7 +204,7 @@ export function createTimeline(locale='en'){
       if(name&&!/^\((empty|no name|unnamed)\)$/i.test(name)&&names.size<2000)names.set(m[2],name);
     }
   };
-  const settle=(group,{failed,json},at)=>{
+  const settle=(group,{failed,empty,json},at)=>{
     if(group.browser&&json){learn(unfold(json));for(const sub of Array.isArray(json.steps)?json.steps:[])learn(unfold(sub));}
     const subs=Array.isArray(json?.steps)&&json.action==='batch'?json.steps:null,title=pageTitle(json);
     // A batch stops at its first failure: the steps after it did not run.
@@ -185,6 +212,7 @@ export function createTimeline(locale='en'){
     group.steps.forEach((step,i)=>{
       const place=group.places[i]??i,own=subs?subs[place]:json;
       step.status=subs?(stop>=0&&place>stop?'skipped':subs[place]?.ok===false||place===stop?'failed':'done'):failed?'failed':'done';
+      if(!group.browser&&empty&&step.status==='done')step.empty=true;
       if(step.status==='failed'&&held(own||json)==='asked')step.status='waiting';
       if(step.status==='failed'&&held(own||json)==='review'){step.status='skipped';step.error='REVIEW_REQUIRED';}
       // Pressed, then held back before the click: the page may have acted on the press.
@@ -221,31 +249,60 @@ export function createTimeline(locale='en'){
       let value=message.content;
       if(typeof value==='string'&&message.role!=='assistant'&&message.role!=='tool_result'){try{value=JSON.parse(value);}catch{}}
       const at=Number(message.createdAt)||0;
-      if(message.role==='thinking'){const ms=Number(value?.durationMs);if(ms>=1000)push({type:'think',ms:Math.round(ms)});return;}
+      const hostWork=message.work&&typeof message.work==='object'&&!Array.isArray(message.work)?message.work:null;
+      if(message.role==='thinking'){
+        // Engines that summarise their thinking (Agy) show that summary, as the app does; Claude's is empty.
+        const hostMs=Number(hostWork?.durationMs),rawMs=Number.isFinite(hostMs)&&hostMs>0?hostMs:Number(value?.durationMs);
+        const ms=Number.isFinite(rawMs)&&rawMs>0?Math.min(Math.round(rawMs),TIMELINE_MS_MAX):0;
+        if(at>0)touch(at,at+ms);
+        const hostTitle=typeof hostWork?.title==='string'?oneLine(hostWork.title,TIMELINE_THINK_MAX):'';
+        const said=value?.isRedacted===true?'':(hostTitle||oneLine(value?.text,TIMELINE_THINK_MAX));
+        if(!(ms>=1000)&&!said)return;
+        const item={type:'think',ms};
+        if(said&&narration<TIMELINE_TEXT_TOTAL){item.text=cut(said,TIMELINE_TEXT_TOTAL-narration);narration+=item.text.length;}
+        push(item);return;
+      }
       if(message.role==='assistant'){
         // A record Cindy keeps between turns is an object with no words: not narration.
         if(typeof value==='string'&&/^\s*\{/.test(value)){try{const v=JSON.parse(value);if(v&&typeof v==='object'&&!Array.isArray(v))value=v;}catch{}}
         const text=(typeof value==='string'?value:Array.isArray(value)?value.filter(x=>x?.type==='text').map(x=>x.text||'').join(''):typeof value?.text==='string'?value.text:'').trim();
+        if(at>0&&text&&at>lastAt)lastAt=at;
         if(!text||narration>=TIMELINE_TEXT_TOTAL)return;
         const kept=cut(text,Math.min(TIMELINE_TEXT_MAX,TIMELINE_TEXT_TOTAL-narration));narration+=kept.length;push({type:'text',text:kept});return;
       }
       if(message.role==='tool_use'){
-        const full=typeof (value?.toolName||value?.name)==='string'?value.toolName||value.name:'';
-        const server=full.match(/^mcp__(.+?)__/)?.[1]||'',tool=server?full.slice(server.length+7):full,input=value?.input&&typeof value.input==='object'?value.input:{};
-        const browser=/browser/i.test(server)||/^browser_/.test(tool);
+        const raw=typeof (value?.toolName||value?.name)==='string'?value.toolName||value.name:'';
+        const native=nativeCall(raw,value?.input),full=native.name;
+        const server=full.match(/^mcp__(.+?)__/)?.[1]||'',tool=server?full.slice(server.length+7):full,input=native.input;
+        const browser=!!full&&(/browser/i.test(server)||/^browser_/.test(tool));
         let calls=[];
-        if(full&&!QUIET_TOOLS.test(tool)){
+        if(raw&&!QUIET_TOOLS.test(tool)){
           if(browser)calls=browserCalls(tool,input);
-          else{const step=toolStep(full,input);if(step)calls=[{kind:step.kind,ref:null,detail:step.detail}];}
+          else{
+            const step=toolStep(raw,value?.input);
+            const hostLabel=typeof hostWork?.label==='string'?oneLine(hostWork.label,240):'';
+            const hostKind=STEP_KINDS.includes(hostWork?.kind)?hostWork.kind:'';
+            if(hostLabel)calls=[{kind:hostKind||step?.kind||'tool',ref:null,detail:step?.detail||'',label:hostLabel}];
+            else if(step)calls=[{kind:step.kind,ref:null,detail:step.detail}];
+          }
         }
         if(!calls.length)return;
+        if(at>0)touch(at);
         const given=input.args&&typeof input.args==='object'?input.args:input;
         const group={at,browser,id:typeof message.toolUseId==='string'?message.toolUseId:typeof value?.toolUseId==='string'?value.toolUseId:null,action:browser?(typeof given.action==='string'?given.action:tool.replace(/^browser_/,'')):null,steps:[],places:[],urls:[]};
         if(group.action==='read')group.batch=readBatch(given.pages,locale.startsWith('zh'));
-        for(const call of calls){const item=push({type:'step',kind:call.kind,detail:group.batch?.detail||(call.ref&&names.get(call.ref))||call.detail||'',status:'running'});if(item){group.steps.push(item);group.places.push(call.index);group.urls.push(call.url||'');}}
+        for(const call of calls){const item=push({type:'step',kind:call.kind,detail:group.batch?.detail||(call.ref&&names.get(call.ref))||call.detail||'',...(call.label?{label:call.label}:{}),status:'running'});if(item){group.steps.push(item);group.places.push(call.index);group.urls.push(call.url||'');}}
         open.push(group);return;
       }
-      if(message.role==='tool_result'){const result=resultOf(value),group=claim(unfold(result.json),typeof message.toolUseId==='string'?message.toolUseId:null);if(group)settle(group,result,at);}
+      if(message.role==='tool_result'){
+        if(at>lastAt)lastAt=at;
+        const result=resultOf(value),group=claim(unfold(result.json),typeof message.toolUseId==='string'?message.toolUseId:null);
+        if(group){
+          const hostState=!group.browser&&typeof hostWork?.state==='string'?hostWork.state:'';
+          const settledResult=hostState==='error'?{...result,failed:true}:hostState==='empty'?{...result,failed:false,empty:true}:hostState==='completed'?{...result,failed:false}:result;
+          settle(group,settledResult,at);
+        }
+      }
     },
     // The run ended: nothing is still running, and what it said last is the answer itself, not narration.
     // A step whose result never came back did not visibly succeed or fail: its outcome is unknown.
@@ -255,6 +312,15 @@ export function createTimeline(locale='en'){
     },
     items:()=>[...(dropped?[{type:'more',count:dropped}]:[]),...items.map(item=>({...item}))],
     steps:()=>items.filter(item=>item.type==='step').slice(0,STEP_MAX).map(item=>({kind:legacyKind(item.kind),detail:item.detail})),
+    startedAt(startBound){
+      const s=Number.isFinite(startBound)&&startBound>0&&(!firstAt||startBound<=firstAt)?startBound:firstAt;
+      return s>0?Math.round(s):null;
+    },
+    worked(startBound,endBound){
+      const s=Number.isFinite(startBound)&&startBound>0&&(!firstAt||startBound<=firstAt)?startBound:firstAt;
+      const e=Number.isFinite(endBound)&&endBound>0?endBound:lastAt;
+      return s>0&&e>=s?Math.min(Math.round(e-s),TIMELINE_MS_MAX):null;
+    },
   };
 }
 export function interactionOf(value){
@@ -650,7 +716,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     }
     await clearPending(entry);
   }
-  async function output(entry,run){
+  async function outputMessage(entry,run){
     if(!run.outputMessageId)fail('TASK_OUTPUT_MISSING');
     let after=entry.messageCursor;
     for(let pageNo=0;pageNo<100;pageNo++){
@@ -660,7 +726,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         if(message.role!=='assistant')fail('TASK_OUTPUT_MISSING');
         entry.messageCursor=after;await persist();
         const text=textOf(message.content).trim();if(!text)fail('BAD_MODEL_OUTPUT');
-        return text;
+        return {text,createdAt:Number(message.createdAt)||0};
       }
       if(!page.nextCursor||page.nextCursor===after)break;
       after=page.nextCursor;
@@ -675,7 +741,9 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     for(let pageNo=0;pageNo<20;pageNo++){
       const page=await tasks.readMessages({taskId:entry.taskId,limit:100,...(after?{after}:{})});
       for(const item of page.items||[]){
-        if(!item||work.seen.has(item.id))continue;work.seen.add(item.id);
+        if(!item)continue;
+        if(run.inputMessageId&&item.id===run.inputMessageId&&Number(item.createdAt)>0)work.inputAt=Number(item.createdAt);
+        if(work.seen.has(item.id))continue;work.seen.add(item.id);
         if(!(item.createdAt>=run.acceptedAt))continue;
         work.timeline.add(item);
       }
@@ -708,9 +776,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       if(waiting&&work&&now()-(work.askedAt||-Infinity)>=stepEvery){work.askedAt=now();work.interaction=await readInteraction(run);}
       if(!waiting&&work)work.interaction=null;
       const interaction=waiting?work?.interaction||null:null;
+      const workStartedAt=work?work.timeline.startedAt(work.inputAt||run.acceptedAt):null;
       // Report only changes: answers stream fast and each report crosses into Cindy.
-      const key=[stage,preview,JSON.stringify(timeline),waiting,JSON.stringify(interaction)].join('\n');
-      if(key!==reported){reported=key;await progress(stage,{...(preview?{text:preview}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(waiting?{waiting:true}:{}),...(interaction?{interaction}:{})});}
+      const key=[stage,preview,JSON.stringify(timeline),waiting,JSON.stringify(interaction),workStartedAt].join('\n');
+      if(key!==reported){reported=key;await progress(stage,{...(preview?{text:preview}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(waiting?{waiting:true}:{}),...(interaction?{interaction}:{}),...(workStartedAt?{workStartedAt}:{})});}
       await sleep(interval);run=ownedRun(entry,await tasks.getRun({runId:run.runId}));
     }
     // One last read however the run ended, so a failed or stopped run keeps its last step and reason.
@@ -826,13 +895,14 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         break;
       }
       if(run.status!=='completed')fail(run.status==='cancelled'?'REQUEST_CANCELLED':run.status==='interrupted'?'TASK_INTERRUPTED':'TASK_FAILED');
-      const result=await output(entry,run);await active();
+      const answer=await outputMessage(entry,run);await active();
       if(pageChat){entry.turns=(entry.turns||0)+1;entry.routeKey=routeKey;if(pageDigest)entry.page=pageDigest;}
       if(rules&&entry.pending?.rules)entry.rules=entry.pending.rules==='full'?{digest:rulesDigest,revision:entry.pending.revision,count:0}:{...entry.rules,count:(entry.rules?.count||0)+1};
       await clearPending(entry);
       release();
       const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items():[];
-      return {ok:true,text:result,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{})};
+      const worked=work&&(steps.length||timeline.length)?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
+      return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
     }catch(e){
       release();
       const code=e.code||e.message;
@@ -884,14 +954,15 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       try{await readSteps(entry,run,work);}catch{}
       work.timeline.finish(false);
     }
-    const text=await output(entry,run);await active();
+    const answer=await outputMessage(entry,run);await active();
     if(live){
       entry.turns=(entry.turns||0)+1;
       if(typeof live.chat?.routeKey==='string'){entry.routeKey=live.chat.routeKey;if(live.chat.page)entry.page=live.chat.page;}
       await clearPending(entry);
     }
     const steps=work.timeline.steps(),timeline=work.timeline.items();
-    return {ok:true,text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{})};
+    const worked=steps.length||timeline.length?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
+    return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
   }
   const run=async (args,{active=async()=>{},progress=async()=>{}}={})=>{
     try{
@@ -1035,7 +1106,8 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       const shown=turns.slice(-SYNC_TURNS).map(({work,lastAt:end,...t})=>{
         if(!t.running)work.finish(false);
         const timeline=work.items();
-        return {...t,...(timeline.length?{timeline,...(t.running?{}:{worked:Math.max(0,(t.answeredAt||end)-t.at)})}:{})};
+        const worked=!t.running&&timeline.length?work.worked(t.at,t.answeredAt||end):null;
+        return {...t,...(timeline.length?{timeline,...(worked!==null?{worked}:{})}:{})};
       });
       return {turns:shown,cursor:keep,...(busy!==null?{busy}:{})};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'SYNC_FAILED'));}

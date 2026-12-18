@@ -410,11 +410,13 @@ export type RelayTimelineItem =
       type: 'step';
       kind: (typeof RELAY_PROGRESS_TIMELINE_KINDS)[number];
       detail: string;
+      label?: string;
       status: (typeof RELAY_TIMELINE_STATES)[number];
+      empty?: true;
       ms?: number;
       error?: string;
     }
-  | { type: 'think'; ms: number }
+  | { type: 'think'; ms: number; text?: string }
   | { type: 'more'; count: number };
 
 const relayDuration = (value: unknown): number | undefined =>
@@ -427,7 +429,10 @@ function parseRelayTimelineItem(value: unknown): RelayTimelineItem | undefined {
     return typeof item.text === 'string' && item.text.trim() && item.text.length <= RELAY_TIMELINE_TEXT_MAX_CHARS ? { type: 'text', text: item.text } : undefined;
   if (item.type === 'think') {
     const ms = relayDuration(item.ms);
-    return ms !== undefined ? { type: 'think', ms } : undefined;
+    if (ms === undefined) return undefined;
+    if (item.text === undefined) return { type: 'think', ms };
+    return typeof item.text === 'string' && item.text.trim() && item.text.length <= RELAY_TIMELINE_TEXT_MAX_CHARS
+      ? { type: 'think', ms, text: item.text } : undefined;
   }
   if (item.type === 'more')
     return Number.isSafeInteger(item.count) && (item.count as number) > 0 && (item.count as number) <= RELAY_TIMELINE_MORE_MAX
@@ -436,6 +441,8 @@ function parseRelayTimelineItem(value: unknown): RelayTimelineItem | undefined {
   if (!(RELAY_PROGRESS_TIMELINE_KINDS as readonly unknown[]).includes(item.kind)) return undefined;
   if (!(RELAY_TIMELINE_STATES as readonly unknown[]).includes(item.status)) return undefined;
   if (typeof item.detail !== 'string' || item.detail.length > RELAY_PROGRESS_STEP_DETAIL_MAX_CHARS) return undefined;
+  if (item.label !== undefined && (typeof item.label !== 'string' || !item.label.trim() || item.label.length > RELAY_PROGRESS_STEP_DETAIL_MAX_CHARS)) return undefined;
+  if (item.empty !== undefined && (item.empty !== true || item.status !== 'done')) return undefined;
   if (item.ms !== undefined && relayDuration(item.ms) === undefined) return undefined;
   const errorAllowed = item.status === 'failed' || (item.status === 'skipped' && item.error === 'REVIEW_REQUIRED') || (item.status === 'unknown' && item.error === 'STEP_HALTED');
   if (item.error !== undefined && (!errorAllowed || typeof item.error !== 'string' || item.error.length > RELAY_TIMELINE_ERROR_MAX_CHARS)) return undefined;
@@ -443,7 +450,9 @@ function parseRelayTimelineItem(value: unknown): RelayTimelineItem | undefined {
     type: 'step',
     kind: item.kind as (typeof RELAY_PROGRESS_TIMELINE_KINDS)[number],
     detail: item.detail,
+    ...(item.label !== undefined ? { label: item.label } : {}),
     status: item.status as (typeof RELAY_TIMELINE_STATES)[number],
+    ...(item.empty === true ? { empty: true as const } : {}),
     ...(item.ms !== undefined ? { ms: item.ms as number } : {}),
     ...(item.error !== undefined ? { error: item.error as string } : {}),
   };
@@ -456,7 +465,7 @@ export function parseRelayProgressTimeline(value: unknown): RelayTimelineItem[] 
   for (const entry of value) {
     const item = parseRelayTimelineItem(entry);
     if (!item || (item.type === 'more' && items.length > 0)) return undefined;
-    if (item.type === 'text' && (text += item.text.length) > RELAY_TIMELINE_TEXT_TOTAL_CHARS) return undefined;
+    if ((item.type === 'text' || item.type === 'think') && (text += item.text?.length ?? 0) > RELAY_TIMELINE_TEXT_TOTAL_CHARS) return undefined;
     items.push(item);
   }
   return items;

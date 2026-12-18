@@ -1103,6 +1103,7 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       { type: 'step', kind: 'click', detail: 'clamp()', status: 'failed', ms: 800, error: 'PAGE_LEASE_ENDED' },
       { type: 'step', kind: 'wait', detail: '', status: 'skipped' },
       { type: 'think', ms: 3000 },
+      { type: 'think', ms: 0, text: 'Checking the market rules before reading the odds.' },
       { type: 'step', kind: 'click', detail: 'Place order', status: 'waiting', ms: 400 },
       { type: 'step', kind: 'type', detail: 'Name', status: 'unknown' },
       { type: 'step', kind: 'click', detail: 'Publish', status: 'skipped', error: 'REVIEW_REQUIRED' },
@@ -1123,6 +1124,9 @@ describe('bridge · 转交请求(翻译/字幕)', () => {
       [{ type: 'think', ms: 1000 }, { type: 'more', count: 2 }],
       [{ type: 'more', count: 10_000 }],
       [{ type: 'text', text: '   ' }],
+      [{ type: 'think', ms: 1000, text: 'x'.repeat(601) }],
+      [{ type: 'think', ms: 1000, text: 42 }],
+      [...Array.from({ length: 6 }, () => ({ type: 'text', text: 'x'.repeat(600) })), { type: 'think', ms: 1000, text: 'x'.repeat(600) }],
       [{ type: 'step', kind: 'click', detail: 'x', status: 'done', error: 'leak' }],
       [{ type: 'step', kind: 'click', detail: 'x', status: 'skipped', error: 'STALE_REF' }],
       'timeline',
@@ -1566,5 +1570,22 @@ describe('relay protocol · answering what a side panel run waits for', () => {
       { ...question, questions: [] }, { ref, kind: 'plan', plan: 'p', truncated: false }, { ref, kind: 'secret' }, 'permission']) {
       expect(parseRelayInteraction(bad)).toBeUndefined();
     }
+  });
+
+  it('carries optional step label, empty state, and workStartedAt in side panel progress', async () => {
+    const { parseRelayProgressTimeline } = await import('../relay-protocol.js');
+    const { sidePanelProgress } = await import('../side-panel-relay.js');
+    const items = [
+      { type: 'step', kind: 'run', detail: 'Run unit tests', label: 'Run unit tests', status: 'running' },
+      { type: 'step', kind: 'find', detail: 'foo', label: '搜索 foo', status: 'done', empty: true },
+    ];
+    expect(parseRelayProgressTimeline(items)).toEqual(items);
+    expect(parseRelayProgressTimeline([{ type: 'step', kind: 'run', detail: 'x', label: '   ', status: 'done' }])).toBeUndefined();
+    expect(parseRelayProgressTimeline([{ type: 'step', kind: 'run', detail: 'x', status: 'running', empty: true }])).toBeUndefined();
+    expect(sidePanelProgress({ timeline: items, workStartedAt: 1700000000000 })).toEqual({
+      timeline: items,
+      workStartedAt: 1700000000000,
+    });
+    expect(sidePanelProgress({ workStartedAt: -1 })).toEqual({});
   });
 });
