@@ -41,7 +41,9 @@ describe('device instance display', () => {
 
   it.each([
     ['dev-workstation', null, 'win32', true],
-    ['workstation', 'v0.0.0', 'win32', true],
+    ['workstation', '0.0.0', 'darwin', false],
+    ['workstation', 'v0.0.0', 'win32', false],
+    ['workstation', '0.0.0-dev.1', 'darwin', true],
     ['workstation', '1.2.3-dev.4', 'linux', true],
     ['workstation', '1.2.3-beta.4', 'linux', false],
     ['workstation', '0.0.0', 'android', false],

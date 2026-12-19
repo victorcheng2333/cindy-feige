@@ -12,7 +12,7 @@ function versionOf(device: DeviceInstance): string {
 export function isDevelopmentDevice(device: DeviceInstance): boolean {
   if (!isCindyApp(device.app) || isMobilePlatform(device.platform)) return false;
   const version = versionOf(device);
-  return device.deviceId.startsWith('dev-') || /^0\.0\.0(?:$|[-+])|^\d+\.\d+\.\d+-dev(?:elopment)?(?:$|[.+-])/i.test(version);
+  return device.deviceId.startsWith('dev-') || /^\d+\.\d+\.\d+-dev(?:elopment)?(?:$|[.+-])/i.test(version);
 }
 
 export function formatDeviceInstanceName(name: string, suffix?: string, development?: boolean): string {
