@@ -178,6 +178,16 @@ export const providersSettings = defineSettings({
     sectionKey: 'settings.tabs.providers',
     aliases: ['Orchestrator', 'Executor', 'orchestratorExecutorModel', '执行模型', '编排器'],
   },
+  agyAutoCompact: {
+    id: 'providers.agyAutoCompact',
+    tab: 'providers',
+    targetId: 'settings-provider-agy-auto-compact',
+    fallbackTargetId: 'settings-panel-providers',
+    titleKey: 'settings.providers.agyProxy.autoCompactLabel',
+    descriptionKey: 'settings.providers.agyProxy.autoCompactHint',
+    sectionKey: 'settings.tabs.providers',
+    aliases: ['auto compact', 'compaction', 'AGY_CLI_AUTO_COMPACT_OVERRIDE', '自动压缩', '压缩阈值', '上下文窗口'],
+  },
   pluginProviders: {
     id: 'providers.pluginProviders',
     tab: 'providers',

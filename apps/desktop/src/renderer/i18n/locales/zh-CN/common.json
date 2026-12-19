@@ -5621,7 +5621,11 @@
         "executorHint": "Agy 编排器规划后实际调用的执行模型。当前轮结束后或下次启动任务生效。",
         "executorHintWithNative": "当前跟随 Antigravity（{{nativeValue}}）。当前轮结束后或下次启动任务生效。",
         "executorFollowAntigravity": "跟随 Antigravity",
-        "executorSaveFailed": "无法保存 Orchestrator 执行模型设置。"
+        "executorSaveFailed": "无法保存 Orchestrator 执行模型设置。",
+        "autoCompactLabel": "自动压缩阈值",
+        "autoCompactHint": "设置 Agy 自动压缩上下文的比例。当前轮结束后或下次启动任务生效。",
+        "autoCompactFollowDefault": "跟随默认（约 50%）",
+        "autoCompactSaveFailed": "无法保存自动压缩阈值设置。"
       },
       "claudeCleanupPending": "连接已删除，但 Claude Code 尚未完成部分独立账号目录的退出。Cindy 将在下次启动时重试，任务历史会保留。"
     },
@@ -20575,8 +20579,10 @@
       "auto": "自动压缩",
       "autoHelp": "Codex 会在接近压缩阈值时自动压缩上下文。",
       "nearAutoCompact": "即将自动压缩",
-      "agyAutoHelp": "Agy 会在上下文窗口用到约一半时自动压缩，概括较早的内容。压缩时机由 Agy 决定，Cindy 无法调整。",
+      "agyAutoHelp": "Agy 默认在上下文窗口用到约一半时自动压缩，概括较早的内容。可在「设置 → 模型供应商 → Agy」调整压缩阈值。",
+      "agyAutoHelpCustomized": "已设为上下文窗口达到 {{pct}}% 时由 Agy 自动压缩，概括较早的内容。可在「设置 → 模型供应商 → Agy」调整或恢复默认。",
       "agyAutoDetail": "实测约在 {{tokens}} tokens 时触发。每次压缩后，对话中会出现「自动压缩」分隔线。",
+      "agyAutoDetailCustomized": "当前阈值约 {{tokens}} tokens（{{pct}}%）。每次压缩后，对话中会出现「自动压缩」分隔线。",
       "cacheHitTitle": "缓存命中",
       "cacheHitAvg": "（累计 {{rate}}）",
       "cacheTokens": "读 {{read}} · 写 {{write}}",

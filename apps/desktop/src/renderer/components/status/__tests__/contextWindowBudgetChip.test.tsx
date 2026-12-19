@@ -88,6 +88,7 @@ vi.mock('@/components/ui/dropdown-menu', async () => {
 
 import { ContextWindowBudgetChip, isBoundsCacheEntryStale, resetRemoteContextWindowBoundsCache, __clearAllBoundsCachesForTest, __expireAllBoundsCachesForTest } from '../ContextWindowBudgetChip';
 import { ContextCapacityRing } from '../ContextCapacityRing';
+import { resetAntigravityAutoCompactPctCacheForTest } from '@/hooks/useAntigravityAutoCompactPct';
 
 const SESSION_ID = 'session-1';
 
@@ -437,6 +438,45 @@ describe('ContextWindowBudgetChip', () => {
     expect(screen.queryByText('ccAgent.contextRingPanel.nearAutoCompact') !== null).toBe(warned);
     expect(screen.queryByText('ccAgent.contextRingPanel.continueHint') !== null).toBe(!warned);
     expect(screen.queryByText('ccAgent.contextRingPanel.autoHelp')).toBeNull();
+  });
+
+  it('aligns Agy auto-compaction warning and details with a customized threshold percentage', async () => {
+    resetAntigravityAutoCompactPctCacheForTest();
+    const prevAuth = (window.electronAPI.maker as { auth?: unknown }).auth;
+    (window.electronAPI.maker as { auth?: { getAgyAutoCompactPct?: () => Promise<number | null> } }).auth = {
+      getAgyAutoCompactPct: vi.fn(async () => 90),
+    };
+    try {
+      const { container, rerender } = render(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={470_000}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+      />);
+      await waitFor(() => {
+        expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--msg-tool-card-chevron)');
+      });
+      fireEvent.click(document.querySelector('[data-context-window-budget-chip]')!);
+      expect(await screen.findByText('ccAgent.contextRingPanel.agyAutoHelpCustomized#{"pct":90}')).toBeTruthy();
+      expect(screen.getByText('ccAgent.contextRingPanel.agyAutoDetailCustomized#{"tokens":"943.7K","pct":90}')).toBeTruthy();
+      expect(screen.queryByText('ccAgent.contextRingPanel.nearAutoCompact')).toBeNull();
+
+      rerender(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={780_000}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+      />);
+      expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--warning-fg)');
+      expect(screen.getByText('ccAgent.contextRingPanel.nearAutoCompact')).toBeTruthy();
+    } finally {
+      resetAntigravityAutoCompactPctCacheForTest();
+      (window.electronAPI.maker as { auth?: unknown }).auth = prevAuth;
+    }
   });
 
   it('keeps the card open when the trigger is clicked after hover opened it', async () => {

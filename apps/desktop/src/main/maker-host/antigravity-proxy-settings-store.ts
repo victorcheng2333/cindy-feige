@@ -1,4 +1,8 @@
 import { rmSync } from 'node:fs';
+import {
+  MAX_MODEL_COMPACTION_PCT,
+  MIN_MODEL_COMPACTION_PCT,
+} from '../../shared/modelContextLimit.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 
@@ -110,6 +114,37 @@ export function writeAntigravityOrchestratorExecutorOverride(modelId: string): v
     delete next.orchestratorExecutorModel;
   } else {
     next.orchestratorExecutorModel = normalized;
+  }
+  writeRuntimeSettingsObject(next);
+}
+
+export function normalizeAntigravityAutoCompactPct(value: unknown): number | null | undefined {
+  if (value === null || value === '') return null;
+  if (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_MODEL_COMPACTION_PCT &&
+    value <= MAX_MODEL_COMPACTION_PCT
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
+export function readAntigravityAutoCompactPctOverride(): number | null {
+  const parsed = readRuntimeSettingsObject();
+  const normalized = normalizeAntigravityAutoCompactPct(parsed.autoCompactPct);
+  return typeof normalized === 'number' ? normalized : null;
+}
+
+export function writeAntigravityAutoCompactPctOverride(pct: number | null): void {
+  const normalized = normalizeAntigravityAutoCompactPct(pct);
+  if (normalized === undefined) return;
+  const next = readRuntimeSettingsObject();
+  if (normalized === null) {
+    delete next.autoCompactPct;
+  } else {
+    next.autoCompactPct = normalized;
   }
   writeRuntimeSettingsObject(next);
 }

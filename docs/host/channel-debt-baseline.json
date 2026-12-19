@@ -246,6 +246,8 @@
     "invoke:maker:agent:antigravity-cli-state",
     "invoke:maker:agent:antigravity-cli-update",
     "invoke:maker:agent:antigravity-cli-version",
+    "invoke:maker:agy:auto-compact-get",
+    "invoke:maker:agy:auto-compact-set",
     "invoke:maker:agy:executor-get",
     "invoke:maker:agy:executor-set",
     "invoke:maker:agy:proxy-get",

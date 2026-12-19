@@ -3,6 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import {
+  AGY_AUTO_COMPACT_PRESETS,
+  notifyAntigravityAutoCompactPctChanged,
+} from '@/hooks/useAntigravityAutoCompactPct';
 import { toast } from '@/lib/toast';
 import { extractIpcError } from '@/utils/ipcError';
 import { providersSettings } from './ProvidersSection.settings-search';
@@ -18,6 +22,7 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
   const { t } = useTranslation();
   const inputId = useId();
   const executorId = useId();
+  const autoCompactId = useId();
   const [saved, setSaved] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -26,6 +31,8 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
   const [creditsBusy, setCreditsBusy] = useState(false);
   const [executorState, setExecutorState] = useState<ExecutorState | null>(null);
   const [executorBusy, setExecutorBusy] = useState(false);
+  const [autoCompactPct, setAutoCompactPct] = useState<number | null | undefined>(undefined);
+  const [autoCompactBusy, setAutoCompactBusy] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -40,6 +47,12 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
     void window.electronAPI.maker.auth.getAgyOrchestratorExecutor?.().then(state => {
       if (current) setExecutorState(state);
     }).catch(() => {});
+    void window.electronAPI.maker.auth.getAgyAutoCompactPct?.().then(pct => {
+      if (!current) return;
+      const normalized = typeof pct === 'number' && Number.isInteger(pct) ? pct : null;
+      setAutoCompactPct(normalized);
+      notifyAntigravityAutoCompactPctChanged(normalized);
+    }).catch(() => { if (current) setAutoCompactPct(null); });
     return () => { current = false; };
   }, []);
 
@@ -99,6 +112,47 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
       setExecutorBusy(false);
     }
   }
+
+  async function selectAutoCompactPct(next: string) {
+    if (autoCompactPct === undefined || autoCompactBusy || generation === null) return;
+    const targetPct = next === '__default__' ? null : Number(next);
+    if (targetPct !== null && !Number.isInteger(targetPct)) return;
+    if (targetPct === autoCompactPct) return;
+    const previous = autoCompactPct;
+    setAutoCompactPct(targetPct);
+    setAutoCompactBusy(true);
+    try {
+      const persisted = await window.electronAPI.maker.auth.setAgyAutoCompactPct(
+        targetPct,
+        ownerId,
+        generation,
+      );
+      const normalized = typeof persisted === 'number' && Number.isInteger(persisted) ? persisted : null;
+      setAutoCompactPct(normalized);
+      notifyAntigravityAutoCompactPctChanged(normalized);
+      onChanged();
+    } catch {
+      setAutoCompactPct(previous);
+      toast.error(t('settings.providers.agyProxy.autoCompactSaveFailed'));
+    } finally {
+      setAutoCompactBusy(false);
+    }
+  }
+
+  const autoCompactValues = new Set<number>(AGY_AUTO_COMPACT_PRESETS);
+  if (typeof autoCompactPct === 'number') autoCompactValues.add(autoCompactPct);
+  const autoCompactOptions = [
+    {
+      value: '__default__',
+      label: t('settings.providers.agyProxy.autoCompactFollowDefault'),
+    },
+    ...[...autoCompactValues]
+      .sort((a, b) => a - b)
+      .map(pct => ({
+        value: String(pct),
+        label: `${pct}%`,
+      })),
+  ];
 
   const executorOptions = [
     {
@@ -192,6 +246,31 @@ export function AntigravityProxySettings({ onChanged, ownerId, generation }: { o
           truncateOptions
           disabled={!executorState || executorBusy || generation === null}
           onValueChange={next => { void selectOrchestratorExecutor(next); }}
+        />
+      </div>
+      <div
+        id={providersSettings.agyAutoCompact.targetId}
+        className="flex items-start justify-between gap-3 border-t border-[var(--border-default)] pt-3"
+      >
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <label htmlFor={autoCompactId} className="text-14 font-medium text-[var(--text-primary)]">
+            {t(providersSettings.agyAutoCompact.titleKey)}
+          </label>
+          <span className="text-12 text-[var(--text-secondary)]">
+            {t(providersSettings.agyAutoCompact.descriptionKey)}
+          </span>
+        </div>
+        <Select
+          id={autoCompactId}
+          data-setting-id={providersSettings.agyAutoCompact.id}
+          label={t(providersSettings.agyAutoCompact.titleKey)}
+          value={typeof autoCompactPct === 'number' ? String(autoCompactPct) : '__default__'}
+          options={autoCompactOptions}
+          size="compact"
+          width="sm"
+          truncateOptions
+          disabled={autoCompactPct === undefined || autoCompactBusy || generation === null}
+          onValueChange={next => { void selectAutoCompactPct(next); }}
         />
       </div>
     </div>

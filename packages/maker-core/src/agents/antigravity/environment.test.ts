@@ -74,4 +74,13 @@ describe('Antigravity child environment', () => {
     });
     expect(withFlag.OPENAI_API_KEY).toBeUndefined();
   });
+
+  it('forwards valid AGY_CLI_AUTO_COMPACT_OVERRIDE values and drops invalid ones', () => {
+    expect(antigravityEnv({ AGY_CLI_AUTO_COMPACT_OVERRIDE: '80%' }).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe('80%');
+    expect(antigravityEnv({ AGY_CLI_AUTO_COMPACT_OVERRIDE: ' 800K ' }).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe('800K');
+    expect(antigravityEnv({ AGY_CLI_AUTO_COMPACT_OVERRIDE: '0.8M' }).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe('0.8M');
+    expect(antigravityEnv({ AGY_CLI_AUTO_COMPACT_OVERRIDE: '750000' }).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe('750000');
+    expect(antigravityEnv({ AGY_CLI_AUTO_COMPACT_OVERRIDE: 'invalid;rm -rf /' }).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBeUndefined();
+    expect(antigravityEnv({}).AGY_CLI_AUTO_COMPACT_OVERRIDE).toBeUndefined();
+  });
 });

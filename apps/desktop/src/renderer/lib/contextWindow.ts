@@ -2,8 +2,15 @@ export const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 export const ANTIGRAVITY_NATIVE_COMPACT_TOKENS = 512_000;
 
-export function antigravityAutoCompactTokens(contextWindow: number): number {
-  return contextWindow > 0 ? Math.min(ANTIGRAVITY_NATIVE_COMPACT_TOKENS, contextWindow) : 0;
+export function antigravityAutoCompactTokens(
+  contextWindow: number,
+  autoCompactPct?: number | null,
+): number {
+  if (contextWindow <= 0) return 0;
+  if (typeof autoCompactPct === 'number' && Number.isFinite(autoCompactPct) && autoCompactPct > 0) {
+    return Math.min(contextWindow, Math.max(1, Math.round((contextWindow * autoCompactPct) / 100)));
+  }
+  return Math.min(ANTIGRAVITY_NATIVE_COMPACT_TOKENS, contextWindow);
 }
 
 interface ResolveDisplayContextWindowOptions {

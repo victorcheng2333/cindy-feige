@@ -144,6 +144,8 @@ export const MAKER_INVOKE = {
   AGY_USE_G1_CREDITS_SET: 'maker:agy:use-g1-credits-set',
   AGY_EXECUTOR_GET: 'maker:agy:executor-get',
   AGY_EXECUTOR_SET: 'maker:agy:executor-set',
+  AGY_AUTO_COMPACT_GET: 'maker:agy:auto-compact-get',
+  AGY_AUTO_COMPACT_SET: 'maker:agy:auto-compact-set',
   API_KEY_PRESENT: 'maker:api-key:present',
   AGENT_STATUS: 'maker:agent:status',
   AGENT_BINARY_VERSION: 'maker:agent:binary-version',

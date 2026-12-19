@@ -8951,6 +8951,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.invoke('maker:agy:executor-get'),
       setAgyOrchestratorExecutor: (modelId: string, ownerId: string | null, generation: number | null): Promise<{ override: string; nativeValue: string | number | null; options: Array<{ id: string; label: string }> }> =>
         ipcRenderer.invoke('maker:agy:executor-set', modelId, ownerId, generation),
+      getAgyAutoCompactPct: (): Promise<number | null> =>
+        ipcRenderer.invoke('maker:agy:auto-compact-get'),
+      setAgyAutoCompactPct: (pct: number | null, ownerId: string | null, generation: number | null): Promise<number | null> =>
+        ipcRenderer.invoke('maker:agy:auto-compact-set', pct, ownerId, generation),
       getState: (agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity'): Promise<unknown> =>
         ipcRenderer.invoke('maker:auth:get-state', agentKind),
       triggerLogin: (

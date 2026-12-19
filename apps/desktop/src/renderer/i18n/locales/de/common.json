@@ -5683,7 +5683,11 @@
         "executorHint": "Ausführungsmodell für Agy-Orchestrator-Planer. Wird nach der aktuellen Runde oder beim nächsten Start wirksam.",
         "executorHintWithNative": "Folgt Antigravity ({{nativeValue}}). Wird nach der aktuellen Runde oder beim nächsten Start wirksam.",
         "executorFollowAntigravity": "Antigravity folgen",
-        "executorSaveFailed": "Die Einstellung für das Orchestrator-Ausführungsmodell konnte nicht gespeichert werden."
+        "executorSaveFailed": "Die Einstellung für das Orchestrator-Ausführungsmodell konnte nicht gespeichert werden.",
+        "autoCompactLabel": "Schwellenwert für automatische Komprimierung",
+        "autoCompactHint": "Kontextnutzung in Prozent, ab der Agy automatisch komprimiert. Wirkt nach dem laufenden Schritt oder beim nächsten Aufgabenstart.",
+        "autoCompactFollowDefault": "Standard (~50 %)",
+        "autoCompactSaveFailed": "Der Schwellenwert für die automatische Komprimierung konnte nicht gespeichert werden."
       },
       "claudeCleanupPending": "Die Verbindung wurde gelöscht, aber Claude Code konnte die Abmeldung aus einigen separaten Kontoordnern noch nicht abschließen. Cindy versucht es beim nächsten Start erneut. Der Aufgabenverlauf bleibt erhalten."
     },
@@ -20689,8 +20693,10 @@
       "auto": "Automatische Komprimierung",
       "autoHelp": "Codex komprimiert den Kontext automatisch, wenn die Komprimierungsschwelle fast erreicht ist.",
       "nearAutoCompact": "Automatische Komprimierung bald",
-      "agyAutoHelp": "Agy komprimiert den Kontext selbst, wenn etwa die Hälfte des Kontextfensters belegt ist, und fasst frühere Inhalte zusammen. Den Zeitpunkt bestimmt Agy, Cindy kann ihn nicht ändern.",
+      "agyAutoHelp": "Standardmäßig komprimiert Agy den Kontext automatisch, sobald etwa die Hälfte des Fensters genutzt ist, und fasst frühere Inhalte zusammen. Der Schwellenwert lässt sich unter Einstellungen → Anbieter → Agy anpassen.",
+      "agyAutoHelpCustomized": "Agy ist so eingestellt, dass der Kontext bei {{pct}} % des Fensters automatisch komprimiert wird. Unter Einstellungen → Anbieter → Agy lässt sich dies ändern oder zurücksetzen.",
       "agyAutoDetail": "Beobachtet bei etwa {{tokens}} Tokens. Jede Komprimierung erscheint in der Unterhaltung als Trennlinie Automatische Komprimierung.",
+      "agyAutoDetailCustomized": "Konfiguriert für etwa {{tokens}} Tokens ({{pct}} %). Jede Komprimierung erscheint in der Unterhaltung als Trennlinie Automatische Komprimierung.",
       "cacheHitTitle": "Cache-Treffer",
       "cacheHitAvg": "(gesamt {{rate}})",
       "cacheTokens": "Gelesen {{read}} · Geschrieben {{write}}",

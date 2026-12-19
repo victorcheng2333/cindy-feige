@@ -7,11 +7,14 @@ import {
   refreshAntigravityProxyRouting,
 } from '../maker-host/antigravity-host.js';
 import {
+  normalizeAntigravityAutoCompactPct,
   normalizeAntigravityOrchestratorExecutor,
   normalizeAntigravityProxy,
+  readAntigravityAutoCompactPctOverride,
   readAntigravityOrchestratorExecutorOverride,
   readAntigravityProxy,
   readAntigravityUseG1Credits,
+  writeAntigravityAutoCompactPctOverride,
   writeAntigravityOrchestratorExecutorOverride,
   writeAntigravityProxy,
   writeAntigravityUseG1Credits,
@@ -114,6 +117,27 @@ export function registerMakerAuthIpc(maker: Maker): void {
       await recycleAgyRuntimes();
     }
     return readAntigravityOrchestratorExecutorState();
+  });
+  registry.handle(MAKER_INVOKE.AGY_AUTO_COMPACT_GET, event => {
+    assertProxySettingsAccess(event);
+    return readAntigravityAutoCompactPctOverride();
+  });
+  registry.handle(MAKER_INVOKE.AGY_AUTO_COMPACT_SET, async (event, value: unknown, ownerId: unknown, generation: unknown) => {
+    assertProxySettingsAccess(event);
+    const owner = getActiveAppSession();
+    if (owner.dataOwnerId !== ownerId || owner.generation !== generation) {
+      throwIpcError('PRECONDITION_FAILED', 'The signed-in account changed. Reopen settings and try again.');
+    }
+    const normalized = normalizeAntigravityAutoCompactPct(value);
+    if (normalized === undefined) {
+      throwIpcError('INVALID_PARAMS', 'Invalid Agy auto-compact percentage.');
+    }
+    const previous = readAntigravityAutoCompactPctOverride();
+    writeAntigravityAutoCompactPctOverride(normalized);
+    if (previous !== normalized) {
+      await recycleAgyRuntimes();
+    }
+    return readAntigravityAutoCompactPctOverride();
   });
 
   registerMakerAuthHandlers(

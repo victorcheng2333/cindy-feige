@@ -5760,7 +5760,11 @@
         "executorHint": "Modèle utilisé par les planificateurs Agy Orchestrator. Prend effet après le tour en cours ou au prochain démarrage.",
         "executorHintWithNative": "Suit Antigravity ({{nativeValue}}). Prend effet après le tour en cours ou au prochain démarrage.",
         "executorFollowAntigravity": "Suivre Antigravity",
-        "executorSaveFailed": "Impossible d’enregistrer le modèle exécuteur Orchestrator."
+        "executorSaveFailed": "Impossible d’enregistrer le modèle exécuteur Orchestrator.",
+        "autoCompactLabel": "Seuil de compaction automatique",
+        "autoCompactHint": "Pourcentage d’utilisation du contexte à partir duquel Agy compacte automatiquement. Prend effet après le tour en cours ou au prochain démarrage de tâche.",
+        "autoCompactFollowDefault": "Par défaut (~50 %)",
+        "autoCompactSaveFailed": "Impossible d’enregistrer le seuil de compaction automatique."
       },
       "claudeCleanupPending": "La connexion a été supprimée, mais Claude Code n’a pas terminé la déconnexion de certains dossiers de comptes indépendants. Cindy réessaiera au prochain démarrage. L’historique des tâches est conservé."
     },
@@ -20906,8 +20910,10 @@
       "auto": "Compaction automatique",
       "autoHelp": "Codex compacte automatiquement le contexte à l'approche de son seuil de compaction.",
       "nearAutoCompact": "Compaction automatique imminente",
-      "agyAutoHelp": "Agy compacte le contexte de lui-même quand environ la moitié de la fenêtre est utilisée, en résumant le contenu précédent. C’est Agy qui choisit le moment et Cindy ne peut pas le modifier.",
+      "agyAutoHelp": "Par défaut, Agy compacte automatiquement le contexte lorsque la moitié environ de la fenêtre est utilisée, en résumant le contenu précédent. Vous pouvez ajuster ce seuil dans Paramètres → Fournisseurs → Agy.",
+      "agyAutoHelpCustomized": "Agy est configuré pour compacter automatiquement le contexte à {{pct}} % de la fenêtre. Vous pouvez le modifier ou le réinitialiser dans Paramètres → Fournisseurs → Agy.",
       "agyAutoDetail": "Observé vers {{tokens}} tokens. Chaque compaction apparaît dans la conversation sous la forme d’un séparateur Compaction automatique.",
+      "agyAutoDetailCustomized": "Configuré autour de {{tokens}} tokens ({{pct}} %). Chaque compaction apparaît dans la conversation sous la forme d’un séparateur Compaction automatique.",
       "cacheHitTitle": "Succès du cache",
       "cacheHitAvg": "(session {{rate}})",
       "cacheTokens": "Lecture {{read}} · Écriture {{write}}",

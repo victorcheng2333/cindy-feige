@@ -5621,7 +5621,11 @@
         "executorHint": "Agy 編排器規劃後實際調用的執行模型。於當前回合結束後或下次啟動任務時生效。",
         "executorHintWithNative": "目前跟隨 Antigravity（{{nativeValue}}）。於當前回合結束後或下次啟動任務時生效。",
         "executorFollowAntigravity": "跟隨 Antigravity",
-        "executorSaveFailed": "無法儲存 Orchestrator 執行模型設定。"
+        "executorSaveFailed": "無法儲存 Orchestrator 執行模型設定。",
+        "autoCompactLabel": "自動壓縮門檻",
+        "autoCompactHint": "設定 Agy 自動壓縮上下文的比例。目前輪次結束後或下次啟動任務生效。",
+        "autoCompactFollowDefault": "跟隨預設（約 50%）",
+        "autoCompactSaveFailed": "無法儲存自動壓縮門檻設定。"
       },
       "claudeCleanupPending": "連線已刪除，但 Claude Code 尚未完成部分獨立帳號目錄的登出。Cindy 將在下次啟動時重試，任務歷史會保留。"
     },
@@ -20575,8 +20579,10 @@
       "auto": "自動壓縮",
       "autoHelp": "Codex 會在接近壓縮門檻時自動整理上下文。",
       "nearAutoCompact": "即將自動壓縮",
-      "agyAutoHelp": "Agy 會在上下文視窗用到約一半時自動壓縮，概括較早的內容。壓縮時機由 Agy 決定，Cindy 無法調整。",
+      "agyAutoHelp": "Agy 預設在上下文視窗用到約一半時自動壓縮，概括較早的內容。可在「設定 → 模型供應商 → Agy」調整壓縮門檻。",
+      "agyAutoHelpCustomized": "已設為上下文視窗達到 {{pct}}% 時由 Agy 自動壓縮，概括較早的內容。可在「設定 → 模型供應商 → Agy」調整或恢復預設。",
       "agyAutoDetail": "實測約在 {{tokens}} tokens 時觸發。每次壓縮後，對話中會出現「自動壓縮」分隔線。",
+      "agyAutoDetailCustomized": "目前門檻約 {{tokens}} tokens（{{pct}}%）。每次壓縮後，對話中會出現「自動壓縮」分隔線。",
       "cacheHitTitle": "快取命中",
       "cacheHitAvg": "（累計 {{rate}}）",
       "cacheTokens": "讀 {{read}} · 寫 {{write}}",

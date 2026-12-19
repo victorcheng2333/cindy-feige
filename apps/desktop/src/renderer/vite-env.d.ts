@@ -8276,6 +8276,12 @@ interface ElectronAPI {
         nativeValue: string | number | null;
         options: Array<{ id: string; label: string }>;
       }>;
+      getAgyAutoCompactPct: () => Promise<number | null>;
+      setAgyAutoCompactPct: (
+        pct: number | null,
+        ownerId: string | null,
+        generation: number | null,
+      ) => Promise<number | null>;
       getState: (agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity') => Promise<CodexAuthState>;
       triggerLogin: (
         agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity',

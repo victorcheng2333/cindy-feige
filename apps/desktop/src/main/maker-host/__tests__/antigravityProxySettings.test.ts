@@ -3,12 +3,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  normalizeAntigravityAutoCompactPct,
   normalizeAntigravityOrchestratorExecutor,
   normalizeAntigravityProxy,
+  readAntigravityAutoCompactPctOverride,
   readAntigravityOrchestratorExecutorOverride,
   readAntigravityProxy,
   readAntigravityUseG1Credits,
   readAntigravityUseG1CreditsOverride,
+  writeAntigravityAutoCompactPctOverride,
   writeAntigravityOrchestratorExecutorOverride,
   writeAntigravityProxy,
   writeAntigravityUseG1Credits,
@@ -105,6 +108,28 @@ describe('Antigravity owner-scoped state', () => {
 
     writeAntigravityOrchestratorExecutorOverride('');
     expect(readAntigravityOrchestratorExecutorOverride()).toBeUndefined();
+    expect(existsSync(path.join(mock.root, 'a', 'antigravity', 'settings.json'))).toBe(false);
+  });
+
+  it('stores autoCompactPct as a sparse owner-scoped override within 50-95 and removes it on reset', () => {
+    expect(readAntigravityAutoCompactPctOverride()).toBeNull();
+    expect(normalizeAntigravityAutoCompactPct(49)).toBeUndefined();
+    expect(normalizeAntigravityAutoCompactPct(96)).toBeUndefined();
+    expect(normalizeAntigravityAutoCompactPct(80.5)).toBeUndefined();
+    expect(normalizeAntigravityAutoCompactPct('80')).toBeUndefined();
+    expect(normalizeAntigravityAutoCompactPct(null)).toBeNull();
+    expect(normalizeAntigravityAutoCompactPct('')).toBeNull();
+    expect(normalizeAntigravityAutoCompactPct(80)).toBe(80);
+
+    writeAntigravityAutoCompactPctOverride(80);
+    expect(readAntigravityAutoCompactPctOverride()).toBe(80);
+
+    mock.owner = 'b';
+    expect(readAntigravityAutoCompactPctOverride()).toBeNull();
+    mock.owner = 'a';
+
+    writeAntigravityAutoCompactPctOverride(null);
+    expect(readAntigravityAutoCompactPctOverride()).toBeNull();
     expect(existsSync(path.join(mock.root, 'a', 'antigravity', 'settings.json'))).toBe(false);
   });
 });

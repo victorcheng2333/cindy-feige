@@ -73,9 +73,25 @@ function readConfiguredOrchestratorExecutor(): string | undefined {
   }
 }
 
+function readConfiguredAutoCompactPct(): number | null {
+  try {
+    return typeof agySettingsStore.readAntigravityAutoCompactPctOverride === 'function'
+      ? agySettingsStore.readAntigravityAutoCompactPctOverride()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function configuredEnvironment() {
   const address = readConfiguredProxy();
-  return antigravityEnv(address === undefined ? process.env : { ...process.env, CINDY_AGY_PROXY: address }, {
+  const autoCompactPct = readConfiguredAutoCompactPct();
+  const inherited = {
+    ...process.env,
+    ...(address !== undefined ? { CINDY_AGY_PROXY: address } : {}),
+    ...(autoCompactPct !== null ? { AGY_CLI_AUTO_COMPACT_OVERRIDE: `${autoCompactPct}%` } : {}),
+  };
+  return antigravityEnv(inherited, {
     pathPrepends: [path.dirname(getRipgrepBinaryPath())],
   });
 }

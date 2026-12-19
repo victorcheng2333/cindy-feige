@@ -5669,7 +5669,11 @@
         "executorHint": "Sub-model yang digunakan oleh perencana Agy Orchestrator. Berlaku setelah giliran saat ini atau saat tugas berikutnya dimulai.",
         "executorHintWithNative": "Mengikuti Antigravity App ({{nativeValue}}). Berlaku setelah giliran saat ini atau saat tugas berikutnya dimulai.",
         "executorLabel": "Eksekutor Orchestrator",
-        "executorSaveFailed": "Gagal menyimpan pengaturan eksekutor Orchestrator."
+        "executorSaveFailed": "Gagal menyimpan pengaturan eksekutor Orchestrator.",
+        "autoCompactLabel": "Ambang pemadatan otomatis",
+        "autoCompactHint": "Persentase penggunaan konteks saat Agy memadatkan otomatis. Berlaku setelah giliran saat ini selesai atau saat tugas berikutnya dimulai.",
+        "autoCompactFollowDefault": "Bawaan (~50%)",
+        "autoCompactSaveFailed": "Tidak dapat menyimpan pengaturan ambang pemadatan otomatis."
       },
       "claudeCleanupPending": "Koneksi telah dihapus, tetapi Claude Code tidak dapat menyelesaikan proses keluar di satu atau beberapa folder akun privat. Cindy akan mencoba lagi saat mulai berikutnya. Riwayat tugas tetap disimpan."
     },
@@ -20666,8 +20670,10 @@
       "auto": "Pemadatan otomatis",
       "autoHelp": "Codex memadatkan konteks otomatis saat mendekati ambang pemadatan.",
       "nearAutoCompact": "Pemadatan otomatis segera",
-      "agyAutoHelp": "Agy memadatkan konteks secara otomatis saat sekitar separuh jendela terpakai, meringkas konten sebelumnya. Agy menentukan waktunya sendiri dan Cindy tidak dapat mengubahnya.",
+      "agyAutoHelp": "Secara bawaan, Agy memadatkan konteks secara otomatis saat sekitar separuh jendela terpakai dan meringkas konten sebelumnya. Anda dapat menyesuaikan ambang ini di Pengaturan → Penyedia → Agy.",
+      "agyAutoHelpCustomized": "Agy diatur untuk memadatkan konteks otomatis saat jendela mencapai {{pct}}%. Anda dapat mengubah atau meresetnya di Pengaturan → Penyedia → Agy.",
       "agyAutoDetail": "Teramati pada sekitar {{tokens}} token. Setiap pemadatan muncul di percakapan sebagai pemisah Pemadatan otomatis.",
+      "agyAutoDetailCustomized": "Diatur sekitar {{tokens}} tokens ({{pct}}%). Setiap pemadatan muncul di percakapan sebagai pemisah Pemadatan otomatis.",
       "cacheHitAvg": "(sesi {{rate}})",
       "cacheHitTitle": "Rasio cache",
       "cacheTokens": "Baca {{read}} · Tulis {{write}}",

@@ -1,6 +1,8 @@
 import path from 'node:path';
 
 const proxyKeys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'] as const;
+const AUTO_COMPACT_OVERRIDE_KEY = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
+const VALID_AUTO_COMPACT_OVERRIDE = /^(?:\d+(?:\.\d+)?[kKmM]?|\d+(?:\.\d+)?%)$/;
 const gcpAdcKeys = [
   'AGY_ADC_AUTH',
   'GOOGLE_CLOUD_PROJECT',
@@ -38,6 +40,10 @@ export function antigravityEnv(
     for (const key of gcpAdcKeys) {
       if (inherited[key]) env[key] = inherited[key];
     }
+  }
+  const autoCompactOverride = inherited[AUTO_COMPACT_OVERRIDE_KEY]?.trim();
+  if (autoCompactOverride && VALID_AUTO_COMPACT_OVERRIDE.test(autoCompactOverride)) {
+    env[AUTO_COMPACT_OVERRIDE_KEY] = autoCompactOverride;
   }
   const prepends = (options.pathPrepends ?? []).filter(dir => path.isAbsolute(dir));
   if (prepends.length) env.PATH = [...prepends, env.PATH].filter(Boolean).join(path.delimiter);

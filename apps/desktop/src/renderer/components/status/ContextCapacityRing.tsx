@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tip } from '@/components/ui/tooltip';
+import { useAntigravityAutoCompactPct } from '@/hooks/useAntigravityAutoCompactPct';
 import { useCodexContextWindow } from '@/hooks/useCodexContextWindow';
 import { getModelsForVendor } from '@/lib/modelDefinitions';
 import { antigravityAutoCompactTokens, resolveDisplayContextWindow } from '@/lib/contextWindow';
@@ -83,6 +84,10 @@ export function ContextCapacityRing({
     reportedWindow: sdkContextWindow,
     refreshKey: `${isRunning}:${contextInspection}`,
   });
+  const agyAutoCompactPct = useAntigravityAutoCompactPct(
+    visible && !reportedOnly && vendorKey === 'antigravity' && !deviceId && !remoteHostId,
+    `${isRunning}:${contextInspection}`,
+  );
   const contextWindow = reportedOnly ? sdkContextWindow : resolveDisplayContextWindow({
     sdkContextWindow,
     verifiedContextWindow,
@@ -105,7 +110,9 @@ export function ContextCapacityRing({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (circumference * pct) / 100;
 
-  const agyCompactAt = vendorKey === 'antigravity' ? antigravityAutoCompactTokens(contextWindow) : 0;
+  const agyCompactAt = vendorKey === 'antigravity'
+    ? antigravityAutoCompactTokens(contextWindow, agyAutoCompactPct)
+    : 0;
   const nearAgyCompaction = agyCompactAt > 0 && contextTokens >= agyCompactAt * 0.8;
 
   const fillColor =
@@ -228,15 +235,22 @@ export function ContextCapacityRing({
             {t('ccAgent.contextRingPanel.auto')}
           </p>
           <p className="mt-1 text-12 leading-relaxed text-[var(--text-secondary)]">
-            {t('ccAgent.contextRingPanel.agyAutoHelp')}
+            {agyAutoCompactPct !== null
+              ? t('ccAgent.contextRingPanel.agyAutoHelpCustomized', { pct: agyAutoCompactPct })
+              : t('ccAgent.contextRingPanel.agyAutoHelp')}
           </p>
           {agyCompactAt > 0 && (
             <details className="mt-2 text-11 text-[var(--text-secondary)]">
               <summary className="cursor-pointer">{t('ccAgent.contextRingPanel.technical')}</summary>
               <p className="mt-1 leading-relaxed">
-                {t('ccAgent.contextRingPanel.agyAutoDetail', {
-                  tokens: formatTokenCount(agyCompactAt),
-                })}
+                {agyAutoCompactPct !== null
+                  ? t('ccAgent.contextRingPanel.agyAutoDetailCustomized', {
+                      tokens: formatTokenCount(agyCompactAt),
+                      pct: agyAutoCompactPct,
+                    })
+                  : t('ccAgent.contextRingPanel.agyAutoDetail', {
+                      tokens: formatTokenCount(agyCompactAt),
+                    })}
               </p>
             </details>
           )}

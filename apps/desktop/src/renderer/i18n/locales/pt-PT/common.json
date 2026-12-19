@@ -5760,7 +5760,11 @@
         "executorHint": "Modelo usado pelos planeadores Agy Orchestrator. Entra em vigor após o turno atual ou no próximo arranque.",
         "executorHintWithNative": "A seguir o Antigravity ({{nativeValue}}). Entra em vigor após o turno atual ou no próximo arranque.",
         "executorFollowAntigravity": "Seguir Antigravity",
-        "executorSaveFailed": "Não foi possível guardar o modelo executor do Orchestrator."
+        "executorSaveFailed": "Não foi possível guardar o modelo executor do Orchestrator.",
+        "autoCompactLabel": "Limiar de compactação automática",
+        "autoCompactHint": "Percentagem de utilização do contexto a partir da qual o Agy compacta automaticamente. Produz efeito após o turno atual ou ao iniciar a tarefa seguinte.",
+        "autoCompactFollowDefault": "Predefinição (~50%)",
+        "autoCompactSaveFailed": "Não foi possível guardar o limiar de compactação automática."
       },
       "claudeCleanupPending": "A ligação foi eliminada, mas o Claude Code não concluiu o fim de sessão em algumas pastas de contas independentes. A Cindy tentará novamente no próximo arranque. O histórico de tarefas será mantido."
     },
@@ -20906,8 +20910,10 @@
       "auto": "Compactação automática",
       "autoHelp": "O Codex compacta automaticamente o contexto perto do limiar de compactação.",
       "nearAutoCompact": "Compactação automática em breve",
-      "agyAutoHelp": "O Agy compacta o contexto por si próprio quando cerca de metade da janela está em uso, resumindo o conteúdo anterior. É o Agy que decide quando isso acontece e o Cindy não o pode alterar.",
+      "agyAutoHelp": "Por predefinição, o Agy compacta o contexto automaticamente quando cerca de metade da janela está em uso, resumindo o conteúdo anterior. Pode ajustar este limiar em Definições → Fornecedores → Agy.",
+      "agyAutoHelpCustomized": "O Agy está configurado para compactar o contexto automaticamente ao atingir {{pct}}% da janela. Pode ajustar ou repor a predefinição em Definições → Fornecedores → Agy.",
       "agyAutoDetail": "Observado por volta de {{tokens}} tokens. Cada compactação aparece na conversa como um separador Compactação automática.",
+      "agyAutoDetailCustomized": "Configurado para cerca de {{tokens}} tokens ({{pct}}%). Cada compactação aparece na conversa como um separador Compactação automática.",
       "cacheHitTitle": "Acerto de cache",
       "cacheHitAvg": "(sessão {{rate}})",
       "cacheTokens": "Leitura {{read}} · Escrita {{write}}",
