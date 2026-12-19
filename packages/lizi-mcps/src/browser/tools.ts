@@ -40,7 +40,7 @@ import { runRecipe, findUnsafeEvaluateInterpolations } from './recipe-runner.js'
 import { isHttpUrl } from './url-guard.js';
 import { BrowserExperienceRecorder, suggestRecipes, type ExperienceAction } from './experience.js';
 import { BrowserResultCache, lintBrowserOutput } from './result-cache.js';
-import { withSidebarReadSlot } from './sidebar-page-reads.js';
+import { readSidebarPage } from './sidebar-page-reads.js';
 import {
   BROWSER_RENDER_MAX_SHOTS,
   BROWSER_RENDER_MAX_WAIT_MS,
@@ -1627,11 +1627,9 @@ export function registerBrowserTools(registry: BrowserToolRegistry, deps: Browse
               if (tab.targetId) await runtime.call({ action: 'close', profile: args.profile, targetId: tab.targetId }).catch(() => undefined);
             };
             if (sidebar) {
-              out.push(...await Promise.all(addresses.map(address => withSidebarReadSlot(sidebar, async () => {
-                const tab = await openPage(address);
-                try { return await readOpened(tab); }
-                finally { await closePage(tab); }
-              }))));
+              out.push(...await Promise.all(addresses.map(address =>
+                readSidebarPage(sidebar, () => openPage(address), readOpened, closePage),
+              )));
             } else {
               const opened: OpenedPage[] = [];
               try {

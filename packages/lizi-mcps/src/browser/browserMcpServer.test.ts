@@ -2274,10 +2274,16 @@ describe('browser · batch, cdp and target-tailored rules', () => {
   it('shares three temporary tabs across simultaneous sidebar reads and returns each batch in order', async () => {
     const scope = {};
     const pages = Array.from({ length: 16 }, (_, i) => 'https://example.test/channel-' + i);
-    let live = 0, peak = 0;
+    let live = 0, peak = 0, opened = 0, earlyEmpty = 0;
     const h = await scripted(site(Object.fromEntries(pages.map(url => [url, long])), request => {
-      if (request.action === 'open') peak = Math.max(peak, ++live);
-      if (request.action === 'close') live--;
+      if (request.action === 'open') {
+        opened++;
+        peak = Math.max(peak, ++live);
+      }
+      if (request.action === 'close') {
+        live--;
+        if (live === 0 && opened < pages.length) earlyEmpty++;
+      }
       return undefined;
     }), { getSidebarReadScope: () => scope });
     try {
@@ -2286,6 +2292,7 @@ describe('browser · batch, cdp and target-tailored rules', () => {
       expect(batches.every(r => r.body.ok && !r.isError)).toBe(true);
       expect(peak).toBe(3);
       expect(live).toBe(0);
+      expect(earlyEmpty).toBe(0);
       expect(h.calls.filter(r => r.action === 'open' && r.temporaryRead === true)).toHaveLength(16);
       expect(h.calls.filter(r => r.action === 'close')).toHaveLength(16);
     } finally { await h.cleanup(); }
