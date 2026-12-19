@@ -1,5 +1,5 @@
 'use strict';
-globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
+globalThis.CindyReadChatPage=function readChatPage(budget,brief=false,locale='en'){
   const LIMIT=Number.isInteger(budget)&&budget>0?Math.min(budget,18000):18000,ELEMENTS=25000,LINKS=60;
   const skip='script,style,noscript,template,svg,canvas,iframe,object,input,textarea,select,button,dialog:not([open]),[hidden],[aria-hidden="true"],[data-cindy],[data-cindy-panel],[data-cindy-selection-entry],[data-cindy-translation],[data-cindy-captions],[contenteditable]';
   let out=[],length=0,truncated=false,omitted=false,seen=0,links=0,buffer='';
@@ -39,9 +39,57 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
     }
     return text;
   }
+  const grid='table,[role="table"],[role="grid"],[role="treegrid"]';
+  const rowSelector='tr,[role="row"]';
+  const cellSelector='th,td,[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]';
+  function* tableRows(table,maxRows,maxChars){
+    const native=table.tagName==='TABLE';
+    const until=Array(12).fill(0);
+    const span=(cell,name,fallback)=>{
+      const n=Number(cell.getAttribute(name));
+      return Number.isSafeInteger(n)&&n>0?n:fallback;
+    };
+    let count=0,index=0,group=null;
+    for(const row of native?table.rows:table.querySelectorAll(rowSelector)){
+      if(++seen>ELEMENTS||count>=maxRows){if(maxRows===60)omitted=true;break;}
+      if(!native&&row.closest(grid)!==table)continue;
+      if(native&&row.parentElement!==group){group=row.parentElement;until.fill(0);}
+      index++;
+      if(row.closest(skip)||!display(row))continue;
+      const values=until.map(end=>end>=index?'':null);
+      const start=Number(row.getAttribute('aria-colindex'));
+      let column=Number.isSafeInteger(start)&&start>0?start-1:0;
+      for(const cell of native?row.cells:row.querySelectorAll(cellSelector)){
+        if(++seen>ELEMENTS){omitted=true;break;}
+        if(!native&&(cell.closest(rowSelector)!==row||cell.closest(grid)!==table||cell.parentElement?.closest(cellSelector)))continue;
+        const position=Number(cell.getAttribute('aria-colindex'));
+        if(Number.isSafeInteger(position)&&position>0)column=position-1;
+        while(column<12&&values[column]!==null)column++;
+        if(column>=12){omitted=true;break;}
+        const width=span(cell,'aria-colspan',cell.colSpan||1);
+        const height=span(cell,'aria-rowspan',cell.rowSpan===0?Infinity:cell.rowSpan||1);
+        const end=Math.min(12,column+width);
+        if(column+width>12)omitted=true;
+        for(let i=column;i<end;i++){
+          values[i]='';
+          until[i]=index+height-1;
+        }
+        if(!cell.closest(skip)&&display(cell)){
+          const value=clean(inlineText(cell,maxChars+1)).replace(/\|/g,'/');
+          if(value.length>maxChars)omitted=true;
+          values[column]=value.slice(0,maxChars).replace(/[\uD800-\uDBFF]$/,'');
+        }
+        column=end;
+      }
+      if(!values.some(Boolean))continue;
+      count++;
+      yield values.slice(0,values.findLastIndex(v=>v!==null)+1);
+    }
+  }
   function highlights(root){
     if(!root||root.closest(skip)||!display(root))return null;
     const compactLimit=Math.min(LIMIT,4000);
+    const zh=locale==='zh-CN';
     const nodes=(selector,limit,within=root)=>{
       const items=[];
       for(const node of within.querySelectorAll(selector)){
@@ -57,6 +105,7 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
     };
     const review=/\/(?:pull\/\d+|merge_requests\/\d+|commit\/[a-f\d]+|compare\/)/i.test(location.pathname);
     const paths=new Set();
+    const fileName=node=>label(node,260).replace(/^[\u200e\u200f]+|[\u200e\u200f]+$/g,'');
     if(review){
       const folders=new Map();
       for(const item of nodes('[role="treeitem"][aria-label]',100)){
@@ -80,12 +129,12 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
     if(!paths.size)for(const node of nodes(fileHeaders,100)){
       if(!review&&node.matches('[data-testid="file-name"]'))continue;
       const file=nodes('.file-title-name,.file-info a,[data-testid="file-name"],a[href^="#diff-"]',1,node)[0]||node;
-      const path=label(file,260);
+      const path=fileName(file);
       if(path)paths.add(path);
     }
     if(!paths.size&&review){
       for(const node of nodes('a[href*="#diff-"],[data-file-path] .file-name',80)){
-        const path=label(node,260);
+        const path=fileName(node);
         if(path&&(/[/.]/.test(path)||/^(Dockerfile|Makefile|LICENSE)$/i.test(path)))paths.add(path);
       }
     }
@@ -98,8 +147,23 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
       }
       blocks.push(sample);
     }
-    if(paths.size)return section('files','Changed files · visible paths only',
-      [...paths].slice(0,64).map(path=>'- '+path),paths.size>64||omitted);
+    const description=nodes('.js-issue-body .comment-body,.js-issue-body .markdown-body,.merge-request-description,.detail-page-description,[data-testid="issuable-description"],[data-testid="description-content"],[data-testid="pull-request-body"]',1)[0];
+    if(paths.size||review&&description){
+      const cut=paths.size>64||omitted;
+      const title=nodes('.js-issue-title,[data-testid="issuable-title"],[data-testid="issue-title"],h1',1)[0];
+      const firstFile=root.querySelector('.diff-file,.file-header,[data-testid="diff-file-header"],a[href*="#diff-"],[role="treeitem"],[data-file-path],pre');
+      const stats=nodes('#diffstat,.diffbar .diffstat,.diff-stats-summary,[data-testid="diff-summary"],[data-testid="diff-stats-summary"]',6)
+        .filter(n=>!firstFile||!n.contains(firstFile)&&(n.compareDocumentPosition(firstFile)&Node.DOCUMENT_POSITION_FOLLOWING))
+        .map(n=>label(n,160)).find(t=>/[+−-]\s*\d|\d+\s*(additions?|deletions?|新增|删除)/i.test(t));
+      const reported=review&&!stats&&nodes('header:has(h1) .sr-only,header:has(h1) [data-testid="diffstat"]',12)
+        .filter(n=>!n.closest('.diff-file,.file-header,[data-testid="diff-file-header"]'))
+        .map(n=>label(n,160).match(/^Lines changed:\s*([\d,]+)\s*additions?\s*(?:&|and)\s*([\d,]+)\s*deletions?$/i))
+        .find(Boolean);
+      const total=stats||(reported?'+'+reported[1]+' −'+reported[2]:'');
+      const details=[title&&label(title,200),total,description&&label(description,500)].filter(Boolean);
+      const heading=paths.size?(zh?'改动文件（仅页面可见路径）':'Changed files · visible paths only'):(zh?'评审概览':'Review overview');
+      return section(paths.size?'files':'review',heading,[...details,...[...paths].slice(0,64).map(path=>'- '+path)],cut);
+    }
     const headings=nodes('h1,h2,h3,h4,h5,h6,[role="heading"],[data-block-type^="heading"],[data-type="heading"]',40);
     const errors=nodes('[role="alert"],.error-message,.exception-message,[data-testid="error-message"],.stacktrace',6).map(n=>inlineText(n,900));
     const errorPattern=/(?:\b(?:uncaught|traceback|[\w.]*error|[\w.]*exception|failed|failure|not found|bad gateway|service unavailable|access denied)\b|^[45]\d\d\b|错误|异常|失败|无法访问|出错)/i;
@@ -108,31 +172,22 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
       ...[...headings.slice(0,2).map(n=>label(n)),...blocks].filter(text=>diagnostic.test(text.trim().slice(0,240)))]
       .filter(Boolean)
       .map(text=>text.trim().split(/\r?\n/).slice(0,6).map(line=>clean(line).slice(0,220)).filter(Boolean).join('\n'));
-    if(summaries.length)return section('errors','Error excerpts',new Set(summaries));
+    const warnings=[...new Set(summaries)].slice(0,2).map(text=>text.split('\n')[0].slice(0,120));
+    const notes=warnings.length?[zh?'页面提示':'Page notices',...warnings]:[];
     const metrics=nodes('.ant-statistic,.metric-card,[data-testid="metric"],[data-testid="statistic"],.chart-title,.dashboard-component-chart-holder .header-title',16)
       .map(n=>label(n)).filter(Boolean);
     const tables=[];
-    const grid='table,[role="table"],[role="grid"],[role="treegrid"]';
     for(const table of nodes(grid,5)){
       if(table.parentElement?.closest(grid))continue;
-      const rows=[];
-      for(const row of nodes('tr,[role="row"]',6,table)){
-        if(row.closest(grid)!==table)continue;
-        const cells=nodes('th,td,[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]',12,row);
-        const values=cells.map(cell=>label(cell,80).replace(/\|/g,'/'));
-        if(values.some(Boolean))rows.push('| '+values.join(' | ')+' |');
-      }
+      const rows=Array.from(tableRows(table,6,80),values=>'| '+values.join(' | ')+' |');
       if(!rows.length)continue;
       const caption=nodes('caption',1,table)[0];
       tables.push((caption?label(caption)+'\n':'')+rows.join('\n'));
     }
     const doc=/(^|\.)(?:feishu\.cn|larksuite\.com|larkoffice\.com)$/.test(location.hostname)||!!root.closest('article,[role="document"]')||!!root.querySelector('article,[role="document"]');
-    if((metrics.length||tables.length)&&!(doc&&headings.length>1)){
-      const title=headings[0]&&label(headings[0]);
-      return section('tables','Dashboard / tables · visible samples only',[title,...metrics,...tables].filter(Boolean));
-    }
+    const evidence=[...metrics,...tables];
+    const outline=[];
     if(headings.length>1||doc&&headings.length){
-      const outline=[];
       for(const node of headings){
         const title=label(node);
         if(!title)continue;
@@ -140,28 +195,32 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
         const excerpt=next?.matches('p,blockquote,li,[data-block-type="text"]')&&display(next)?label(next,180):'';
         outline.push('- '+title+(excerpt?' — '+excerpt:''));
       }
-      if(outline.length)return section('outline','Document outline · excerpts',outline);
+    }
+    if(evidence.length&&!(doc&&outline.length>1)){
+      const title=headings[0]&&label(headings[0]);
+      return section('tables',zh?'看板与表格（仅可见样例）':'Dashboard / tables · visible samples only',[title,...evidence,...notes].filter(Boolean));
+    }
+    if(outline.length&&!diagnostic.test(label(headings[0]))){
+      if(evidence.length){
+        const excerpt=outline.join('\n'),limit=Math.floor(compactLimit/2);
+        return section('outline',zh?'文档提纲（节选）':'Document outline · excerpts',[excerpt.slice(0,limit).replace(/[\uD800-\uDBFF]$/,''),zh?'表格样例':'Table samples',...evidence,...notes],excerpt.length>limit);
+      }
+      return section('outline',zh?'文档提纲（节选）':'Document outline · excerpts',[...outline,...notes]);
+    }
+    if(summaries.length){
+      const primaryError=headings.length&&diagnostic.test(label(headings[0]));
+      if(!primaryError&&nodes('p,li,blockquote',10).some(n=>!n.closest('[role="alert"],.error-message,.exception-message')&&label(n)))return null;
+      return section('errors',zh?'报错摘要':'Error excerpts',new Set(summaries));
     }
     return null;
   }
   function readTable(table){
     let count=0,columns=0;
-    for(const row of table.rows){
-      if(truncated)break;
-      if(++seen>ELEMENTS||count===60){omitted=true;break;}
-      if(!display(row)||row.parentElement?.matches(skip))continue;
-      const values=[];
-      for(const cell of row.cells){
-        if(++seen>ELEMENTS||values.length===12){omitted=true;break;}
-        if(!display(cell)){values.push('');continue;}
-        const text=clean(inlineText(cell)).replace(/\|/g,'/');
-        if(text.length>200)omitted=true;
-        values.push(text.slice(0,200));
-      }
-      if(!values.length)continue;
+    for(const values of tableRows(table,60,200)){
       if(!count)columns=values.length;
       if(count===1)push('|'+' --- |'.repeat(columns));
       push('| '+values.join(' | ')+' |');
+      if(truncated)break;
       count++;
     }
   }
@@ -176,7 +235,7 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false){
       const tag=node.tagName;
       if(/^H[1-6]$/.test(tag)){flush();const text=clean(inlineText(node));if(text)push('#'.repeat(Number(tag[1]))+' '+text);continue;}
       if(tag==='PRE'){flush();const text=inlineText(node).replace(/\n+$/,'');if(text.length>4000)omitted=true;if(text.trim())push('```\n'+text.slice(0,4000)+'\n```');continue;}
-      if(tag==='TABLE'){
+      if(node.matches(grid)){
         flush();readTable(node);continue;
       }
       if(tag==='BR'){buffer+='\n';continue;}

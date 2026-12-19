@@ -42,7 +42,10 @@ test('a page selection opens the existing project picker, sends only the quote, 
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:10000});
   await worker.evaluate(()=>self.ready);
   await context.route('https://review.example/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
-    '<!doctype html><title>修复订单统计 · MR 14</title><main><h1>订单统计</h1><p id="error">TypeError: 未找到订单状态</p>'+
+    '<!doctype html><title>修复订单统计 · MR 14</title><main><header id="diff-overview"><h1>订单统计</h1>'+
+    '<span aria-hidden="true">+161</span><span aria-hidden="true">-3</span>'+
+    '<span class="sr-only">Lines changed: 161 additions &amp; 3 deletions</span><span>Conversation6</span></header>'+
+    '<p id="error">TypeError: 未找到订单状态</p><div class="merge-request-description">补齐缺失的订单状态</div>'+
     '<div class="diff-file"><span class="file-title-name">src/orders.ts</span><pre>+ const details = "only in full text";</pre></div>'+
     '<div class="diff-file"><span class="file-title-name">tests/orders.ts</span></div></main>'}));
   const source=context.pages()[0];
@@ -77,6 +80,20 @@ test('a page selection opens the existing project picker, sends only the quote, 
   assert.equal(await actions.locator('button').count(),2);
   assert.equal(await panel.evaluate(()=>document.documentElement.scrollWidth),320);
   await shot('context-320');
+  assert.ok(await panel.locator('#context').evaluate(node=>node.scrollHeight<=node.clientHeight+1));
+  const preview=panel.locator('.page-preview');
+  await panel.locator('.preview-link').click();
+  await preview.locator('pre').waitFor();
+  const firstPreview=await preview.locator('pre').textContent();
+  assert.match(firstPreview,/订单统计.*src\/orders\.ts.*tests\/orders\.ts/s);
+  assert.match(firstPreview,/改动文件.*\+161 −3.*补齐缺失的订单状态/s);
+  assert.doesNotMatch(firstPreview,/only in full text/);
+  assert.deepEqual(await requests(),[]);
+  await shot('preview-320');
+  await panel.keyboard.press('Escape');
+  await preview.waitFor({state:'detached'});
+  assert.equal(await box.inputValue(),'保留我的草稿');
+  assert.equal(await actions.locator('input').isChecked(),false);
   await actions.getByText('查代码').click();
   await panel.getByText('收到第 1 个问题。').waitFor();
   const [lookup]=await requests();
@@ -85,19 +102,23 @@ test('a page selection opens the existing project picker, sends only the quote, 
   assert.equal(lookup.route.model,'reader');
   assert.match(lookup.instruction,/项目里只读排查相关代码/);
   assert.match(lookup.text,/TypeError: 未找到订单状态/);
-  assert.doesNotMatch(JSON.stringify(lookup),/保留我的草稿|only in full text|review\.example|src\/orders\.ts/);
+  assert.doesNotMatch(JSON.stringify(lookup),/保留我的草稿|only in full text|review\.example|src\/orders\.ts|修复订单统计/);
   assert.equal(await box.inputValue(),'保留我的草稿');
   assert.equal(await panel.locator('.page-brief').isVisible(),true);
   await worker.evaluate(()=>self.pin('订单成功率'));
   await panel.setViewportSize({width:410,height:680});
   await panel.emulateMedia({colorScheme:'dark'});
   await actions.getByText('查数仓').waitFor();
+  await actions.getByText('附当前页标题').click();
+  assert.equal(await actions.locator('input').isChecked(),true);
   await shot('context-dark');
   await actions.getByText('查数仓').click();
   await panel.getByText('收到第 2 个问题。').waitFor();
   const data=(await requests())[1];
   assert.match(data.instruction,/数仓.*只读/);
   assert.match(data.text,/订单成功率/);
+  assert.match(data.text,/网页标题：修复订单统计 · MR 14/);
+  assert.doesNotMatch(JSON.stringify(data),/review\.example|only in full text|保留我的草稿/);
   assert.equal(JSON.parse(data.context).project,'/work/library');
   assert.equal(await box.inputValue(),'保留我的草稿');
   await box.press('Enter');
@@ -105,6 +126,7 @@ test('a page selection opens the existing project picker, sends only the quote, 
   const brief=(await requests())[2];
   assert.equal(brief.instruction,'保留我的草稿');
   assert.equal(brief.source.url,url);
+  assert.equal(brief.text,firstPreview);
   assert.match(brief.text,/src\/orders\.ts.*tests\/orders\.ts/s);
   assert.doesNotMatch(brief.text,/only in full text/);
   assert.equal(JSON.parse(brief.context).cut,undefined);
@@ -112,17 +134,28 @@ test('a page selection opens the existing project picker, sends only the quote, 
   assert.doesNotMatch(await panel.locator('#status').innerText(),/只读取了部分/);
   assert.equal(await panel.locator('.page-brief').count(),0);
   await box.fill('查看完整代码');
+  await panel.locator('#attach').click();
+  await panel.locator('.menu-item').filter({hasText:'预览网页内容'}).click();
+  await preview.locator('pre').waitFor();
+  assert.match(await preview.locator('pre').innerText(),/only in full text/);
+  await shot('preview-dark');
+  await source.locator('#error').evaluate(node=>{node.textContent='Updated without navigation';});
+  await preview.getByRole('button',{name:'重新读取'}).click();
+  await preview.getByText(/Updated without navigation/).waitFor();
+  await preview.getByRole('button',{name:'关闭预览'}).click();
+  assert.equal((await requests()).length,3);
   await box.press('Enter');
   await panel.getByText('收到第 4 个问题。').waitFor();
   assert.match((await requests())[3].text,/only in full text/);
   await source.locator('main').evaluate(node=>{
-    node.innerHTML='<div role="tree"><div role="treeitem"><div>apps/web</div><div role="group">'+
+    node.innerHTML='<div>Files changed 2</div><div role="tree"><div role="treeitem"><div>apps/web</div><div role="group">'+
       '<div role="treeitem" aria-label="orders.ts"><div><a href="#diff-orders">📄</a></div></div>'+
       '<div role="treeitem"><div>tests</div><div role="group">'+
       '<div role="treeitem" aria-label="orders.test.ts"><div><a href="#diff-test">📄</a></div></div>'+
       '<div role="treeitem" hidden aria-label="hidden.ts"><a href="#diff-hidden">📄</a></div>'+
       '<div role="treeitem" aria-label="unrelated.ts"><a href="/docs">Docs</a></div>'+
-      '</div></div></div></div></div><pre>not part of the file list</pre>';
+      '</div></div></div></div></div><h3><a href="#diff-orders">orders.ts</a></h3>'+
+      '<span data-testid="diffstat">+35 Lines changed: 35 additions &amp; 0 deletions</span><pre>not part of the file list</pre>';
   });
   await panel.locator('#attach').click();
   await panel.locator('.menu-item').filter({hasText:'提取本页要点'}).click();
@@ -131,5 +164,35 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await box.press('Enter');
   await panel.getByText('收到第 5 个问题。').waitFor();
   assert.deepEqual((await requests())[4].text.split('\n').slice(1),['- apps/web/orders.ts','- apps/web/tests/orders.test.ts']);
+  await context.route('https://dashboard.example/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
+    '<title>订单数据</title><main><div role="alert">导出失败</div><table><tr><th>渠道</th><th>金额</th><th>订单数</th></tr>'+
+    Array.from({length:10},(_,n)=>'<tr><td>渠道'+n+'</td><td hidden>私有</td><td>'+n+'</td></tr>').join('')+'</table></main>'}));
+  const other=await context.newPage();
+  await other.goto('https://dashboard.example/sales');
+  await panel.bringToFront();
+  await panel.locator('#attach').click();
+  await panel.locator('.menu-item').filter({hasText:'添加标签页'}).click();
+  await panel.locator('.menu-item').filter({hasText:'订单数据'}).click();
+  await panel.locator('.chip.tab').waitFor();
+  await panel.locator('#attach').click();
+  await panel.locator('.menu-item').filter({hasText:'预览网页内容'}).click();
+  await preview.locator('pre').nth(1).waitFor({state:'attached'});
+  assert.match(await preview.locator('pre').nth(1).textContent(),/渠道9/);
+  await panel.keyboard.press('Escape');
+  await panel.locator('#attach').click();
+  await panel.locator('.menu-item').filter({hasText:'提取各页要点'}).click();
+  await panel.locator('.preview-link').click();
+  await preview.locator('summary').nth(1).click();
+  const sample=await preview.locator('pre').nth(1).innerText();
+  assert.match(sample,/渠道0 \|  \| 0 \|/);
+  assert.match(sample,/导出失败/);
+  assert.doesNotMatch(sample,/渠道9|私有/);
+  await shot('preview-multiple');
+  await panel.keyboard.press('Escape');
+  assert.equal((await requests()).length,5);
+  await box.fill('比较这两页');
+  await box.press('Enter');
+  await panel.getByText('收到第 6 个问题。').waitFor();
+  assert.ok((await requests())[5].text.endsWith(sample));
   assert.deepEqual(errors,[]);
 });

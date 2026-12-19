@@ -59,7 +59,7 @@ test('an attached tab cannot block the other selected tabs and completion order 
   assert.equal(context.tabs,3);
   assert.equal(context.tab.id,1);
   assert.deepEqual(f.reads.map(r=>r.budget),[10000,2800,2800,2800]);
-  assert.deepEqual(f.reads.map(r=>r.brief),[false,true,true,true]);
+  assert.deepEqual(f.reads.map(r=>r.brief),[false,false,false,false]);
   assert.deepEqual(request.text.match(/Page contents \d/g),[1,2,3,4].map(id=>'Page contents '+id));
   assert.equal(request.text.includes('Page contents 5'),false);
 });
@@ -82,6 +82,68 @@ test('page highlights are scoped to one question and to the page the user chose'
   await f.send('brief',target);
   await f.ask();
   assert.deepEqual(f.reads.map(r=>r.brief),[true,true,false,false]);
+});
+
+test('the active page and added tabs use the same one-shot mode',async()=>{
+  const f=await scenario();
+  await f.send('brief',{tabId:1,url:f.pages.get(1).url,enabled:true});
+  await f.ask();
+  assert.deepEqual(f.reads.map(r=>r.brief),[true,true,true,true]);
+  await f.send('tabs',{tabs:[f.pages.get(2)]});
+  await f.ask();
+  assert.deepEqual(f.reads.slice(4).map(r=>r.brief),[false,false]);
+});
+
+test('preview shares the send budget, leaves drafts intact and never dispatches',async()=>{
+  const f=await scenario();
+  const target={tabId:1,url:f.pages.get(1).url};
+  await f.send('draft',{draft:'my note',at:Date.now()});
+  await f.send('addQuote',{text:'A'.repeat(4000)});
+  await f.send('addQuote',{text:'B'.repeat(4000)});
+  for(const [id,tab] of f.pages)tab.content='Article '+id+' '+'text '.repeat(3000);
+  assert.deepEqual(f.reads,[]);
+  await f.send('previewPages',{...target,id:'test'});
+  const preview=f.messages.at(-1);
+  assert.equal(preview.type,'pagePreview');
+  assert.deepEqual(preview.pages.map(p=>p.title),['Article 1','Article 2','Article 3','Article 4']);
+  assert.ok(preview.pages.some(p=>p.cut));
+  assert.deepEqual(f.sent,[]);
+  await f.ask();
+  const {text,context}=f.sent[0];
+  const mark=JSON.parse(context).tabMark;
+  const blocks=text.slice(text.indexOf('\n')+1).split('\n\n---\n## Other tab '+mark+': ');
+  assert.deepEqual(blocks.map((s,i)=>i?s.slice(s.indexOf('\n')+1):s),preview.pages.map(p=>p.text));
+});
+
+test('a preview reads no new tab after cancellation and cannot leak into a different page',async()=>{
+  const f=await scenario();
+  const gate=Promise.withResolvers(),target={tabId:1,url:f.pages.get(1).url};
+  f.pending.set(1,gate);
+  await f.send('previewPages',{...target,id:'a'});
+  await f.send('cancelPreview',{id:'a'});
+  gate.resolve();await settle();
+  assert.deepEqual(f.reads.map(r=>r.id),[1]);
+  assert.equal(f.messages.some(m=>m.type==='pagePreview'),false);
+  f.pages.get(1).url+='?other=1';
+  await f.send('previewPages',{...target,id:'b'});
+  assert.equal(f.messages.at(-1).failed,true);
+  assert.equal(f.messages.at(-1).pages,undefined);
+  assert.deepEqual(f.sent,[]);
+});
+
+test('requested page title is verified and kept with the quote but no location or page content goes with it',async()=>{
+  const project={id:'/work/library',label:'Library'},f=await scenario({project});
+  const target={tabId:1,url:f.pages.get(1).url};
+  const action={...target,project:project.id,full:false,id:'live',text:'Revenue',question:'Check',title:'Article 1'};
+  await f.send('selection',{tabId:1,text:action.text});
+  await f.send('lookup',{...action,title:'Earlier dashboard'});
+  assert.deepEqual(f.sent,[]);
+  await f.send('lookup',action);
+  assert.equal(f.sent.length,1);
+  assert.match(f.sent[0].text,/Revenue.*Page title: Article 1/);
+  assert.equal(JSON.parse(f.sent[0].context).page,false);
+  assert.doesNotMatch(JSON.stringify(f.sent[0]),/https:|Page contents|Article 2/);
+  assert.deepEqual(f.reads,[]);
 });
 
 test('a queued question keeps its own highlights and an interrupted read restores the original choice',async()=>{

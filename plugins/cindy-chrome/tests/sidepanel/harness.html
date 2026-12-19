@@ -406,7 +406,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await type(f,'');
     // The + button adds other open tabs to the question.
     $('attach').click();await wait(50);
-    check('the + button offers a screenshot, an image, tabs, page highlights and prompts',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='截取当前页面|添加图片|添加标签页|提取本页要点|快捷指令',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
+    check('the + button offers a screenshot, an image, tabs, page highlights and prompts',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='截取当前页面|添加图片|添加标签页|提取本页要点|预览网页内容|快捷指令',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
     [...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);
     check('only other webpages are offered',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='Page B',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
     d().querySelector('.menu-item').click();await wait(100);

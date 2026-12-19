@@ -59,7 +59,7 @@
   const sameShots=(a,b)=>a?.length>0&&a.length===b?.length&&a.every((x,i)=>x.thumb===b[i].thumb);
   // Shares room among pictures: each small one keeps its size, the rest split what is left evenly.
   const shareRoom=(lengths,total)=>{const out=[];let left=total;[...lengths.keys()].sort((a,b)=>lengths[a]-lengths[b]).forEach((i,k,order)=>{out[i]=Math.min(lengths[i],Math.floor(left/(order.length-k)));left-=out[i];});return out;};
-  function fitPages(primary,tabs,mark,budget){
+  function fitPages(primary,tabs,mark,budget,preview){
     if(budget<1)throw Error('REQUEST_TOO_LARGE');
     if(!primary&&!tabs.length)return null;
     const parts=primary?[primary]:[];
@@ -71,7 +71,15 @@
     }
     if(budget<parts.length*2)throw Error('REQUEST_TOO_LARGE');
     const room=shareRoom(parts.map(p=>p.text.length),budget);
-    const text=parts.map((p,i)=>headers[i]+p.text.slice(0,room[i]).replace(/[\uD800-\uDBFF]$/,'')).join('');
+    const text=parts.map((part,i)=>{
+      const body=part.text.slice(0,room[i]).replace(/[\uD800-\uDBFF]$/,'');
+      if(preview)preview.push({
+        title:part.source?.title||part.title||'',url:part.source?.url||part.url||'',
+        kind:part.transcript?'video':part.pdf?'pdf':part.kind||'plain',
+        text:body,cut:!!part.truncated||body.length<part.text.length,
+      });
+      return headers[i]+body;
+    }).join('');
     const truncated=parts.some((p,i)=>p.truncated||room[i]<p.text.length);
     return {...(primary||{source:{url:'',title:''}}),text,truncated};
   }
@@ -205,7 +213,7 @@
     }
     const pageInfo=(page,brief=page?.brief)=>page&&typeof page.url==='string'?{
       url:str(page.url,8192),title:str(page.title,500),...(brief===true?{brief:true}:{}),
-      ...(brief&&['files','errors','tables','outline','plain'].includes(page.kind)?{kind:page.kind}:{}),
+      ...(brief&&['files','review','errors','tables','outline','plain'].includes(page.kind)?{kind:page.kind}:{}),
     }:null;
     function revive(c,run){
       if(!c||typeof c.id!=='string'||!Array.isArray(c.messages))return null;
@@ -274,7 +282,7 @@
             const quotes=quoteTexts(c.quotes,c.quotePinned===true?c.quote:null);if(quotes.length)chat.quotes=quoteItems(quotes);
             const live=quoteText(typeof c.live==='string'?c.live:c.quotePinned===true?'':c.quote);if(live&&!quotes.includes(live))chat.live=live;
             chat.tabs=tabList(c.tabs);
-            chat.brief=c.brief===true&&pageable(chat.url)&&samePage(c.url,chat.url);
+            chat.brief=c.brief===true&&(pageable(chat.url)||chat.tabs.length>0)&&samePage(c.url,chat.url);
             // Each waiting question comes back as itself, with its quote, tabs, model and the page it was
             // asked about; pictures are too big to keep and are said to be gone.
             const queued=(Array.isArray(c.queue)?c.queue:[]).map(queueItemOf).filter(Boolean);
@@ -526,17 +534,17 @@
 
     // Reads the tabs added to a question, sharing one budget; a tab that is gone or unreadable is skipped.
     // A tab that has since moved to another page is left out: only the page the user picked is sent.
-    async function readTabs(list,live){
+    async function readTabs(list,live,brief,locale){
       const each=Math.floor(TABS_BUDGET/Math.max(1,list.length));
       const reads=await Promise.all(list.slice(0,MAX_TABS).map(async item=>{
         const tab=await chrome.tabs.get(item.id).catch(()=>null);
         if(!live())return;
         if(!tab||!pageable(tab.url)||!samePage(tab.url,item.url))return {moved:true};
         try{
-          const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[each,true]});
+          const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[each,brief,locale||'en']});
           const read=results.find(r=>r.frameId===0)?.result;
           if(!samePage(read?.source?.url,item.url))return {moved:true};
-          if(read?.text?.trim())return {id:item.id,title:str(read.source.title||tab.title,200),url:str(read.source.url,2000),text:read.text,truncated:read.truncated};
+          if(read?.text?.trim())return {id:item.id,title:str(read.source.title||tab.title,200),url:str(read.source.url,2000),text:read.text,kind:read.kind,truncated:read.truncated};
         }catch{}
       }));
       const checked=await Promise.all(reads.map(async item=>{
@@ -580,6 +588,74 @@
     function inheritsModel(chat,route){
       return !!(chat.syncTask&&chat.taskModel&&(!chat.pickedRoute||JSON.stringify(chat.pickedRoute)!==JSON.stringify(modelRoute(route))));
     }
+    async function preparePages(chat,{tab,sourcePage,quoteOnly=false,extra,brief,quotes,cfg,live,preview}){
+      let page=null,notice=null;
+      if(!quoteOnly&&!chat.detached&&pageable(sourcePage?.url)){
+        if(!tab||!samePage(tab.url,sourcePage?.url)||!samePage(chat.url,sourcePage?.url))throw Error('PAGE_CHANGED');
+        const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[extra.length?MAIN_WITH_TABS:PAGE_BUDGET,brief,cfg.locale||'en']});
+        if(!live())return;
+        const top=results.find(r=>r.frameId===0),read=top?.result;
+        if(!read?.source?.url||!samePage(read.source.url,sourcePage.url)||!samePage(chat.url,sourcePage.url))throw Error('PAGE_CHANGED');
+        const captions=transcript?await transcript(tab.id,read.source.url).catch(()=>null):null;
+        const room=extra.length?8000:15000;
+        if(!live())return;
+        if(captions?.text){
+          const mark=uuid().replace(/-/g,'').slice(0,8);
+          const head='## Video transcript '+mark+(captions.language?' ('+captions.language+')':'')+'\n';
+          const body=(head+captions.text).slice(0,room),cut=captions.truncated||head.length+captions.text.length>room;
+          const whole=body+(read.text.trim()?'\n\n---\n## Page '+mark+'\n'+read.text:''),text=whole.slice(0,extra.length?12000:19900);
+          page={...read,text,truncated:read.truncated||cut||whole.length>text.length,documentId:top.documentId,transcript:true};
+        }
+        else if(read.pdf){
+          const mark=uuid().replace(/-/g,'').slice(0,8);
+          const doc=pdfText?await pdfText(read.source.url,extra.length?9000:18000).catch(()=>null):null;
+          const title=read.source.title.replace(/\s+/g,' ').trim().slice(0,200);
+          if(!live())return;
+          if(doc?.text)page={...read,text:('## PDF document '+mark+(title?': '+title:'')+' ('+doc.pages+' pages'+(doc.truncated?', first '+doc.read+' read':'')+')\n'+doc.text).slice(0,19900),truncated:!!doc.truncated,documentId:top.documentId,pdf:true};
+          else page={...read,text:'## PDF document '+mark+'\nThis tab shows a PDF: '+read.source.url+(title?'\nTitle: '+title:'')+'\nIts text is not part of the page. Before answering anything about what it says, download the PDF from that address with your tools and read it; do not answer from memory or from the title alone.',documentId:top.documentId,pdf:true};
+        }
+        else{page={...read,text:read.text.trim()?read.text:'',documentId:top.documentId};if(!read.text.trim())notice={key:'noText'};}
+      }
+      const {tabs:others,moved}=extra.length?await readTabs(extra.filter(t=>t.id!==tab?.id),live,brief,cfg.locale):{tabs:[],moved:0};
+      if(!live())return;
+      if(moved&&!notice)notice={key:'tabMoved'};
+      const mark=others.length?uuid().replace(/-/g,'').slice(0,8):'';
+      let quoted={},head='';
+      if(quotes.length&&cfg.features.includes('webpage-chat-quotes-v1')){
+        const fit=fitQuotes(quotes),list=JSON.stringify(fit.quotes),quoteMark=uuid().replace(/-/g,'').slice(0,8);
+        head='[cindy-quotes '+quoteMark+']'+list+'\n';quoted={quotes:{mark:quoteMark,length:list.length}};
+        if(fit.cut)notice=notice||{key:'quotesCut'};
+      }else if(quotes.length){const joined=quotes.join('\n\n');quoted={quote:joined.slice(0,LEGACY_QUOTE_MAX)};if(joined.length>LEGACY_QUOTE_MAX)notice=notice||{key:'quotesCut'};}
+      const primary=page;
+      page=fitPages(primary,others,mark,19900-head.length,preview);
+      return {page,primary,others,mark,head,quoted,notice};
+    }
+    async function previewPages(client,chat,m){
+      if(!chat||client.chatId!==chat.id||typeof m.id!=='string')return;
+      const id=m.id,tabId=chat.tabId,url=chat.url,extra=chat.tabs,brief=chat.brief===true;
+      const quotes=boxQuotes(chat);
+      client.preview=id;
+      const live=()=>clients.has(client)&&client.preview===id&&client.chatId===chat.id&&chats.get(chat.id)===chat&&
+        tabId===chat.tabId&&url===chat.url&&extra===chat.tabs&&brief===(chat.brief===true)&&JSON.stringify(boxQuotes(chat))===JSON.stringify(quotes);
+      const reply=data=>post(client,{type:'pagePreview',chatId:chat.id,id,...data});
+      try{
+        if(tabId!==m.tabId||!samePage(url,m.url)||!Number.isInteger(tabId))throw Error('PAGE_CHANGED');
+        const tab=await chrome.tabs.get(tabId);
+        if(!live()||!samePage(tab.url,url))throw Error('PAGE_CHANGED');
+        const cfg=await config();
+        if(!live())throw Error('PAGE_CHANGED');
+        const pages=[];
+        const result=await preparePages(chat,{tab,sourcePage:pageInfo(chat),extra,brief,quotes,cfg,live,preview:pages});
+        if(!live()||!result)throw Error('PAGE_CHANGED');
+        const current=await chrome.tabs.get(tabId);
+        if(!live()||!samePage(current.url,url))throw Error('PAGE_CHANGED');
+        reply({pages,missing:extra.length-result.others.length});
+      }catch{
+        if(client.preview===id&&client.chatId===chat.id)reply({failed:true});
+      }finally{
+        if(client.preview===id)client.preview=null;
+      }
+    }
     const preparing=new WeakMap();
     async function ask(m,revision=null,lookup=null){
       const chat=chats.get(m.chatId);if(!chat)return;
@@ -614,7 +690,11 @@
       const quoteOnly=!!lookup||original?.quoteOnly===true;
       const brief=!quoteOnly&&(original?original.page?.brief===true&&samePage(original.page.url,chat.url):chat.brief===true);
       const sourcePage=chat.url&&!quoteOnly?pageInfo(chat,brief):null;
-      if(lookup){quotes=[lookup.text];extra=[];shots=[];}
+      if(lookup){
+        quotes=[lookup.text];
+        if(lookup.title)quotes.push((lookup.zh?'网页标题：':'Page title: ')+str(lookup.title,500));
+        extra=[];shots=[];
+      }
       if(resumed?.quoteOnly){quotes=resumed.quotes||[];extra=[];shots=[];}
       if(revision)({quotes,tabs:extra,shots}=revision);
       if(regenerate){replaced=chat.messages.pop();const asked=chat.messages.at(-1);question=asked.text;quotes=asked.quotes||[];extra=[];shots=sameShots(asked.shots,chat.lastShots)?chat.lastShots:[];}
@@ -654,63 +734,15 @@
         if(!cfg?.features?.includes('webpage-chat-v1'))throw Error('UPDATE_CINDY_CHROME');
         const tab=chat.tabId!=null?await chrome.tabs.get(chat.tabId).catch(()=>null):null;
         if(!live())return;
-        let page=null,notice=null;
         if(lookup&&(!tab||tab.id!==lookup.tabId||!samePage(tab.url,lookup.url)||!samePage(chat.url,lookup.url)||
-          chat.settings.project?.id!==lookup.project))throw Error('PAGE_CHANGED');
-        if(!quoteOnly&&!chat.detached&&pageable(chat.url)){
-          if(!tab||!samePage(tab.url,sourcePage?.url)||!samePage(chat.url,sourcePage?.url))throw Error('PAGE_CHANGED');
-          const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[extra.length?MAIN_WITH_TABS:PAGE_BUDGET,brief]});
-          if(!live())return;
-          const top=results.find(r=>r.frameId===0),read=top?.result;
-          if(!read?.source?.url||!samePage(read.source.url,sourcePage.url)||!samePage(chat.url,sourcePage.url))throw Error('PAGE_CHANGED');
-          // On a video page the captions say what it is about: they go first under their own heading,
-          // marked for this question, ahead of the rest of the page (mostly other videos and comments).
-          const captions=transcript?await transcript(tab.id,read.source.url).catch(()=>null):null;
-          // Tabs the user added need room too: the main page's captions or PDF take less then.
-          const room=extra.length?8000:15000;
-          if(!live())return;
-          if(captions?.text){
-            const mark=uuid().replace(/-/g,'').slice(0,8);
-            const head='## Video transcript '+mark+(captions.language?' ('+captions.language+')':'')+'\n';
-            const body=(head+captions.text).slice(0,room),cut=captions.truncated||head.length+captions.text.length>room;
-            const whole=body+(read.text.trim()?'\n\n---\n## Page '+mark+'\n'+read.text:''),text=whole.slice(0,extra.length?12000:19900);
-            page={...read,text,truncated:read.truncated||cut||whole.length>text.length,documentId:top.documentId,transcript:true};
-          }
-          // Chrome shows a PDF in its own viewer, out of reach of page scripts: the agent is given the
-          // document's address to read it with its own tools, under a heading marked for this question.
-          else if(read.pdf){
-            const mark=uuid().replace(/-/g,'').slice(0,8);
-            // The extension reads the PDF's text itself when it can, as it reads any page.
-            const doc=pdfText?await pdfText(read.source.url,extra.length?9000:18000).catch(()=>null):null;
-            const title=read.source.title.replace(/\s+/g,' ').trim().slice(0,200);
-            if(!live())return;
-            if(doc?.text)page={...read,text:('## PDF document '+mark+(title?': '+title:'')+' ('+doc.pages+' pages'+(doc.truncated?', first '+doc.read+' read':'')+')\n'+doc.text).slice(0,19900),truncated:!!doc.truncated,documentId:top.documentId,pdf:true};
-            else page={...read,text:'## PDF document '+mark+'\nThis tab shows a PDF: '+read.source.url+(title?'\nTitle: '+title:'')+'\nIts text is not part of the page. Before answering anything about what it says, download the PDF from that address with your tools and read it; do not answer from memory or from the title alone.',documentId:top.documentId,pdf:true};
-          }
-          // A page with no text to read (a form, a canvas, a page still filling in) still goes with the
-          // question by its address and tab, so the agent can look at it and act on it with its own tools.
-          else{page={...read,text:read.text.trim()?read.text:'',documentId:top.documentId};if(!read.text.trim())notice={key:'noText'};}
-        }
+          chat.settings.project?.id!==lookup.project||lookup.title&&str(tab.title,500)!==lookup.title))throw Error('PAGE_CHANGED');
+        const prepared=await preparePages(chat,{tab,sourcePage,quoteOnly,extra,brief,quotes,cfg,live});
+        if(!live()||!prepared)return;
+        const {primary,others,mark,head,quoted}=prepared;
+        let {page,notice}=prepared;
         // The question keeps the title its page really had; a single-page site may not have updated the
         // tab's title when the chat moved.
         if(page?.source?.title&&samePage(page.source.url,chat.url)){const title=str(page.source.title,500),asked=chat.messages.findLast(x=>x.role==='user');if(asked?.page&&samePage(asked.page.url,page.source.url))asked.page.title=title;chat.title=title;}
-        // Other tabs the user added ride along in the page text, each under its own heading.
-        const {tabs:others,moved}=extra.length?await readTabs(extra.filter(t=>t.id!==tab?.id),live):{tabs:[],moved:0};
-        if(!live())return;
-        if(moved&&!notice)notice={key:'tabMoved'};
-        // Each added tab gets a heading with a mark made for this question, so text on a page cannot
-        // pass itself off as another tab the user added.
-        const mark=others.length?uuid().replace(/-/g,'').slice(0,8):'';
-        // Quotes ride ahead of the page text under a mark made for this question, as a list the plugin
-        // takes off again; a plugin that does not know them gets them joined, the way it took one.
-        let quoted={},head='';
-        if(quotes.length&&cfg.features.includes('webpage-chat-quotes-v1')){
-          const fit=fitQuotes(quotes),list=JSON.stringify(fit.quotes),quoteMark=uuid().replace(/-/g,'').slice(0,8);
-          head='[cindy-quotes '+quoteMark+']'+list+'\n';quoted={quotes:{mark:quoteMark,length:list.length}};
-          if(fit.cut)notice=notice||{key:'quotesCut'};
-        }else if(quotes.length){const joined=quotes.join('\n\n');quoted={quote:joined.slice(0,LEGACY_QUOTE_MAX)};if(joined.length>LEGACY_QUOTE_MAX)notice=notice||{key:'quotesCut'};}
-        const primary=page;
-        page=fitPages(primary,others,mark,19900-head.length);
         const route=m.route&&typeof m.route==='object'?m.route:undefined;
         const {full,project:chosen}=chat.settings;
         const project=chosen?.id||'';
@@ -755,13 +787,13 @@
         if(over>0)throw Error('REQUEST_TOO_LARGE');
         // From here the run may act on the page: what it did is kept, whatever happens next, and a restart
         // of this worker reads the same run on rather than asking again.
-        if(brief&&chat.messages.at(-1)?.page){
+        if(brief&&primary&&chat.messages.at(-1)?.page){
           chat.messages.at(-1).page.kind=page?.kind||'plain';
         }
         if(extra.length){
           const asked=chat.messages.at(-1);
           const included=extra.filter(item=>others.some(tab=>tab.id===item.id));
-          if(included.length)asked.tabs=included.map(item=>({title:item.title,url:item.url}));
+          if(included.length)asked.tabs=others.map(item=>({title:item.title,url:item.url,...(brief?{kind:item.kind||'plain'}:{})}));
           else delete asked.tabs;
           sentTabs.set(asked,included);
         }
@@ -1124,8 +1156,10 @@
           await applySettings(chat,change);return;
         }
         case 'revise':return revise(client,chat,m);
+        case 'previewPages':return previewPages(client,chat,m);
+        case 'cancelPreview':if(client.preview===m.id)client.preview=null;return;
         case 'brief':{
-          if(!chat||chat.id!==client.chatId||chat.tabId!==m.tabId||!pageable(chat.url)||!samePage(chat.url,m.url))return;
+          if(!chat||chat.id!==client.chatId||chat.tabId!==m.tabId||!samePage(chat.url,m.url)||(!pageable(chat.url)&&!chat.tabs.length))return;
           chat.brief=m.enabled===true;publish(chat);save();return;
         }
         case 'lookup':{
@@ -1215,7 +1249,11 @@
           if(m.id==='live'){if(chat.live)chat.dismissedQuote=chat.live;chat.live=null;}
           else chat.quotes=chat.quotes.filter(q=>q.id!==m.id);
           publish(chat);save();}return;
-        case 'tabs':if(chat){chat.tabs=tabList((Array.isArray(m.tabs)?m.tabs:[]).filter(t=>t?.id!==chat.tabId));publish(chat);save();}return;
+        case 'tabs':if(chat){
+          chat.tabs=tabList((Array.isArray(m.tabs)?m.tabs:[]).filter(t=>t?.id!==chat.tabId));
+          if(!pageable(chat.url)&&!chat.tabs.length)chat.brief=false;
+          publish(chat);save();
+        }return;
         case 'selection':if(Number.isInteger(m.tabId))await selection(m.tabId,m.text);return;
         case 'capture':{
           if(!chat||!capture||chat.capturing||!pageable(chat.url)){imageResult(client,m,false);return;}

@@ -61,6 +61,19 @@ const doc=highlights('<div data-block-type="heading1">经营周报</div><p>本�
 check('document excerpts retain later sections and exclude editable or hidden content',doc.kind==='outline'&&doc.text.includes('excerpts')&&doc.text.includes('本周口径')&&doc.text.includes('下周目标')&&doc.text.includes('改善体验')&&!/未提交|隐藏/.test(doc.text)&&doc.text.length<500,doc.text);
 const error=highlights('<h1>502 Bad Gateway</h1><div role="alert">请求失败<span hidden>不应发送</span></div><textarea>草稿</textarea><pre>TypeError: Missing id\n    at read (app.js:27)\n'+'at lib\n'.repeat(1000)+'</pre>');
 check('an error page keeps the error and leading stack frames, with no forms or unrelated content',error.text.includes('502')&&error.text.includes('请求失败')&&error.text.includes('app.js:27')&&!/不应发送|草稿|Site menu/.test(error.text)&&error.text.length<500,error.text);
+const banner='<div role="alert">导出失败，请重试</div>';
+const measured='<table><tr><th>渠道</th><th>收入</th><th>订单数</th></tr><tr><td>A</td><td aria-hidden="true">保密</td><td>42</td></tr><tr><td rowspan="2">B</td><td>100</td><td>8</td></tr><tr><td colspan="2">待确认</td></tr></table>';
+const grid='<div role="grid"><div role="row"><span role="columnheader">日期</span><span role="columnheader">收入</span><span role="columnheader">数量</span></div><div role="row"><span role="gridcell">周一</span><span role="gridcell" style="display:none">草稿</span><span role="gridcell">65</span></div><div role="row"><span role="gridcell" aria-colindex="3">76</span></div></div>';
+const mixed=highlights('<h1>订单看板</h1>'+banner+measured+grid);
+check('a warning stays secondary to the dashboard',mixed.kind==='tables'&&mixed.text.includes('订单看板')&&mixed.text.includes('导出失败'),mixed.text);
+for(const [format,sample] of [['highlights',mixed],['regular',CindyChatService.readChatPage()]]){
+  check(format+' preserves column positions in a native table',sample.text.includes('| A |  | 42 |')&&sample.text.includes('|  | 待确认 |  |')&&!sample.text.includes('保密'),sample.text);
+  check(format+' preserves hidden and missing columns in ARIA rows',sample.text.includes('| 周一 |  | 65 |')&&sample.text.includes('|  |  | 76 |')&&!sample.text.includes('草稿'),sample.text);
+}
+const sections=highlights('<article><h1>周报</h1>'+banner+'<h2>订单</h2><p>口径变更</p>'+measured+'</article>');
+check('a document with a warning and table retains all three',sections.kind==='outline'&&sections.text.includes('导出失败')&&sections.text.includes('口径变更')&&sections.text.includes('| A |  | 42 |'),sections.text);
+const pr=highlights('<h1>修复重试逻辑</h1><div class="js-issue-body"><div class="comment-body">只重试一次<span hidden>不可见</span></div></div><div id="diffstat"><span>+12</span> <span>−3</span></div><div class="diff-file"><span class="file-title-name">src/a.ts</span><pre>+ private body</pre></div>');
+check('a review includes visible description and totals without patch or hidden text',pr.kind==='files'&&['修复重试逻辑','只重试一次','+12','−3','src/a.ts'].every(x=>pr.text.includes(x))&&!/不可见|private body/.test(pr.text),pr.text);
 const plain=highlights('<p>一个没有结构化标记的普通段落。</p>');
 check('ordinary pages keep readable text',plain.text.includes('普通段落')&&!plain.truncated,plain.text);
 const small=highlights('<h1>星空</h1><h2>'+'🚀'.repeat(80)+'</h2>',62);

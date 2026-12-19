@@ -6,6 +6,7 @@
   const $=id=>document.getElementById(id),U=globalThis.CindyUI;
   // Lucide outlines, the icon set of the Cindy app.
   const paths={
+    eye:['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z','M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
     stats:['M4 19V9','M10 19V4','M16 19v-6','M22 19V7'],
     file:['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z','M14 2v6h6','m9 12-2 2 2 2','m15 12 2 2-2 2'],
     pen:['M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7','M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'],
@@ -60,8 +61,13 @@
     updateManual:'扩展 v{{version}} 未能自动更新。任务结束后，请在 Chrome 扩展管理页重新加载 Feige。',updateReady:'扩展 v{{version}} 已就绪。收起侧栏后会在空闲时更新。其他标签页的侧栏没有待发内容时也能自动更新。',imageNotSent:'没能添加图片，问题尚未发送。请重新添加图片，或再次发送以略过这张图。',draftLabel:'草稿',reconnecting:'正在重新连接 Cindy，问题尚未发送。',myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
     builtins:[['总结','用几段话总结这个网页。'],['要点','用列表列出这个网页的关键要点。'],['通俗解释','用简单的话解释这个网页里难懂的部分。'],['翻译','把这个网页的主要内容翻译成中文，保留原有结构。'],['行动项','列出这个网页里的待办事项和决定，写明负责人和时间（如果有）。'],['提取数据','把这个网页里的主要数据整理成表格。']]};
   Object.assign(en,{
+    allBrief:'Extract highlights from all pages',allBriefLabel:'Page highlights',useText:'Use regular text for all pages',
+    preview:'Preview page text',previewHint:'Pages are read again when sending. Images may reduce the available space.',
+    previewRefresh:'Read again',previewClose:'Close preview',previewLoading:'Reading pages…',previewLength:'{{n}} characters',previewCut:'Shortened',
+    previewMissing:'Couldn’t read {{n}} added page(s).',previewEmpty:'No readable text. Only the page details will be included.',previewError:'Couldn’t read these pages. Check the tabs and try again.',
+    includeTitle:'Include page title',lookupWithTitle:'Send this quote and the current page title to {{name}} · {{action}}',
     pageBrief:'Extract page highlights',briefLabel:'Page highlights',briefHint:'Use changed files, sample rows, headings or errors for this question',removeBrief:'Use regular page text instead',
-    briefKinds:{files:'Changed files',tables:'Metrics & sample rows',outline:'Document outline',errors:'Error excerpts',plain:'Page text'},
+    briefKinds:{files:'Changed files',review:'Review overview',tables:'Metrics & sample rows',outline:'Document outline',errors:'Error excerpts',plain:'Page text',pdf:'PDF',video:'Video transcript'},
     chooseLookupProject:'Choose a project to search',lookupCode:'Find code',lookupData:'Check data',lookupHint:'Send just this quote to {{name}} · {{action}}',
     codeQuestion:'Use this quote as evidence. Trace it in the current project and explain the relevant code path with file references. Read only.',
     dataQuestion:'Check how the quoted metric is defined in the current project. Use authorized read-only warehouse tools if available. Cite the tables, fields and filters you verified and flag anything unknown.',
@@ -98,8 +104,13 @@
     openCindy:'Open Cindy',recheckConnection:'Check again',checkingConnection:'Checking…',
   });
   Object.assign(zh,{
+    allBrief:'提取各页要点',allBriefLabel:'网页要点',useText:'各页改用普通正文',
+    preview:'预览网页内容',previewHint:'发送时会重新读取网页。附加图片可能减少可用字数。',
+    previewRefresh:'重新读取',previewClose:'关闭预览',previewLoading:'正在读取网页…',previewLength:'{{n}} 字',previewCut:'已截断',
+    previewMissing:'有 {{n}} 个附加页无法读取。',previewEmpty:'未读到正文，只会附上页面信息。',previewError:'未能读取网页，请检查标签页后重试。',
+    includeTitle:'附当前页标题',lookupWithTitle:'发送这段引用和当前页标题到「{{name}}」{{action}}',
     pageBrief:'提取本页要点',briefLabel:'本页要点',briefHint:'本次优先带上改动文件、表格样例、文档提纲或报错',removeBrief:'改用普通网页正文',
-    briefKinds:{files:'改动文件',tables:'指标与表格样例',outline:'文档提纲',errors:'报错摘要',plain:'网页正文'},
+    briefKinds:{files:'改动文件',review:'评审概览',tables:'指标与表格样例',outline:'文档提纲',errors:'报错摘要',plain:'网页正文',pdf:'PDF',video:'视频字幕'},
     chooseLookupProject:'选择项目查代码或数仓',lookupCode:'查代码',lookupData:'查数仓',lookupHint:'仅发送这段引用到「{{name}}」{{action}}',
     codeQuestion:'把引用当作线索，在当前项目里只读排查相关代码，说明触发条件和调用路径，标出文件位置。',
     dataQuestion:'结合当前项目核对引用中的指标口径。有已授权的数仓工具时做只读核实，列出依据、来源表、字段和筛选条件，说明未能核实的部分。',
@@ -162,6 +173,7 @@
   function connect(start){
     needsWatch=true;
     const onDisconnect=()=>{
+      pagePreview.close();
       port=null;ready=false;configured=false;pendingUpdate=null;
       modelsPromise=null;modelData={...modelData,state:'idle'};
       cancelDelayedSend();editor?.unlock();paintUpdate();scheduleSync();dropUndo();controls();
@@ -187,6 +199,7 @@
     if(!port)return false;
     try{port.postMessage(m);return true;}catch{return false;}
   };
+  const pagePreview=globalThis.CindyPagePreview.create({el,iconButton,send});
   // A chat opened in Cindy may go on there: while the panel is in view, what is asked there is read back.
   const syncSchedule=globalThis.CindyChatSync.create({send:chatId=>send({type:'sync',chatId})});
   function scheduleSync(immediate=false,changed=false){
@@ -228,6 +241,7 @@
     send({type:'updateIdle',version:pendingUpdate.version,tabId:idle?ownTab:null});
   }
   function onPortMessage(m){
+    if(m?.type==='pagePreview'){pagePreview.receive(m);return;}
     if(m?.type==='revisionRetry'){
       const edit=m.edit,button=$('messages').querySelector('.turn.user .turn-action');
       if(button&&chat?.id===edit.chatId&&chat.messages.findLast(item=>item.role==='user')?.at===edit.at&&chat.url===edit.url)
@@ -303,6 +317,7 @@
   function applyChat(next){
     if(next)withQuoteEdits(next);
     const previous=chat,switched=next?.id!==previous?.id;
+    if(switched||previous?.brief!==next?.brief||previous?.url!==next?.url||!sameSnapshot(previous?.tabs,next?.tabs))pagePreview.close();
     if(switched)readingPosition.save(previous?.id);
     chat=next;
     const recoveryChanged=chat?.messages.at(-1)?.failed==='TASK_PERMISSION_EXCEEDED'&&
@@ -510,10 +525,15 @@
     return shots;
   }
   function setBrief(enabled){
-    if(!attached())return;
+    if(!attached()&&!chat?.tabs?.length)return;
     cancelDelayedSend();menu.close();
     if(!send({type:'brief',chatId:chat.id,tabId:tab.id,url:tab.url,enabled}))setStatus(copy.reconnecting,true);
     $('question').focus({preventScroll:true});
+  }
+  function previewPages(){
+    if(!chat||!tab||!ready||(!attached()&&!chat.tabs?.length))return;
+    cancelDelayedSend();menu.close();picker.close();
+    pagePreview.open({chatId:chat.id,tabId:tab.id,url:tab.url},copy);
   }
   function lookupActions(picked){
     const actions=el('span','lookup-actions');
@@ -523,20 +543,31 @@
       actions.append(choose);return actions;
     }
     const target={chatId:chat.id,tabId:tab.id,url:tab.url,id:picked.id,text:picked.text,project:project.id,full:chat.settings.full};
+    const pageTitle=tab.title?.slice(0,500)||'';
+    const include=el('input');
+    include.type='checkbox';
     for(const [label,question] of [[copy.lookupCode,copy.codeQuestion],[copy.lookupData,copy.dataQuestion]]){
       const button=el('button',null,label);
       button.type='button';button.append(icon('up',12));
-      button.title=copy.lookupHint.replace('{{name}}',project.label).replace('{{action}}',label);
-      button.setAttribute('aria-label',button.title);
+      const update=()=>{
+        button.title=(include.checked?copy.lookupWithTitle:copy.lookupHint).replace('{{name}}',project.label).replace('{{action}}',label);
+        button.setAttribute('aria-label',button.title);
+      };
+      update();include.addEventListener('change',update);
       const run=()=>{
         if(!ready||chat?.pending||chat?.changing||chat?.id!==target.chatId||project?.id!==target.project||
           !boxQuotes().some(q=>q.id===target.id&&q.text===target.text))return;
         if(deferForModel(run))return;
         menu.close();picker.close();flushDraft();
         const route=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
-        if(!send({type:'lookup',...target,question,route,modelName}))setStatus(copy.reconnecting,true);
+        const title=include.checked?{title:pageTitle,zh:locale==='zh-CN'}:{};
+        if(!send({type:'lookup',...target,...title,question,route,modelName}))setStatus(copy.reconnecting,true);
       };
       button.onclick=run;actions.append(button);
+    }
+    if(pageTitle.trim()&&features.includes('webpage-chat-quotes-v1')){
+      const label=el('label','lookup-title');label.title=pageTitle;
+      label.append(include,el('span',null,copy.includeTitle));actions.append(label);
     }
     return actions;
   }
@@ -545,7 +576,7 @@
     const quotes=boxQuotes();
     const lookup=ready&&attached()&&features.includes('webpage-chat-projects-v1')&&!chat.pending&&!chat.changing&&!chat.nextSettings&&!chat.approval&&
       (chat.live?quotes.at(-1):quotes.length===1?quotes[0]:null);
-    const state=[chat?.id,locale,quotes,shots,chat?.tabs,chat?.sites,chat?.brief,!!lookup,chat?.settings,tab?.id,tab?.url];
+    const state=[chat?.id,locale,quotes,shots,chat?.tabs,chat?.sites,chat?.brief,!!lookup,chat?.settings,tab?.id,tab?.url,tab?.title];
     if(chat?.detached)send({type:'detach',chatId:chat.id,detached:false});
     const question=$('question'),label=chat?.messages.length||chat?.pending?copy.askMore:attached()?copy.ask:copy.askAny;
     if(question.placeholder!==label){question.placeholder=label;question.setAttribute('aria-label',label);}
@@ -561,10 +592,12 @@
       if(q===lookup)row.append(lookupActions(q));
     }
     if(!tip.hidden&&!tipFor?.isConnected)hideTip();
-    if(chat?.brief&&attached()){
+    if(chat?.brief&&(attached()||chat.tabs?.length)){
       const c=el('div','chip page-brief');c.title=copy.briefHint;
-      const x=iconButton('chip-close','x',copy.removeBrief,12);x.onclick=()=>setBrief(false);
-      c.append(icon('list',14),el('span','chip-text',copy.briefLabel),x);row.append(c);
+      const x=iconButton('chip-close','x',chat.tabs?.length?copy.useText:copy.removeBrief,12);x.onclick=()=>setBrief(false);
+      const button=el('button','preview-link',chat.tabs?.length?copy.allBriefLabel:copy.briefLabel);
+      button.type='button';button.title=copy.preview;button.prepend(icon('eye',14));button.onclick=previewPages;
+      c.append(button,x);row.append(c);
     }
     // Pictures go with the question in the order they were added, so several are numbered.
     shots.forEach((shot,i)=>{
@@ -959,11 +992,11 @@
           stuck=nearEnd(list);paintToBottom();
         };
         p.append(more);measureQuestions.observe(content);
-        if(item.page?.brief){
+        if(item.page?.brief&&item.page.kind){
           const t=el('div','user-tabs');t.title=item.page.title;
           t.append(icon('list',12),el('span',undefined,copy.briefKinds[item.page.kind]||copy.briefLabel));p.append(t);
         }
-        if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
+        if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title+(x.kind?' · '+copy.briefKinds[x.kind]:'')).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
         const actions=el('div','turn-actions');actions.append(copyButton(item.text));
         if(item.inCindy)actions.append(el('span','tag',copy.inCindy));
         row.append(p,actions);return row;
@@ -1958,7 +1991,10 @@
       ...(canScreenshot()?[{label:copy.screenshot,hint:full?copy.imagesLimit:copy.screenshotHint,disabled:full,icon:()=>icon('camera',14),run:()=>{menu.close();addImages([null],true);}}]:[]),
       ...(canAddImage()?[{label:copy.addImage,hint:full?copy.imagesLimit:copy.addImageHint,disabled:full,icon:()=>icon('image',14),run:()=>{menu.close();imagePicker.click();}}]:[]),
       {label:copy.addTabs,hint:copy.addTabsHint,icon:()=>icon('window',14),run:()=>{tabsMenu();}},
-      ...(attached()?[{label:chat.brief?copy.removeBrief:copy.pageBrief,hint:copy.briefHint,icon:()=>icon('list',14),run:()=>setBrief(!chat.brief)}]:[]),
+      ...(attached()||chat.tabs?.length?[
+        {label:chat.tabs?.length?(chat.brief?copy.useText:copy.allBrief):(chat.brief?copy.removeBrief:copy.pageBrief),hint:copy.briefHint,icon:()=>icon('list',14),run:()=>setBrief(!chat.brief)},
+        {label:copy.preview,icon:()=>icon('eye',14),run:previewPages},
+      ]:[]),
       {label:copy.prompts,hint:copy.promptsHint,icon:()=>icon('zap',14),run:()=>{menu.show({items:promptItems()});}},
     ]});
     $('question').focus();
@@ -2176,7 +2212,7 @@
   addEventListener('pagehide',()=>{readingPosition.save(shownFor);flushDraft();unwatch();});
   document.addEventListener('visibilitychange',()=>{
     scheduleSync(!document.hidden);
-    if(document.hidden){readingPosition.save(shownFor);cancelDelayedSend();flushDraft();unwatch();reportUpdateIdle();return;}
+    if(document.hidden){pagePreview.close();readingPosition.save(shownFor);cancelDelayedSend();flushDraft();unwatch();reportUpdateIdle();return;}
     reportUpdateIdle();
     if(readingPosition.resume(shownFor)){stuck=nearEnd($('messages'));paintToBottom();}
     send({type:'bubble'});refresh(true).catch(()=>{});
@@ -2194,7 +2230,7 @@
     const generation=++lookup;const next=initialTab??await currentTab();if(generation!==lookup||!port)return;
     const changed=tab?.id!==next?.id||tab?.url!==next?.url,retitled=!changed&&(tab?.title!==next?.title||tab?.favIconUrl!==next?.favIconUrl);
     tab=next||null;
-    if(changed){cancelDelayedSend();flushDraft();}
+    if(changed){pagePreview.close();cancelDelayedSend();flushDraft();}
     if(watchRequested)needsWatch=false;
     else if(changed||retitled||needsWatch)watch();
     if(retitled&&!chat?.messages.length&&!chat?.pending)render();
