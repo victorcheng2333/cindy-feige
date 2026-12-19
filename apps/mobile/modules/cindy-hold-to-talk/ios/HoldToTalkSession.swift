@@ -16,6 +16,7 @@ struct HoldToTalkStrings: Record {
   @Field var send = "Send"
   @Field var listening = "Listening"
   @Field var preparing = "Preparing speech recognition…"
+  @Field var minimize = "Collapse"
   @Field var accessibilityAction = "Hold to talk"
 }
 
@@ -117,6 +118,7 @@ enum HoldToTalkExternalAction: String, Equatable, Sendable {
   case cancel
   case interrupted
   case limitReached
+  case minimize
 
   func payload(sessionId: String) -> [String: Any] {
     ["kind": rawValue, "sessionId": sessionId]
@@ -129,6 +131,7 @@ final class HoldToTalkController {
   let voice: (any HoldToTalkVoiceBackend)?
   let externalMode: Bool
   let tapMode: Bool
+  let minimizeSupported: Bool
   let strings: HoldToTalkStrings
   let palette: HoldToTalkPalette
   private(set) var zone: HoldToTalkZone = .send
@@ -158,6 +161,7 @@ final class HoldToTalkController {
        limit: TimeInterval = HoldToTalkLimit.configured, onOutcome: @escaping (HoldToTalkOutcome) -> Void) {
     self.voice = voice
     self.externalMode = false
+    self.minimizeSupported = false
     self.tapMode = tapMode
     self.strings = strings
     self.palette = palette
@@ -169,10 +173,12 @@ final class HoldToTalkController {
 
   init(tapMode: Bool, strings: HoldToTalkStrings, palette: HoldToTalkPalette,
        limit: TimeInterval = HoldToTalkLimit.configured,
+       elapsedSeconds: TimeInterval? = nil,
        onExternalAction: @escaping (HoldToTalkExternalAction) -> Void,
        onExternalTimeoutDismiss: @escaping () -> Void) {
     self.voice = nil
     self.externalMode = true
+    self.minimizeSupported = tapMode && elapsedSeconds != nil
     self.tapMode = tapMode
     self.strings = strings
     self.palette = palette
@@ -180,6 +186,7 @@ final class HoldToTalkController {
     self.onOutcome = nil
     self.onExternalAction = onExternalAction
     self.onExternalTimeoutDismiss = onExternalTimeoutDismiss
+    self.elapsed = min(max(0, elapsedSeconds ?? 0), self.limit)
   }
 
   var displaySettled: String {
@@ -225,8 +232,12 @@ final class HoldToTalkController {
   }
 
   func begin() {
-    started = Date()
+    started = Date(timeIntervalSinceNow: -elapsed)
     voice?.begin()
+    if tapMode && elapsed >= limit {
+      hold()
+      return
+    }
     ticker = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(250))
@@ -287,6 +298,13 @@ final class HoldToTalkController {
     var fields: [String: Any] = ["zone": zone.name]
     if let zoneBeforeRelease { fields["zoneBeforeRelease"] = zoneBeforeRelease.name }
     return fields
+  }
+
+  func minimize() {
+    guard minimizeSupported, !closing else { return }
+    closing = true
+    ticker?.cancel()
+    finishExternal(.minimize, immediateDismiss: true)
   }
 
   func choose(_ zone: HoldToTalkZone) {
@@ -461,6 +479,7 @@ final class HoldToTalkDriver {
   func beginExternal(owner: AnyObject, window: UIWindow?, tapMode: Bool, limit: TimeInterval,
                      strings: HoldToTalkStrings, palette: HoldToTalkPalette,
                      sessionId: String? = nil,
+                     elapsedSeconds: TimeInterval? = nil,
                      onAction: @escaping @MainActor (HoldToTalkExternalAction) -> Void) -> Bool {
     guard current == nil else { return false }
     let controller = HoldToTalkController(
@@ -468,9 +487,10 @@ final class HoldToTalkDriver {
       strings: strings,
       palette: palette,
       limit: limit,
+      elapsedSeconds: elapsedSeconds,
       onExternalAction: { [weak self] action in
-        if action == .cancel || action == .edit || action == .interrupted {
-          self?.dismissExternal(sessionId: sessionId)
+        if action == .cancel || action == .edit || action == .interrupted || action == .minimize {
+          self?.dismissExternal(sessionId: sessionId, animated: action != .minimize)
         }
         onAction(action)
       },
@@ -494,6 +514,7 @@ final class HoldToTalkDriver {
 
   @discardableResult
   func beginExternalStandalone(sessionId: String, limit: TimeInterval, strings: HoldToTalkStrings, palette: HoldToTalkPalette,
+                               elapsedSeconds: TimeInterval? = nil,
                                onAction: @escaping @MainActor (HoldToTalkExternalAction) -> Void) -> Bool {
     let scene = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
@@ -508,6 +529,7 @@ final class HoldToTalkDriver {
       strings: strings,
       palette: palette,
       sessionId: sessionId,
+      elapsedSeconds: elapsedSeconds,
       onAction: onAction
     )
   }
@@ -519,13 +541,13 @@ final class HoldToTalkDriver {
     current?.updateExternal(settled: settled, pending: pending, level: level, phase: phase)
   }
 
-  func dismissExternal(sessionId: String? = nil) {
+  func dismissExternal(sessionId: String? = nil, animated: Bool = true) {
     if let sessionId, sessionId != activeExternalSessionId {
       return
     }
     guard let current, current.externalMode else { return }
     current.completeExternalDismiss()
-    HoldToTalkPresenter.shared.dismiss()
+    HoldToTalkPresenter.shared.dismiss(animated: animated)
     unwatch()
     self.current = nil
     self.owner = nil

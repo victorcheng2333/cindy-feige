@@ -175,6 +175,8 @@ export function buildUsageWidgetSnapshot(
         return { ...day, money: [day.money[0], day.money[1], day.money[2]], tokens, ...(models && modelTokens ? { models, modelTokens } : {}) };
       }) : [],
       ...(seriesDaily ? { models: series!.models.flatMap(model => model.harness === 'antigravity' ? [] : [{ ...model, harness: model.harness }]) } : {}),
+      ...(target === 'mobile' && seriesDaily && series?.otherModelTokens?.length
+        ? { otherModelTokens: series.otherModelTokens } : {}),
     },
     strings,
   };

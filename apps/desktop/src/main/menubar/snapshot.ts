@@ -120,6 +120,7 @@ export interface MenubarSubscriptionInput {
   brand: string;
   label?: string | null;
   providerName?: string | null;
+  sharedAccountWindows?: MenubarWindowInput[][];
   shared?: { label: string; note: string; ownerName?: string; highestWeekly?: boolean };
   account: string | null;
   displayName?: string;
@@ -303,6 +304,7 @@ export interface MenubarUsageBreakdownInput {
 
 export interface MenubarModelSeries {
   models: { name: string; harness: MenubarHarness | 'auxiliary' }[];
+  otherModelTokens?: { name: string; tokens: number }[];
   daily: number[][];
   tokens: number[][];
 }
@@ -1303,6 +1305,7 @@ class Builder {
     backed: boolean;
     shortWindowBlocked?: boolean;
     poolMember?: QuotaPoolMemberInput;
+    sharedPoolMembers?: QuotaPoolMemberInput[];
     cycleExpiring?: { remaining: number; resetsAtMs: number; level: Exclude<MenubarLevel, 'normal'> };
     detailGroupId?: string;
   } {
@@ -1311,6 +1314,11 @@ class Builder {
     const state = narrowed ?? this.state(source);
     const cell = this.withLow(this.cell(source, false, roomy, narrowed), source, state);
     const poolMember = this.poolMemberOf(source, models, state);
+    const sharedPoolMembers = source.sharedAccountWindows?.flatMap((windows, index) => {
+      if (!windows.some(w => w.kind === 'week' && (w.resetsAtMs === null || w.resetsAtMs > this.input.nowMs))) return [];
+      const member = this.poolMemberOf({ ...source, id: JSON.stringify([source.id, index]), windows }, models);
+      return member ? [member] : [];
+    });
     const remaining = state.limit?.remaining ?? null;
     const cycleExpiring = remaining !== null && remaining > 0 ? this.cycleExpiringOf(source, state.cycleLimit) : undefined;
     const detailGroupId = models?.length
@@ -1322,6 +1330,7 @@ class Builder {
       backed: this.keptWorking(cell, source),
       shortWindowBlocked: isShortWindowBlocked(state),
       ...(poolMember ? { poolMember } : {}),
+      ...(sharedPoolMembers ? { sharedPoolMembers } : {}),
       ...(cycleExpiring && remaining !== null ? { cycleExpiring } : {}),
       ...(detailGroupId ? { detailGroupId } : {}),
     };

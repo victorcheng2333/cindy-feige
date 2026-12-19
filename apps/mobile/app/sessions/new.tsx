@@ -144,6 +144,7 @@ import { useSessionPaneLayout } from '@/session/ResidentHomeList';
 import { readComposerEntry, useComposerDock } from '@/session/composerMorph';
 import { useComposerPillOpen } from '@/session/useComposerPillOpen';
 import { getLocales } from 'expo-localization';
+import { VoiceSendPreview } from '@/session/VoiceSendPreview';
 import { isHoldToTalkDraftEmpty, resolveHoldToTalkGate } from '@/session/composerHoldToTalk';
 import { createMobileHybridHoldToTalkDriver } from '@/session/mobileHybridHoldToTalk';
 import {
@@ -155,6 +156,7 @@ import {
   recordObservedSpokenText,
   resolveMobileOnDeviceSpeechLocale,
 } from '@/session/mobileSpokenLocaleStore';
+import { MinimizedVoiceToolbar, MinimizedVoiceTranscript, type VoiceDraftSnapshot } from '@/session/MinimizedVoiceComposer';
 import {
   useComposerHoldToTalk,
   type ComposerHoldToTalkOptions,
@@ -451,7 +453,7 @@ import { ComposerKeyboardAvoidingView } from '@/session/ComposerKeyboardAvoiding
 import { useComposerResize } from '@/session/useComposerResize';
 import { useMobileKeyboardState } from '@/session/useMobileKeyboardState';
 import {
-  insertVoiceTranscriptDraftWithRange,
+  resolveVoiceDraftAtFinish,
   isMobileVoiceMicPermissionError,
   mobileVoiceMicPermissionError,
   mobileVoiceRealtimeAudioUnavailableError,
@@ -804,7 +806,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
   newSessionPreferencesRef.current = newSessionPreferences;
   const workingDirPreferenceOverridesRef = useRef<Record<string, string>>({});
   const workspaceKindPreferenceOverridesRef = useRef<Record<string, NewSessionWorkspaceKind>>({});
-  const [newSessionPreferencesLoaded, setNewSessionPreferencesLoaded] = useState(false);
+  const [newSessionPreferencesLoaded, setNewSessionPreferencesLoaded] = useState(() => newSessionPreferences !== null);
   const [devicePickerOpen, setDevicePickerOpen] = useState(false);
   const defaultDeviceScopeKey = [
     auth.deviceId ?? '',
@@ -839,7 +841,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
   const projectInfoSnapshots = useProjectInfoSnapshots();
   const projectInfo = projectInfoSnapshots.get(selectedDeviceId);
   useSyncExternalStore(subscribeColdStart, getColdStartRevision, getColdStartRevision);
-  const cachedWorkspaces = getColdStartValue('directories', selectedDeviceId);
+  const cachedWorkspaces = getColdStartValue('directories', selectedDeviceId, { allowRetainedDisplay: true });
   const registeredProjects = useRegisteredProjects(
     selectedDeviceId,
     invoke,
@@ -1928,6 +1930,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     && pluginEngineChoice.controlledDeviceId === selectedDeviceId
     && !activePluginEngineRaw;
   const creationPending = runtimePending || recoveredPluginEnginePending;
+  const hasResolvedDraftModel = !creationPending && !!draft.model.trim();
   const runtimePendingRef = useRef(runtimePending);
   runtimePendingRef.current = creationPending;
   useEffect(() => {
@@ -2383,6 +2386,8 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
   const voiceOverlayAvailableRef = useRef(false);
   const holdToTalkDraftSnapshotRef = useRef<{
     initialDraft: string;
+    initialAttachments: typeof attachments;
+    initialUploadCount: number;
     initialSelection: { start: number; end: number };
     insertedRange?: { start: number; end: number; text: string };
   } | null>(null);
@@ -2394,30 +2399,39 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     const rawSelection = firstMessageSelectionRef.current;
     holdToTalkDraftSnapshotRef.current = {
       initialDraft,
+      initialAttachments: attachmentsRef.current,
+      initialUploadCount: getPendingUploadCount(),
       initialSelection: {
         start: Math.max(0, Math.min(initialDraft.length, rawSelection.start)),
         end: Math.max(0, Math.min(initialDraft.length, rawSelection.end)),
       },
     };
-  }, [clearVoiceSpeakerFiltered, failedVoiceRetry]);
+  }, [clearVoiceSpeakerFiltered, failedVoiceRetry, getPendingUploadCount]);
   const handleHoldToTalkAction = useCallback<ComposerHoldToTalkOptions['onAction']>((action) => {
-    const fallbackDraft = firstMessageRef.current;
-    const snapshot = holdToTalkDraftSnapshotRef.current ?? {
-      initialDraft: fallbackDraft,
-      initialSelection: { start: fallbackDraft.length, end: fallbackDraft.length },
-    };
-    const merged = insertVoiceTranscriptDraftWithRange(
-      snapshot.initialDraft,
-      action.text,
-      snapshot.initialSelection,
+    const snapshot = holdToTalkDraftSnapshotRef.current;
+    if (!snapshot) return;
+    const merged = resolveVoiceDraftAtFinish(
+      snapshot,
+      firstMessageRef.current,
+      action,
+      snapshot.initialAttachments !== attachmentsRef.current
+        || snapshot.initialUploadCount !== getPendingUploadCount(),
     );
-    if (!merged.insertion) return;
+    if (!merged.insertion) {
+      if (merged.shouldSend) {
+        holdToTalkCreatePendingRef.current = merged.draft;
+      } else if (action.type === 'edit') {
+        if (composerPillOpen.onCollapsedPress) composerPillOpen.onCollapsedPress();
+        else requestAnimationFrame(() => firstMessageInputRef.current?.focus());
+      }
+      return;
+    }
     holdToTalkDraftSnapshotRef.current = {
       ...snapshot,
       insertedRange: merged.insertion,
     };
     const end = merged.insertion.end;
-    holdToTalkCreatePendingRef.current = action.type === 'send' ? merged.draft : null;
+    holdToTalkCreatePendingRef.current = merged.shouldSend ? merged.draft : null;
     patchDraft({ firstMessage: merged.draft });
     voiceDictationMarks.mark(NEW_SESSION_VOICE_DICTATION_SCOPE);
     firstMessageSelectionRef.current = { start: end, end };
@@ -2425,7 +2439,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     if (action.type !== 'edit') return;
     if (composerPillOpen.onCollapsedPress) composerPillOpen.onCollapsedPress();
     else requestAnimationFrame(() => firstMessageInputRef.current?.focus());
-  }, [composerPillOpen.onCollapsedPress, patchDraft, setFirstMessageSelection, voiceDictationMarks]);
+  }, [composerPillOpen.onCollapsedPress, getPendingUploadCount, patchDraft, setFirstMessageSelection, voiceDictationMarks]);
   const holdToTalkDriverDepsRef = useRef({
     auth,
     failedVoiceRetry,
@@ -4893,7 +4907,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
               routed={Boolean(activeDraftSourceRouteId)}
             />
           ) : null
-        ) : activeSourceProvider ? (
+        ) : hasResolvedDraftModel && activeSourceProvider ? (
           <MobileModelIconMark
             color={colors.textSecondary}
             icon={catalogModel?.icon}
@@ -4912,7 +4926,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
             effortTestID="newSession.effortIndicator"
             errorTone={Boolean(draftModelWarning)}
             fallbackFastOn={!activePluginEngine && !effectiveModelGroupId
-              ? (remoteAgentPick ? remoteAgentPick.fastMode : triggerFastOn)
+              ? (remoteAgentPick ? remoteAgentPick.fastMode : hasResolvedDraftModel && triggerFastOn)
               : false}
             label={composerEffortShortcut ? splitBaseLabel : pillModelSummary}
             leading={pillLeading}
@@ -7694,6 +7708,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
                 holdToTalkCreatePendingRef={holdToTalkCreatePendingRef}
                 handleHoldToTalkStart={handleHoldToTalkStart}
                 handleHoldToTalkAction={handleHoldToTalkAction}
+                voiceDraftSnapshotRef={holdToTalkDraftSnapshotRef}
                 openVoiceOverlayRef={openVoiceOverlayRef}
                 voiceOverlayAvailableRef={voiceOverlayAvailableRef}
                 holdToTalkHybridDriver={holdToTalkHybridDriver}
@@ -8129,7 +8144,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
             }
             : { remote: undefined }),
         }}
-        activeModelId={remoteAgentPick?.model ?? draft.model}
+        activeModelId={remoteAgentPick?.model ?? (hasResolvedDraftModel ? draft.model : '')}
         activePermissionMode={displayPermissionMode}
         agentKind={draft.agentKind}
         apiKeyStatus={deviceApiKeyStatus}
@@ -8158,7 +8173,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
         providers={deviceProviders.providers}
         selectedEffort={remoteAgentPick?.effort ?? draft.effort}
         selectedFastMode={remoteAgentPick?.fastMode ?? draft.fastMode}
-        selectedProviderId={remoteAgentPick ? remoteAgentPick.providerId : draft.providerId}
+        selectedProviderId={remoteAgentPick ? remoteAgentPick.providerId : hasResolvedDraftModel ? draft.providerId : null}
         testID="newSession.modelSheet"
         visible={modelSheetOpen}
       />
@@ -8625,6 +8640,7 @@ interface NewSessionComposerInputProps {
   firstMessageSelectionRef: RefObject<{ start: number; end: number }>;
   holdToTalkCreatePendingRef: RefObject<string | null>;
   handleHoldToTalkStart: () => void;
+  voiceDraftSnapshotRef: RefObject<VoiceDraftSnapshot | null>;
   handleHoldToTalkAction: ComposerHoldToTalkOptions['onAction'];
   openVoiceOverlayRef: RefObject<(() => boolean) | null>;
   voiceOverlayAvailableRef: RefObject<boolean>;
@@ -8695,6 +8711,7 @@ function NewSessionComposerInput({
   holdToTalkCreatePendingRef,
   handleHoldToTalkStart,
   handleHoldToTalkAction,
+  voiceDraftSnapshotRef,
   openVoiceOverlayRef,
   voiceOverlayAvailableRef,
   holdToTalkHybridDriver,
@@ -8745,7 +8762,7 @@ function NewSessionComposerInput({
     || voiceState === 'listening'
     || voiceState === 'submitting'
     || voiceState === 'refining';
-  const canCreate = (!createValidation || (voiceIsListening && createValidationIsMissingPayload))
+  const canSubmitDraft = (!createValidation || (voiceIsListening && createValidationIsMissingPayload))
     && !creationPending
     && !creating
     && !voiceIsProcessing
@@ -8768,14 +8785,36 @@ function NewSessionComposerInput({
   });
   const { composerDragOpen, handleComposerDragOpenChange, handleComposerDragOpenCommit } =
     useComposerDragOpen(firstMessageInputFocused, () => firstMessageInputRef.current?.focus());
+  const holdToTalk = useComposerHoldToTalk({
+    gate: resolveHoldToTalkGate({
+      editable: !creating && !creationPending,
+      draftEmpty: isHoldToTalkDraftEmpty(firstMessage, 0),
+      voiceBusy: voiceIsBusy,
+      voiceStartPending,
+      sending: creating,
+    }),
+    tapEnabled: !creating && !creationPending && !voiceIsBusy && !voiceStartPending,
+    inputFocused: firstMessageInputFocused,
+    onHoldStart: () => {
+      composerPillOpen.finishOpening();
+      handleHoldToTalkStart();
+    },
+    onAction: handleHoldToTalkAction,
+    onShortPress: composerPillOpen.onCollapsedPress ?? (() => firstMessageInputRef.current?.focus()),
+    hybridDriver: holdToTalkHybridDriver,
+    testID: 'newSession.holdToTalk',
+  });
   const composerCardActive = firstMessageInputFocused || composerPillOpen.opening || composerDragOpen
     || composerImageHoldActive
     || (Platform.OS !== 'ios' && modelSheetOpen)
     || permissionSheetOpen
     || (!voiceHoldRunActive && (voiceStartPending || voiceIsBusy))
-    || composerVoiceHoldActive;
+    || composerVoiceHoldActive
+    || holdToTalk.minimized !== null
+    || (holdToTalk.keepCardOpen && firstMessage.length > 0);
   useComposerCardTransition(composerCardActive, keyboardState, modelSheetOpen || permissionSheetOpen);
   const handleComposerSnapToAuto = useCallback(() => {
+    holdToTalk.closeCard();
     collapseComposerImages();
     setComposerVoiceHoldArmed(false);
     handleComposerDragOpenChange(false);
@@ -8783,11 +8822,11 @@ function NewSessionComposerInput({
     firstMessageInputRef.current?.blur();
     Keyboard.dismiss();
     setFirstMessageInputFocused(false);
-  }, [collapseComposerImages, composerPillOpen.cancelOpening, firstMessageInputRef, handleComposerDragOpenChange, setComposerVoiceHoldArmed]);
+  }, [collapseComposerImages, composerPillOpen.cancelOpening, firstMessageInputRef, handleComposerDragOpenChange, holdToTalk.closeCard, setComposerVoiceHoldArmed]);
   const composerChromeHeight = (composerCardActive ? COMPOSER_CARD_CHROME_HEIGHT : COMPOSER_RESIZE_CHROME_HEIGHT)
     + composerAttachmentTrayHeight;
   const composerResize = useComposerResize({
-    bodyDragEnabled: !creating && (!composerCardActive || composerAttachmentTrayHeight === 0),
+    bodyDragEnabled: holdToTalk.minimized === null && !creating && (!composerCardActive || composerAttachmentTrayHeight === 0),
     onDragOpenChange: handleComposerDragOpenChange,
     onDragOpenCommit: handleComposerDragOpenCommit,
     autoMaxContentHeight: Math.max(
@@ -8825,25 +8864,7 @@ function NewSessionComposerInput({
     sending: creating,
     voiceState,
   }).input.placeholder;
-  const holdToTalk = useComposerHoldToTalk({
-    gate: resolveHoldToTalkGate({
-      editable: !creating && !creationPending,
-      draftEmpty: isHoldToTalkDraftEmpty(firstMessage, 0),
-      voiceBusy: voiceIsBusy,
-      voiceStartPending,
-      sending: creating,
-    }),
-    tapEnabled: !creating && !creationPending && !voiceIsBusy && !voiceStartPending,
-    inputFocused: firstMessageInputFocused,
-    onHoldStart: () => {
-      composerPillOpen.finishOpening();
-      handleHoldToTalkStart();
-    },
-    onAction: handleHoldToTalkAction,
-    onShortPress: composerPillOpen.onCollapsedPress ?? (() => firstMessageInputRef.current?.focus()),
-    hybridDriver: holdToTalkHybridDriver,
-    testID: 'newSession.holdToTalk',
-  });
+  const canCreate = canSubmitDraft && holdToTalk.pendingSend == null;
   openVoiceOverlayRef.current = holdToTalk.tapOverlayAvailable ? holdToTalk.openTapOverlay : null;
   voiceOverlayAvailableRef.current = holdToTalk.tapOverlayAvailable;
   const composerPlaceholder = holdToTalk.available && !voiceIsBusy && !voiceStartPending
@@ -8904,11 +8925,12 @@ function NewSessionComposerInput({
   });
 
   useEffect(() => {
+    if (holdToTalk.pendingSend !== null) return;
     const pending = holdToTalkCreatePendingRef.current;
-    if (pending === null || firstMessage !== pending) return;
+    if (pending === null) return;
     holdToTalkCreatePendingRef.current = null;
-    void create();
-  }, [create, firstMessage, holdToTalkCreatePendingRef]);
+    if (firstMessage === pending) void create();
+  }, [create, firstMessage, holdToTalk.pendingSend, holdToTalkCreatePendingRef]);
 
   const renderCreateButton = () => (
     <Pressable
@@ -9049,6 +9071,7 @@ function NewSessionComposerInput({
 
   return (
     <>
+      {holdToTalk.pendingSend != null && <VoiceSendPreview text={holdToTalk.pendingSend} />}
       {voiceStatusVisible ? (
         <View style={styles.voiceStatusRow}>
           <Text style={styles.voiceStatusText} testID="newSession.voiceStatus">
@@ -9106,6 +9129,9 @@ function NewSessionComposerInput({
           inputFrameAnimatedStyle={composerResize.frameStyle}
           collapseProgress={composerResize.collapseProgress}
           inputFrameMinHeight={Platform.OS !== 'ios' && voiceIsListening ? MOBILE_COMPOSER_MIN_TOUCH_TARGET : undefined}
+          recordingContent={holdToTalk.minimized ? (
+            <MinimizedVoiceTranscript recording={holdToTalk.minimized} draft={firstMessage} snapshot={voiceDraftSnapshotRef.current} />
+          ) : null}
           inputOverlay={renderComposerInputOverlay()}
           holdToTalk={holdToTalk.element}
           {...newSessionVoiceComposerProps({ platform: Platform.OS, voiceIsListening, firstMessage, firstMessageSelection, composerPlaceholder, voiceStopGestureSelectionGuardRef, voicePendingSelectionEchoesRef, finishVoiceRecording })}
@@ -9119,7 +9145,7 @@ function NewSessionComposerInput({
           onChangeText={(text) => changeNewSessionVoiceText(voiceSelectionInput, text)}
           onSelectionChange={(event) => changeNewSessionVoiceSelection(voiceSelectionInput, event.nativeEvent.selection)}
           onContentSizeChange={handleFirstMessageInputContentSizeChange}
-          onFocus={() => setFirstMessageInputFocused(true)}
+          onFocus={() => { holdToTalk.closeCard(); setFirstMessageInputFocused(true); }}
           onPasteImages={canAttachToDraft ? (uris) => void addPastedImageAttachments(uris) : undefined}
           onPasteImagesLoading={canAttachToDraft ? beginPastePlaceholders : undefined}
           onPasteImagesLoadFailed={canAttachToDraft ? failPastePlaceholders : undefined}
@@ -9128,7 +9154,9 @@ function NewSessionComposerInput({
           scrollEnabled={composerInputScrollEnabled}
           selectionColor={colors.inputCaret}
           testID="newSession.actions"
-          toolbar={renderComposerToolbar()}
+          toolbar={holdToTalk.minimized
+            ? <MinimizedVoiceToolbar recording={holdToTalk.minimized} draft={firstMessage} />
+            : renderComposerToolbar()}
           trailing={composerCardActive || !composerShowCreateButton ? null : renderCreateButton()}
           voicePlacement={composerVoicePlacement}
           floatingVoiceButton={voiceUiAvailable ? renderComposerVoiceButton : undefined}

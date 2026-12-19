@@ -920,6 +920,7 @@ const CAPABILITIES: Capabilities = {
 export class ClaudeCodeAgent extends BaseAgent {
   readonly kind = 'claude-code' as const;
   readonly capabilities: Capabilities;
+  private readonly checkoutProcessExits = new WeakMap<NonNullable<StartSessionOptions['imProjectQuery']>, ClaudeProcessExitBarrier>();
 
   constructor(deps: AgentDeps) {
     super(deps);
@@ -1356,7 +1357,6 @@ export class ClaudeCodeAgent extends BaseAgent {
     opts: StartSessionOptions,
     onRuntimeStartAttempted: () => void,
   ): Promise<AgentSessionHandle> {
-    const processExits = new ClaudeProcessExitBarrier();
     const sid = opts.sessionId ?? '';
     const log = this.deps.logger.child(sid ? `s:${sid}/claude-code` : 'claude-code');
     const reviewMode = opts.reviewMode === true;
@@ -3089,6 +3089,12 @@ export class ClaudeCodeAgent extends BaseAgent {
     let replayableUserInput: SdkUserInput | null = null;
     let lastSendTitle: string | undefined;
     let closed = false;
+    const checkoutQuery = imQuery?.snapshot && !opts.remoteHostId ? imQuery : undefined;
+    const processExits = (checkoutQuery && this.checkoutProcessExits.get(checkoutQuery)) ?? new ClaudeProcessExitBarrier();
+    if (checkoutQuery) this.checkoutProcessExits.set(checkoutQuery, processExits);
+    const waitForLocalProcesses = () => checkoutQuery
+      ? processExits.wait(2_000, 'Timed out waiting for the local Claude process to exit')
+      : processExits.wait();
     let activeRemoteQuery: { close: () => Promise<void>; detach?: () => Promise<void> } | null = null;
     const turnState: TurnState = {
       text: '',
@@ -4156,6 +4162,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             ? { ...env, [modelCapabilitiesKey]: appliedMidConversationSystemFallback }
             : env,
           spawnClaudeCodeProcess: (spawnOptions) => {
+            if (checkoutQuery && closed) throw new Error('Claude checkout session is closed');
             if (hosted && spawnOptions.env?.CLAUDE_CONFIG_DIR) {
               recordHostedClaudeConfigDir(spawnOptions.env.CLAUDE_CONFIG_DIR);
             }
@@ -6871,7 +6878,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       },
 
       async close() {
-        if (closed) { await processExits.wait(); return; }
+        if (closed) return waitForLocalProcesses();
         runtimeState.settledProxyUsage = undefined;
         resetClaudeGenerationTiming(runtimeState.generation);
         discardActiveContinuation('session_closed');
@@ -6903,7 +6910,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             log.warn('remoteQuery.close threw (best-effort)', { error: String(e) });
           }
         }
-        await processExits.wait();
+        await waitForLocalProcesses();
       },
 
       ...(opts.remoteHostId

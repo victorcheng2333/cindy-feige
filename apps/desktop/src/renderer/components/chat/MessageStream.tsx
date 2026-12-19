@@ -10,6 +10,7 @@ import { TeammateProcessStatus } from '@/features/bots/TeammateProcessStatus';
 import { usePluginUiMessageCandidates, type PluginUiMessageCandidates } from '@/cindy-brain/PluginUiContributions';
 import { scrollRangeIntoView } from '@/lib/scrollRangeIntoView';
 import { historyAfter } from './historyAfter';
+import { isCloudScrollbackMessage, mergeCloudPrependMessages } from '@/features/bots/useCompanionCloudScrollback';
 import { readGhostCardSupersededBy, readMailCard } from '@cindy/maker-shared/ghost-card-form';
 import { animateFocusScroll } from './animateFocusScroll';
 import { botProcessItems, botTimeGroupRows, botTurnContinuations, botUnreadBoundaryItemKey, latestBotAvatarItemKey, latestSettledAssistantMs, tailReplyClientIds } from '@/features/bots/botConversationPresentation';
@@ -1824,7 +1825,12 @@ export function buildRenderItems(
     }
     if (!opts?.botSessionId) {
       for (const changeSet of changeSets) {
-        if (!hasReviewableTurnChanges(changeSet)) continue;
+        if (
+          !hasReviewableTurnChanges(changeSet) &&
+          !changeSet.incompleteReasons.includes('outside-workspace')
+        ) {
+          continue;
+        }
         items.push({
           type: 'turn_changes',
           key: `turnchanges-${changeSet.id}`,
@@ -2364,6 +2370,7 @@ export function buildMessageStreamRenderProjection({
   historyView,
   historySnapshot,
   historyLiveMessages,
+  historyClearedAtMs = null,
   isSessionStreaming,
   handoff,
   taskUpdates,
@@ -2376,6 +2383,7 @@ export function buildMessageStreamRenderProjection({
   historyView: HistoryViewController<HistoryChatMessage> | null | undefined;
   historySnapshot: HistoryViewSnapshot<HistoryChatMessage> | null;
   historyLiveMessages: readonly HistoryChatMessage[];
+  historyClearedAtMs?: number | null;
   isSessionStreaming: boolean;
   handoff?: ReturnType<HistoryViewHandoff<HistoryChatMessage>['reconcile']> | null;
   taskUpdates?: Parameters<typeof buildRenderItems>[1];
@@ -2391,7 +2399,9 @@ export function buildMessageStreamRenderProjection({
       let orderedOverlayTail: HistoryChatMessage | undefined;
       const liveAnsweredAskByClientId = new Map<string, HistoryChatMessage>();
       const liveAnsweredAskByRequestId = new Map<string, HistoryChatMessage>();
+      const cloudRows: HistoryChatMessage[] = [];
       for (const row of historyLiveMessages) {
+        if (renderOptions?.botSessionId && isCloudScrollbackMessage(row)) cloudRows.push(row);
         if (row.role === 'ask_user' && row.askUserStatus === 'answered') {
           liveAnsweredAskByClientId.set(row.clientId, row);
           if (row.askUserRequestId) liveAnsweredAskByRequestId.set(row.askUserRequestId, row);
@@ -2433,7 +2443,8 @@ export function buildMessageStreamRenderProjection({
                 };
               })
             : [...rows];
-          const chunk = buildRenderItems(overlaidRows, taskUpdates, ghostCardSnapshot, {
+          const timeline = mergeCloudPrependMessages(cloudRows, overlaidRows, historyClearedAtMs ?? null);
+          const chunk = buildRenderItems(timeline, taskUpdates, ghostCardSnapshot, {
             ...renderOptions,
             historyWindowIncomplete: true,
             historyArtifacts,
@@ -3119,8 +3130,13 @@ export function MessageStream({
     for (const detail of historySnapshot.details.values()) {
       for (const row of detail.messages) historyIds.add(row.clientId);
     }
+    if (simplifiedBotConversation) {
+      for (const row of messages) {
+        if (isCloudScrollbackMessage(row)) historyIds.add(row.clientId);
+      }
+    }
     return projectRemoteUsers(messages, historyIds);
-  }, [historySnapshot, messages]);
+  }, [historySnapshot, messages, simplifiedBotConversation]);
   const historyHandoff = useMemo(
     () => new HistoryViewHandoff<HistoryChatMessage>((row) => row.isStreaming === true),
     [historyView],
@@ -3359,7 +3375,7 @@ export function MessageStream({
   );
   const sharedGuest = Boolean(ownerDeviceId && isSharedTaskPeer(ownerDeviceId));
   const { items: ungroupedRenderItems, singleResultMap, readingTail: outlineReadingTail } = useMemo(() => buildMessageStreamRenderProjection({
-    historyView, historySnapshot, historyLiveMessages, isSessionStreaming, handoff,
+    historyView, historySnapshot, historyLiveMessages, historyClearedAtMs, isSessionStreaming, handoff,
     taskUpdates, ghostCardSnapshot,
     historyProjection,
     generatedFilesItemCache,
@@ -3420,6 +3436,7 @@ export function MessageStream({
     historyView,
     historySnapshot,
     historyLiveMessages,
+    historyClearedAtMs,
     handoff,
     isSessionStreaming,
     taskUpdates,

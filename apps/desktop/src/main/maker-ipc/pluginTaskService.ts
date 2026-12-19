@@ -15,7 +15,7 @@ import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation
 import { stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
 import { readMessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
-import { withParsedPluginMessageAttachments, type PluginMessageItem } from '../cindy-media/pluginMessageAttachments.js';
+import { withParsedPluginMessageAttachments, type PluginMessageItem } from '../cindy-media/pluginMessageAttachmentsCore.js';
 import { DEFAULT_DRAFT_SESSION_TITLE } from '@cindy/maker-shared/session-title';
 import {
   isSameSessionExecution,

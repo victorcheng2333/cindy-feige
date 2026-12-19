@@ -110,6 +110,7 @@ vi.mock('@/hooks/useModelAccessStatus', () => ({
 
 const confirmSpy = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('@/components/ui/confirm-dialog-provider', () => ({
+  useOptionalConfirmDialog: () => null,
   useConfirmDialog: () => ({ confirm: confirmSpy }),
 }));
 

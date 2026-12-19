@@ -31,14 +31,14 @@ export class ClaudeProcessExitBarrier {
     return child;
   }
 
-  async wait(timeoutMs = 10_000): Promise<void> {
+  async wait(timeoutMs = 10_000, timeoutMessage = 'Claude Code process exit could not be confirmed'): Promise<void> {
     if (this.pending.size === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
         Promise.all([...this.pending]),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Claude Code process exit could not be confirmed')), timeoutMs);
+          timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
         }),
       ]);
     } finally {

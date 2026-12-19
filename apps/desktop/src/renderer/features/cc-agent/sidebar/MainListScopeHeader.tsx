@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { CheckCheck, type LucideIcon } from 'lucide-react';
+import { CheckCheck, LocateFixed, type LucideIcon } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 import { useTaskListMode } from '@/hooks/useTaskListMode';
 import { cn } from '@/lib/utils';
@@ -20,6 +21,38 @@ const HEADER_HOVER_ACTION_CLASS = cn(
   'group-has-[[data-state=open]]/sidebar-header:pointer-events-auto group-has-[[data-state=open]]/sidebar-header:opacity-100',
 );
 
+interface HeaderAction {
+  label: string;
+  Icon: LucideIcon;
+  onClick: () => void;
+  disabled?: boolean;
+  testId?: string;
+}
+
+function HeaderActionButton({ label, Icon, onClick, disabled, testId }: HeaderAction): ReactNode {
+  return (
+    <div className={HEADER_HOVER_ACTION_CLASS}>
+      <Tip text={label} side="bottom">
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={label}
+          data-testid={testId}
+          className={cn(
+            'flex h-7 w-7 items-center justify-center rounded-lg',
+            'text-[var(--sidebar-list-muted)]',
+            'transition-colors hover:text-[var(--sidebar-nav-text)]',
+            'disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent',
+          )}
+        >
+          <Icon size={14} strokeWidth={2} />
+        </button>
+      </Tip>
+    </div>
+  );
+}
+
 export function MainListScopeHeader({
   filter,
   allKnownProjects,
@@ -28,23 +61,21 @@ export function MainListScopeHeader({
   hasRemoteDevices,
   fold = null,
   markAllRead = null,
+  onLocateSession,
 }: {
   filter: UseSidebarFilterReturn;
   allKnownProjects: ProjectNodeData[];
   dialogueCount?: number;
   pluginHarnesses?: readonly SidebarPluginHarness[];
   hasRemoteDevices: boolean;
-  fold?: {
-    label: string;
-    Icon: LucideIcon;
-    onClick: () => void;
-    disabled: boolean;
-  } | null;
+  fold?: HeaderAction | null;
+  onLocateSession?: () => void;
   markAllRead?: {
     label: string;
     onClick: () => void;
   } | null;
 }): ReactNode {
+  const { t } = useTranslation();
   const { mode } = useTaskListMode();
   const showReminder = mode === 'inbox' && sidebarContentFilterCount(filter, mode) > 0;
   const [displaySettingsOpen, setDisplaySettingsOpen] = useState(false);
@@ -59,44 +90,16 @@ export function MainListScopeHeader({
         <div className="flex shrink-0 items-center gap-0.5 -mt-px">
           <div className="flex items-center gap-0.5 -mt-px">
             {markAllRead ? (
-              <div className={HEADER_HOVER_ACTION_CLASS}>
-                <Tip text={markAllRead.label} side="bottom">
-                  <button
-                    type="button"
-                    onClick={markAllRead.onClick}
-                    aria-label={markAllRead.label}
-                    data-testid="sidebar-mark-all-read"
-                    className={cn(
-                      'flex h-7 w-7 items-center justify-center rounded-lg',
-                      'text-[var(--sidebar-list-muted)]',
-                      'transition-colors hover:text-[var(--sidebar-nav-text)]',
-                    )}
-                  >
-                    <CheckCheck size={14} strokeWidth={2} />
-                  </button>
-                </Tip>
-              </div>
+              <HeaderActionButton {...markAllRead} Icon={CheckCheck} testId="sidebar-mark-all-read" />
             ) : null}
-            {fold ? (
-              <div className={HEADER_HOVER_ACTION_CLASS}>
-                <Tip text={fold.label} side="bottom">
-                  <button
-                    type="button"
-                    onClick={fold.onClick}
-                    disabled={fold.disabled}
-                    aria-label={fold.label}
-                    className={cn(
-                      'flex h-7 w-7 items-center justify-center rounded-lg',
-                      'text-[var(--sidebar-list-muted)]',
-                      'transition-colors hover:text-[var(--sidebar-nav-text)]',
-                      'disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent',
-                    )}
-                  >
-                    <fold.Icon size={14} strokeWidth={2} />
-                  </button>
-                </Tip>
-              </div>
+            {onLocateSession ? (
+              <HeaderActionButton
+                label={t('ccAgent.sidebar.locateCurrentSession')}
+                Icon={LocateFixed}
+                onClick={onLocateSession}
+              />
             ) : null}
+            {fold ? <HeaderActionButton {...fold} /> : null}
             <div className={showReminder ? undefined : HEADER_HOVER_ACTION_CLASS}>
               <SidebarFilterPopover
                 filter={filter}

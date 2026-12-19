@@ -157,7 +157,41 @@ struct HoldToTalkOverlay: View {
         .ignoresSafeArea()
         .accessibilityHidden(true)
       VStack(spacing: 0) {
-        Spacer(minLength: 80)
+        Color.clear
+          .frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
+          .contentShape(Rectangle())
+          .onTapGesture {
+            if interactiveTap && controller.minimizeSupported {
+              controller.minimize()
+            }
+          }
+          .allowsHitTesting(interactiveTap && controller.minimizeSupported)
+          .accessibilityHidden(true)
+        if interactiveTap && controller.minimizeSupported {
+          ZStack {
+            Color.clear
+              .contentShape(Rectangle())
+              .onTapGesture { controller.minimize() }
+              .accessibilityHidden(true)
+            Button {
+              controller.minimize()
+            } label: {
+              Label(strings.minimize, systemImage: "chevron.down")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(colors.text)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frame(minHeight: 34)
+                .background(colors.raised, in: Capsule())
+                .overlay(Capsule().strokeBorder(colors.border, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 10)
+            .accessibilityIdentifier("holdToTalk.minimize")
+          }
+          .frame(maxWidth: .infinity)
+          .fixedSize(horizontal: false, vertical: true)
+        }
         HoldToTalkBubble(settled: controller.displaySettled,
                          pending: controller.displayPending,
                          level: controller.closing ? 0 : controller.displayLevel,

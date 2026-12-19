@@ -1,5 +1,6 @@
 import { useMoneyDisplayPreferences } from '@/lib/moneyDisplayPreferences';
 import { isBuiltinAgyProviderId } from '@cindy/maker-shared';
+import { getGroupedUpstreamAccess, UpstreamApplicationGuide, useUpstreamApplicationDialog } from './UpstreamApplicationGuide';
 import { ModelIconMark } from './ModelIconMark';
 export { ModelIconMark, ProviderMark } from './ModelIconMark';
 import { useRemoteProviderDisable } from '@/lib/remoteProviderDisable';
@@ -918,6 +919,8 @@ export interface ModelSelectorContentBaseProps {
   onNavigateToProviders?: (target?: ProvidersNavigationTarget) => void;
   followSession?: FollowOption & { onFollow: () => void | boolean | Promise<void | boolean> };
   configurationEnabled?: UnifiedModelPanelProps['configurationEnabled'];
+  revealSelectedConfig?: number | null;
+  onRevealSelectedConfigConsumed?: (request: number) => void;
   fastModeConfigurable?: boolean | readonly AgentKind[];
   unifiedPanel?: boolean;
   compactProviderList?: boolean;
@@ -1128,6 +1131,8 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     onNavigateToProviders,
     followSession,
     configurationEnabled = true,
+    revealSelectedConfig = null,
+    onRevealSelectedConfigConsumed,
     fastModeConfigurable = true,
     unifiedPanel: useUnifiedPanel = false,
     compactProviderList = false,
@@ -3008,35 +3013,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
       });
   };
 
-  const showUpstreamApplicationRequired = (access: { applyUrl?: string } | undefined) => {
-    if (!confirmDialog) return;
-    const applyUrl = access?.applyUrl;
-    void confirmDialog
-      .confirm({
-        title: t('newChat.modelSelector.upstreamApplication.title'),
-        description: t(
-          applyUrl
-            ? 'newChat.modelSelector.upstreamApplication.description'
-            : 'newChat.modelSelector.upstreamApplication.descriptionNoLink',
-        ),
-        ...(applyUrl
-          ? {
-              confirmText: t('newChat.modelSelector.upstreamApplication.action'),
-              cancelText: t('newChat.modelSelector.upstreamApplication.dismiss'),
-            }
-          : {
-              confirmText: t('newChat.modelSelector.upstreamApplication.dismiss'),
-              showCancel: false,
-            }),
-      })
-      .then((accepted) => {
-        if (accepted && applyUrl) void window.electronAPI.openExternal(applyUrl);
-      });
-  };
-  const showLockedModel = (model: Pick<RowModel, 'upstreamAccess'> | undefined) => {
-    if (model?.upstreamAccess) showUpstreamApplicationRequired(model.upstreamAccess);
-    else showPaymentRequired();
-  };
+  const showUpstreamApplicationRequired = useUpstreamApplicationDialog();
 
   const sourceRouteLabel = (providerId: string, modelId: string): string | undefined => {
     const route = sourceRoutes.hit(providerId, modelId)?.route;
@@ -3046,7 +3023,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
       count: sourceRouteSourceCount(route),
     });
   };
-  const renderModelItem = (provider: ProviderView | null, model: RowModel) => {
+  const renderModelItem = (provider: ProviderView | null, model: RowModel, grouped = false) => {
     const providerId = provider?.id ?? null;
     const isSelected = isSelectedRow(providerId, model.id);
     const statusProvider = provider ?? (isSelected ? currentModelProvider : undefined);
@@ -3075,17 +3052,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
           }));
     const disabled = interactionDisabled || modelDisabledOf(provider, model.id);
     const paymentRequired = model.availability === 'requires_payment';
-    const upstreamApplication = paymentRequired && !!model.upstreamAccess;
-    const lockedBadgeLabel = t(
-      upstreamApplication
-        ? 'newChat.modelSelector.upstreamApplication.badge'
-        : 'newChat.modelSelector.paymentRequired.badge',
-    );
-    const lockedUnlockLabel = t(
-      upstreamApplication
-        ? 'newChat.modelSelector.upstreamApplication.unlock'
-        : 'newChat.modelSelector.paymentRequired.unlock',
-    );
+    const upstreamAccess = paymentRequired ? model.upstreamAccess : undefined;
+    const lockedUnlockLabel = t('newChat.modelSelector.paymentRequired.unlock');
+    const openLocked = () => upstreamAccess ? showUpstreamApplicationRequired(displayName, upstreamAccess) : showPaymentRequired();
     const disabledReason = subscriptionDirectDisabledReason(model.id);
     const rowEffort = configurationEnabled === true ? rowEffortOf(providerId, model) : null;
     const rowFastOn = configurationEnabled === true ? fastOnOf(providerId, model) : false;
@@ -3149,11 +3118,12 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             aria-selected={isSelected}
             aria-disabled={disabled ? true : undefined}
             aria-label={
-              paymentRequired
+              upstreamAccess ? displayName : paymentRequired
                 ? [displayName, showModelId ? model.id : null, lockedUnlockLabel].filter(Boolean).join(' · ')
                 : undefined
             }
             title={disabledReason ?? undefined}
+            data-upstream-application-row={upstreamAccess ? true : undefined}
             data-model-selected={isSelected ? 'true' : undefined}
             data-model-options-active={isEditingThis ? 'true' : undefined}
             tabIndex={disabled ? -1 : 0}
@@ -3170,7 +3140,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             onClick={() => {
               if (disabled) return;
               if (paymentRequired) {
-                showLockedModel(model);
+                openLocked();
                 return;
               }
               handleRowSelect(providerId, model.id);
@@ -3179,7 +3149,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
               if (ev.target !== ev.currentTarget || disabled) return;
               if (paymentRequired && (ev.key === 'Enter' || ev.key === ' ')) {
                 ev.preventDefault();
-                showLockedModel(model);
+                openLocked();
                 return;
               }
               if (ev.key === 'ArrowLeft' && hasOptions) {
@@ -3202,7 +3172,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
               COMPOSER_MENU_ROW,
               'group/row flex w-full cursor-pointer flex-col px-3 py-2',
               isSelected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
-              (disabled || paymentRequired) && 'opacity-50',
+              upstreamAccess ? 'text-[var(--text-disabled-tertiary)]' : (disabled || paymentRequired) && 'opacity-50',
             )}
           >
             <div className="flex w-full items-center justify-between">
@@ -3215,16 +3185,22 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                     providerId={provider.id}
                     name={provider.name}
                     routing={provider.routing}
-                    logoKind={provider.logoKind}
-                    customIcon={provider.customIcon}
-                    colorClass="text-[var(--text-secondary)]"
+                    logoKind={upstreamAccess && provider.logoKind === 'openai-spectrum' ? 'openai' : provider.logoKind}
+                    customIcon={upstreamAccess ? undefined : provider.customIcon}
+                    colorClass={upstreamAccess ? 'text-[var(--text-disabled-tertiary)]' : 'text-[var(--text-secondary)]'}
                     withMargin={false}
                     dense
                   />
                 )}
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="min-w-0 truncate text-14 font-medium leading-5 text-[var(--model-item-text)]" title={disabledReason ?? displayName}>
+                    <span
+                      className={cn(
+                        'min-w-0 truncate text-14 font-medium leading-5',
+                        upstreamAccess ? 'text-[var(--text-secondary)]' : 'text-[var(--model-item-text)]',
+                      )}
+                      title={disabledReason ?? displayName}
+                    >
                       {displayName}
                     </span>
                     {(isBuiltinAgyProviderId(providerId) || browseVendor === 'antigravity') &&
@@ -3233,7 +3209,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                           Orch
                         </Badge>
                       )}
-                    {rowEffort && (
+                    {!upstreamAccess && rowEffort && (
                       <span
                         aria-label={effortLabelFor(model, rowEffort)}
                         title={effortLabelFor(model, rowEffort)}
@@ -3242,7 +3218,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                         {compactEffortLabelFor(model, rowEffort)}
                       </span>
                     )}
-                    {rowFastOn && (
+                    {!upstreamAccess && rowFastOn && (
                       <SpeedIcon
                         mode={rowFastOn}
                         size={13}
@@ -3255,7 +3231,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                       />
                     )}
                   </span>
-                  {(paymentRequired ||
+                  {!upstreamAccess && (paymentRequired ||
                     isHiddenSelectedModel ||
                     showSubscriptionTag ||
                     showPromotionTag) && (
@@ -3270,7 +3246,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                       )}
                       {paymentRequired && (
                         <Badge data-payment-required-badge icon={<Lock size={11} />}>
-                          {lockedBadgeLabel}
+                          {t('newChat.modelSelector.paymentRequired.badge')}
                         </Badge>
                       )}
                       {isHiddenSelectedModel && (
@@ -3298,13 +3274,15 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                   )}
                 </span>
               </span>
-              {isSelected && (
+              {upstreamAccess && <Lock size={12} className="ml-2 shrink-0" aria-hidden />}
+              {!upstreamAccess && isSelected && (
                 <span className="ml-2 flex shrink-0 items-center">
                   <Check size={15} className="shrink-0 text-[var(--model-item-check)]" />
                 </span>
               )}
             </div>
-            {(routeLabel || showModelId) && (
+            {upstreamAccess && !grouped && <UpstreamApplicationGuide access={upstreamAccess} className="pl-[26px] pt-1" disabled={disabled} />}
+            {!upstreamAccess && (routeLabel || showModelId) && (
               <div className="w-0 min-w-full break-words pl-[26px] pt-px text-12 font-normal leading-[1.4] text-[var(--text-secondary)] [overflow-wrap:anywhere]">
                 {routeLabel ?? model.id}
               </div>
@@ -3649,6 +3627,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             enabled={pickerOpen && !homeDeviceId && !deviceIdProp && !remoteAgent?.catalogHostDeviceId && !providersOverride && !sshCatalogProviders}
           >
           <UnifiedModelPanel
+            quotaOpen={pickerOpen && !deviceId && !providersOverride && !sshCatalogProviders && !remoteAgent?.catalogHostDeviceId}
             onQueryChange={setQuery}
             {...(browsedShareOffline && !query.trim() ? { emptyCatalogNotice: <></> } : {})}
             {...(localCatalogLoadingNotice
@@ -3919,10 +3898,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
             paymentRequiredLabel={t('newChat.modelSelector.paymentRequired.badge')}
             paymentRequiredUnlockLabel={t('newChat.modelSelector.paymentRequired.unlock')}
             onPaymentRequired={showPaymentRequired}
-            upstreamApplicationLabel={t('newChat.modelSelector.upstreamApplication.badge')}
-            upstreamApplicationUnlockLabel={t('newChat.modelSelector.upstreamApplication.unlock')}
-            onUpstreamApplicationRequired={showUpstreamApplicationRequired}
             configurationEnabled={configurationEnabled}
+            revealSelectedConfig={revealSelectedConfig}
+            onRevealSelectedConfigConsumed={onRevealSelectedConfigConsumed}
             selectionPolicy={unifiedSelectionPolicy}
             recordRecentUsage={recordRecentModelsOnSelect}
             rememberView={rememberView}
@@ -4306,8 +4284,9 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
         ) : sections ? (
           sections
             .filter((sec) => sec.models.length > 0)
-            .map((sec, index) => (
-              <div
+            .map((sec, index) => {
+              const access = getGroupedUpstreamAccess(sec.models, model => model.availability === 'requires_payment' ? model.upstreamAccess : undefined);
+              return <div
                 key={sec.provider.id}
                 role="group"
                 aria-label={providerSectionTitle(sec.provider, t)}
@@ -4329,11 +4308,14 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
                     </Badge>
                   )}
                 </div>
+                {access && <div className="px-3 pb-1">
+                  <UpstreamApplicationGuide access={access} provider={providerDisplayName(sec.provider, t)} disabled={interactionDisabled} />
+                </div>}
                 <div className="flex flex-col gap-0.5">
-                  {sec.models.map((m) => renderModelItem(sec.provider, m))}
+                  {sec.models.map((m) => renderModelItem(sec.provider, m, !!access))}
                 </div>
               </div>
-            ))
+            })
         ) : (
           (flatModels ?? []).map((m) => renderModelItem(null, m))
         )}
@@ -4757,10 +4739,16 @@ export function ModelSelector({
       }
     };
   }, [discovery.pending, resetDiscoveryPresentation]);
+  const revealConfigCounterRef = useRef(0);
+  const [revealConfigRequest, setRevealConfigRequest] = useState<number | null>(null);
+  const handleRevealSelectedConfigConsumed = useCallback((request: number) => {
+    setRevealConfigRequest((current) => (current === request ? null : current));
+  }, []);
   const setOpenWithoutAutoRefresh = useCallback(
     (next: boolean): void => {
       openRef.current = next;
       if (!next) {
+        setRevealConfigRequest(null);
         resetDiscovery();
         resetDiscoveryPresentation();
       }
@@ -4807,6 +4795,7 @@ export function ModelSelector({
         void window.electronAPI.maker.requestProviderModelsAutoRefresh('model-selector-open').catch(() => undefined);
       }
       if (!nextOpen) {
+        setRevealConfigRequest(null);
         discovery.reset();
         resetDiscoveryPresentation();
       }
@@ -6030,6 +6019,10 @@ export function ModelSelector({
     if (modelGroups?.managedMeta?.pendingSwitch) return null;
     if (!effortLabel || shortcutEfforts.length < (effortField ? 1 : 2) || !shortcutEfforts.some((level) => level === effort) ||
       !triggerProvider?.connected) return null;
+    const canRevealEngines =
+      morphEnabled &&
+      unifiedPanel &&
+      !(pluginEngineSession && pluginEngineSessionActive);
     return {
       kind: 'model' as const,
       label: effortLabel,
@@ -6047,6 +6040,18 @@ export function ModelSelector({
             onChange: onFastModeChange,
           }
         : null,
+      ...(canRevealEngines
+        ? {
+            action: {
+              label: t('newChat.modelSelector.viewAvailableEngines'),
+              onClick: () => {
+                const nextRequest = ++revealConfigCounterRef.current;
+                setRevealConfigRequest(nextRequest);
+                handleOpenChange(true);
+              },
+            },
+          }
+        : {}),
     };
   })();
   const splitEffortTrigger = effortShortcut !== null;
@@ -6744,6 +6749,8 @@ export function ModelSelector({
       onProviderChange={onProviderChange}
       onNavigateToProviders={onNavigateToProviders}
       configurationEnabled={configurationEnabled}
+      revealSelectedConfig={revealConfigRequest}
+      onRevealSelectedConfigConsumed={handleRevealSelectedConfigConsumed}
       fastModeConfigurable={fastModeConfigurable}
       providersOverride={providersOverride}
       providersOverrideState={providersOverrideState}

@@ -13,10 +13,12 @@ export interface AgentIslandSessionPatch {
 export function notifyAgentIslandSessionPatch(
   sessionId: string,
   patch: AgentIslandSessionPatch,
+  isCurrent?: () => boolean,
 ): void {
   if (patch.status === 'archived' || patch.status === 'deleted') browserTabLeases.release(sessionId);
   void import('../agent-island/service.js')
     .then(({ getAgentIslandService }) => {
+      if (isCurrent?.() === false) return;
       const service = getAgentIslandService();
       if (!service) return;
       if (patch.notificationsMuted !== undefined) {

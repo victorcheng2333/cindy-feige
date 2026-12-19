@@ -2,6 +2,7 @@ import { isSharedTaskPeer } from '@cindy/device-link';
 import { clampEffortToSupported, nearestSupportedEffort, type Effort as CatalogEffort } from '@cindy/model-providers';
 import type { DbEngineKind } from './agentKindConversion.js';
 import { pluginEngineKeyFromProviderId } from './pluginEngines.js';
+import type { ProviderShareQuotaAccount } from './providerShareInsights.js';
 import { isProviderShareAgentDeviceId } from './providerShare.js';
 import { ROUTE_STRATEGIES, type RouteStrategy } from './routeStrategy.js';
 
@@ -509,6 +510,7 @@ export interface ModelGroupAppliedException {
 }
 
 export type ModelGroupResolveResult = {
+  sharedQuotaAccounts?: Record<string, Pick<ProviderShareQuotaAccount, 'state' | 'windows'>[]>;
   decisionId?: string;
   supportsDeferredSessionSelection?: true;
 } & (

@@ -1,9 +1,11 @@
+import { isAntigravityProviderId } from '@cindy/maker-shared/branding';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import {
   isAccountEngineProviderIdShape,
   isAccountProviderIdShape,
   isPluginEngineProviderIdShape,
   isSubscriptionPoolProviderIdShape,
+  isSwitchableAccountIdentity,
   isSubscriptionProvider,
   type PluginEngineSessionAccountQuery,
   type SubscriptionAccountCommand,
@@ -130,6 +132,14 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
     return { action: 'add', providerId, loginKey, ...pluginLoginFields(value, providerId) };
   if (value.action === 'cancel' && validLoginKey)
     return { action: 'cancel', providerId, loginKey };
+  if (value.action === 'accept-sign-in' && localSettings && isPluginEngineProviderIdShape(providerId)
+    && isAntigravityProviderId(providerId) && accountIdValid(accountId)) {
+    const { previousIdentity, signedInIdentity } = value;
+    if (!isSwitchableAccountIdentity(previousIdentity) || !isSwitchableAccountIdentity(signedInIdentity)
+      || previousIdentity.toLowerCase() === signedInIdentity.toLowerCase())
+      throwIpcError('INVALID_PARAMS', 'Invalid account switch');
+    return { action: 'accept-sign-in', providerId, accountId, previousIdentity, signedInIdentity };
+  }
   if (value.action === 'login' && accountIdValid(accountId) && validLoginKey)
     return { action: 'login', providerId, accountId, loginKey, ...pluginLoginFields(value, providerId) };
   if (value.action === 'token-login' && accountIdValid(accountId) && validLoginKey)

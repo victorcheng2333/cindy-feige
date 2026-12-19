@@ -4209,10 +4209,11 @@ export function getCurrentMembershipDisplayName(): string | undefined {
 }
 
 export function getDeviceId(): string {
-  return deviceId;
+  return delegatedHostAuth.state?.deviceId || deviceId;
 }
 
 export function getRetiredDeviceIds(): readonly string[] {
+  if (getDeviceId() !== deviceId) return [];
   return deviceIdentity.retiredDeviceIds ?? [];
 }
 
