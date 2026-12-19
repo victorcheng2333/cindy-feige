@@ -29,6 +29,8 @@ import {
   agyPoolModelsFallback,
   configureAgyAccounts,
   invalidateAgyAccountQuotas,
+  isAgyPoolAlias,
+  observeAgyAccountContextWindow,
   prepareAgyTaskAccount,
   refreshAgyAccountConnections,
   resetAgyAccountCaches,
@@ -560,6 +562,35 @@ export function enrichAntigravityCapabilities(capabilities: Capabilities): {
   };
 }
 
+const MAX_REPORTED_CONTEXT_WINDOW = 4_000_000;
+
+export function observeAntigravityContextWindow(providerId: string, modelId: string, size: number): void {
+  if (!modelId || !Number.isSafeInteger(size) || size <= 0 || size > MAX_REPORTED_CONTEXT_WINDOW) return;
+  let mainChanged = false;
+  if (providerId === 'antigravity' || isAgyPoolAlias(providerId)) {
+    const scope = ownerScopedUserDataPath('antigravity');
+    const models = snapshot?.scope === scope ? snapshot.capabilities?.availableModels : undefined;
+    if (snapshot?.scope === scope && snapshot.capabilities && models?.length) {
+      const index = models.findIndex(model => model.id === modelId);
+      if (index >= 0 && (models[index]!.contextWindow !== size || snapshot.runtimeVerifiedContextModels?.has(modelId) !== true)) {
+        const nextVerified = new Set(snapshot.runtimeVerifiedContextModels);
+        nextVerified.add(modelId);
+        snapshot = {
+          ...snapshot,
+          capabilities: {
+            ...snapshot.capabilities,
+            availableModels: models.map((model, i) => (i === index ? { ...model, contextWindow: size } : model)),
+          },
+          runtimeVerifiedContextModels: nextVerified,
+        };
+        mainChanged = true;
+      }
+    }
+  }
+  const accountChanged = observeAgyAccountContextWindow(providerId, modelId, size);
+  if (mainChanged && !accountChanged) activeCatalog.notifyLocalHarnessProviderChanged();
+}
+
 export function antigravityModelDiscoveryFailure(): ProviderModelDiscoveryFailure | null {
   return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.failure : null;
 }
@@ -808,6 +839,7 @@ export function buildAntigravityAgent(
     binaryPath: executable,
     ...(appVersion ? { clientVersion: appVersion } : {}),
     onTurnSettled: invalidateAntigravityQuota,
+    observeContextWindow: observeAntigravityContextWindow,
     ...(turnChangeCapture ? { turnChangeCapture } : {}),
     auth,
     logger,

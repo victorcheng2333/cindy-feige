@@ -5,7 +5,7 @@ import { extractAgySubagentConversationId } from '@cindy/maker-shared/agent-task
 import { parseMessageToolUse } from '@cindy/maker-shared/message-normalize';
 import { collectNativeToolMedia, type NativeToolMedia } from '@cindy/maker-shared/tool-process-media';
 import { readAgyMcpCall } from './mcp-call.js';
-import type { AgentEvent } from '../../types/events.js';
+import type { AgentEvent, UsageSnapshot } from '../../types/events.js';
 import {
   asNonEmptyString,
   asRecord,
@@ -125,7 +125,7 @@ export interface AcpUpdateTranslatorOptions {
 }
 
 export type AcpTurnOutcome = (
-  | { stopReason: AcpStopReason }
+  | { stopReason: AcpStopReason; contextSnapshot?: Pick<UsageSnapshot, 'contextTokens' | 'contextWindow'> }
   | {
       error: string;
       reason?: string;
@@ -491,6 +491,7 @@ export class AcpUpdateTranslator {
         result: outcome.stopReason === 'cancelled' ? '' : result,
         stopReason: outcome.stopReason,
         ...(outcome.usage ? { usage: outcome.usage } : {}),
+        ...(outcome.contextSnapshot ? { contextSnapshot: outcome.contextSnapshot } : {}),
       },
     });
     return events;

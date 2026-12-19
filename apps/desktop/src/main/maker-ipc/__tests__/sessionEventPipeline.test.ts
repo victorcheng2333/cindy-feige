@@ -2340,25 +2340,32 @@ describe('production Session event pipeline', () => {
 });
 
 describe('plugin engine automatic compaction through the production event pipeline', () => {
-  it('ignores background, stale and continuation snapshots from plugin prompt completion', async () => {
-    const h = harness(undefined, 'acp');
-    const data = { type: 'acp/prompt_end', status: 'completed', stopReason: 'end_turn',
-      contextSnapshot: { contextTokens: 0, contextWindow: 4096 } };
-    const stamp = { source: undefined, sessionInstanceId: h.session.instanceId, sessionTurnGeneration: h.session.getTurnGeneration() };
-    try {
-      for (const scope of [{ turnScope: 'background' as const }, { sessionInstanceId: 'old' },
-        { sessionTurnGeneration: -1 }, { turnContinuationId: 1 }]) {
-        h.emit(event('done', data, { ...stamp, ...scope }));
+  it.each(['acp', 'antigravity'] as const)(
+    'ignores background, stale and continuation snapshots from %s prompt completion and persists valid ones',
+    async (agentKind) => {
+      const h = harness(undefined, agentKind);
+      const data = { type: 'acp/prompt_end', status: 'completed', stopReason: 'end_turn',
+        contextSnapshot: { contextTokens: agentKind === 'antigravity' ? 16_000 : 0, contextWindow: 4096 } };
+      const stamp = { source: undefined, sessionInstanceId: h.session.instanceId, sessionTurnGeneration: h.session.getTurnGeneration() };
+      try {
+        for (const scope of [{ turnScope: 'background' as const }, { sessionInstanceId: 'old' },
+          { sessionTurnGeneration: -1 }, { turnContinuationId: 1 }]) {
+          h.emit(event('done', data, { ...stamp, ...scope }));
+        }
+        expect(effects.fn('recordSessionContextSnapshot')).not.toHaveBeenCalled();
+        handleSessionEvent(h.dependencies, h.session, event('done', data, stamp), () => false);
+        expect(effects.fn('recordSessionContextSnapshot')).not.toHaveBeenCalled();
+        h.emit(event('done', data, stamp));
+        expect(effects.fn('recordSessionContextSnapshot')).toHaveBeenCalledExactlyOnceWith(
+          'task',
+          agentKind === 'antigravity' ? 16_000 : 0,
+          4096,
+        );
+      } finally {
+        await h.dispose();
       }
-      expect(effects.fn('recordSessionContextSnapshot')).not.toHaveBeenCalled();
-      handleSessionEvent(h.dependencies, h.session, event('done', data, stamp), () => false);
-      expect(effects.fn('recordSessionContextSnapshot')).not.toHaveBeenCalled();
-      h.emit(event('done', data, stamp));
-      expect(effects.fn('recordSessionContextSnapshot')).toHaveBeenCalledExactlyOnceWith('task', 0, 4096);
-    } finally {
-      await h.dispose();
-    }
-  });
+    },
+  );
   it('forwards the divider the agent\'s own compaction produces mid-turn without settling the turn', async () => {
     const lines = new Set<(line: string) => void>();
     const prompts: Array<(result: Record<string, unknown>) => void> = [];

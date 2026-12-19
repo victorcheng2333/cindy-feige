@@ -542,6 +542,33 @@ export function agyPoolModelsFallback(): { capabilities: Capabilities; runtimeVe
   return discovery?.capabilities ? { capabilities: discovery.capabilities, runtimeVerifiedContextModels: discovery.runtimeVerifiedContextModels } : undefined;
 }
 
+export function observeAgyAccountContextWindow(providerId: string, modelId: string, size: number): boolean {
+  if (!modelId || !Number.isSafeInteger(size) || size <= 0) return false;
+  let changed = false;
+  for (const id of sourceAccountIds(providerId)) {
+    if (id === 'default') continue;
+    const entry = currentDiscovery(id);
+    const models = entry?.capabilities?.availableModels;
+    if (!entry?.capabilities || !models?.length) continue;
+    const index = models.findIndex(model => model.id === modelId);
+    if (index < 0) continue;
+    if (models[index]!.contextWindow === size && entry.runtimeVerifiedContextModels?.has(modelId) === true) continue;
+    const nextVerified = new Set(entry.runtimeVerifiedContextModels);
+    nextVerified.add(modelId);
+    discoveries.set(id, {
+      ...entry,
+      capabilities: {
+        ...entry.capabilities,
+        availableModels: models.map((model, i) => (i === index ? { ...model, contextWindow: size } : model)),
+      },
+      runtimeVerifiedContextModels: nextVerified,
+    });
+    changed = true;
+  }
+  if (changed) host?.onChanged();
+  return changed;
+}
+
 export function agyAccountProviders(main?: Provider): Provider[] {
   if (!host?.binary()) return [];
   const base = {

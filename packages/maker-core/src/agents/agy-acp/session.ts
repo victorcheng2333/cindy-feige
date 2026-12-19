@@ -289,6 +289,7 @@ export interface OpenAcpSessionOptions {
   resolveMcpServers?: (servers: readonly AcpMcpServer[]) => Promise<readonly AcpMcpServer[]>;
   nativeCompactCommand?: boolean;
   embedTextAttachments?: boolean;
+  observeContextWindow?: (modelId: string, size: number) => void;
 }
 
 export type AcpResumeOutcome = 'new' | 'resumed' | 'loaded';
@@ -504,6 +505,7 @@ interface ActiveTurn {
   outstanding: Map<number, AcpContentBlock[]>;
   outcomeWatchers: Map<number, Promise<(stopReason: AcpStopReason, context?: { hasResponseText?: boolean }) => Promise<AcpTurnOutcome | undefined>>>;
   usage?: AcpPromptUsage;
+  contextSnapshot?: Pick<UsageSnapshot, 'contextTokens' | 'contextWindow'>;
 }
 
 function addUsage(total: AcpPromptUsage | undefined, next: AcpPromptUsage): AcpPromptUsage {
@@ -633,6 +635,7 @@ export class AcpSession {
   private readonly checkBackgroundActivity: OpenAcpSessionOptions['checkBackgroundActivity'];
   private readonly pollSubagentRuns: OpenAcpSessionOptions['pollSubagentRuns'];
   private readonly onSessionBroken: OpenAcpSessionOptions['onSessionBroken'];
+  private readonly observeContextWindow: OpenAcpSessionOptions['observeContextWindow'];
   private readonly trackedSubagents = new Map<string, TrackedAcpSubagent>();
   private readonly deferredSubagentEvents: AgentEvent[] = [];
   private subagentPollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -697,6 +700,7 @@ export class AcpSession {
     this.readImage = init.options.readFile ?? ((path, signal) => fsReadFile(path, { signal }));
     this.cancelGraceMs = init.options.cancelGraceMs ?? DEFAULT_CANCEL_GRACE_MS;
     this.onEnded = init.options.onEnded;
+    this.observeContextWindow = init.options.observeContextWindow;
     this.reviewPermission = init.options.reviewPermission;
     this.interceptToolCall = init.options.interceptToolCall;
     this.verifyFirstModelOutput = init.options.verifyFirstModelOutput;
@@ -1493,6 +1497,13 @@ export class AcpSession {
       const heldFailure = this.translator.consumeHeldWarningFailure(finalOutcome.stopReason);
       if (heldFailure) {
         finalOutcome = { ...heldFailure, ...(finalOutcome.usage ? { usage: finalOutcome.usage } : {}) };
+      } else if (
+        finalOutcome.stopReason === 'end_turn'
+        && !turn.cancelTimer
+        && !this.closing
+        && turn.contextSnapshot
+      ) {
+        finalOutcome = { ...finalOutcome, contextSnapshot: turn.contextSnapshot };
       }
     }
     turn.settled = true;
@@ -2480,10 +2491,26 @@ export class AcpSession {
       ...(cost.currency === 'USD' && typeof cost.amount === 'number' ? { costUsd: cost.amount } : {}),
     };
     if (used > this.peakContextTokens) this.peakContextTokens = used;
+    if (
+      this.turn
+      && !this.compacting
+      && Number.isSafeInteger(used)
+      && Number.isSafeInteger(size)
+      && size > 0
+    ) {
+      this.turn.contextSnapshot = { contextTokens: used, contextWindow: size };
+    }
     const activeModel = this.model;
     if (size > 0 && activeModel && this.modelContextWindows.get(activeModel) !== size) {
       this.modelContextWindows.set(activeModel, size);
       this.refreshCapabilities();
+      if (this.observeContextWindow && !this.ended && Number.isSafeInteger(size)) {
+        try {
+          this.observeContextWindow(activeModel, size);
+        } catch (error) {
+          this.logger?.error('acp: context window observer failed', { error: String(error) });
+        }
+      }
     }
     this.notifyInitialUpdateWaiters();
     const turn = this.turn;

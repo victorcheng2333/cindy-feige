@@ -2016,19 +2016,19 @@ describe('same-engine selection at send', () => {
     expect(h.pending.get('s1')).toBeUndefined();
   });
 
-  it('holds a rejected non-Pi selection after a window mismatch and lets the next pick land', async () => {
+  it.each([
+    { code: 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' as const, message: 'confirmed context window 200000 cannot be verified for model "a"' },
+    { code: 'MODEL_CONTEXT_USAGE_UNKNOWN' as const, message: 'current context usage is unknown and the target window cannot be verified to retain it' },
+  ])('holds a rejected non-Pi selection after $code and lets the next pick land', async ({ code, message }) => {
     const h = selectionHarness();
     h.pending.set('s1', {
       sameAgentSelection: true, targetAgentKind: 'claude-code', model: 'a', providerId: 'B',
     });
-    h.apply.mockRejectedValueOnce(Object.assign(
-      new Error('confirmed context window 200000 cannot be verified for model "a"'),
-      { code: 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' },
-    ));
+    h.apply.mockRejectedValueOnce(Object.assign(new Error(message), { code }));
     await expect(applyPendingAgentSwitchIfIdle(h.deps, 's1'))
-      .rejects.toHaveProperty('code', 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN');
+      .rejects.toHaveProperty('code', code);
     await expect(applyPendingAgentSwitchIfIdle(h.deps, 's1'))
-      .rejects.toHaveProperty('code', 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN');
+      .rejects.toHaveProperty('code', code);
     expect(h.apply).toHaveBeenCalledTimes(1);
     h.pending.set('s1', { sameAgentSelection: true, targetAgentKind: 'claude-code', model: 'b', providerId: 'B' });
     await applyPendingAgentSwitchIfIdle(h.deps, 's1');
@@ -2053,6 +2053,7 @@ describe('same-engine selection at send', () => {
   it.each([
     { label: 'agent', code: 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' as const, overrides: { runtimeSource: 'agent' as const } },
     { label: 'config-staged', code: 'MODEL_SELECTION_UNAVAILABLE' as const, overrides: { configStaged: true as const } },
+    { label: 'config-staged-context-unknown', code: 'MODEL_CONTEXT_USAGE_UNKNOWN' as const, overrides: { configStaged: true as const } },
   ])('drops a $label deterministic failure ($code) instead of blocking later sends', async ({ code, overrides }) => {
     const h = selectionHarness();
     h.pending.set('s1', {

@@ -1870,8 +1870,10 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
         }),
       },
     });
+    const observeContextWindow = vi.fn();
     const { session, events } = await open(agent, {
       nativeCompactCommand: true,
+      observeContextWindow,
       classifyWarning: (text) => text.startsWith('⚠') ? { error: 'Rate limited', reason: 'agy-rate-limited' } : undefined,
     });
     expect(session.antigravityTier).toEqual({ name: 'Google AI Ultra', id: 'g1-ultra-tier' });
@@ -1890,6 +1892,7 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
       { id: 'gemini-4-neon', contextWindow: 1_048_576 },
       { id: 'claude-opus-5-5', contextWindow: 0 },
     ]);
+    expect(observeContextWindow).toHaveBeenCalledExactlyOnceWith('gemini-4-neon', 1_048_576);
 
     await expect(session.compact()).resolves.toEqual({ noop: true });
     expect(agent.prompts).toHaveLength(0);
@@ -1900,6 +1903,11 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     agent.update({ sessionUpdate: 'usage_update', used: 16_000, size: 1_048_576 });
     agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
     await vi.waitFor(() => expect(events.at(-1)?.type).toBe('done'));
+    expect(events.at(-1)?.data).toMatchObject({
+      type: 'acp/prompt_end',
+      stopReason: 'end_turn',
+      contextSnapshot: { contextTokens: 16_000, contextWindow: 1_048_576 },
+    });
     const countBeforeCompact = events.length;
 
     const compactPromise = session.compact('Keep ALPHA_999');

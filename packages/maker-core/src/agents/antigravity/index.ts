@@ -114,6 +114,7 @@ export interface AntigravityAgentDeps extends AgentDeps {
   getSettings?(): { useG1Credits?: boolean; orchestratorExecutorModel?: string };
   openReadonlySqlite?: OpenReadonlySqlite;
   listSessionSkills?: (ctx: { workingDir?: string }) => Promise<readonly PluginEngineBriefingSkill[]>;
+  observeContextWindow?: (providerId: string, modelId: string, size: number) => void;
 }
 
 function antigravityPermissionModes(
@@ -543,6 +544,11 @@ export class AntigravityAgent extends BaseAgent {
         onSessionBroken: async () => {
           await rm(marker, { force: true }).catch(() => {});
         },
+        ...(this.agyDeps.observeContextWindow ? {
+          observeContextWindow: (modelId: string, size: number) => {
+            this.agyDeps.observeContextWindow?.(sessionProviderId, modelId, size);
+          },
+        } : {}),
         ...(hosted
           ? { interceptToolCall: remoteGuard!.inspect }
           : { reviewPermission: toolCall => reviewAutoAction(normalizeAcpToolForAutoReview(toolCall)) }),

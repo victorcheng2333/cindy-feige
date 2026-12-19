@@ -384,7 +384,8 @@ export function ErrorBanner({
           ? t(errorReasonI18nKey)
           : undefined;
   const ipcRefusal = extractIpcError(new Error(error));
-  const windowRefused = ipcRefusal?.code === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN';
+  const windowRefused = ipcRefusal?.code === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN'
+    || ipcRefusal?.code === 'MODEL_CONTEXT_USAGE_UNKNOWN';
   const companionModelRequired = ipcRefusal?.code === 'PRECONDITION_FAILED'
     && ipcRefusal.message.replace(/^\[PRECONDITION_FAILED\]\s*/, '').trim() === '请先选择已开启的伙伴模型';
   const byokBindingRemoved = errorReason === ACP_BYOK_PLUGIN_BINDING_REMOVED_REASON;
@@ -592,7 +593,9 @@ export function ErrorBanner({
   } else if (companionModelRequired) {
     displayError = t('chat.errorBanner.companionModelRequired');
   } else if (windowRefused) {
-    displayError = t('ipcError.MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN');
+    displayError = t(ipcRefusal?.code === 'MODEL_CONTEXT_USAGE_UNKNOWN'
+      ? 'ipcError.MODEL_CONTEXT_USAGE_UNKNOWN'
+      : 'ipcError.MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN');
     hasSpecialGuidance = false;
   } else if (piCloudContextRecovery) {
     displayError = piCloudContextRecovery;

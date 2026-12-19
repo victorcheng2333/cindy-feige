@@ -192,6 +192,13 @@ it('enriches Agy catalog context windows from runtime and baseModels, exposes ti
   ]);
   expect(models[2]?.contextWindowVerified).toBeUndefined();
 
+  agy.observeAntigravityContextWindow('antigravity', 'custom-unknown-agy-model', 1_048_576);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([
+    { id: 'gemini-4-neon', contextWindow: 1_048_576, contextWindowVerified: true },
+    { id: 'claude-opus-5-5', contextWindow: 1_000_000, contextWindowVerified: false },
+    { id: 'custom-unknown-agy-model', contextWindow: 1_048_576, contextWindowVerified: true },
+  ]);
+
   const agent = agy.buildAntigravityAgent({} as AgentDeps['logger'])!;
   await expect(agent.getAuthState()).resolves.toEqual({ authenticated: true, identity: 'Google AI Ultra' });
 

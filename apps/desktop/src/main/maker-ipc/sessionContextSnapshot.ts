@@ -46,7 +46,7 @@ export function contextSnapshotForEvent(
     const data = event.data as ContextSnapshotStatusData;
     return contextSnapshotForStatus(isContextCompactionSnapshot(session, event, data), data);
   }
-  if (event.type !== 'done' || session.agentKind !== 'acp' || event.turnScope === 'background'
+  if (event.type !== 'done' || (session.agentKind !== 'acp' && session.agentKind !== 'antigravity') || event.turnScope === 'background'
     || event.sessionInstanceId !== session.instanceId || event.sessionTurnGeneration !== session.getTurnGeneration()
     || isTurnContinuationBoundaryEvent(event)) return null;
   const data = event.data as { type?: string; status?: string; stopReason?: string; silentStop?: boolean;
