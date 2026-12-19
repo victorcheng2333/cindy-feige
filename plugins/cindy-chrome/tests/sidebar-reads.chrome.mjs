@@ -24,8 +24,8 @@ async function loadDesktopModules(dir) {
   }
 }
 
-test('two concurrent sidebar reads share three real Chrome tabs through the desktop provider', async t => {
-  const { dir, worker, baseUrl } = await launchTabFixture(t);
+async function sidebar(t) {
+  const { dir, worker, baseUrl, context } = await launchTabFixture(t);
   const { createLiziMcpProviders, UserBrowserBackend, BrowserTabLeases, validateBrowserExtensionJob } = await loadDesktopModules(dir);
   const source = await worker.evaluate(async url => {
     const [origin] = await chrome.tabs.query({ url });
@@ -76,6 +76,41 @@ test('two concurrent sidebar reads share three real Chrome tabs through the desk
   } }).find(p => p.name === 'cindy_browser');
   const host = provider.toHostTools({ agentKind: 'codex', sessionId: taskId, workingDir: dir });
   t.after(async () => { await host.close(); await backend.dispose(); });
+  return {host, actions, source, worker, baseUrl, context, settled: () => queue};
+}
+
+test('a script-restricted document can be read past the single field limit in the original tab', async t => {
+  const {host, actions, source, context, settled} = await sidebar(t);
+  await context.pages()[0].evaluate(() => {
+    const csp=document.createElement('meta');
+    csp.httpEquiv='Content-Security-Policy';
+    csp.content="script-src 'self'";
+    document.head.append(csp);
+    const main=document.createElement('article');
+    main.innerHTML='<p>Introduction</p><p>'+'Section '.repeat(1400)+'</p><p>Closing instructions</p><span hidden>private note</span>';
+    document.body.append(main);
+  });
+  const read=async (offset, maxChars) => {
+    const output=await host.call('browser',{action:'read',targetId:String(source.id),selector:'article',offset,maxChars});
+    await settled();
+    const body=JSON.parse(output.content[0].text);
+    assert.equal(body.ok,true,body.message);
+    return body.pages[0];
+  };
+  const full=await read(0,20000);
+  assert.equal(full.ok,true,full.message);
+  assert.ok(actions.some(item=>item.response.error==='EVAL_BLOCKED_BY_PAGE'));
+  assert.ok(full.text.includes('Closing instructions'),String(full.chars));
+  assert.ok(!full.text.includes('private note')&&!full.text.includes('Channel index'));
+  const tail=await read(10800,1500);
+  assert.ok(tail.text.includes('Closing instructions'));
+  assert.ok(actions.some(item=>item.action==='text'&&item.payload.selector==='article'&&item.payload.tabId===source.id));
+  assert.ok(!actions.some(item=>item.action==='open'||item.action==='close'));
+});
+
+test('two concurrent sidebar reads share three real Chrome tabs through the desktop provider', async t => {
+  const {host, actions, source, worker, baseUrl, settled} = await sidebar(t);
+  const taskId='side-test';
   const read = async pages => {
     const output = await host.call('browser', { action: 'read', pages, maxChars: 200 });
     return JSON.parse(output.content[0].text).pages;
@@ -85,7 +120,7 @@ test('two concurrent sidebar reads share three real Chrome tabs through the desk
     await worker.evaluate(() => { self.metrics.groups = []; self.metrics.events = []; self.metrics.peak = 0; });
     const urls = Array.from({ length: 16 }, (_, i) => baseUrl + (withFailures && i % 2 ? '/offline-' : '/channel-') + i);
     const results = (await Promise.all([read(urls.slice(0, 8)), read(urls.slice(8))])).flat();
-    await queue;
+    await settled();
     assert.deepEqual(results.map(item => item.ok ? item.url : item.requested), urls);
     for (const [i, result] of results.entries()) {
       if (withFailures && i % 2) {

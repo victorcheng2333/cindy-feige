@@ -695,20 +695,38 @@ describe('UserBrowserBackend · 读取与动作', () => {
     expect(String(fake.jobs.at(-1)?.[1].fn)).toContain('innerText');
     expect(String(fake.jobs.at(-1)?.[1].fn)).not.toContain('ignored');
     fake.responses.set('evaluate', () => ({ ok: false, error: 'EVAL_BLOCKED_BY_PAGE', execution: 'not_executed' }));
-    fake.responses.set('extract', () => ({ ok: true, record: { text: 'Visible text' } }));
+    fake.responses.set('text', () => ({ ok: true, text: 'Visible text' }));
     expect(
       await act({ kind: 'evaluate', fn: 'ignored', domRead: { kind: 'text', text: { maxChars: 7 } } }),
     ).toMatchObject({ ok: true, data: { result: { ok: true, found: true, length: 12, text: 'Visible' } } });
-    expect(fake.jobs.slice(-2).map(([action]) => action)).toEqual(['evaluate', 'extract']);
-    fake.responses.delete('evaluate');
-    fake.responses.delete('extract');
-    fake.responses.set('evaluate', () => ({ ok: false, error: 'EVAL_BLOCKED_BY_PAGE', execution: 'not_executed' }));
-    fake.responses.set('extract', () => ({ ok: true, truncated: true, record: { text: 'y'.repeat(4000) } }));
+    expect(fake.jobs.slice(-2).map(([action]) => action)).toEqual(['evaluate', 'text']);
+    fake.responses.set('text', () => ({ ok: true, truncated: true, text: 'y'.repeat(4000) }));
     expect(
       await act({ kind: 'evaluate', fn: 'ignored', domRead: { kind: 'text', text: { maxChars: 20000 } } }),
     ).toMatchObject({ ok: true, data: { result: { ok: true, length: 4000, capped: true } } });
     fake.responses.delete('evaluate');
-    fake.responses.delete('extract');
+    fake.responses.delete('text');
+  });
+
+  it('uses the native text budget for long reads blocked by page policy, keeping the same tab and selector', async () => {
+    const fake = fakeControl({ version: '0.4.43' });
+    const b = backend(fake.control);
+    await call(b, { action: 'tabs' });
+    const text = 'a'.repeat(12000) + 'end';
+    fake.responses.set('evaluate', () => ({ ok: false, error: 'EVAL_BLOCKED_BY_PAGE', execution: 'not_executed' }));
+    fake.responses.set('text', () => ({ ok: true, text, truncated: false }));
+    const read = () => call(b, {
+      action: 'act', targetId: 't1',
+      request: { kind: 'evaluate', domRead: { kind: 'text', text: { selector: 'article', offset: 12000, maxChars: 200 } } },
+    });
+    expect(await read()).toMatchObject({ ok: true, data: { result: { ok: true, found: true, length: text.length, text: 'end' } } });
+    expect(fake.jobs.at(-1)).toEqual(['text', {
+      url: 'https://example.test/a', browser: 'client-aaaaaaaa', tabId: 7, selector: 'article', maxChars: 30000,
+    }]);
+    fake.responses.set('evaluate', () => ({ ok: false, error: 'PAGE_CHANGED', execution: 'not_executed' }));
+    expect(await read()).toMatchObject({ ok: false });
+    expect(fake.jobs.filter(([kind]) => kind === 'text')).toHaveLength(1);
+    expect(fake.jobs.some(([kind]) => kind === 'extract')).toBe(false);
   });
 
   it('旧版扩展只接受默认的整页下滚,其余滚动明确拒绝且不下发', async () => {
@@ -799,7 +817,7 @@ describe('UserBrowserBackend · 读取与动作', () => {
     ).toMatchObject({ ok: false, message: expect.stringContaining('BROWSER_TIMEOUT') });
     expect(Date.now() - started).toBeLessThan(3000);
     fake.responses.set('evaluate', () => ({ ok: false, error: 'EVAL_BLOCKED_BY_PAGE', execution: 'not_executed' }));
-    fake.responses.set('extract', hang);
+    fake.responses.set('text', hang);
     const second = Date.now();
     expect(
       await act({ kind: 'evaluate', fn: 'x', timeoutMs: 150, domRead: { kind: 'text', text: {} } }),

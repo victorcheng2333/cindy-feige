@@ -52,6 +52,7 @@
 | `handleOpen()` | `this.leases.openTarget`、仅对有授权的临时读取传递 `temporaryRead`；`pickClient` 参数里加 `?? leased?.clientId`；`guardUnsupported`；登记新页面后调用 `this.leases.opened` |
 | `handleAct()` | 定位到页面后调用 `this.leases.userTabGuard`；`confirmExtra = this.leases.confirm(...)`，并在两处展开 |
 | `handleTabAction()` | 调用 `this.leases.userTabGuard`；截图结果里展开 `screenshotViewport(...)` |
+| `handleDomRead()` | 页面阻止脚本时，完整功能扩展用 `text` 读取最多 30,000 个字符，再按偏移量切片。旧扩展继续使用 `extract`。结构化提取的单字段上限不变。 |
 
 ### 扩展通道 `browser-extension/bridge.ts`
 

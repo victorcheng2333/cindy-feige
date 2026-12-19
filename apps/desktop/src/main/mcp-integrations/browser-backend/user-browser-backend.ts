@@ -2050,7 +2050,8 @@ export class UserBrowserBackend implements BrowserBackend {
       const timeoutMs = (req.request as { timeoutMs?: unknown }).timeoutMs;
       const deadline = typeof timeoutMs === 'number' && timeoutMs > 0 ? now() + timeoutMs : undefined;
       const remaining = (): number | undefined => (deadline === undefined ? undefined : Math.max(100, deadline - now()));
-      if (this.parity(control, record.clientId)) {
+      const supportsPageText = this.parity(control, record.clientId);
+      if (supportsPageText) {
         const job = await this.pageJobWithin(
           remaining(),
           control,
@@ -2073,16 +2074,16 @@ export class UserBrowserBackend implements BrowserBackend {
         remaining(),
         control,
         record,
-        'extract',
+        supportsPageText ? 'text' : 'extract',
         {
-          fields: { text: { selector: ':self' } },
+          ...(supportsPageText ? {} : { fields: { text: { selector: ':self' } } }),
           ...(spec.selector ? { selector: spec.selector } : {}),
           maxChars: 30000,
         },
         taskId,
       );
       if (!job.ok && String(job.error ?? '') !== 'INVALID_ARGS') return this.failureResult(req.action, job);
-      const raw = job.ok ? (job.record as { text?: unknown } | undefined)?.text : undefined;
+      const raw = !job.ok ? undefined : supportsPageText ? job.text : (job.record as { text?: unknown } | undefined)?.text;
       const text =
         typeof raw === 'string'
           ? raw.replace(/[ \t\u00a0]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
