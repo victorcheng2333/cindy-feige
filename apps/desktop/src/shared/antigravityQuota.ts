@@ -29,3 +29,27 @@ export function matchAntigravityQuotaGroup(groupName: string, modelId?: string |
   }
   return false;
 }
+
+export function selectAntigravityQuotaWindowsForModel(
+  windows: readonly AntigravityQuotaWindow[],
+  modelId?: string | null,
+): AntigravityQuotaWindow[] {
+  if (!windows.length) return [];
+  const normalized = (modelId ?? '').trim().toLowerCase();
+  if (!normalized || normalized === 'default') {
+    const groups = new Set(windows.map(row => row.group));
+    return groups.size === 1 ? [...windows] : [];
+  }
+  const isFlashModel = normalized.includes('flash');
+  const hasFlashGroup = windows.some(row => row.group.toLowerCase().includes('flash'));
+  const hasNonFlashGeminiGroup = windows.some(
+    row => !row.group.toLowerCase().includes('flash') && matchAntigravityQuotaGroup(row.group, modelId),
+  );
+  return windows.filter(row => {
+    if (!matchAntigravityQuotaGroup(row.group, modelId)) return false;
+    const isFlashGroup = row.group.toLowerCase().includes('flash');
+    if (isFlashModel && hasFlashGroup && !isFlashGroup) return false;
+    if (!isFlashModel && isFlashGroup && hasNonFlashGeminiGroup) return false;
+    return true;
+  });
+}

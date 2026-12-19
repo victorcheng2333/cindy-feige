@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import type { AntigravityQuotaSnapshot, AntigravitySubscriptionUsageRead } from '../../shared/antigravityQuota';
 import { createRemoteDeviceUsageMirror } from './remoteDeviceUsageMirror';
@@ -68,6 +69,25 @@ const remote = createRemoteDeviceUsageMirror<QuotaRead>({
   clearOnReadFailure: true,
 });
 
+export function requestAntigravitySubscriptionRefresh(
+  deviceId: string | null = null,
+  providerId?: string | null,
+  sessionId?: string | null,
+): void {
+  const account = isAgyAccountProviderId(providerId) ? providerId : undefined;
+  if (deviceId) {
+    remote.request(deviceId, account);
+    return;
+  }
+  const task = sessionId || undefined;
+  if (!account && !task) {
+    local.refresh(true);
+    return;
+  }
+  const source = isBuiltinAgyProviderId(providerId) ? providerId : AGY_PROVIDER_ID;
+  localAccountCache(task ? source : account ?? AGY_PROVIDER_ID, task).refresh(true);
+}
+
 export function useAntigravitySubscriptionUsage(
   enabled: boolean,
   deviceId: string | null,
@@ -77,9 +97,20 @@ export function useAntigravitySubscriptionUsage(
   const account = isAgyAccountProviderId(providerId) ? providerId : undefined;
   const task = !deviceId && sessionId ? sessionId : undefined;
   const source = isBuiltinAgyProviderId(providerId) ? providerId : AGY_PROVIDER_ID;
+  const accountProviderId = task ? source : account ?? AGY_PROVIDER_ID;
   const localAgy = local.useSnapshot(enabled && !deviceId && !account && !task, { live: true });
-  const accountCache = localAccountCache(task ? source : account ?? AGY_PROVIDER_ID, task);
-  const localAccount = accountCache.useSnapshot(enabled && !deviceId && (!!account || !!task), { live: false });
+  const accountCache = localAccountCache(accountProviderId, task);
+  const localAccount = accountCache.useSnapshot(enabled && !deviceId && (!!account || !!task), { live: true });
+  useEffect(() => {
+    if (!enabled || deviceId || (!account && !task)) return;
+    const onChanged = window.electronAPI?.maker?.usage?.onAntigravitySubscriptionChanged;
+    if (!onChanged) return;
+    return onChanged(value => {
+      const incoming = (value as Partial<AntigravitySubscriptionUsageRead> | null)?.providerId;
+      if (incoming !== accountProviderId && incoming !== AGY_PROVIDER_ID) return;
+      accountCache.refresh(true);
+    });
+  }, [enabled, deviceId, account, task, accountProviderId, accountCache]);
   const remoteDevice = enabled ? deviceId : null;
   const remoteState = remote.useReadState(remoteDevice, account);
   const remoteSnapshot = remote.useMirror(remoteDevice, account, { poll: false, live: true });

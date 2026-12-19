@@ -206,16 +206,28 @@ const AGY_HANDSHAKE_TIMEOUT_MS = 30_000;
 const AGY_RESTORE_TIMEOUT_MS = 120_000;
 
 const AGY_END_TURN_COVERS_BACKGROUND = [1, 5, 19] as const;
+const AGY_NATIVE_LAZY_MCP_MIN_VERSION = [1, 5, 26] as const;
 
-export function agyEndTurnCoversBackgroundWork(version: string | undefined): boolean {
+function isAgyVersionAtLeast(
+  version: string | null | undefined,
+  required: readonly [number, number, number],
+): boolean {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
   if (!match) return false;
   for (let i = 0; i < 3; i += 1) {
     const part = Number(match[i + 1]);
-    const required = AGY_END_TURN_COVERS_BACKGROUND[i]!;
-    if (part !== required) return part > required;
+    const minPart = required[i]!;
+    if (part !== minPart) return part > minPart;
   }
   return true;
+}
+
+export function agyEndTurnCoversBackgroundWork(version: string | undefined): boolean {
+  return isAgyVersionAtLeast(version, AGY_END_TURN_COVERS_BACKGROUND);
+}
+
+export function agySupportsNativeLazyMcp(version: string | null | undefined): boolean {
+  return isAgyVersionAtLeast(version, AGY_NATIVE_LAZY_MCP_MIN_VERSION);
 }
 
 async function explainAgyStartupFailure(error: unknown, stateDir: string, cursor: AgyLogCursor): Promise<unknown> {
@@ -320,11 +332,12 @@ export class AntigravityAgent extends BaseAgent {
       if (opts.providerId && !isBuiltinAgyProviderId(opts.providerId)) throw new Error('Agy requires its own model source.');
       const sessionProviderId = opts.providerId || ANTIGRAVITY_PROVIDER_ID;
       if (!isAntigravityPermissionMode(mode)) throw new Error('Unsupported Agy permission mode.');
+      let hostedCliVersion: string | null = null;
       if (hosted) {
-        const version = await this.readCliVersion();
-        if (!isAntigravityRemoteWorkspaceVersionSupported(version)) {
+        hostedCliVersion = await this.readCliVersion();
+        if (!isAntigravityRemoteWorkspaceVersionSupported(hostedCliVersion)) {
           throw new Error(
-            `Antigravity ${version ?? '(unknown version)'} cannot run a task whose files are on another computer; `
+            `Antigravity ${hostedCliVersion ?? '(unknown version)'} cannot run a task whose files are on another computer; `
             + `update agy to ${ANTIGRAVITY_REMOTE_WORKSPACE_MIN_VERSION.join('.')} or later.`,
           );
         }
@@ -553,12 +566,18 @@ export class AntigravityAgent extends BaseAgent {
           ? { interceptToolCall: remoteGuard!.inspect }
           : { reviewPermission: toolCall => reviewAutoAction(normalizeAcpToolForAutoReview(toolCall)) }),
         sessionMetadata(init) {
-          if (!systemPromptAppend) return;
-          const agy = asRecord(init.agentMetadata.antigravity);
-          if (asRecord(agy.systemPrompt).append !== true) {
-            throw new Error('Update Agy to use Cindy instructions through ACP.');
+          const antigravity: Record<string, unknown> = {};
+          if (systemPromptAppend) {
+            const agy = asRecord(init.agentMetadata.antigravity);
+            if (asRecord(agy.systemPrompt).append !== true) {
+              throw new Error('Update Agy to use Cindy instructions through ACP.');
+            }
+            antigravity.systemPrompt = { append: systemPromptAppend };
           }
-          return { antigravity: { systemPrompt: { append: systemPromptAppend } } };
+          if (hostedMcp && hostedMcp.serverNames.length > 0 && agySupportsNativeLazyMcp(init.agentInfo?.version ?? hostedCliVersion)) {
+            antigravity.eagerMcpServers = hostedMcp.serverNames;
+          }
+          return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
         },
       }).catch(async (error: unknown) => { throw await explainAgyStartupFailure(error, stateDir, logCursor); });
       sessionRef = session;

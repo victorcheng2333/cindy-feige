@@ -1062,6 +1062,23 @@ describe('update_plan tool_use persistence', () => {
     expect(writeCodexPlanUpdate).toHaveBeenLastCalledWith(SESSION, { turnId: 'next', plan: [] });
   });
 
+  it('settles built-in antigravity update_plan snapshots on done and broadcasts the sealed row', async () => {
+    noteSessionAgentKind(SESSION, 'antigravity');
+    const tool = { toolName: 'update_plan', toolUseId: 'plan:agy-plan-1', runtimeActivity: 'snapshot' };
+    const step1 = [{ step: 'Step 1', status: 'in_progress' }];
+    const doneSteps = [{ step: 'Step 1', status: 'completed' }];
+    const first = onToolUseEvent(SESSION, { ...tool, input: { plan: step1 } }, null, 'turn', undefined, undefined, true);
+    const second = onToolUseEvent(SESSION, { ...tool, input: { plan: doneSteps } }, null, 'turn', undefined, undefined, true);
+    expect(first).toBe(second);
+    const event = { source: 'antigravity', type: 'done', data: { stopReason: 'end_turn', acpPlanTurnId: 'agy-plan-1' } };
+    expect(persistAcpPlanTerminal(SESSION, event)).toBe(true);
+    await flushWrites();
+    expect(updateMessageContent).toHaveBeenLastCalledWith(SESSION, first, expect.objectContaining({
+      input: { plan: doneSteps },
+      terminalPlanSnapshot: true,
+    }));
+  });
+
   it('persists native Codex plan state without relying on the session agent cache', async () => {
     noteSessionAgentKind(SESSION, 'codex');
     onToolUseEvent(

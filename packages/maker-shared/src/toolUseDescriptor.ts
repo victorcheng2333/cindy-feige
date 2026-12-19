@@ -182,6 +182,14 @@ export function acpEditReplacements(input: unknown): PiEditReplacement[] {
   if (typeof inp.Target === 'string' && typeof inp.Replacement === 'string') {
     out.push({ oldText: inp.Target, newText: inp.Replacement });
   }
+  if (Array.isArray(inp.Edits)) {
+    for (const raw of inp.Edits) {
+      const edit = readRecord(raw);
+      if (typeof edit?.Target === 'string' && typeof edit.Replacement === 'string') {
+        out.push({ oldText: edit.Target, newText: edit.Replacement });
+      }
+    }
+  }
   if (Array.isArray(inp.ReplacementChunks)) {
     for (const raw of inp.ReplacementChunks) {
       const chunk = readRecord(raw);

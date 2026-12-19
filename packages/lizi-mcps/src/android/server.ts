@@ -48,6 +48,7 @@ export function createAndroidMcpServer(
     {
       category: z.enum(CATEGORY_ENUM).optional().describe('Tool category. Omit to list categories overview.'),
     },
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async ({ category }) => {
       if (category) {
         return {

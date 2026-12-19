@@ -404,6 +404,8 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
 
       const sessionNew = proc.incoming.find(m => m.method === 'session/new');
       expect(sessionNew?.params).not.toHaveProperty('additionalDirectories');
+      const meta = sessionNew?.params?._meta as { antigravity?: { eagerMcpServers?: string[] } } | undefined;
+      expect(meta?.antigravity?.eagerMcpServers).toBeUndefined();
       const appended = JSON.stringify(sessionNew?.params?._meta);
       expect(appended).toContain('Cindy instructions');
       expect(appended).toContain('Your own file and shell tools are turned off');
@@ -522,6 +524,29 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
       });
       expect(events.some(ev => ev.type === 'text')).toBe(false);
       expect(proc.stdin.writableEnded).toBe(true);
+    } finally {
+      await handle?.close().catch(() => {});
+      await h.cleanup();
+    }
+  });
+
+  it('requests eager loading for hosted MCP servers on agy 1.5.26+ so PreToolUse allows them', async () => {
+    const h = await createHarness('1.6.1');
+    let handle: AgentSessionHandle | undefined;
+    try {
+      const proc = new FakeRemoteAgyProcess();
+      handle = await h.agent.startSession({
+        workingDir: h.dir,
+        model: 'gemini-4-neon',
+        permissionMode: 'default',
+        deviceHosted: sampleHosted(),
+      } as StartSessionOptions);
+      const sessionNew = proc.incoming.find(m => m.method === 'session/new');
+      expect(sessionNew?.params?._meta).toMatchObject({
+        antigravity: {
+          eagerMcpServers: ['cindy_exec', 'cindy_memory', 'cindy'],
+        },
+      });
     } finally {
       await handle?.close().catch(() => {});
       await h.cleanup();

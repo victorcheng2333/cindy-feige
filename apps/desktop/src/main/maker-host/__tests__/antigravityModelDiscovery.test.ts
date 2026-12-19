@@ -9,6 +9,7 @@ const fixture = vi.hoisted(() => ({
   probe: vi.fn(),
   accountCommand: vi.fn(),
   stat: vi.fn<() => Promise<{ mtimeMs: number; size: number; ino: number }>>(),
+  files: new Map<string, string>(),
   owner: 'a',
 }));
 vi.mock('@cindy/maker-core', async (importOriginal) => ({
@@ -36,6 +37,10 @@ vi.mock('../../appSessionState.js', () => ({
   ownerScopedUserDataPath: (...parts: string[]) => path.resolve('fixture', fixture.owner, ...parts),
   getActiveAppSession: () => ({ generation: fixture.owner }),
 }));
+vi.mock('../../utils/atomicWriteFile.js', () => ({
+  atomicWriteFileSync: (filePath: string, content: string) => { fixture.files.set(filePath, content); },
+  readAtomicFileSync: (filePath: string) => fixture.files.get(filePath) ?? null,
+}));
 vi.mock('../antigravity-proxy-settings-store.js', () => ({ readAntigravityProxy: () => undefined }));
 vi.mock('../active-catalog.js', () => ({ notifyLocalHarnessProviderChanged: vi.fn() }));
 vi.mock('../runtime-configs.js', () => ({ getRipgrepBinaryPath: () => path.resolve('fixture', 'bundle', 'ripgrep', 'rg') }));
@@ -46,6 +51,7 @@ beforeEach(() => {
   fixture.accountCommand.mockReset();
   fixture.stat.mockReset();
   fixture.stat.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+  fixture.files.clear();
   fixture.owner = 'a';
   agy.resetAntigravityCliUpdateCacheForTest();
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
@@ -304,4 +310,33 @@ it('keeps the signed-in email and plan of the last successful discovery', async 
   fixture.probe.mockRejectedValueOnce(Object.assign(new Error('fixture'), { name: 'AcpAuthRequiredError' }));
   await expect(discover()).resolves.toBe(false);
   expect(agy.antigravityAccountEmail()).toBeUndefined();
+});
+
+it('retains runtime-observed Agy non-default model context windows across rediscovery', async () => {
+  const probePayload = {
+    ...ANTIGRAVITY_CAPABILITIES,
+    availableModels: [
+      { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', contextWindow: 1_048_576, efforts: ['high'], defaultEffort: 'high' },
+      { id: 'gemini-helium', displayName: 'Gemini Helium', contextWindow: 0, efforts: ['high'], defaultEffort: 'high' },
+    ],
+  };
+  fixture.probe.mockResolvedValueOnce(probePayload);
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(true);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([
+    { id: 'gemini-4-neon', contextWindow: 1_048_576, contextWindowVerified: true },
+    { id: 'gemini-helium', contextWindow: 0 },
+  ]);
+
+  agy.observeAntigravityContextWindow('antigravity', 'gemini-helium', 1_048_576);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([
+    { id: 'gemini-4-neon', contextWindow: 1_048_576, contextWindowVerified: true },
+    { id: 'gemini-helium', contextWindow: 1_048_576, contextWindowVerified: true },
+  ]);
+
+  fixture.probe.mockResolvedValueOnce(probePayload);
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(true);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([
+    { id: 'gemini-4-neon', contextWindow: 1_048_576, contextWindowVerified: true },
+    { id: 'gemini-helium', contextWindow: 1_048_576, contextWindowVerified: true },
+  ]);
 });

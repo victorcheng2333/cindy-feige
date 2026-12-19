@@ -1175,24 +1175,62 @@ export function parseMcpToolName(toolName: string): { server: string; tool: stri
   return tool ? { server, tool } : null;
 }
 
+const FILE_DIFF_PREVIEW_LIMIT = 2_000;
+
+function compactUnifiedDiffBody(diff: string): string {
+  const lines = diff.replace(/\r\n/g, '\n').split('\n');
+  let start = 0;
+  while (start < lines.length) {
+    const line = lines[start]!;
+    if (line.startsWith('Index: ') || line.startsWith('===') || line.startsWith('--- ') || line.startsWith('+++ ')) {
+      start += 1;
+      continue;
+    }
+    break;
+  }
+  return lines.slice(start).join('\n').trimEnd();
+}
+
+function formatFileChanges(rawChanges: unknown): { text: string; hasDiff: boolean } | null {
+  const changes = Array.isArray(rawChanges) ? rawChanges : isRecord(rawChanges) ? Object.keys(rawChanges) : [];
+  const lines: string[] = [];
+  let hasDiff = false;
+  let lastHead: string | null = null;
+  for (const change of changes) {
+    if (typeof change === 'string') {
+      lines.push(change);
+      lastHead = null;
+      continue;
+    }
+    if (!isRecord(change) || !readString(change.path)) continue;
+    const kind = isRecord(change.kind) ? readString(change.kind.type) : readString(change.kind);
+    const move = isRecord(change.kind) ? readString(change.kind.move_path) : null;
+    const head = `${kind ? `${kind} ` : ''}${change.path}${move ? ` \u2192 ${move}` : ''}`;
+    const rawDiff = readString(change.diff);
+    const diff = rawDiff ? compactUnifiedDiffBody(rawDiff) : '';
+    if (diff) {
+      hasDiff = true;
+      lines.push(head === lastHead ? diff : `${head}\n${diff}`);
+      lastHead = head;
+    } else {
+      lines.push(head);
+      lastHead = null;
+    }
+  }
+  if (!lines.length) return null;
+  const text = lines.join('\n');
+  const limit = hasDiff ? FILE_DIFF_PREVIEW_LIMIT : 500;
+  return { text: text.length > limit ? `${text.slice(0, limit)}...` : text, hasDiff };
+}
+
 function filePaths(input: Record<string, unknown>, search: boolean): string | null {
+  const formattedChanges = !search ? formatFileChanges(input.changes) : null;
+  if (formattedChanges?.hasDiff) return formattedChanges.text;
   const path = readString(input.file_path) ?? readString(input.path) ?? readString(input.notebook_path);
   const query = search ? readString(input.pattern) ?? readString(input.query) : null;
   const direct = query ? (path ? `${query} \u2192 ${path}` : query) : path;
   if (direct) return direct;
-  const changes = Array.isArray(input.changes) ? input.changes : isRecord(input.changes) ? Object.keys(input.changes) : [];
-  const lines = changes.map((change) => {
-    if (typeof change === 'string') return change;
-    if (!isRecord(change) || !readString(change.path)) return null;
-    const kind = isRecord(change.kind) ? readString(change.kind.type) : readString(change.kind);
-    const move = isRecord(change.kind) ? readString(change.kind.move_path) : null;
-    const head = `${kind ? `${kind} ` : ''}${change.path}${move ? ` \u2192 ${move}` : ''}`;
-    const diff = readString(change.diff);
-    return diff ? `${head}\n${diff}` : head;
-  }).filter((line): line is string => !!line);
-  if (!lines.length) return null;
-  const text = lines.join('\n');
-  return text.length > 500 ? `${text.slice(0, 500)}...` : text;
+  return formattedChanges?.text ?? formatFileChanges(input.changes)?.text ?? null;
 }
 
 function browserStep(args: Record<string, unknown>): string {

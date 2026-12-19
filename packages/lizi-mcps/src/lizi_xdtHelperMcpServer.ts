@@ -195,7 +195,7 @@ const CALL_TOOL_STRICT_JSON_SCHEMA = z.toJSONSchema(z.strictObject(CALL_TOOL_INP
 const PI_LIST_TOOLS_JSON_SCHEMA = z.toJSONSchema(LIST_TOOLS_SCHEMA, { target: 'draft-7', io: 'input' }) as Tool['inputSchema'];
 const PI_CALL_TOOL_JSON_SCHEMA = z.toJSONSchema(CALL_TOOL_SCHEMA, { target: 'draft-7', io: 'input' }) as Tool['inputSchema'];
 const DEFAULT_ENTRY_TOOLS: readonly Tool[] = [
-  { name: 'list_tools', description: D_LIST_TOOLS, inputSchema: LIST_TOOLS_STRICT_JSON_SCHEMA },
+  { name: 'list_tools', description: D_LIST_TOOLS, inputSchema: LIST_TOOLS_STRICT_JSON_SCHEMA, annotations: { readOnlyHint: true, destructiveHint: false } },
   { name: 'call_tool', description: D_CALL_TOOL, inputSchema: CALL_TOOL_STRICT_JSON_SCHEMA },
 ];
 
@@ -1284,10 +1284,14 @@ export function createXdtHelperMcpServer(
       const { name } = definition;
       if (!pi && (name === 'ask_user_question_async' ? !supportsAsyncQuestionTool(context)
         : !['codex', 'claude-code', 'pi'].includes(context.agentKind ?? ''))) return [];
+      const liveAgentKind: string | undefined = context.agentKind;
       return [{
         ...directListing(`q:${name}`, name, definition.description, definition.inputShape),
-        ...(name === 'ask_user_question_async' && context.agentKind === 'claude-code'
-          ? { _meta: { 'anthropic/alwaysLoad': true } } : {}),
+        ...(name === 'ask_user_question_async' && liveAgentKind === 'claude-code'
+          ? { _meta: { 'anthropic/alwaysLoad': true } }
+          : name === 'ask_user_question_async' && liveAgentKind === 'antigravity'
+            ? { _meta: { 'antigravity/alwaysLoad': true } }
+            : {}),
       }];
     });
   };
@@ -1363,7 +1367,7 @@ export function createXdtHelperMcpServer(
     }));
   } else {
     const piEntries: Tool[] = [
-      { name: 'list_tools', description: D_LIST_TOOLS, inputSchema: PI_LIST_TOOLS_JSON_SCHEMA, execution: { taskSupport: 'forbidden' } },
+      { name: 'list_tools', description: D_LIST_TOOLS, inputSchema: PI_LIST_TOOLS_JSON_SCHEMA, annotations: { readOnlyHint: true, destructiveHint: false }, execution: { taskSupport: 'forbidden' } },
       { name: 'call_tool', description: '新建普通任务时，list_tools 按工具名或 handoff 类目返回当前可用的 create_options。' + D_CALL_TOOL, inputSchema: PI_CALL_TOOL_JSON_SCHEMA, execution: { taskSupport: 'forbidden' } },
     ];
     server.server.setRequestHandler(ListToolsRequestSchema, async () => runWithXdtHelperSessionContext(sessionCtx, async () => ({ tools: [

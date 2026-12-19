@@ -77,6 +77,8 @@ it.each(['codex', 'claude-code'] as const)('keeps one choice entry per harness w
       const supported = agentKind === 'claude-code' || agentKind === 'pi';
       const { tools } = await client.listTools();
       const asyncQuestion = tools.find((t) => t.name === 'ask_user_question_async');
+      const listTools = tools.find((t) => t.name === 'list_tools');
+      expect(listTools?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
       expect(asyncQuestion !== undefined).toBe(supported);
       expect(asyncQuestion?._meta?.['anthropic/alwaysLoad']).toBe(agentKind === 'claude-code' ? true : undefined);
       expect(tools.filter((t) => t._meta?.['anthropic/alwaysLoad'] === true).map((t) => t.name))
@@ -90,6 +92,24 @@ it.each(['codex', 'claude-code'] as const)('keeps one choice entry per harness w
     }
     context = { ...context, agentKind: 'claude-code' };
     expect(await client.listTools()).toEqual(claudePrefix);
+  } finally { await close(); }
+});
+
+it('marks ask_user_question_async with antigravity/alwaysLoad and readOnlyHint on list_tools for Antigravity', async () => {
+  const context: LiziMcpSessionContext = {
+    agentKind: 'antigravity', workingDir: '/repo', sessionId: 'task', sessionInstanceId: 'instance',
+    mcpCallerKind: 'root', mcpCallerAttested: true,
+  };
+  const ask = vi.fn(() => ({ request_id: 'question', questions: [{ request_id: 'question', question: 'Which scope?' }], pending_count: 1 }));
+  const { client, close } = await connect({ askUserQuestionAsync: ask, manageUserQuestions: () => ({ questions: [] }) }, 'pi', () => context);
+  try {
+    const { tools } = await client.listTools();
+    expect(tools.find((t) => t.name === 'list_tools')?.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    const asyncQuestion = tools.find((t) => t.name === 'ask_user_question_async');
+    expect(asyncQuestion?._meta?.['antigravity/alwaysLoad']).toBe(true);
+    expect(asyncQuestion?._meta?.['anthropic/alwaysLoad']).toBeUndefined();
+    expect(tools.filter((t) => t._meta?.['antigravity/alwaysLoad'] === true).map((t) => t.name))
+      .toEqual(['ask_user_question_async']);
   } finally { await close(); }
 });
 it.each(['codex', 'claude-code', 'pi'] as const)('%s discovers and calls scoped question management', async (agentKind) => {

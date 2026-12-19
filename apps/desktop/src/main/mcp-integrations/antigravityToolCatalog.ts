@@ -426,8 +426,9 @@ export function createCatalogTransport(
   serverNames: readonly string[],
   options: StreamableHTTPServerTransportOptions,
   onToolCallResult?: (receipt: ObservedMcpToolCallResult) => void,
+  skipCatalogProjection = false,
 ): StreamableHTTPServerTransport {
-  if (clientName === ANTIGRAVITY_CLIENT_NAME) {
+  if (clientName === ANTIGRAVITY_CLIENT_NAME && !skipCatalogProjection) {
     return new AntigravityCatalogTransport(
       options,
       serverName,

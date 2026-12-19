@@ -89,6 +89,8 @@ const DEFAULT_BG_AFTER_THINKING_MS = 30_000;
 const DEFAULT_BG_AFTER_TEXT_MS = 3_000;
 const DEFAULT_BG_POLL_MS = 2_000;
 const MAX_INLINE_IMAGE_BYTES = 16 * 1024 * 1024;
+const MAX_INLINE_AUDIO_BYTES = 16 * 1024 * 1024;
+const MAX_INLINE_VIDEO_BYTES = 16 * 1024 * 1024;
 const MAX_EMBEDDED_FILE_BYTES = 48 * 1024;
 const MAX_EMBEDDED_PROMPT_BYTES = 96 * 1024;
 
@@ -108,6 +110,80 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
 };
+
+const AUDIO_MIME_BY_EXTENSION: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.m4a': 'audio/mp4',
+  '.mp4a': 'audio/mp4',
+};
+
+const VIDEO_MIME_BY_EXTENSION: Record<string, string> = {
+  '.mp4': 'video/mp4',
+  '.m4v': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.webm': 'video/webm',
+  '.mpeg': 'video/mpeg',
+  '.mpg': 'video/mpeg',
+};
+
+const AUDIO_MIME_ALIASES: Record<string, string> = {
+  'audio/mp3': 'audio/mpeg',
+  'audio/wave': 'audio/wav',
+  'audio/x-wav': 'audio/wav',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/m4a': 'audio/mp4',
+  'audio/ogg_opus': 'audio/ogg',
+};
+
+const INLINE_AUDIO_MIMES: ReadonlySet<string> = new Set([
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/flac',
+  'audio/aac',
+  'audio/mp4',
+  'audio/webm',
+]);
+
+const INLINE_VIDEO_MIMES: ReadonlySet<string> = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/mpeg',
+]);
+
+const GENERIC_BINARY_MIMES: ReadonlySet<string> = new Set([
+  'application/octet-stream',
+  'binary/octet-stream',
+]);
+
+function normalizeInlineMediaMime(
+  explicitMime: string | undefined,
+  ext: string,
+): { kind: 'audio' | 'video'; mimeType: string } | undefined {
+  const base = explicitMime?.split(';', 1)[0]?.trim().toLowerCase();
+  const mapped = base ? (AUDIO_MIME_ALIASES[base] ?? base) : undefined;
+  const normalized = mapped && !GENERIC_BINARY_MIMES.has(mapped) ? mapped : undefined;
+  if (ext === '.webm') {
+    if (normalized?.startsWith('audio/')) return { kind: 'audio', mimeType: 'audio/webm' };
+    if (!normalized || normalized === 'video/webm') return { kind: 'video', mimeType: 'video/webm' };
+  }
+  if (normalized) {
+    if (INLINE_AUDIO_MIMES.has(normalized)) return { kind: 'audio', mimeType: normalized };
+    if (INLINE_VIDEO_MIMES.has(normalized)) return { kind: 'video', mimeType: normalized };
+    return undefined;
+  }
+  const audio = AUDIO_MIME_BY_EXTENSION[ext];
+  if (audio) return { kind: 'audio', mimeType: audio };
+  const video = VIDEO_MIME_BY_EXTENSION[ext];
+  if (video) return { kind: 'video', mimeType: video };
+  return undefined;
+}
 
 const TEXT_MIME_BY_EXTENSION: Record<string, string> = {
   '.txt': 'text/plain',
@@ -2961,6 +3037,52 @@ export class AcpSession {
     }
   }
 
+  private async tryEmbedMediaResource(
+    rawPath: string,
+    explicitMime: string | undefined,
+    signal: AbortSignal,
+  ): Promise<AcpContentBlock | undefined> {
+    const promptCaps = this.initializeResult.agentCapabilities.promptCapabilities;
+    if (!this.embedTextAttachments || !promptCaps.audio) return undefined;
+    if (!rawPath || isNonFileUriScheme(rawPath)) return undefined;
+    const isRel = !isAbsolute(rawPath);
+    const resolvedPath = isRel ? resolve(this.cwd, rawPath) : rawPath;
+    if (isRel && !isPathWithinDir(resolvedPath, this.cwd)) return undefined;
+    const media = normalizeInlineMediaMime(explicitMime, extname(resolvedPath).toLowerCase());
+    if (!media) return undefined;
+    if (media.kind === 'video' && !promptCaps.embeddedContext) return undefined;
+    const maxBytes = media.kind === 'audio' ? MAX_INLINE_AUDIO_BYTES : MAX_INLINE_VIDEO_BYTES;
+    const info = await fsStat(resolvedPath).catch(() => undefined);
+    if (info) {
+      if (!info.isFile() || info.size <= 0 || info.size > maxBytes) return undefined;
+      if (isRel && !this.hasCustomReadFile) {
+        const [realTarget, realCwd] = await Promise.all([
+          fsRealpath(resolvedPath).catch(() => undefined),
+          fsRealpath(this.cwd).catch(() => undefined),
+        ]);
+        if (!realTarget || !realCwd || !isPathWithinDir(realTarget, realCwd)) return undefined;
+      }
+    } else if (!this.hasCustomReadFile) {
+      return undefined;
+    }
+    try {
+      const bytes = await this.readImage(resolvedPath, signal);
+      signal.throwIfAborted();
+      if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return undefined;
+      const data = Buffer.from(bytes).toString('base64');
+      if (media.kind === 'audio') {
+        return { type: 'audio', data, mimeType: media.mimeType };
+      }
+      return {
+        type: 'resource',
+        resource: { uri: pathToFileURL(resolvedPath).href, blob: data, mimeType: media.mimeType },
+      };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return undefined;
+    }
+  }
+
   private async toContentBlock(
     block: UserContentBlock,
     signal: AbortSignal,
@@ -2984,7 +3106,8 @@ export class AcpSession {
         return { type: 'resource_link', uri: pathToFileURL(block.path).href, name: basename(block.path), ...(mimeType ? { mimeType } : {}) };
       }
       case 'file': {
-        const embedded = await this.tryEmbedTextResource(block.path, block.mimeType, signal, embedBudget);
+        const embedded = await this.tryEmbedTextResource(block.path, block.mimeType, signal, embedBudget)
+          ?? await this.tryEmbedMediaResource(block.path, block.mimeType, signal);
         if (embedded) return embedded;
         const linkPath = !isNonFileUriScheme(block.path) && !isAbsolute(block.path) ? resolve(this.cwd, block.path) : block.path;
         return {

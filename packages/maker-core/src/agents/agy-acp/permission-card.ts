@@ -1,5 +1,5 @@
 import { readAgyMcpCall } from './mcp-call.js';
-import { acpToolDisplayName } from './translator.js';
+import { acpToolDisplayName, extractAcpEditChanges } from './translator.js';
 import type { AcpToolCallFields } from './protocol.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -39,8 +39,13 @@ export function agyPermissionCardTool(
     }
     case 'read':
       return path ? { toolName: 'Read', input: { ...record, file_path: path } } : fallback;
-    case 'edit':
-      return path ? { toolName: 'Edit', input: { ...record, file_path: path } } : fallback;
+    case 'edit': {
+      const changes = extractAcpEditChanges(toolCall.content);
+      const targetPath = path ?? changes?.[0]?.path;
+      return targetPath
+        ? { toolName: 'Edit', input: { ...record, file_path: targetPath, ...(changes ? { changes } : {}) } }
+        : fallback;
+    }
     case 'search': {
       const pattern = text(record.Query, record.query, record.Pattern, record.pattern);
       const where = text(record.SearchPath, record.SearchDirectory, record.DirectoryPath) ?? path;

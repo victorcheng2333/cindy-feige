@@ -782,7 +782,7 @@ export interface CodexPlanSnapshotApplyResult<
 }
 
 export function readAcpPlanTerminal(event: { source?: unknown; type?: unknown; data?: unknown; turnScope?: unknown }) {
-  if (event.source != null || event.turnScope === 'background') return null;
+  if ((event.source != null && event.source !== 'antigravity') || event.turnScope === 'background') return null;
   const data = readRecord(event.data);
   const turnId = data?.acpPlanTurnId;
   if (typeof turnId !== 'string' || !turnId) return null;

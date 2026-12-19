@@ -556,6 +556,29 @@ describe('AcpSession permissions', () => {
       card: { toolName: 'Edit', input: { file_path: '/work/project/main.ts' } },
     },
     {
+      name: 'multi-hunk file edit carries per-hunk unified diffs',
+      toolCall: {
+        toolCallId: 'c2b',
+        title: 'Edit main.ts',
+        kind: 'edit',
+        rawInput: { Path: '/work/project/main.ts', Edits: [{ Target: 'alpha', Replacement: 'ALPHA' }, { Target: 'omega', Replacement: 'OMEGA' }] },
+        content: [
+          { type: 'diff', path: '/work/project/main.ts', oldText: 'alpha\n', newText: 'ALPHA\n' },
+          { type: 'diff', path: '/work/project/main.ts', oldText: 'omega\n', newText: 'OMEGA\n' },
+        ],
+      },
+      card: {
+        toolName: 'Edit',
+        input: {
+          file_path: '/work/project/main.ts',
+          changes: [
+            { path: '/work/project/main.ts', kind: { type: 'update' }, diff: expect.stringContaining('-alpha\n+ALPHA') },
+            { path: '/work/project/main.ts', kind: { type: 'update' }, diff: expect.stringContaining('-omega\n+OMEGA') },
+          ],
+        },
+      },
+    },
+    {
       name: 'MCP call in a new session',
       toolCall: { toolCallId: 'c3', title: 'call_mcp_tool', rawInput: { ServerName: 'cindy_helper', ToolName: 'list_tools', Arguments: '{"query":"x"}' } },
       card: { toolName: 'mcp__cindy_helper__list_tools', input: { query: 'x' } },
@@ -2082,6 +2105,76 @@ describe('AcpSession native compact, metadata, and classified exit diagnostics',
     ]);
     await remoteSession.close();
   });
+
+  it('inlines audio and video attachments when the agent advertises audio prompt capability and falls back safely otherwise', async () => {
+    const WORKSPACE = resolve('workspace');
+    const VOICE = resolve('attachments', 'voice.wav');
+    const OPUS = resolve('attachments', 'note.webm');
+    const CLIP = resolve('attachments', 'demo.mp4');
+    const WEBM_VIDEO = resolve('attachments', 'screen.webm');
+    const EMPTY_VIDEO = resolve('attachments', 'empty.mp4');
+    const PDF = resolve('attachments', 'doc.pdf');
+    const ESCAPE_AUDIO = resolve('secret.mp3');
+    const voiceBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46]);
+    const opusBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]);
+    const clipBytes = new Uint8Array([0x00, 0x00, 0x00, 0x18]);
+    const webmBytes = new Uint8Array([0x1a, 0x45, 0xdf, 0xa4]);
+    const files: Record<string, Uint8Array> = {
+      [VOICE]: voiceBytes,
+      [OPUS]: opusBytes,
+      [CLIP]: clipBytes,
+      [WEBM_VIDEO]: webmBytes,
+      [EMPTY_VIDEO]: new Uint8Array(0),
+      [ESCAPE_AUDIO]: new Uint8Array([0x49, 0x44, 0x33]),
+    };
+    const readFile = vi.fn(async (filePath: string) => {
+      const content = files[filePath];
+      if (!content) throw new Error('ENOENT');
+      return content;
+    });
+    const agent = createFakeAgent({ agentCapabilities: { promptCapabilities: { image: true, audio: true, embeddedContext: true } } });
+    const { session } = await open(agent, { cwd: WORKSPACE, embedTextAttachments: true, readFile });
+    await session.send({
+      type: 'user',
+      content: [
+        { type: 'file', path: VOICE, mimeType: 'audio/x-wav' },
+        { type: 'file', path: VOICE, mimeType: 'application/octet-stream' },
+        { type: 'file', path: OPUS, mimeType: 'audio/webm; codecs=opus' },
+        { type: 'file', path: CLIP },
+        { type: 'file', path: CLIP, mimeType: 'application/octet-stream' },
+        { type: 'file', path: WEBM_VIDEO },
+        { type: 'file', path: EMPTY_VIDEO },
+        { type: 'file', path: PDF, mimeType: 'application/pdf' },
+        { type: 'file', path: '../secret.mp3' },
+      ],
+    });
+    await vi.waitFor(() => expect(agent.prompts).toHaveLength(1));
+    expect(readFile).not.toHaveBeenCalledWith(ESCAPE_AUDIO, expect.anything());
+    expect(agent.prompts[0]!.params.prompt).toEqual([
+      { type: 'audio', data: Buffer.from(voiceBytes).toString('base64'), mimeType: 'audio/wav' },
+      { type: 'audio', data: Buffer.from(voiceBytes).toString('base64'), mimeType: 'audio/wav' },
+      { type: 'audio', data: Buffer.from(opusBytes).toString('base64'), mimeType: 'audio/webm' },
+      { type: 'resource', resource: { uri: pathToFileURL(CLIP).href, blob: Buffer.from(clipBytes).toString('base64'), mimeType: 'video/mp4' } },
+      { type: 'resource', resource: { uri: pathToFileURL(CLIP).href, blob: Buffer.from(clipBytes).toString('base64'), mimeType: 'video/mp4' } },
+      { type: 'resource', resource: { uri: pathToFileURL(WEBM_VIDEO).href, blob: Buffer.from(webmBytes).toString('base64'), mimeType: 'video/webm' } },
+      { type: 'resource_link', uri: pathToFileURL(EMPTY_VIDEO).href, name: 'empty.mp4' },
+      { type: 'resource_link', uri: pathToFileURL(PDF).href, name: 'doc.pdf', mimeType: 'application/pdf' },
+      { type: 'resource_link', uri: pathToFileURL(ESCAPE_AUDIO).href, name: 'secret.mp3' },
+    ]);
+    await session.close();
+
+    const legacyAgent = createFakeAgent({ agentCapabilities: { promptCapabilities: { image: true, audio: false, embeddedContext: true } } });
+    const legacyRead = vi.fn(async () => voiceBytes);
+    const { session: legacySession } = await open(legacyAgent, { cwd: WORKSPACE, embedTextAttachments: true, readFile: legacyRead });
+    await legacySession.send({ type: 'user', content: [{ type: 'file', path: VOICE }, { type: 'file', path: CLIP }] });
+    await vi.waitFor(() => expect(legacyAgent.prompts).toHaveLength(1));
+    expect(legacyRead).not.toHaveBeenCalled();
+    expect(legacyAgent.prompts[0]!.params.prompt).toEqual([
+      { type: 'resource_link', uri: pathToFileURL(VOICE).href, name: 'voice.wav' },
+      { type: 'resource_link', uri: pathToFileURL(CLIP).href, name: 'demo.mp4' },
+    ]);
+    await legacySession.close();
+  });
 });
 
 describe('AcpSession Antigravity live subagent task updates', () => {
@@ -2564,11 +2657,14 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       },
     });
 
+    agent.prompts[0]!.settle.resolve({ stopReason: 'end_turn' });
+    await vi.waitFor(() => expect(events.some(e => e.type === 'done')).toBe(true));
     await session.close();
     await ended;
 
     const toolUses = events.filter(e => e.type === 'tool_use').map(e => e.data as AcpRecord);
     const toolResults = events.filter(e => e.type === 'tool_result');
+    const doneData = events.find(e => e.type === 'done')?.data as AcpRecord | undefined;
     expect(toolUses).toMatchObject([
       {
         toolName: 'update_plan',
@@ -2590,6 +2686,8 @@ describe('AcpSession Antigravity live subagent task updates', () => {
       },
     ]);
     expect(toolUses[0]?.toolUseId).toBe(toolUses[1]?.toolUseId);
+    expect(String(toolUses[0]?.toolUseId)).toMatch(/^plan:/);
+    expect(doneData?.acpPlanTurnId).toBe(String(toolUses[0]?.toolUseId).slice('plan:'.length));
     expect(toolResults).toHaveLength(0);
   });
 

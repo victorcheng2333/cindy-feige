@@ -420,7 +420,7 @@ export function finishSessionTerminalEvent(
           : null;
       persistCodexPlanOnTerminalError(session.id, errorTurnId);
     }
-    if (!isContinuationBoundary && session.agentKind === 'acp') {
+    if (!isContinuationBoundary && (session.agentKind === 'acp' || session.agentKind === 'antigravity')) {
       persistAcpPlanTerminal(session.id, event);
     }
     if (!isContinuationBoundary && event.source === 'codex' && event.type === 'done') {
@@ -500,7 +500,7 @@ export function finishSessionTerminalEvent(
           }
         }
       }
-      if (session.agentKind !== 'acp') clearCodexPlanRowsForSession(session.id);
+      if (session.agentKind !== 'acp' && session.agentKind !== 'antigravity') clearCodexPlanRowsForSession(session.id);
     }
     preserveTurnPersistStateForBackground(session.id);
     resetTurnPersistState(session.id);

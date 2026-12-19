@@ -3,6 +3,7 @@ import { isolatedBotProfile, type PiExtraSpawnConfigContext, type StartSessionOp
 export function agyMcpBridgeContext(
   opts: Pick<StartSessionOptions, 'sessionId' | 'sessionInstanceId' | 'workingDir' | 'vendorOptions' | 'botRuntimeProfile'>,
   memory: { enabled: boolean; scopeKey?: string },
+  options?: { nativeLazyMcp?: boolean },
 ): PiExtraSpawnConfigContext {
   const botMcpPolicy = isolatedBotProfile(opts.botRuntimeProfile)?.mcpPolicy;
   return {
@@ -14,6 +15,7 @@ export function agyMcpBridgeContext(
     memoryEnabled: memory.enabled,
     memoryScopeKey: memory.scopeKey,
     ...(botMcpPolicy ? { botMcpPolicy } : {}),
+    ...(options?.nativeLazyMcp ? { antigravityNativeLazyMcp: true } : {}),
     mcpCallerKind: 'unknown',
     mcpCallerAttested: false,
   };

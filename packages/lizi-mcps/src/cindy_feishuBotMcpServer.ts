@@ -236,6 +236,7 @@ function registerListToolsEntry(
     {
       category: z.enum(CATEGORY_ENUM).optional().describe('工具类目。不传时返回所有类目概览。'),
     },
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async ({ category }) => {
       if (category) {
         const tools = registry.list(category);

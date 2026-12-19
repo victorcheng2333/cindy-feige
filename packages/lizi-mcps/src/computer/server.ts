@@ -597,6 +597,7 @@ export function createComputerMcpServer(
 
   server.registerTool('list_tools', {
     description: DESCRIPTION_LIST,
+    annotations: { readOnlyHint: true, destructiveHint: false },
     inputSchema: COMPUTER_LIST_TOOLS_SCHEMA,
   }, async ({ names }) =>
     toMcpResult(textResult({

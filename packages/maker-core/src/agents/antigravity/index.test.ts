@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConsoleLogger } from '../../interfaces/logger.js';
 import type { AgentEvent } from '../../types/events.js';
 import type { StartSessionOptions, AgentSessionHandle } from '../base-agent.js';
-import { AntigravityAgent, agyEndTurnCoversBackgroundWork, probeAntigravityCatalog } from './index.js';
+import { AntigravityAgent, agyEndTurnCoversBackgroundWork, agySupportsNativeLazyMcp, probeAntigravityCatalog } from './index.js';
 import { buildAgySettingsJson, classifyAgyProcessExit, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, sweepOrphanedAgyProcesses } from './acp-process.js';
 import {
   AGY_INVALID_THINKING_SIGNATURE_REASON,
@@ -1039,6 +1039,12 @@ it.each([
   ['1.5.18', false], ['1.5.19', true], ['1.5.20', true], ['1.6.0', true], ['2.0.0-beta.1', true], ['', false], [undefined, false],
 ] as const)('agy %s ends turns only after background work: %s', (version, expected) => {
   expect(agyEndTurnCoversBackgroundWork(version)).toBe(expected);
+});
+
+it.each([
+  ['1.5.25', false], ['1.5.26', true], ['1.6.1', true], ['2.0.0-beta.1', true], ['', false], [null, false], [undefined, false],
+] as const)('agy %s uses native lazy MCP loading: %s', (version, expected) => {
+  expect(agySupportsNativeLazyMcp(version)).toBe(expected);
 });
 
 describe('orphaned Agy process sweep', () => {

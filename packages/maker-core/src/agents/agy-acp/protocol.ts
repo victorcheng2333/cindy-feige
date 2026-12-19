@@ -13,7 +13,9 @@ export type AcpRecord = Record<string, unknown>;
 export type AcpContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; data: string; mimeType: string; uri?: string }
+  | { type: 'audio'; data: string; mimeType: string }
   | { type: 'resource'; resource: { uri: string; text: string; mimeType?: string } }
+  | { type: 'resource'; resource: { uri: string; blob: string; mimeType?: string } }
   | { type: 'resource_link'; uri: string; name: string; mimeType?: string };
 
 export interface AcpHttpHeader { name: string; value: string }

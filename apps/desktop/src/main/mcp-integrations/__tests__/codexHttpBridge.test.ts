@@ -320,6 +320,51 @@ describe('codexHttpBridge', () => {
     }
   });
 
+  it('skips catalog folding and preserves tool annotations when Agy uses native lazy MCP', async () => {
+    const long = (lead: string) => `${lead}. ${'detail '.repeat(120)}`;
+    const run = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }));
+    const serverFactories = {
+      cindy: () => {
+        const server = new McpServer({ name: 'cindy', version: '1.0.0' });
+        server.registerTool('ghost_info', {
+          description: long('Inspect a plugin'),
+          annotations: { readOnlyHint: true, destructiveHint: false },
+          inputSchema: { ghost_id: z.string() },
+        }, run);
+        for (let i = 0; i < 8; i++) {
+          server.registerTool(`cindy_tool_${i}`, { description: long(`Tool ${i}`), inputSchema: { id: z.string() } }, run);
+        }
+        return server;
+      },
+    };
+    bridge = await startCodexHttpBridge({ serverFactories, logger: noopLogger() });
+    bridge.registerSessionCtx('agy-lazy', {
+      agentKind: 'antigravity',
+      sessionId: 'agy-lazy',
+      sessionInstanceId: 'inst-1',
+      workingDir: '/repo',
+      antigravityNativeLazyMcp: true,
+    });
+    bridge.registerSessionToken('agy-lazy', 'agy-lazy-token');
+    const client = new Client({ name: 'antigravity-client', version: '1.6.1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(withMcpRouteIdentity(bridge.url('cindy'), {
+      sessionId: 'agy-lazy', sessionInstanceId: 'inst-1',
+    })), { requestInit: { headers: { Authorization: 'Bearer agy-lazy-token' } } }));
+    try {
+      const tools = (await client.listTools()).tools;
+      const names = tools.map(tool => tool.name);
+      expect(names).not.toContain('describe_tool');
+      expect(names).not.toContain('run_tool');
+      expect(names).toContain('cindy_tool_7');
+      expect(tools.find(tool => tool.name === 'ghost_info')?.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
   it.each([
     { extraServers: 39, declared: true },
     { extraServers: 59, declared: false },

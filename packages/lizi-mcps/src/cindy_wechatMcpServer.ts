@@ -23,6 +23,7 @@ export function createWechatMcpServer(deps: WechatMcpDeps): McpServer {
     'list_tools',
     '列出个人微信可用工具。使用 call_tool 调用具体工具。',
     {},
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async () => ({
       content: [
         {

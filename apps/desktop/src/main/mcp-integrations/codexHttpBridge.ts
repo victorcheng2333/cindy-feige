@@ -1180,7 +1180,7 @@ async function dispatchToTransport(opts: DispatchOpts): Promise<void> {
       opts.onTransportInitialized?.(transports, ownerKey, newId);
       log.debug('mcp session initialized', { serverName, sessionId: newId });
     },
-  }, opts.onToolCallResult);
+  }, opts.onToolCallResult, opts.sessionTokenCtx?.antigravityNativeLazyMcp === true);
   transport.onclose = () => {
     if (transport.sessionId) {
       transports.delete(transport.sessionId);

@@ -480,6 +480,14 @@ describe('interaction shared model', () => {
       { path: '/repo/a.ts', kind: { type: 'update', move_path: '/repo/b.ts' }, diff: '@@ -1 +1 @@' },
       { path: '/repo/old.ts', kind: { type: 'delete' } },
     ] }).preview).toBe('update /repo/a.ts \u2192 /repo/b.ts\n@@ -1 +1 @@\ndelete /repo/old.ts');
+    expect(describePermissionAction('Edit', { file_path: '/work/notes.txt' }).preview).toBe('/work/notes.txt');
+    expect(describePermissionAction('Edit', {
+      file_path: '/work/notes.txt',
+      changes: [
+        { path: '/work/notes.txt', kind: { type: 'update' }, diff: 'Index: /work/notes.txt\n===================================================================\n--- /work/notes.txt\n+++ /work/notes.txt\n@@ -1,1 +1,1 @@\n-alpha\n+ALPHA\n' },
+        { path: '/work/notes.txt', kind: { type: 'update' }, diff: 'Index: /work/notes.txt\n===================================================================\n--- /work/notes.txt\n+++ /work/notes.txt\n@@ -4,1 +4,1 @@\n-omega\n+OMEGA\n' },
+      ],
+    }).preview).toBe('update /work/notes.txt\n@@ -1,1 +1,1 @@\n-alpha\n+ALPHA\n@@ -4,1 +4,1 @@\n-omega\n+OMEGA');
 
     expect(buildPermissionReviewPresentation({
       kind: 'permission',

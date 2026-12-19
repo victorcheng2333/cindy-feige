@@ -52,6 +52,7 @@ function registerListToolsEntry(server: McpServer, getRegistry: () => BrowserToo
     'list_tools',
     {
       description: D_LIST_TOOLS,
+      annotations: { readOnlyHint: true, destructiveHint: false },
       inputSchema: LIST_TOOLS_INPUT_SCHEMA,
     },
     async ({ name, topic }) => {

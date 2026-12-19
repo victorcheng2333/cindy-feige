@@ -2656,7 +2656,7 @@ export class Session {
     if (event.type === 'tool_use') {
       const toolUseId = typeof data.toolUseId === 'string' ? data.toolUseId : null;
       if (data.runtimeActivity === 'snapshot') {
-        if (this.agentKind === 'acp' && data.toolName === 'update_plan' && toolUseId?.startsWith('plan:')) {
+        if ((this.agentKind === 'acp' || this.agentKind === 'antigravity') && data.toolName === 'update_plan' && toolUseId?.startsWith('plan:')) {
           control.acpPlanTurnId = toolUseId.slice('plan:'.length);
         }
         return;

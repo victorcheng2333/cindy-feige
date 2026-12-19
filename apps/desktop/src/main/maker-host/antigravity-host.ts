@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
+import { AntigravityAgent, NATIVE_SUBSCRIPTION_ACCOUNT, agySupportsNativeLazyMcp, antigravityEnv, isAntigravityOrchestratorModel, probeAntigravityCatalog, pruneAgyCliLogs, readNativeOrchestratorSettings, runAntigravityAccountCommand, sweepOrphanedAgyProcesses, type AgentDeps, type AntigravityAgentDeps, type McpProvider, type AuthAdapter, type Capabilities, type OpenReadonlySqlite } from '@cindy/maker-core';
 import { BUNDLED_CATALOG, findBaseModel, type Provider, type ProviderModelDiscoveryFailure } from '@cindy/model-providers';
 import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { getUserDataDir } from '../userDataPath.js';
@@ -25,6 +25,11 @@ import * as activeCatalog from './active-catalog.js';
 import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigravityQuota, type AntigravityQuotaSnapshot } from './antigravity-quota.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { getRipgrepBinaryPath } from './runtime-configs.js';
+import {
+  clearPersistedObservedContextWindows,
+  readPersistedObservedContextWindows,
+  recordPersistedObservedContextWindows,
+} from './antigravity-observed-windows.js';
 import {
   agyPoolModelsFallback,
   configureAgyAccounts,
@@ -540,22 +545,38 @@ function readActiveModelRegistry() {
   }
 }
 
+function observedContextWindowsCachePath(): string {
+  return ownerScopedUserDataPath('antigravity', 'observed-context-windows.json');
+}
+
 export function enrichAntigravityCapabilities(capabilities: Capabilities): {
   capabilities: Capabilities;
   runtimeVerifiedContextModels: ReadonlySet<string>;
 } {
   const runtimeVerifiedContextModels = new Set<string>();
   const registry = readActiveModelRegistry();
+  const cachePath = observedContextWindowsCachePath();
+  const persistedObserved = readPersistedObservedContextWindows(cachePath, MAX_REPORTED_CONTEXT_WINDOW);
+  const liveObserved: Array<{ modelId: string; contextWindow: number }> = [];
   const availableModels = capabilities.availableModels.map(model => {
     if (model.contextWindow > 0) {
       runtimeVerifiedContextModels.add(model.id);
+      liveObserved.push({ modelId: model.id, contextWindow: model.contextWindow });
       return model;
+    }
+    const observed = persistedObserved[model.id]?.contextWindow;
+    if (observed && Number.isSafeInteger(observed) && observed > 0) {
+      runtimeVerifiedContextModels.add(model.id);
+      return { ...model, contextWindow: observed };
     }
     const baseWindow = findBaseModel(registry, model.id)?.defaults.contextWindow;
     return baseWindow && Number.isSafeInteger(baseWindow) && baseWindow > 0
       ? { ...model, contextWindow: baseWindow }
       : model;
   });
+  if (liveObserved.length > 0) {
+    recordPersistedObservedContextWindows(cachePath, liveObserved, MAX_REPORTED_CONTEXT_WINDOW);
+  }
   return {
     capabilities: { ...capabilities, availableModels },
     runtimeVerifiedContextModels,
@@ -566,6 +587,11 @@ const MAX_REPORTED_CONTEXT_WINDOW = 4_000_000;
 
 export function observeAntigravityContextWindow(providerId: string, modelId: string, size: number): void {
   if (!modelId || !Number.isSafeInteger(size) || size <= 0 || size > MAX_REPORTED_CONTEXT_WINDOW) return;
+  recordPersistedObservedContextWindows(
+    observedContextWindowsCachePath(),
+    [{ modelId, contextWindow: size }],
+    MAX_REPORTED_CONTEXT_WINDOW,
+  );
   let mainChanged = false;
   if (providerId === 'antigravity' || isAgyPoolAlias(providerId)) {
     const scope = ownerScopedUserDataPath('antigravity');
@@ -747,7 +773,10 @@ const auth: AuthAdapter = {
   cancelLogin() { activeLogin?.abort(); },
   async logout() {
     activeLogin?.abort();
-    try { await changeAgyAccount('logout'); }
+    try {
+      clearPersistedObservedContextWindows(observedContextWindowsCachePath());
+      await changeAgyAccount('logout');
+    }
     catch { throw new Error('Could not sign out of Agy.'); }
   },
   async getAuthEnv() { return {}; },
@@ -876,7 +905,12 @@ export function buildAntigravityAgent(
         if (opts.deviceHosted) {
           return { stateDir, dispose: release, servers: [], ...env };
         }
-        const bridge = await getPiExtraSpawnConfig(providers, logger, agyMcpBridgeContext(opts, memory));
+        const cliVersion = await readAntigravityCliVersion(executable);
+        const bridge = await getPiExtraSpawnConfig(
+          providers,
+          logger,
+          agyMcpBridgeContext(opts, memory, { nativeLazyMcp: agySupportsNativeLazyMcp(cliVersion) }),
+        );
         if (owner !== getActiveAppSession().generation) {
           bridge?.disposeSessionCtx?.();
           throw new Error('The Antigravity task owner changed during ACP setup.');

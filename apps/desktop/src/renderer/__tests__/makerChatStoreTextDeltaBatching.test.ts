@@ -1340,18 +1340,20 @@ describe('makerChatStore text delta batching', () => {
   });
 
   it.each([
-    ['done', { stopReason: 'end_turn' }, { terminalPlanSnapshot: true }],
-    ['done', { stopReason: 'cancelled' }, { turnCompleted: false }],
-    ['error', { isTerminal: true, message: 'interrupted' }, { turnCompleted: false }],
-  ] as const)('settles only the ACP plan that owns the %s event', (type, data, stamp) => {
+    [undefined, 'done', { stopReason: 'end_turn' }, { terminalPlanSnapshot: true }],
+    ['antigravity', 'done', { stopReason: 'end_turn' }, { terminalPlanSnapshot: true }],
+    [undefined, 'done', { stopReason: 'cancelled' }, { turnCompleted: false }],
+    ['antigravity', 'error', { isTerminal: true, message: 'interrupted' }, { turnCompleted: false }],
+    [undefined, 'error', { isTerminal: true, message: 'interrupted' }, { turnCompleted: false }],
+  ] as const)('settles only the %s plan that owns the %s event', (source, type, data, stamp) => {
     const input = { plan: [{ step: 'Review', status: 'pending' }] };
     for (const id of ['old', 'current']) {
-      onEvent?.({ sessionId: SESSION_ID, persistId: id, event: { type: 'tool_use',
+      onEvent?.({ sessionId: SESSION_ID, persistId: id, event: { type: 'tool_use', source,
         data: { toolUseId: `plan:${id}`, toolName: 'update_plan', runtimeActivity: 'snapshot', input } } });
     }
-    onEvent?.({ sessionId: SESSION_ID, event: { type, data: { ...data, acpPlanTurnId: 'current' } } });
-    onEvent?.({ sessionId: SESSION_ID, event: { type: 'done', data: { stopReason: 'end_turn', acpPlanTurnId: 'current' } } });
-    onEvent?.({ sessionId: SESSION_ID, persistId: 'current', event: { type: 'tool_use',
+    onEvent?.({ sessionId: SESSION_ID, event: { type, source, data: { ...data, acpPlanTurnId: 'current' } } });
+    onEvent?.({ sessionId: SESSION_ID, event: { type: 'done', source, data: { stopReason: 'end_turn', acpPlanTurnId: 'current' } } });
+    onEvent?.({ sessionId: SESSION_ID, persistId: 'current', event: { type: 'tool_use', source,
       data: { toolUseId: 'plan:current', toolName: 'update_plan', runtimeActivity: 'snapshot', input: { plan: [] } } } });
     const plans = makerChatStore.getSnapshot(SESSION_ID).messages.filter(m => m.toolName === 'update_plan');
     expect(plans[1]?.terminalPlanSnapshot === true).toBe(type === 'done' && 'stopReason' in data && data.stopReason === 'end_turn');

@@ -595,6 +595,17 @@ function registerOrcaDiagnosticTools(
   }
 }
 
+const READ_ONLY_ORCA_TOOLS: ReadonlySet<string> = new Set([
+  'list_workers',
+  'list_available_models',
+  'get_worker_queue_status',
+  'get_workspace_info',
+  'worker_status',
+  'read_worker',
+  'read_report',
+  'list_saved_teams',
+]);
+
 export function createOrcaMcpServer(
   deps: OrcaMcpDeps,
   ctx: OrcaMcpSessionCtx,
@@ -613,6 +624,9 @@ export function createOrcaMcpServer(
       {
         description: entry.description,
         inputSchema: entry.schema,
+        ...(READ_ONLY_ORCA_TOOLS.has(entry.name)
+          ? { annotations: { readOnlyHint: true, destructiveHint: false } }
+          : {}),
       },
       (args: Record<string, unknown>, extra?: SavedTeamRequestIdentity) =>
         runWithOrcaSessionContext(ctx, () => {

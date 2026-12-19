@@ -25,4 +25,11 @@ describe('Agy tool bridge', () => {
     expect(agyMcpBridgeContext({ workingDir: '/bot', botRuntimeProfile: profile(true) }, { enabled: false }))
       .not.toHaveProperty('botMcpPolicy');
   });
+
+  it('marks native lazy MCP sessions for Agy 1.5.26+ and leaves older versions unset', () => {
+    expect(agyMcpBridgeContext({ sessionId: 's1', workingDir: '/work' }, { enabled: false }, { nativeLazyMcp: true }))
+      .toMatchObject({ antigravityNativeLazyMcp: true });
+    expect(agyMcpBridgeContext({ sessionId: 's1', workingDir: '/work' }, { enabled: false }, { nativeLazyMcp: false }))
+      .not.toHaveProperty('antigravityNativeLazyMcp');
+  });
 });

@@ -11,7 +11,7 @@ function text(...values: unknown[]): string | undefined {
   return undefined;
 }
 
-const WRITE_BODY_KEYS = ['Replacement', 'Target', 'Content', 'NewContent', 'CodeContent', 'ReplacementChunks', 'Instruction', 'Overwrite', 'Append', 'content', 'new_string', 'old_string'];
+const WRITE_BODY_KEYS = ['Replacement', 'Target', 'Edits', 'Content', 'NewContent', 'CodeContent', 'ReplacementChunks', 'Instruction', 'Overwrite', 'Append', 'content', 'new_string', 'old_string'];
 const SEARCH_PATH_KEYS = ['SearchPath', 'SearchDirectory', 'DirectoryPath', 'directory'] as const;
 const SESSION_STATE_TOOLS = new Set(['exit_plan_mode', 'update_steps', 'update_focus']);
 

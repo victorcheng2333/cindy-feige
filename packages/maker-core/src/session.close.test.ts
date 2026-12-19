@@ -26,7 +26,7 @@ function createDeferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe('Session close lifecycle', () => {
-  function liveTurn(hostContinuation = true, terminalGate?: Promise<void>, agentKind: 'pi' | 'acp' = 'pi') {
+  function liveTurn(hostContinuation = true, terminalGate?: Promise<void>, agentKind: 'pi' | 'acp' | 'antigravity' = 'pi') {
     const queue = createAsyncQueue<AgentEvent>();
     let running = false;
     const handle = {
@@ -58,8 +58,8 @@ describe('Session close lifecycle', () => {
     return { session, handle, queue, seen, idle: () => { running = false; } };
   }
 
-  it('retains ACP plan ownership on a host-generated terminal error', async () => {
-    const { session, queue, seen } = liveTurn(false, undefined, 'acp');
+  it.each(['acp', 'antigravity'] as const)('retains %s plan ownership on a host-generated terminal error', async (kind) => {
+    const { session, queue, seen } = liveTurn(false, undefined, kind);
     await session.send('work');
     queue.push({ type: 'tool_use', data: { toolName: 'update_plan', toolUseId: 'plan:owned',
       runtimeActivity: 'snapshot', input: { plan: [{ step: 'Check', status: 'pending' }] } } });

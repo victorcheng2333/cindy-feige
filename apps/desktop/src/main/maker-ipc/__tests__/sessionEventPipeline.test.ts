@@ -1492,10 +1492,13 @@ describe('production Session event pipeline', () => {
     },
   );
 
-  it('lets ACP settle only the plan owned by the terminal event', async () => {
-    const h = harness(undefined, 'acp');
+  it.each([
+    ['acp', undefined],
+    ['antigravity', 'antigravity'],
+  ] as const)('lets %s settle only the plan owned by the terminal event', async (agentKind, source) => {
+    const h = harness(undefined, agentKind);
     try {
-      const previous = event('done', { acpPlanTurnId: 'previous', stopReason: 'end_turn' }, { source: undefined });
+      const previous = event('done', { acpPlanTurnId: 'previous', stopReason: 'end_turn' }, { source });
       h.emit(previous);
       expect(effects.fn('persistAcpPlanTerminal')).toHaveBeenCalledWith('task', expect.objectContaining(previous));
       expect(effects.fn('clearCodexPlanRowsForSession')).not.toHaveBeenCalled();

@@ -166,6 +166,14 @@ describe('statsForToolCall', () => {
       Path: '/work/notes.txt',
       changes: [{ path: '/work/notes.txt', kind: { type: 'update' }, diff: '--- /work/notes.txt\n+++ /work/notes.txt\n@@ -3,3 +3,3 @@\n gamma\n delta\n-epsilon\n+EPSILON\n' }],
     })).toEqual({ add: 1, del: 1 });
+    expect(statsForToolCall('File notes.txt', {
+      acpKind: 'edit',
+      Path: '/work/notes.txt',
+      Edits: [
+        { Target: 'alpha', Replacement: 'ALPHA\nBETA' },
+        { Target: 'old1\nold2', Replacement: 'new1' },
+      ],
+    })).toEqual({ add: 3, del: 3 });
     expect(statsForToolCall('File notes.txt', { acpKind: 'edit', Path: '/work/notes.txt' })).toBeNull();
   });
 

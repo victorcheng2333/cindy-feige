@@ -14,6 +14,7 @@ function render(ui: ReactElement) {
 import { mergeClaudeSubscriptionUsageSnapshot, parseClaudeSdkRateLimitInfo, type ClaudeSubscriptionUsageSnapshot } from '../../../../shared/claudeSubscriptionUsage';
 import type { RateLimitSnapshot } from '@/hooks/useAccountUsage';
 import type { XaiSubscriptionUsageSnapshot } from '../../../../shared/xaiSubscriptionUsage';
+import type { AntigravityQuotaSnapshot } from '../../../../shared/antigravityQuota';
 import type { ClaudeAccountUsageSnapshot } from '@/hooks/useClaudeAccountUsage';
 import { DEFAULT_USAGE_CURRENCY, type RegionalMoney } from '../../../../shared/regionalMoney';
 import type { SessionUsageMoney } from '@/hooks/useSessionUsageMoney';
@@ -47,6 +48,9 @@ const mocks = vi.hoisted(() => ({
   fetchProviderAccountUsage: vi.fn(),
   codexQuotaReadFailed: false,
   codexQuotaRefreshing: false,
+  antigravitySnapshot: null as AntigravityQuotaSnapshot | null,
+  antigravityWaiting: false,
+  requestAntigravitySubscriptionRefresh: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -191,6 +195,14 @@ vi.mock('@/hooks/useXaiSubscriptionUsage', () => ({
   useXaiSubscriptionUsage: (enabled: boolean) => (enabled ? mocks.xaiSnapshot : null),
   requestXaiSubscriptionRefresh: vi.fn(),
 }));
+vi.mock('@/hooks/useAntigravitySubscriptionUsage', () => ({
+  useAntigravitySubscriptionUsage: (enabled: boolean) => ({
+    snapshot: enabled ? mocks.antigravitySnapshot : null,
+    waiting: enabled && mocks.antigravityWaiting,
+  }),
+  requestAntigravitySubscriptionRefresh: (...args: unknown[]) =>
+    mocks.requestAntigravitySubscriptionRefresh(...args),
+}));
 vi.mock('@/hooks/useXaiRateLimit', () => ({ useXaiRateLimit: () => null }));
 vi.mock('../QuotaResetConfetti', () => ({
   QuotaResetConfetti: () => <span data-testid="quota-reset-confetti" />,
@@ -285,6 +297,9 @@ beforeEach(() => {
   mocks.consumeReset.mockReset();
   mocks.codexQuotaReadFailed = false;
   mocks.codexQuotaRefreshing = false;
+  mocks.antigravitySnapshot = null;
+  mocks.antigravityWaiting = false;
+  mocks.requestAntigravitySubscriptionRefresh.mockReset();
   mocks.xaiSnapshot = null;
   mocks.gatewaySnapshot = null;
   mocks.creditSnapshot = null;
@@ -2017,4 +2032,82 @@ it('keeps API token usage for a MiniMax pay-as-you-go connection', async () => {
   expect(screen.getByTestId('task-usage-trigger').textContent).toContain('123.0k');
   const { card } = openCardFromHover();
   expect(within(card).queryByText('providerAccountUsage.minimax.title')).toBeNull();
+});
+
+describe('TodaySpendChip antigravity quota windows', () => {
+  it('shows active model group 5h and weekly reset countdowns with remaining percent on the bottom bar', () => {
+    const now = Date.now();
+    mocks.antigravitySnapshot = {
+      fetchedAtMs: now,
+      windows: [
+        { group: 'Gemini Models', minutes: 10080, remaining: 88.006, resetsAtMs: now + (2 * 24 + 19) * 3_600_000 },
+        { group: 'Gemini Models', minutes: 300, remaining: 95.2217, resetsAtMs: now + 2 * 3_600_000 },
+        { group: 'Claude and GPT models', minutes: 10080, remaining: 59.3696, resetsAtMs: now + 5 * 24 * 3_600_000 },
+        { group: 'Claude and GPT models', minutes: 300, remaining: 33.6385, resetsAtMs: now + 45 * 60_000 },
+      ],
+    };
+    mocks.sessionUsage = {
+      actualMoney: null,
+      estimatedValueMoney: usdMoney(1.61, 'value-estimate'),
+      totalMoney: usdMoney(1.61, 'value-estimate'),
+    };
+    const view = render(
+      <TodaySpendChip
+        vendorKey="antigravity"
+        providerId="antigravity"
+        modelId="gemini-3.1-pro-high"
+        sessionId="session-agy-1"
+      />,
+    );
+    const triggerText = screen.getByTestId('task-usage-trigger').textContent ?? '';
+    expect(triggerText).toContain('2小时 剩余 95.2%');
+    expect(triggerText).toContain('2天 19小时 剩余 88%');
+    expect(triggerText).toContain('本任务价值 $1.61');
+    expect(triggerText.indexOf('2小时 剩余 95.2%')).toBeLessThan(triggerText.indexOf('2天 19小时 剩余 88%'));
+    expect(triggerText).not.toContain('33.6%');
+
+    view.rerender(
+      <TodaySpendChip
+        vendorKey="antigravity"
+        providerId="antigravity"
+        modelId="claude-opus-4-6-thinking"
+        sessionId="session-agy-1"
+      />,
+    );
+    const claudeTriggerText = screen.getByTestId('task-usage-trigger').textContent ?? '';
+    expect(claudeTriggerText).toContain('45分钟 剩余 33.6%');
+    expect(claudeTriggerText).toContain('5天 剩余 59.4%');
+    expect(claudeTriggerText).not.toContain('95.2%');
+  });
+
+  it('refreshes antigravity quota when a window enters reset-pending and keeps token fallback when quota is unavailable', () => {
+    const now = Date.now();
+    mocks.antigravitySnapshot = {
+      fetchedAtMs: now - 60_000,
+      windows: [
+        { group: 'Gemini Models', minutes: 300, remaining: 12, resetsAtMs: now - 5_000 },
+      ],
+    };
+    const view = render(
+      <TodaySpendChip
+        vendorKey="antigravity"
+        providerId="antigravity"
+        modelId="gemini-3.1-pro-high"
+        sessionId="session-agy-2"
+      />,
+    );
+    expect(mocks.requestAntigravitySubscriptionRefresh).toHaveBeenCalledWith(null, 'antigravity', 'session-agy-2');
+
+    mocks.antigravitySnapshot = null;
+    mocks.sessionTokens = 48_500;
+    view.rerender(
+      <TodaySpendChip
+        vendorKey="antigravity"
+        providerId="antigravity"
+        modelId="gemini-3.1-pro-high"
+        sessionId="session-agy-2"
+      />,
+    );
+    expect(screen.getByTestId('task-usage-trigger').textContent).toContain('48.5k');
+  });
 });

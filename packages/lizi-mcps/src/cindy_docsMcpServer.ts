@@ -122,6 +122,8 @@ function getSharedDocsBundle(deps: DocsMcpDeps): SharedDocsBundle {
   return bundle;
 }
 
+const READ_ONLY_DOCS_TOOLS: ReadonlySet<string> = new Set(['read_sheet', 'inspect_pdf']);
+
 function registerTopLevelTools(
   server: McpServer,
   shared: SharedDocsBundle,
@@ -134,6 +136,9 @@ function registerTopLevelTools(
       {
         description: entry.description,
         inputSchema: entry.schema,
+        ...(READ_ONLY_DOCS_TOOLS.has(entry.name)
+          ? { annotations: { readOnlyHint: true, destructiveHint: false } }
+          : {}),
       },
       async (args: Record<string, unknown>) => {
         const result = await runWithDocsSessionContext(sessionCtx, () => shared.registry.call(entry.name, args));

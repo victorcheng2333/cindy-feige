@@ -52,6 +52,7 @@ function registerListToolsEntry(server: McpServer, getRegistry: () => SshToolReg
         .optional()
         .describe('工具类目。不传时返回所有类目概览。'),
     },
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async ({ category, name }) => {
       if (name) {
         const tool = getRegistry().get(name);

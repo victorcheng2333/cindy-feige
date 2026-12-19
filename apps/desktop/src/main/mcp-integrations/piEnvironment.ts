@@ -292,6 +292,7 @@ async function getPiExtraSpawnConfig(
     vendorOptions,
     mcpCallerKind: sessionCtx?.mcpCallerKind ?? 'unknown',
     mcpCallerAttested: sessionCtx?.mcpCallerAttested === true,
+    ...(sessionCtx?.antigravityNativeLazyMcp ? { antigravityNativeLazyMcp: true } : {}),
   };
   let instanceTokens = activeInstanceTokens.get(bridge);
   if (!instanceTokens) {

@@ -243,6 +243,7 @@ export {
 export {
   AntigravityAgent,
   ANTIGRAVITY_CAPABILITIES,
+  agySupportsNativeLazyMcp,
   isAntigravityPermissionMode,
   probeAntigravityCatalog,
   type AntigravityAgentDeps,

@@ -25,7 +25,7 @@ interface ToolState extends AcpToolCallFields {
   fileChanges?: AcpFileChange[];
 }
 
-interface AcpFileChange {
+export interface AcpFileChange {
   path: string;
   kind: { type: 'add' | 'update' };
   diff: string;
@@ -68,7 +68,7 @@ function boundedFilePatch(path: string, oldText: string, newText: string): strin
   return createTwoFilesPatch(path, path, oldText, newText, undefined, undefined, limits);
 }
 
-function completedEditChanges(content: readonly unknown[] | undefined): AcpFileChange[] | undefined {
+export function extractAcpEditChanges(content: readonly unknown[] | undefined): AcpFileChange[] | undefined {
   const changes: AcpFileChange[] = [];
   let size = 0;
   let patchChars = 0;
@@ -462,6 +462,9 @@ export class AcpUpdateTranslator {
     this.suppressedPlanToolIds.clear();
     this.awaitingSubagentLaunch = false;
     this.awaitingOtherAsyncLaunch = false;
+    const planOwner = this.planId?.startsWith('plan:')
+      ? { acpPlanTurnId: this.planId.slice('plan:'.length) }
+      : {};
     this.planId = undefined;
     this.lastPlanSignature = undefined;
     const result = this.lastText;
@@ -479,6 +482,7 @@ export class AcpUpdateTranslator {
             : {}),
           ...(outcome.usage ? { usage: outcome.usage } : {}),
           ...(outcome.reason === 'output-limit' && result ? { result } : {}),
+          ...planOwner,
         },
       });
       return events;
@@ -492,6 +496,7 @@ export class AcpUpdateTranslator {
         stopReason: outcome.stopReason,
         ...(outcome.usage ? { usage: outcome.usage } : {}),
         ...(outcome.contextSnapshot ? { contextSnapshot: outcome.contextSnapshot } : {}),
+        ...planOwner,
       },
     });
     return events;
@@ -501,7 +506,7 @@ export class AcpUpdateTranslator {
     const signature = JSON.stringify(plan);
     if (signature === this.lastPlanSignature) return;
     this.lastPlanSignature = signature;
-    this.planId ??= `${this.options.blockIdPrefix}-plan-${++this.planSeq}`;
+    this.planId ??= `plan:${this.options.blockIdPrefix}-plan-${++this.planSeq}`;
     events.push({ type: 'tool_use', data: {
       toolUseId: this.planId, toolName: 'update_plan', runtimeActivity: 'snapshot', input: { plan },
     } });
@@ -551,7 +556,7 @@ export class AcpUpdateTranslator {
       }
     }
     if (!tool.settled && tool.status === 'completed' && tool.kind === 'edit' && !tool.fileChanges) {
-      const changes = completedEditChanges(tool.content);
+      const changes = extractAcpEditChanges(tool.content);
       if (changes) {
         tool.fileChanges = changes;
         this.emitToolUse(tool, events, true);

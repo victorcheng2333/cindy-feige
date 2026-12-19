@@ -1,4 +1,11 @@
-import { useAntigravitySubscriptionUsage } from '@/hooks/useAntigravitySubscriptionUsage';
+import {
+  requestAntigravitySubscriptionRefresh,
+  useAntigravitySubscriptionUsage,
+} from '@/hooks/useAntigravitySubscriptionUsage';
+import {
+  selectAntigravityQuotaWindowsForModel,
+  type AntigravityQuotaSnapshot,
+} from '../../../shared/antigravityQuota';
 import { useMoneyDisplayPreferences } from '@/lib/moneyDisplayPreferences';
 import { isMiniMaxPlanProvider } from '../../../shared/minimaxPlanUsage';
 import { currentCopilotUsage, isCopilotUsageProvider } from '../../../shared/copilotUsage';
@@ -560,6 +567,44 @@ function getZhipuChipWindows(
   };
   push('zhipu-5h', snapshot.fiveHour, '5h', FIVE_HOUR_WINDOW_MINUTES);
   push('zhipu-weekly', snapshot.weekly, t('quotaCard.weeklyLabel'), WEEKLY_WINDOW_MINUTES);
+  return windows;
+}
+
+function getAntigravityChipWindows(
+  snapshot: AntigravityQuotaSnapshot | null,
+  modelId: string | null | undefined,
+  t: TFunction,
+  nowMs: number,
+): ChipWindowSegment[] {
+  if (!snapshot?.windows.length) return [];
+  const selected = selectAntigravityQuotaWindowsForModel(snapshot.windows, modelId)
+    .filter(row => row.resetsAtMs === null || row.resetsAtMs > nowMs || isResetPending(row.resetsAtMs, nowMs))
+    .sort((a, b) => a.minutes - b.minutes);
+  const seenMinutes = new Set<number>();
+  const windows: ChipWindowSegment[] = [];
+  for (const row of selected) {
+    if (seenMinutes.has(row.minutes)) continue;
+    seenMinutes.add(row.minutes);
+    const resetsAtMs =
+      typeof row.resetsAtMs === 'number' && Number.isFinite(row.resetsAtMs) && row.resetsAtMs > 0
+        ? row.resetsAtMs
+        : null;
+    const countdown = formatCompactTimeUntilReset(
+      resetsAtMs !== null ? resetsAtMs / 1000 : null,
+      nowMs,
+      t,
+      row.minutes,
+    );
+    const remainingPercent = clampPercent(row.remaining);
+    windows.push({
+      key: `antigravity:${row.group}:${row.minutes}`,
+      label: countdown ?? (row.minutes === FIVE_HOUR_WINDOW_MINUTES ? '5h' : t('quotaCard.weeklyLabel')),
+      remainingPercent,
+      resetsAtMs,
+      resetPending: isResetPending(resetsAtMs, nowMs),
+      level: quotaLevelFromRemaining(remainingPercent),
+    });
+  }
   return windows;
 }
 
@@ -1173,7 +1218,7 @@ export function TodaySpendChip({
   const [quotaPopoverOpen, setQuotaPopoverOpen] = React.useState(false);
   const showsAntigravityQuota = vendorKey === 'antigravity' && !remoteHostId && !accountUnreadable;
   const antigravityQuota = useAntigravitySubscriptionUsage(
-    quotaPopoverOpen && showsAntigravityQuota,
+    showsAntigravityQuota,
     accountDeviceId,
     providerId,
     sessionId,
@@ -1645,7 +1690,9 @@ export function TodaySpendChip({
               t,
               windowLabelNowMs,
             )
-          : [];
+          : showsAntigravityQuota
+            ? getAntigravityChipWindows(antigravityQuota.snapshot, modelId, t, windowLabelNowMs)
+            : [];
   const windowSlotA = chipWindows[0] ?? null;
   const windowSlotB = chipWindows[1] ?? null;
   const windowSlotC = chipWindows[2] ?? null;
@@ -1699,13 +1746,17 @@ export function TodaySpendChip({
         ? 'openai'
         : usesXaiQuotaForm
           ? 'xai'
-          : 'anthropic'),
+          : showsAntigravityQuota
+            ? 'antigravity'
+            : 'anthropic'),
   ]);
   const quotaSnapshotUpdatedAt = usesCodexQuotaForm
     ? accountUsage?.updatedAt
     : usesXaiQuotaForm
       ? xaiSubscriptionUsage?.updatedAt
-      : claudeSubscriptionUsage?.updatedAt;
+      : showsAntigravityQuota
+        ? antigravityQuota.snapshot?.fetchedAtMs
+        : claudeSubscriptionUsage?.updatedAt;
   const [confettiBurst, setConfettiBurst] = React.useState<{
     nonce: number;
     anchor: HTMLElement;
@@ -1756,6 +1807,7 @@ export function TodaySpendChip({
       && !usesOpenCodeGoForm
       && !usesBailianPersonalForm
       && !usesBailianCodingForm
+      && !showsAntigravityQuota
       && !quotaPopoverOpen
       && mixedRecoveryAtMs === null
     ) {
@@ -1780,6 +1832,7 @@ export function TodaySpendChip({
     usesOpenCodeGoForm,
     usesBailianPersonalForm,
     usesBailianCodingForm,
+    showsAntigravityQuota,
     quotaPopoverOpen,
     mixedRecoveryAtMs,
     windowLabelNowMs,
@@ -1813,6 +1866,8 @@ export function TodaySpendChip({
       } else if (!isDeviceLinkRemote) {
         requestClaudeSubscriptionRefresh(providerId ?? 'anthropic');
       }
+    } else if (showsAntigravityQuota) {
+      requestAntigravitySubscriptionRefresh(accountDeviceId, providerId, sessionId);
     }
   }, [
     hasPendingResetWindow,
@@ -1824,9 +1879,11 @@ export function TodaySpendChip({
     accountDeviceId,
     usesCodexQuotaForm,
     usesXaiQuotaForm,
+    showsAntigravityQuota,
     hasPerProviderUsageReader,
     readsTaskAccountUsage,
     providerId,
+    sessionId,
     windowLabelNowMs,
   ]);
 
@@ -1839,6 +1896,7 @@ export function TodaySpendChip({
     !accountUnreadable &&
     (isDeviceLinkRemoteClaudeSubscription ||
       usesOpenCodeGoForm ||
+      showsAntigravityQuota ||
       (isDeviceLinkRemote &&
         (hasCodexApiKey || usesCodexQuotaForm || usesXaiQuotaForm || isDeviceLinkRemoteGateway)));
   let apiKeyLabel: React.ReactNode = null;
@@ -1859,7 +1917,13 @@ export function TodaySpendChip({
       ) : (
         <span className="tabular-nums opacity-60">{DEFAULT_MONEY_SYMBOL}</span>
       );
-  } else if (usesCodexQuotaForm || usesXaiQuotaForm || isClaudeSubscription || usesProviderAccountUsageForm) {
+  } else if (
+    usesCodexQuotaForm ||
+    usesXaiQuotaForm ||
+    isClaudeSubscription ||
+    usesProviderAccountUsageForm ||
+    showsAntigravityQuota
+  ) {
     const deepSeekBalanceSegment = usesDeepSeekAccountForm
       ? formatDeepSeekBalanceSegment(providerAccountSnapshot, t, formatterLocale)
       : null;
@@ -1882,7 +1946,7 @@ export function TodaySpendChip({
     }
     if (sessionSegment) chipSegments.push(sessionSegment);
     const codexQuotaTokenFallback =
-      codexFamilyQuotaForm &&
+      (codexFamilyQuotaForm || showsAntigravityQuota) &&
       chipSegments.length === 0 &&
       hasPositiveSessionTokens(sessionTokens);
     if (codexQuotaTokenFallback) {
@@ -1912,7 +1976,7 @@ export function TodaySpendChip({
       ) : (
         <span className="tabular-nums opacity-60">{DEFAULT_MONEY_SYMBOL}</span>
       );
-    if (!remoteHostId) {
+    if (!remoteHostId && !showsAntigravityQuota) {
       account = usesCopilotUsageForm
         ? buildCopilotUsageCard(providerAccountSnapshot?.kind === 'copilot-quota' ? providerAccountSnapshot : null, t, windowLabelNowMs, formatterLocale)
         : usesQianfanPersonalForm
