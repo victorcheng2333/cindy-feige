@@ -77,6 +77,15 @@
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status,subscriptions}){
     let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',rows=[];
     const access=new Map();
+    let expandedSources=false;
+    const sourceToggle=el('button','mp-configure mp-sources');
+    sourceToggle.type='button';
+    sourceToggle.onclick=()=>{
+      expandedSources=!expandedSources;
+      closeFlyout();draw();place(false);
+      sourceToggle.focus({preventScroll:true});
+      list.scrollTop=0;scrollToSelected();
+    };
     const providerByRow=new WeakMap();
     function showSubscriptions(){
       if(!subscriptions)return;
@@ -138,6 +147,8 @@
       bar=el('div','mp-engines');bar.setAttribute('role','tablist');bar.setAttribute('aria-label',copy.engine);
       list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
       footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
+      expandedSources=false;
+      footer.append(sourceToggle);
       inner.append(bar,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
       paintTrigger();draw();place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
@@ -225,7 +236,7 @@
       const onTab=bar.contains(focus),onList=list.contains(focus);
       const d=data(),available=engines();
       if(!available.includes(engine))engine=available[0]||'cc';
-      drawBar();list.replaceChildren();glide=glideRow=null;
+      drawBar();list.replaceChildren();glide=glideRow=null;sourceToggle.hidden=true;
       if(d.state==='loading'){const n=el('div','mp-empty');n.append(el('span','mp-spinner'),el('span',undefined,copy.loading));list.append(n);return;}
       if(d.state==='failed'&&d.error==='INVALID_OPERATION'){list.append(el('div','mp-empty',copy.updateCindy));return;}
       if(d.state==='failed'){const n=el('div','mp-empty',copy.failed+' '),b=el('button','mp-link',copy.retry);b.type='button';b.onclick=()=>status.reload();n.append(b);list.append(n);return;}
@@ -247,14 +258,37 @@
       }
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
       // Like the Mac picker: no separate computer heading, each group names its provider and, on the right, its computer.
-      const group=items=>{
+      const group=(items,title,sourceLabels)=>{
         if(list.querySelector('.mp-row'))list.append(el('div','mp-divider'));
-        const first=items[0],h=el('div','mp-section');h.append(el('span','mp-section-title',first.remote?first.remote.provider:(first.provider||first.providerId)));
+        const first=items[0],h=el('div','mp-section');h.append(el('span','mp-section-title',title||(first.remote?first.remote.provider:(first.provider||first.providerId))));
+        if(title&&!sourceLabels)h.title=first.providerId;
         if(first.remote)h.append(el('span','mp-section-device',first.remote.device));
-        list.append(h);for(const row of items)list.append(rowEl(row));
+        list.append(h);for(const row of items)list.append(rowEl(row,{source:sourceLabels?.get(row.providerId)}));
       };
-      byProvider(shown.filter(r=>!r.remote)).forEach(group);
-      byProvider(shown.filter(r=>r.remote)).forEach(group);
+      const local=shown.filter(r=>!r.remote);
+      const builtin=engine==='antigravity'?local.filter(r=>/^antigravity(?:-[a-z0-9]{8})?$/.test(r.providerId)):[];
+      if(builtin.length){
+        const sources=byProvider(builtin),names=new Map(),unique=new Map();
+        const zh=getLocale()==='zh-CN';
+        let number=0;
+        for(const items of sources){
+          const {providerId,provider}=items[0];
+          const label=provider&&provider!==providerId&&provider!=='Agy'?provider:null;
+          names.set(providerId,providerId==='antigravity'?'Agy':label||(zh?'来源 ':'Source ')+(++number));
+        }
+        for(const row of builtin){
+          const prior=unique.get(row.modelId);
+          if(!prior||isPicked(row)||!isPicked(prior)&&row.providerId==='antigravity')unique.set(row.modelId,row);
+        }
+        sourceToggle.hidden=unique.size===builtin.length;
+        sourceToggle.textContent=expandedSources?(zh?'合并同名型号':'Group by model'):(zh?'按来源显示':'Show sources')+' · '+sources.length;
+        sourceToggle.setAttribute('aria-expanded',String(expandedSources));
+        if(expandedSources||sourceToggle.hidden){
+          for(const items of sources)group(items,names.get(items[0].providerId));
+        }else group([...unique.values()],'Agy',names);
+      }
+      byProvider(local.filter(r=>!builtin.includes(r))).forEach(items=>group(items));
+      byProvider(shown.filter(r=>r.remote)).forEach(items=>group(items));
       if(d.partial||d.moreUnavailable){
         const zh=getLocale()==='zh-CN';
         const note=el('div','mp-more');note.setAttribute('role','status');
@@ -326,6 +360,9 @@
       r.dataset.description=r.getAttribute('aria-label');providerByRow.set(r,row.providerId);
       const line=el('div','mp-line'),icon=el('span','mp-icon');icon.append(modelMark(row,13));
       const name=el('span','mp-name',row.name);name.title=row.name;line.append(icon,name);
+      if(opts.source&&row.providerId!=='antigravity'){
+        const source=el('span','mp-row-device',opts.source);source.title=row.providerId;line.append(source);
+      }
       if(kind!=='model'&&row.remote)line.append(el('span','mp-row-device',row.remote.device));
       if(effort){const t=el('span','mp-effort',effortText(effort));t.title=copy.efforts[effort]||effort;line.append(t);}
       if(cfg.fast){const z=el('span','mp-fast');z.append(lucide('zap',12,{fill:true,stroke:1.5}));line.append(z);}

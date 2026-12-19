@@ -355,7 +355,7 @@
       const said=n.error==='TASK_TRANSLATION_ERROR'?copy.chatFailed:U.error(n.error,locale);
       const code=said===U.error('UNKNOWN_ERROR',locale)&&!n.detail?(locale==='zh-CN'?'（错误码：':' (Code: ')+U.errorDetail(n.error)+(locale==='zh-CN'?'）':')'):'';
       const shownInline=chat.messages.at(-1)?.failed===n.error&&
-        (n.error==='TASK_PERMISSION_EXCEEDED'||(!n.detail&&!code&&n.error!=='TASK_TRANSLATION_ERROR'));
+        (n.error==='TASK_PERMISSION_EXCEEDED'||n.error==='TASK_TRANSLATION_ERROR'||!n.detail&&!code);
       setStatus(shownInline?'':said+code+(n.detail?(locale==='zh-CN'?'（详情：':' (Details: ')+n.detail+(locale==='zh-CN'?'）':')'):''),true);
     }
     else if(n?.key)setStatus(copy[n.key]||'',false);
@@ -1052,7 +1052,9 @@
         }
       }else if(item.failed){
         meta.append(el('span','tag failed',copy.unfinished));
-        const error=el('div','turn-error',U.error(item.failed,locale));
+        const detail=last&&chat.notice?.error===item.failed?chat.notice.detail:null;
+        const error=el('div','turn-error',item.failed==='TASK_TRANSLATION_ERROR'?
+          copy.chatFailed+(detail?' '+detail:''):U.error(item.failed,locale));
         error.setAttribute('role','status');p.append(error);
         if(last){const go=el('button','turn-resume',copy.resume);go.type='button';go.disabled=!ready;go.onclick=()=>{if(!guardModel())return;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'ask',chatId:chat.id,question:copy.resumeAsk,resume:true,...(model?{route:model}:{}),modelName});};meta.append(go);}
       }

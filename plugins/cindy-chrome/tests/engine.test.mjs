@@ -32,6 +32,52 @@ function fakeHost({runMs=200}={}){
 const mkStore=init=>{const s={value:init,saves:0};return {s,load:async()=>s.value===undefined?undefined:JSON.parse(JSON.stringify(s.value)),save:async v=>{s.saves++;await new Promise(r=>setTimeout(r,5));s.value=v;}};};
 const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
 
+{
+  await import(P+'/extension/learning-core.js');
+  const h=fakeHost({runMs:0}),store=mkStore(),created=[],switched=[],sent=[];
+  const project='/work/reports';
+  let rejectSwitch=false,wrongModel=false;
+  const tasks={...h.tasks,
+    capabilities:async()=>({...(await h.tasks.capabilities()),imProjects:true,imProjectOverrides:true}),
+    confirmImPermission:async()=>({granted:true,grant:'approved'}),
+    create:async a=>{
+      created.push(a);
+      if(a.imOverride?.route?.agentKind==='antigravity')throw Error('Invalid task request');
+      if(a.imOverride?.permissionMode==='bypassPermissions'&&!a.imOverride.permissionGrant)throw Object.assign(Error('Confirm'),{code:'CONFIRMATION_REQUIRED'});
+      return h.tasks.create({...a,permissionMode:a.imOverride?.permissionMode});
+    },
+    setModel:async a=>{
+      if(rejectSwitch)throw Object.assign(Error('Unavailable'),{code:'ROUTE_UNAVAILABLE'});
+      switched.push(a);
+      const task=await h.tasks.get(a);
+      return {status:'applied',task:{...task,resolvedConfig:wrongModel?{...a.route,model:'other'}:a.route}};
+    },
+    send:async a=>{sent.push({id:a.taskId,model:switched.at(-1)?.route});return h.tasks.send(a);},
+  };
+  const chat=createTranslationTask({tasks,load:store.load,save:store.save,kind:'chat',...opts});
+  const route={agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-neon',effort:'high',fastMode:false};
+  const ask=(scope,extra={})=>chat({scope,project,route,source:{url:'',title:''},purpose:'webpage-chat',question:'q',prompt:'q',...extra});
+  const first=await ask('agy-project');
+  assert.equal(created[0].imProject,project);
+  assert.deepEqual(created[0].imOverride,{permissionMode:'auto'});
+  assert.deepEqual(sent,[{id:first.taskId,model:route}]);
+  assert.equal((await ask('agy-project')).taskId,first.taskId);
+  assert.equal(created.length,1);
+  const separate={...route,providerId:'antigravity-abcdefgh'};
+  await ask('agy-full',{route:separate,fullAccess:true});
+  assert.deepEqual(created.at(-1).imOverride,{permissionMode:'bypassPermissions',permissionGrant:'approved'});
+  assert.deepEqual(sent.at(-1).model,separate);
+  rejectSwitch=true;
+  await assert.rejects(ask('unavailable'),/ROUTE_UNAVAILABLE/);
+  rejectSwitch=false;wrongModel=true;
+  await assert.rejects(ask('wrong-model'),/TASK_MODEL_CHANGED/);
+  assert.equal(sent.length,3);
+  wrongModel=false;
+  const other={...route,agentKind:'cc',providerId:'anthropic',model:'sonnet'};
+  await ask('other',{route:other});
+  assert.deepEqual(created.at(-1).imOverride.route,other);
+}
+
 // 1. three lanes of one page run in parallel; same lane runs in order
 {
   const h=fakeHost({runMs:300}),st=mkStore();

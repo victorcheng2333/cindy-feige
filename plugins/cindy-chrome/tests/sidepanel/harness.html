@@ -50,6 +50,7 @@ const service=CindyChatService.create({
       if(r.instruction==='Batched page activity')return;
       // A question with WORK in it makes the fake agent call tools and stop for the user's OK.
       // ASKS: the fake agent stops on a command, then on a question, and finishes once both are answered.
+      if(r.instruction==='Rejected request'){resolve({ok:false,error:'TASK_TRANSLATION_ERROR',detail:'Invalid task request'});return;}
       if(r.instruction?.includes('BREAKS')){setTimeout(()=>resolve({ok:false,error:'WEIRD_FAILURE'}),50);return;}
       if(r.instruction?.includes('ASKS')){
         const ref1='1'.repeat(32),ref2='2'.repeat(32);
@@ -187,7 +188,18 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('starts on the model used last in Cindy',$('model').textContent.includes('Sonnet 5.5'),$('model').textContent);
     check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
     check('the page goes with questions without a page chip above the box',!d().querySelector('.chip')&&$('context').hidden&&$('question').placeholder.includes('网页'),d().getElementById('context').textContent);
-    check('an empty box keeps its resting height however narrow the panel was when it opened',(()=>{const q=$('question');const before=q.offsetHeight;f.style.width='24px';q.dispatchEvent(new Event('input'));const narrow=q.style.height;f.style.width='400px';return before<=60&&(narrow===''||narrow==='auto');})(),$('question').style.height+' '+$('question').offsetHeight);
+    check('an empty box keeps its single line however narrow the panel was when it opened',(()=>{const q=$('question');const before=q.offsetHeight;f.style.width='24px';q.dispatchEvent(new Event('input'));const narrow=q.style.height;f.style.width='400px';return before>=21&&before<=24&&(narrow===''||narrow==='auto');})(),$('question').style.height+' '+$('question').offsetHeight);
+    {
+      const input=$('question'),rest=$('composer').offsetHeight;
+      await type(f,'继续聊');
+      check('a short question leaves room for the reply',rest<80&&$('composer').offsetHeight===rest,rest);
+      await type(f,'第一行\n第二行\n第三行');
+      check('new lines grow the composer',input.offsetHeight>=65&&$('composer').offsetHeight>=rest+42,input.offsetHeight);
+      await type(f,'长文本'.repeat(120));
+      check('wrapped text stops growing at the limit and scrolls',input.offsetHeight===132&&input.scrollHeight>input.offsetHeight,input.offsetHeight);
+      await type(f,'');
+      check('clearing the draft restores a single line',$('composer').offsetHeight===rest,input.offsetHeight);
+    }
     check('the empty panel identifies the page that will go with the question',d().querySelector('.empty-lead')?.textContent===tabs[1].title);
     check('privacy note only in the empty state, not under the box',!!d().querySelector('.empty .privacy')&&!d().querySelector('footer .privacy'),'');
     await submit(f,'What is page A about?');
@@ -622,6 +634,10 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // A failure nothing names still shows its code.
     await submit(f,'This BREAKS');await until(()=>$('status').textContent.includes('错误码'));
     check('an unnamed failure shows its code',$('status').textContent.includes('（错误码：WEIRD_FAILURE）'),$('status').textContent);
+    await submit(f,'Rejected request');
+    await until(()=>d().querySelector('.turn-error:last-of-type')&&$('messages').textContent.includes('Invalid task request'));
+    const rejected=[...d().querySelectorAll('.turn-error')].at(-1)?.textContent||'';
+    check('chat failures are shown once in the right conversation',rejected.includes('Invalid task request')&&!rejected.includes('翻译')&&!$('status').textContent.includes('Invalid task request'),rejected);
     await type(f,'');
     // A picture pasted into the box goes with the next question as the user's own image.
     const removeShots=async()=>{while(d().querySelector('.chip.shot .chip-close')){d().querySelector('.chip.shot .chip-close').click();await wait(60);}};

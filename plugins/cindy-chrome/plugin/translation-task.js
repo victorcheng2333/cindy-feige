@@ -585,7 +585,8 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   async function createInProject(plain,wanted,project,route,caps,progress){
     if(caps.imProjects!==true||caps.imProjectOverrides!==true||typeof tasks.confirmImPermission!=='function')fail('UPDATE_CINDY');
     const {isolatedWorkspace:_isolated,...rest}=plain,base={...rest,imProject:project};
-    const make=(permissionMode,grant)=>tasks.create({...base,imOverride:{...(route?{route}:{}),...(permissionMode?{permissionMode}:{}),...(grant?{permissionGrant:grant}:{})}});
+    const initialRoute=route?.agentKind==='antigravity'?null:route;
+    const make=(permissionMode,grant)=>tasks.create({...base,imOverride:{...(initialRoute?{route:initialRoute}:{}),...(permissionMode?{permissionMode}:{}),...(grant?{permissionGrant:grant}:{})}});
     const why=e=>String(e?.code||'')+' '+String(e?.message||'');
     const known=e=>{
       if(/PROJECT_UNAVAILABLE|PROJECT_MISMATCH/.test(why(e)))fail('PROJECT_UNAVAILABLE');
@@ -795,6 +796,11 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     const next=result?.task;
     if(next?.taskId!==task.taskId||!Number.isSafeInteger(next.revision))fail('TASK_BINDING_INVALID');
     if(next.status!=='active')fail('TASK_BUSY');
+    if(chosen?.agentKind==='antigravity'){
+      const accepted=visibleTaskModel(next);
+      if(!accepted||accepted.agentKind!==chosen.agentKind||accepted.providerId!==chosen.providerId||
+        accepted.model!==chosen.model||accepted.fastMode!==false||chosen.effort&&accepted.effort!==chosen.effort)fail('TASK_MODEL_CHANGED');
+    }
     if(key)entry.modelSet={key,revision:next.revision};else delete entry.modelSet;
     return next;
   }

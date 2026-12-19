@@ -136,7 +136,8 @@ footer{flex:none;padding:0 12px 10px}
 .mp-star.filled{color:var(--sp-star)}
 .mp-customize:hover{color:var(--sp-secondary)}
 .monogram{display:grid;place-items:center;width:15px;height:15px;border:1px solid currentColor;border-radius:4px;font-size:10px;font-weight:600;line-height:1}
-.mp-footer{flex:none;padding:9px 14px;border-top:1px solid var(--sp-border)}
+.mp-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;padding:9px 14px;border-top:1px solid var(--sp-border)}
+.mp-sources[hidden]{display:none}
 .mp-configure{display:flex;align-items:center;gap:6px;color:var(--sp-secondary);font-size:13px;line-height:18px}
 .mp-configure:hover{color:var(--sp-text)}
 .mp-link{color:inherit;text-decoration:underline;text-underline-offset:3px}
@@ -272,7 +273,7 @@ footer{flex:none;padding:0 12px 10px}
 .empty .privacy{margin:0;color:var(--sp-tertiary);font-size:12px;line-height:18px}
 
 /* Composer: context chips, the box, then the model on the left and send on the right. */
-.composer{position:relative;display:flex;flex-direction:column;gap:6px;min-height:86px;background:var(--sp-composer-bg);border:1px solid var(--sp-border);border-radius:12px;padding:10px 10px 6px;transition:border-color .15s}
+.composer{position:relative;display:flex;flex-direction:column;gap:4px;background:var(--sp-composer-bg);border:1px solid var(--sp-border);border-radius:12px;padding:8px 10px 5px;transition:border-color .15s}
 .composer:focus-within{border-color:var(--sp-border-focus)}
 .turn.editing>:is(.message,.turn-actions){display:none}
 .turn-edit{width:100%;gap:8px;padding-bottom:10px}
@@ -327,7 +328,7 @@ footer{flex:none;padding:0 12px 10px}
 .chip-close{display:grid;place-items:center;flex:none;width:20px;height:20px;margin-left:auto;border-radius:6px;color:var(--sp-tertiary)}
 .chip-close:hover{background:var(--sp-hover);color:var(--sp-text)}
 textarea{display:block;flex:1;width:100%;min-height:44px;max-height:186px;resize:none;overflow-y:auto;border:0;outline:0;background:transparent;color:var(--sp-text);font:inherit;font-size:15px;line-height:1.467;padding:0 4px}
-#question{flex:none;max-height:132px;scrollbar-width:thin}
+#question{flex:none;min-height:1lh;max-height:132px;scrollbar-width:thin}
 @supports(field-sizing:content){#question{field-sizing:content}}
 #question{color:var(--sp-composer-text)}
 textarea::placeholder{color:var(--sp-placeholder)}
