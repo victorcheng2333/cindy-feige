@@ -44,7 +44,10 @@
     if(agent==='cc')path(s,m.claudeCode||'',{'fill-rule':'evenodd'});
     else if(agent==='codex'){const g=document.createElementNS(NS,'g');g.setAttribute('transform','translate(12 12) scale(1.1) translate(-12 -12)');path(g,(m.codexOutline||'')+'z',{fill:'none',stroke:'currentColor','stroke-width':2,'stroke-linejoin':'round'});path(g,m.codexGlyphs||'',{stroke:'currentColor','stroke-width':.5,'stroke-linejoin':'round'});s.append(g);}
     else if(agent==='pi')path(s,'M3 7h18M9 7 7 20M16 7v10q0 3 4 2',{fill:'none',stroke:'currentColor','stroke-width':2.5,'stroke-linecap':'round'});
-    else if(agent==='antigravity')for(const d of ['M4 19 12 4l8 15','M7.6 13.2h8.8'])path(s,d,{fill:'none',stroke:'currentColor','stroke-width':2.2,'stroke-linecap':'round','stroke-linejoin':'round'});
+    else if(agent==='antigravity'){
+      s.setAttribute('viewBox','14 14 152 152');
+      path(s,'M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z');
+    }
     else{const c=document.createElementNS(NS,'circle');c.setAttribute('cx','12');c.setAttribute('cy','12');c.setAttribute('r','4');c.setAttribute('fill','currentColor');s.append(c);}
     return s;
   }
@@ -57,12 +60,23 @@
   const formatContext=t=>t>=1e6?`${Number.isInteger(t/1e6)?t/1e6:Number((t/1e6).toFixed(1))}M`:t>=1000?`${Number.isInteger(t/1000)?t/1000:Number((t/1000).toFixed(0))}K`:String(t);
 
   // ---- Catalog: one row per provider+model, engines as candidates ----
+  function displayName(model){
+    const id=model.route.model,name=model.name||id;
+    if(model.route.agentKind!=='antigravity'||name!==id)return name;
+    if(id==='gemini-4-neon')return 'Gemini Neon';
+    if(id==='gemini-helium')return 'Gemini Helium';
+    if(id==='gemini-pro-orchestrator-neon')return 'Orchestrator (Neon)';
+    if(id==='gemini-pro-orchestrator')return 'Orchestrator';
+    const claude=/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/.exec(id);
+    if(claude)return 'Claude '+claude[1][0].toUpperCase()+claude[1].slice(1)+' '+claude[2]+'.'+claude[3];
+    return name;
+  }
   function catalog(list){
     const rows=new Map();
     for(const m of list||[]){
       const key=m.route.providerId+'\n'+m.route.model;
       let row=rows.get(key);
-      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:m.name,provider:m.provider,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
+      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:displayName(m),provider:m.provider,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
       row.visible||=m.visible!==false;
       if(HIDDEN_ENGINES.has(m.route.agentKind))continue;
       row.engines.push({agent:m.route.agentKind,efforts:(m.efforts||[]).filter(e=>EFFORT_ORDER.includes(e)).sort((a,b)=>EFFORT_ORDER.indexOf(a)-EFFORT_ORDER.indexOf(b)),defaultEffort:m.defaultEffort||m.route.effort||'',supportsFastMode:m.supportsFastMode===true,route:m.route});
@@ -78,13 +92,13 @@
     let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',rows=[];
     const access=new Map();
     let expandedSources=false;
-    const sourceToggle=el('button','mp-configure mp-sources');
+    const sourceToggle=el('button','mp-sources');
     sourceToggle.type='button';
     sourceToggle.onclick=()=>{
       expandedSources=!expandedSources;
       closeFlyout();draw();place(false);
       sourceToggle.focus({preventScroll:true});
-      list.scrollTop=0;scrollToSelected();
+      list.scrollTop=0;
     };
     const providerByRow=new WeakMap();
     function showSubscriptions(){
@@ -148,7 +162,6 @@
       list=el('div','mp-list');list.setAttribute('role','listbox');list.setAttribute('aria-label',copy.list);
       footer=el('div','mp-footer');const cfg=el('button','mp-configure');cfg.type='button';cfg.append(lucide('plus',14),el('span',undefined,copy.configure));cfg.onclick=()=>{close();configure();};footer.append(cfg);
       expandedSources=false;
-      footer.append(sourceToggle);
       inner.append(bar,list,footer);panel.append(inner);host.append(panel);document.body.append(host);
       paintTrigger();draw();place(true);
       document.addEventListener('pointerdown',outside,true);document.addEventListener('focusin',outside,true);document.addEventListener('keydown',keys,true);window.addEventListener('resize',close);
@@ -258,34 +271,35 @@
       }
       const byProvider=items=>{const m=new Map();for(const r of items){if(!m.has(r.providerId))m.set(r.providerId,[]);m.get(r.providerId).push(r);}return [...m.values()];};
       // Like the Mac picker: no separate computer heading, each group names its provider and, on the right, its computer.
-      const group=(items,title,sourceLabels)=>{
+      const group=(items,title,switcher=false)=>{
         if(list.querySelector('.mp-row'))list.append(el('div','mp-divider'));
-        const first=items[0],h=el('div','mp-section');h.append(el('span','mp-section-title',title||(first.remote?first.remote.provider:(first.provider||first.providerId))));
-        if(title&&!sourceLabels)h.title=first.providerId;
+        const first=items[0],h=el('div','mp-section');
+        const name=el('span','mp-section-title',title||(first.remote?first.remote.provider:(first.provider||first.providerId)));
+        if(switcher){
+          sourceToggle.replaceChildren(name,lucide('down',13));
+          sourceToggle.hidden=false;
+          sourceToggle.setAttribute('aria-expanded',String(expandedSources));
+          sourceToggle.title=expandedSources?(getLocale()==='zh-CN'?'只看当前账号':'Show current account'):(getLocale()==='zh-CN'?'查看其他账号':'Show other accounts');
+          h.append(sourceToggle);
+        }else h.append(name);
         if(first.remote)h.append(el('span','mp-section-device',first.remote.device));
-        list.append(h);for(const row of items)list.append(rowEl(row,{source:sourceLabels?.get(row.providerId)}));
+        list.append(h);for(const row of items)list.append(rowEl(row));
       };
       const local=shown.filter(r=>!r.remote);
       const builtin=engine==='antigravity'?local.filter(r=>/^antigravity(?:-[a-z0-9]{8})?$/.test(r.providerId)):[];
       if(builtin.length){
-        const sources=byProvider(builtin),names=new Map(),unique=new Map();
-        const zh=getLocale()==='zh-CN';
-        let number=0;
-        for(const items of sources){
+        const sources=byProvider(builtin),zh=getLocale()==='zh-CN';
+        const current=sources.find(items=>items.some(row=>isPicked(row)))||
+          sources.find(items=>items[0].providerId==='antigravity')||sources[0];
+        const title=items=>{
           const {providerId,provider}=items[0];
-          const label=provider&&provider!==providerId&&provider!=='Agy'?provider:null;
-          names.set(providerId,providerId==='antigravity'?'Agy':label||(zh?'来源 ':'Source ')+(++number));
-        }
-        for(const row of builtin){
-          const prior=unique.get(row.modelId);
-          if(!prior||isPicked(row)||!isPicked(prior)&&row.providerId==='antigravity')unique.set(row.modelId,row);
-        }
-        sourceToggle.hidden=unique.size===builtin.length;
-        sourceToggle.textContent=expandedSources?(zh?'合并同名型号':'Group by model'):(zh?'按来源显示':'Show sources')+' · '+sources.length;
-        sourceToggle.setAttribute('aria-expanded',String(expandedSources));
-        if(expandedSources||sourceToggle.hidden){
-          for(const items of sources)group(items,names.get(items[0].providerId));
-        }else group([...unique.values()],'Agy',names);
+          if(provider&&provider!==providerId&&provider!=='Agy')return provider.startsWith('Agy · ')?provider:'Agy · '+provider;
+          if(sources.length===1)return 'Agy';
+          if(providerId==='antigravity')return zh?'Agy · 默认账号':'Agy · Default account';
+          return (zh?'Agy · 账号 ':'Agy · Account ')+(sources.indexOf(items)+1);
+        };
+        group(current,title(current),sources.length>1);
+        if(expandedSources)for(const items of sources)if(items!==current)group(items,title(items));
       }
       byProvider(local.filter(r=>!builtin.includes(r))).forEach(items=>group(items));
       byProvider(shown.filter(r=>r.remote)).forEach(items=>group(items));
@@ -356,13 +370,13 @@
       const picked=kind==='favorite'?(!!sel&&sel.favoriteUid===uid):kind==='recent'?false:isPicked(row,sel);
       const e=engineOf(row,cfg),effort=cfg.effort||e.defaultEffort;
       const r=el('div','mp-row'+(picked?' selected':''));r.tabIndex=-1;r.setAttribute('role','option');r.setAttribute('aria-selected',String(picked));r.dataset.anchor=opts.anchor||row.key;
+      if(e.agent==='antigravity')r.classList.add('mp-agy');
       r.setAttribute('aria-label',[row.name,row.remote?.device||row.provider,effort&&effortText(effort)].filter(Boolean).join(' · '));
       r.dataset.description=r.getAttribute('aria-label');providerByRow.set(r,row.providerId);
       const line=el('div','mp-line'),icon=el('span','mp-icon');icon.append(modelMark(row,13));
       const name=el('span','mp-name',row.name);name.title=row.name;line.append(icon,name);
-      if(opts.source&&row.providerId!=='antigravity'){
-        const source=el('span','mp-row-device',opts.source);source.title=row.providerId;line.append(source);
-      }
+      if(e.agent==='antigravity'&&(/\borchestrator\b/i.test(row.modelId)||/\borchestrator\b/i.test(row.name)))
+        line.append(el('span','mp-orch','Orch'));
       if(kind!=='model'&&row.remote)line.append(el('span','mp-row-device',row.remote.device));
       if(effort){const t=el('span','mp-effort',effortText(effort));t.title=copy.efforts[effort]||effort;line.append(t);}
       if(cfg.fast){const z=el('span','mp-fast');z.append(lucide('zap',12,{fill:true,stroke:1.5}));line.append(z);}

@@ -43,6 +43,14 @@ const wide=CindyChatService.readChatPage();
 check('wide table alignment uses only the columns kept in the answer and reports clipping',wide.truncated&&wide.text.split('\n').filter(line=>line.startsWith('| ---')).every(line=>line.split('---').length===13),wide.text.slice(0,120));
 article.innerHTML='<p>abcde</p><p>fghij</p>';
 check('an exact text budget does not add a trailing newline',CindyChatService.readChatPage(5).text==='abcde');
+article.innerHTML='<h1>设计文件</h1><p>项目说明</p><h2>目录</h2><p>'+'示例📚'.repeat(1300)+'</p><section hidden><h2>密码</h2>私密内容</section>'+
+  '<h2>如何使用</h2><p>放进项目根目录</p><section contenteditable>编辑中</section>';
+const longArticle=CindyChatService.readChatPage(2400);
+check('long documents keep the use instructions and intro within the same budget',longArticle.truncated&&longArticle.text.length<=2400&&longArticle.text.includes('项目说明')&&longArticle.text.includes('放进项目根目录'),longArticle.text.length);
+check('later sections exclude hidden and editable text and keep full characters',!/密码|私密内容|编辑中|[\ud800-\udbff](?![\udc00-\udfff])/.test(longArticle.text));
+article.innerHTML=Array.from({length:90},(_,i)=>'<h2>Heading '+i+'</h2><p>'+'Description '.repeat(5)+'</p>').join('');
+const many=CindyChatService.readChatPage(3600);
+check('many sections preserve both ends in page order',many.truncated&&many.text.length<=3600&&many.text.startsWith('## Heading 0')&&many.text.includes('## Heading 89'));
 article.hidden=true;article.textContent='Hidden main region '.repeat(60);
 check('hidden main regions cannot bypass the page filter',!CindyChatService.readChatPage().text.includes('Hidden main region'));
 article.hidden=false;

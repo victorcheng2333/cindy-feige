@@ -39,6 +39,86 @@ function fixture(){
   };
 }
 
+test('new chats inherit the last explicit choice, never a failed change, sync or history visit',async()=>{
+  const f=fixture(),tab={id:1,url:'chrome://newtab/'};
+  let granted=false,calls=0;
+  const {receive,service}=await f.start({config:async()=>({features:['webpage-chat-v1','webpage-chat-settings-v1']}),
+    request:async msg=>{
+      const {change}=JSON.parse(msg.request.context);
+      if(change){
+        calls++;
+        msg.onProgress({waiting:true});
+        if(!granted)return {ok:false,error:'CHAT_CHANGE_DECLINED'};
+      }
+      return {ok:true,bound:true,project:'',task:msg.chatId,full:change?.full??false};
+    }});
+  const send=async m=>{receive(m);await tick();};
+  await send({type:'watch',tab});
+  const choose=(chatId,full)=>send({type:'changeSettings',chatId,change:{full}});
+  await choose('c0',true);
+  assert.equal(service._chats.get('c0').settings.full,false);
+  assert.ok(f.badges.some(m=>m.chat?.confirmingMode));
+  assert.equal(f.saved.cindyAgentMode,undefined);
+  granted=true;
+  await choose('c0',true);
+  assert.equal(service._chats.get('c0').settings.full,true);
+  assert.equal(f.saved.cindyAgentMode,'full');
+  await send({type:'new',tab});
+  assert.equal(f.badges.at(-1).chat.settings.full,true);
+  const restarted=await f.start();
+  restarted.receive({type:'new',tab:{...tab,id:3}});await tick();
+  assert.equal(f.badges.at(-1).chat.settings.full,true);
+  await send({type:'open',tab,chatId:'c1'});
+  assert.equal(service._chats.get('c1').settings.full,false);
+  assert.equal(f.saved.cindyAgentMode,'full');
+  await choose('c1',false);
+  assert.equal(calls,2);
+  assert.equal(f.saved.cindyAgentMode,'auto');
+  await send({type:'new',tab});
+  assert.equal(f.badges.at(-1).chat.settings.full,false);
+  assert.equal(service._chats.get('c0').settings.full,true);
+});
+
+test('answering from existing results after a reload keeps all composer inputs and ignores stale or repeated clicks',async()=>{
+  const f=fixture(),sent=[],tab={id:1,url:'chrome://newtab/'};
+  const options={config:async()=>({features:['webpage-chat-v1','webpage-chat-recap-v1','learning-image-v1','webpage-chat-upload-v1']}),
+    request:async(msg,id)=>{
+      sent.push({msg,id});
+      return sent.length===1?{ok:false,error:'CHAT_READ_NO_REPLY'}:{ok:true,text:'From the previous results'};
+    }};
+  const first=await f.start(options);
+  first.receive({type:'watch',tab});await tick();
+  first.receive({type:'ask',chatId:'c0',question:'Read these pages'});await tick();
+  const done=f.wait();
+  first.disconnect();await done;
+  const {receive,service}=await f.start(options);
+  const send=async(type,payload={})=>{receive({type,chatId:'c0',...payload});await tick();};
+  await send('watch',{tab});
+  const chat=service._chats.get('c0');
+  assert.equal(chat.messages.at(-1).requestId,sent[0].id);
+  await send('draft',{draft:'private draft',at:Date.now()});
+  await send('addQuote',{text:'private quote'});
+  await send('image',{image:{base64:'/9j/AAAA',thumb:'AAAA'}});
+  await send('tabs',{tabs:[{id:5,title:'private extra tab',url:'https://example.org/'}]});
+  await send('brief',{tabId:1,url:tab.url,enabled:true});
+  const recover=recapFor=>send('ask',{recapFor,question:'Use only existing results'});
+  await recover(crypto.randomUUID());
+  assert.equal(sent.length,1);
+  await Promise.all([recover(sent[0].id),recover(sent[0].id)]);
+  await recover(sent[0].id);
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].msg.pageless,true);
+  assert.equal(sent[1].msg.tabId,undefined);
+  assert.deepEqual(JSON.parse(sent[1].msg.request.context),{v:2,page:false,recapFor:sent[0].id});
+  assert.doesNotMatch(JSON.stringify(sent[1].msg.request),/private|example\.org|image|AAAA/);
+  assert.equal(chat.draft,'private draft');
+  assert.deepEqual(chat.quotes.map(q=>q.text),['private quote']);
+  assert.equal(chat.tabs.length,1);
+  assert.equal(chat.shots.length,1);
+  assert.equal(chat.brief,true);
+  assert.equal(chat.messages.at(-1).text,'From the previous results');
+});
+
 test('configuration requests share only the current connection and a failed lookup can retry',async()=>{
   const f=fixture(),pending=[];
   let current={};

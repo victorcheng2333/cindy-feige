@@ -1,3 +1,22 @@
+export function localTaskModels(models){
+  const local=new Map(),agy=new Map();
+  for(const item of models){
+    const route=item?.route;
+    if(!route||route.agentDeviceId||route.agentKind==='acp')continue;
+    const key=JSON.stringify([route.agentKind,route.providerId,route.model]);
+    if(!local.has(key))local.set(key,item);
+    if(route.agentKind!=='antigravity'||typeof item.name!=='string'||!item.name.trim())continue;
+    const prior=agy.get(key);
+    if(!prior||prior.name===route.model&&item.name!==route.model)agy.set(key,item);
+  }
+  return Array.from(local,([key,item])=>{
+    if(item.route.agentKind!=='antigravity')return item;
+    const info=agy.get(key);
+    if(!info)return agy.size?{...item,visible:false}:item;
+    return {...item,name:info.name,providerName:info.providerName||item.providerName};
+  });
+}
+
 export async function readRemoteModels(catalog,initialProvider,{fetcher=fetch,timeout=6000,localOnly=false}={}){
   const unique=new Map();
   for(const loc of Array.isArray(catalog?.locations)?catalog.locations:[]){

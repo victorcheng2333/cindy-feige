@@ -425,6 +425,27 @@
   }
   function uuid(){if(globalThis.crypto.randomUUID)return globalThis.crypto.randomUUID();const bytes=globalThis.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;return Array.from(bytes,(v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
   const chatPageKey=url=>{const s=String(url||''),i=s.indexOf('#');return i<0||!/^#([A-Za-z_%][\w\-.:%()~]*)?$/.test(s.slice(i))?s:s.slice(0,i);};
+  function chatReadingIntent(value){
+    if(typeof value!=='string'||value.length>280)return '';
+    const words=value.normalize('NFKC').trim().replace(/[。.!?]+$/u,'').trim().toLowerCase();
+    const zh=words.replace(/\s+/g,'');
+    if(/^请?(?:继续|接着)(?:吧|说|讲|回答|总结|概括|上次的回答|完成上一个回答)?$/.test(zh)||
+      /^(?:please )?(?:continue|go on|carry on|finish (?:the |your )?(?:answer|summary))$/.test(words))return 'continue';
+    if(/^(?:please )?(?:summari[sz]e(?: (?:this|the|the current))?(?: (?:web ?page|page|article|document|readme))?(?: in a few short paragraphs)?|list the key points(?: of this page as bullets)?|what is this (?:page|article|document) about)$/.test(words)||
+      /^请?(?:帮我)?(?:(?:用几段话|简单|简要|详细)?(?:总结|概括|概述)(?:一下)?(?:(?:这(?:个|篇)?|当前|本)?(?:页(?:面)?|网页|文章|文档|readme)(?:的?(?:主要)?内容)?)?|列出关键要点|用列表列出这个网页的关键要点|(?:这(?:个|篇)?|本)(?:页(?:面)?|文章|网页)(?:主要)?(?:讲|说)了?什么)$/.test(zh))return 'summary';
+    const parts=words.split(/[，,。.!?;；\n]+/u).map(part=>part.trim()).filter(Boolean);
+    const explanation=part=>{
+      const phrase=part.replace(/\s+/g,'').replace(/^请?(?:给我|帮我)?/,'');
+      return /^(?:我?没(?:太|看|听|太看|太听)?懂|(?:这(?:个|段|篇)?(?:页面|网页|文章|项目|仓库|东西)?|它|上面)?(?:是?什么(?:意思|作用)|有(?:什么|啥)用(?:处|途)?|有什么作用|怎么理解|怎么用)|展开(?:说说|讲讲)|用简单的话解释难懂的部分)$/.test(phrase)||
+        /^(?:再|可以)?(?:拿|来|举|给|用)?(?:一?个|几个|一些|些|两三个|点)?(?:例子?|案例|cases?)(?:展开)?(?:说说|讲讲|说明|解释|说明一下)?(?:吗|吧)?$/.test(phrase)||
+        /^(?:通俗|简单|详细)?解释(?:一下)?(?:这(?:个|段|篇)?(?:页面|网页|文章|项目|仓库|话)?|本页|上面(?:的内容)?)$/.test(phrase)||
+        /^(?:please )?(?:explain (?:this|it|that|the (?:page|article|examples?)|how (?:this|it) works)(?: in simple words)?|give (?:me )?(?:an?|some) examples?|what (?:is (?:this|it) (?:for|used for)|does (?:this|it) (?:do|mean))|i (?:don't|do not) understand)$/.test(part);
+    };
+    return parts.length&&parts.every(explanation)?'explain':'';
+  }
+  function chatCanRecap(code){
+    return ['CHAT_CLOSE_DENIED','CHAT_READ_NO_REPLY','CHAT_READ_FAILED','CHAT_READ_INVALID_ARGUMENT'].includes(code);
+  }
   async function answerMarker(text){
     const bytes=new TextEncoder().encode(text.trim());
     const digest=await crypto.subtle.digest('SHA-256',bytes);
@@ -496,7 +517,7 @@
     for(let i=first+1;i<items.length;i++)if(items[i].type==='text')return 0;
     return first;
   }
-  const api={chatPageKey,answerMarker,chatModelRoute,chatUsage,chatQuota,workLeadSize,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
+  const api={chatPageKey,chatReadingIntent,chatCanRecap,answerMarker,chatModelRoute,chatUsage,chatQuota,workLeadSize,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
   if(typeof module==='object'&&module.exports)module.exports=api;
   root.CindyLearning=api;
 })(globalThis);

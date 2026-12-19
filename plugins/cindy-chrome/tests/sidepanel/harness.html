@@ -21,7 +21,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>offline?Promise.reject(Error('NATIVE_HOST_UNAVAILABLE')):({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-settings-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
+  config:async()=>offline?Promise.reject(Error('NATIVE_HOST_UNAVAILABLE')):({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-recap-v1','webpage-chat-settings-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -51,6 +51,12 @@ const service=CindyChatService.create({
       // A question with WORK in it makes the fake agent call tools and stop for the user's OK.
       // ASKS: the fake agent stops on a command, then on a question, and finishes once both are answered.
       if(r.instruction==='Rejected request'){resolve({ok:false,error:'TASK_TRANSLATION_ERROR',detail:'Invalid task request'});return;}
+      if(r.instruction==='Unread reply'){resolve({ok:false,error:'TASK_OUTPUT_MISSING'});return;}
+      if(r.instruction==='Seven reads'){
+        message.onProgress({stage:'generating',text:'Incomplete draft'});
+        resolve({ok:false,error:'CHAT_CLOSE_DENIED',timeline:[{type:'step',kind:'page',status:'done',detail:'Example'},{type:'step',kind:'close',status:'failed',error:'PERMISSION_DENIED',detail:''}]});
+        return;
+      }
       if(r.instruction?.includes('BREAKS')){setTimeout(()=>resolve({ok:false,error:'WEIRD_FAILURE'}),50);return;}
       if(r.instruction?.includes('ASKS')){
         const ref1='1'.repeat(32),ref2='2'.repeat(32);
@@ -638,6 +644,21 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await until(()=>d().querySelector('.turn-error:last-of-type')&&$('messages').textContent.includes('Invalid task request'));
     const rejected=[...d().querySelectorAll('.turn-error')].at(-1)?.textContent||'';
     check('chat failures are shown once in the right conversation',rejected.includes('Invalid task request')&&!rejected.includes('翻译')&&!$('status').textContent.includes('Invalid task request'),rejected);
+    {
+      const row=()=>[...d().querySelectorAll('.message.assistant')].at(-1);
+      await submit(f,'Unread reply');
+      check('an old missing reply points to the chat, never to the translation task',row().textContent.includes('未能取回')&&!row().textContent.includes('翻译')&&row().querySelector('.turn-resume')?.textContent.includes('Cindy')&&!$('status').textContent,row().textContent);
+      await submit(f,'Seven reads');
+      const first=requests.at(-1);
+      check('the last denied tab close explains the missing final answer without repeating the preview',row().textContent.includes('关闭标签页未获允许')&&!row().textContent.includes('Incomplete draft')&&!$('status').textContent,row().textContent);
+      const recap=row().querySelector('.turn-resume');
+      check('only a confirmed page read offers to answer from existing results',recap?.textContent==='用已有结果回答',row().textContent);
+      await type(f,'Draft not sent');
+      recap?.click();await wait(150);
+      const sent=requests.at(-1).request,ctx=JSON.parse(sent.context);
+      check('the recovery action sends a new question tied to the failed run with no webpage or draft',ctx.recapFor===first.id&&ctx.page===false&&!ctx.resume&&!ctx.earlier&&!sent.source.url&&sent.text==='-'&&sent.instruction.includes('不调用工具')&&$('question').value==='Draft not sent',sent.context);
+      await wait(answerDelay+200);
+    }
     await type(f,'');
     // A picture pasted into the box goes with the next question as the user's own image.
     const removeShots=async()=>{while(d().querySelector('.chip.shot .chip-close')){d().querySelector('.chip.shot .chip-close').click();await wait(60);}};

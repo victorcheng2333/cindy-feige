@@ -206,19 +206,19 @@ async function sidePanelTranslationModel(req) {
 async function sidePanelModels(initialProvider,localOnly=false) {
   const caps=await cindy.tasks.capabilities?.().catch(()=>null);
   if(!caps?.operations?.includes('models')||!caps.operations.includes('setModel'))return {models:[],favorites:[],recents:[],preferences:'unsupported'};
-  const [{models=[]}={},catalog,prefs]=await Promise.all([
+  const [{models=[]}={},catalog,prefs,{localTaskModels,readRemoteModels}]=await Promise.all([
     cindy.tasks.models(),
     fetch('/agent-models').then(r=>r.ok?r.json():null).catch(()=>null),
     fetch('/model-preferences').then(async r=>r.status===404?{state:'unsupported'}:r.status===403?{state:'denied'}:r.ok?{state:'ok',...await r.json()}:{state:'unavailable'}).catch(()=>({state:'unavailable'})),
+    import('/model-catalog.js'),
   ]);
   const named=new Map();
   for(const m of catalog?.models||[])named.set(modelKey(MODEL_AGENT[m.agent],m.providerId,m.id),m);
   const out=[],seen=new Set(),str=(v,max)=>typeof v==='string'&&v.length<=max?v:undefined;
-  for(const {route,efforts,supportsFastMode,name,providerName} of models){
-    if(!route||route.agentDeviceId||route.agentKind==='acp')continue;
-    const key=modelKey(route.agentKind,route.providerId,route.model);if(seen.has(key))continue;seen.add(key);
+  for(const {route,efforts,supportsFastMode,name,providerName,visible} of localTaskModels(models)){
+    const key=modelKey(route.agentKind,route.providerId,route.model);seen.add(key);
     const info=named.get(key)||{};
-    out.push({name:info.name||str(name,200)||route.model,provider:info.providerName||str(providerName,120)||'',visible:info.visible!==false,
+    out.push({name:info.name||str(name,200)||route.model,provider:info.providerName||str(providerName,120)||'',visible:info.visible!==false&&visible!==false,
       description:str(info.description,600),icon:str(info.icon,64),group:str(info.group,64),logoKind:str(info.logoKind,64),
       contextWindow:Number.isSafeInteger(info.contextWindow)?info.contextWindow:undefined,
       efforts:Array.isArray(efforts)?efforts.filter(e=>typeof e==='string').slice(0,9):[],
@@ -229,7 +229,6 @@ async function sidePanelModels(initialProvider,localOnly=false) {
   }
   let partial=false,moreUnavailable=false;
   if(caps.remoteRoutes===true){
-    const {readRemoteModels}=await import('/model-catalog.js');
     const remote=await readRemoteModels(catalog,initialProvider,{localOnly});
     partial=remote.partial;
     moreUnavailable=remote.unavailable;
@@ -329,12 +328,19 @@ async function handleLearningHostMessage(msg){
   const relay=msg.type==='event'&&msg.name==='browser-extension-relay'?msg:msg.type==='event'&&msg.name==='node-notification'&&msg.method==='learning-request'?msg.params:null;
   if(!relay)return;
   const {id,clientId,request}=relay||{};
-  let result,stage='accepted';
+  let result,stage='accepted',timeline;
   try {
     await sync();
     const service=await getLearningService();
-    result=await service.handle(clientId,request,async()=> (await node('learningActive',{id})).active===true,progress=>{stage=progress.stage;return node('learningProgress',{id,progress});},{id});
-  }catch(e){result={ok:false,error:e.message||'LEARNING_UNAVAILABLE',stage,...(typeof e.detail==='string'&&e.detail?{detail:e.detail.slice(0,300)}:{})};}
+    result=await service.handle(clientId,request,async()=> (await node('learningActive',{id})).active===true,progress=>{
+      stage=progress.stage;
+      if(Array.isArray(progress.timeline))timeline=progress.timeline;
+      return node('learningProgress',{id,progress});
+    },{id});
+  }catch(e){
+    result={ok:false,error:e.message||'LEARNING_UNAVAILABLE',stage,...(typeof e.detail==='string'&&e.detail?{detail:e.detail.slice(0,300)}:{})};
+    if(timeline&&(globalThis.CindyLearning.chatCanRecap(result.error)||result.error==='CHAT_NO_REPLY'))result.timeline=timeline;
+  }
   await node('learningResult',{id,result});
 }
 // Resident logic establishes the bridge after paired browsers are loaded.

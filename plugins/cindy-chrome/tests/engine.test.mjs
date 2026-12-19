@@ -1413,6 +1413,12 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(kept.text,'kept');assert.equal(asked[0].requestId,R);assert.equal(asked[0].scope,C+'/'+view);
   await service.handle(C,{op:'conversation',scenario:'webpage-chat',instruction:'q',text:'t',view,source:{url:'https://r.com',title:'R'}},undefined,undefined,{id:R});
   assert.equal(models.at(-1).requestId,R,'a side panel question carries the id it was asked with');
+  const recap=change=>service.handle(C,{op:'conversation',scenario:'webpage-chat',instruction:'Use previous results',text:'-',view,source:{url:'',title:''},
+    context:JSON.stringify({v:2,page:false,recapFor:R,...change})},undefined,undefined,{id:crypto.randomUUID()});
+  await recap({});
+  assert.equal(models.at(-1).recapFor,R);
+  assert.equal(models.at(-1).scope,C+'/'+view);
+  for(const change of [{page:true},{recapFor:'unknown'},{quote:'unexpected'},{resume:'other action'},{tab:{id:1}}])await assert.rejects(recap(change),/INVALID_INPUT/);
   const older=createLearningService({model:async()=>({ok:true,text:'x'}),core:globalThis.CindyLearning,library:async()=>({ok:true})});
   assert.ok(!(await older.handle(C,{op:'config'})).features.includes('webpage-chat-resume-v1'),'a plugin without it does not offer it');
   console.log('47 ok an answer lost to a plugin restart is read on, not asked again');
@@ -1530,6 +1536,57 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   await assert.rejects(noMove.settings(bound,{project:'/other'}),/UPDATE_CINDY/);
   assert.equal((await noMove.settings(bound)).task,taskId);
   console.log('settings preserve a chat across project changes, prewarming, restart, limits and refusals');
+}
+
+{
+  const h=fakeHost({runMs:5}),st=mkStore(),requests=[],attempts=[],waiting=[];
+  let reason='declined',ceiling='auto',support=true,changed=false,otherDenial=false;
+  const tasks={...h.tasks,
+    capabilities:async()=>({...await h.tasks.capabilities(),operations:[...(await h.tasks.capabilities()).operations,'requestWriteAccess'],fullAccessWriteRequest:support}),
+    configureChat:async params=>{
+      attempts.push(params);
+      if(otherDenial)throw Object.assign(Error('Account changed'),{code:'PERMISSION_DENIED'});
+      if(params.permissionMode==='bypassPermissions'&&ceiling==='auto')throw Error('Project permission exceeds plugin dispatch policy');
+      return h.tasks.configureChat(params);
+    },
+    requestWriteAccess:async params=>{
+      requests.push(params);
+      if(reason)return {granted:false,reason};
+      if(changed)return {granted:true};
+      ceiling=params.mode;
+      const previous=await h.tasks.get(params);
+      const task=await h.tasks.configureChat({taskId:params.taskId,imProject:'chat',expectedRevision:previous.revision,permissionMode:params.mode});
+      return {granted:true,task};
+    },
+  };
+  const make=()=>createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const args={purpose:'webpage-chat',scope:'switch',question:'Question',prompt:'Question',source:{url:'',title:''}};
+  const chat=make();
+  const {taskId}=await chat(args);
+  const bound={...args,boundTask:taskId};
+  const choose=()=>chat.settings(bound,{full:true},async()=>{},async(stage,p)=>waiting.push([stage,p?.waiting]));
+  otherDenial=true;
+  await assert.rejects(choose(),/PERMISSION_DENIED/);
+  otherDenial=false;support=false;
+  await assert.rejects(make().settings(bound,{full:true}),/CHAT_PERMISSION_LIMIT/);
+  assert.equal(requests.length,0);
+  support=true;
+  await assert.rejects(choose(),/CHAT_CHANGE_DECLINED/);
+  assert.deepEqual(requests,[{taskId,mode:'bypassPermissions'}]);
+  assert.deepEqual(waiting,[['opening-task',true]]);
+  assert.equal((await chat.settings(bound)).full,false);
+  reason='pending';await assert.rejects(choose(),/CHAT_PERMISSION_PENDING/);
+  reason='failed';await assert.rejects(choose(),/CHAT_PERMISSION_REVIEW/);
+  reason=null;changed=true;await assert.rejects(choose(),/STALE_REVISION/);
+  changed=false;
+  assert.equal((await choose()).full,true);
+  assert.equal(attempts.at(-1).expectedRevision,attempts.at(-2).expectedRevision+1);
+  assert.equal((await make().settings(bound)).full,true);
+  assert.equal((await chat.settings(bound,{full:false})).full,false);
+  assert.equal(requests.length,5);
+  assert.equal((await tasks.get({taskId})).messages.length,1);
+  assert.equal(h.log.filter(([kind])=>kind==='create').length,1);
+  console.log('only the plugin ceiling prompts for full access and the confirmed mode is checked on the original task');
 }
 
 {

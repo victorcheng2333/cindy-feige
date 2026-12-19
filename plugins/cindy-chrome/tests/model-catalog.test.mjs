@@ -1,12 +1,31 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readRemoteModels} from '../plugin/model-catalog.js';
+import {localTaskModels,readRemoteModels} from '../plugin/model-catalog.js';
 import {createLearningService} from '../plugin/learning-service.js';
 import '../plugin/extension/learning-core.js';
 
 const catalog={locations:['one','two','three','two','../example',''].map(agentDeviceId=>({agentDeviceId}))};
 const ok=id=>({ok:true,json:async()=>({models:[{id}]})});
 const host=url=>new URL(url,'https://fixture.test').searchParams.get('agent_device_id');
+
+test('Agy uses account-specific names from the later catalog and keeps the user’s exact route and tuning',()=>{
+  const model='gemini-4-neon';
+  const item=(providerId,effort='high')=>({route:{agentKind:'antigravity',providerId,model,effort,fastMode:false},efforts:['medium','high']});
+  const main=item('antigravity','medium'),other=item('antigravity-abcdefgh'),hidden=item('antigravity-ijklmnop');
+  const claude={route:{agentKind:'cc',providerId:'cc',model}};
+  const named={...item('antigravity'),name:'Gemini Neon',providerName:'Agy'};
+  const extra={...other,name:'Special Neon',providerName:'Work'};
+  const rows=localTaskModels([main,other,hidden,claude,named,extra]);
+  assert.equal(rows.length,4);
+  assert.deepEqual(rows.map(r=>r.name),['Gemini Neon','Special Neon',undefined,undefined]);
+  assert.equal(rows[0].route,main.route);
+  assert.equal(rows[0].route.effort,'medium');
+  assert.equal(rows[1].providerName,'Work');
+  assert.equal(rows[2].visible,false);
+  assert.equal(rows[3],claude);
+  assert.deepEqual(localTaskModels([main,other,claude]),[main,other,claude]);
+  assert.deepEqual(localTaskModels([named,main]),[named]);
+});
 
 test('a saved local model uses no remote round trips until the picker opens',async()=>{
   const reads=[];

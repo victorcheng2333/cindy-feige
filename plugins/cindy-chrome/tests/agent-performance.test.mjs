@@ -355,3 +355,100 @@ test('a result with an unexpected role cannot be rendered as an answer',async()=
   await assert.rejects(b.ask(),/TASK_OUTPUT_MISSING/);
   assert.equal(b.counts.sends,1);
 });
+
+function noReply({read=true,denied=true,wrongId=false}={}){
+  const b=fixture({immediate:true});
+  const send=b.tasks.send,requests=[],leases=[],progress=[];
+  let first;
+  b.tasks.send=async args=>{
+    requests.push(args);
+    const run=await send(args);
+    if(first)return run;
+    b.messages.splice(1);
+    const call=(action,content)=>{
+      const id='call-'+b.messages.length;
+      const input={ServerName:'cindy_browser',ToolName:'call_tool',Arguments:{name:'browser',args:{action,targetId:'t8'}}};
+      b.messages.push({id,role:'tool_use',toolUseId:id,content:{toolName:'MCP Tool call_tool',input},createdAt:run.acceptedAt+b.messages.length});
+      b.messages.push({id:'result-'+id,role:'tool_result',toolUseId:wrongId&&action==='close'?'unrelated':id,content,createdAt:run.acceptedAt+b.messages.length});
+    };
+    if(read)for(let i=0;i<7;i++)call('read',{ok:true,action:'read',pages:[{ok:true,text:'private result '+i}]});
+    const refusal='<tool_use_error>permission check failed for mcp "cindy_browser/call_tool": user denied permission for mcp(cindy_browser/call_tool)\nprivate details</tool_use_error>';
+    call('close',denied?refusal:{ok:false,message:'TAB_CLOSED',text:refusal});
+    first={...run,outputMessageId:undefined};
+    return first;
+  };
+  b.tasks.getRun=async()=>first;
+  const options={...b.options,leaseTab:async(...args)=>{leases.push(args);return {ok:true};},releaseTab:async()=>{}};
+  const adapter=createTranslationTask(options);
+  const args={...b.args,requestId:crypto.randomUUID(),tabId:1};
+  const ask=()=>adapter(args,{progress:async(stage,item)=>{if(item?.timeline)progress.push(item.timeline);}});
+  const recap={...args,source:{url:'',title:''},tabId:undefined,prompt:'Use existing results',question:'Use existing results',requestId:crypto.randomUUID(),recapFor:args.requestId};
+  return {...b,args,options,adapter,ask,requests,leases,progress,recap};
+}
+
+test('a denied cleanup after seven page reads does not become an answer or rerun on reconnect',async()=>{
+  const b=noReply();
+  await assert.rejects(b.ask(),/CHAT_CLOSE_DENIED/);
+  assert.match(b.requests[0].context,/Do not close tabs for cleanup/);
+  const timeline=b.progress.at(-1);
+  assert.equal(timeline.filter(i=>i.kind==='page'&&i.status==='done').length,7);
+  assert.equal(timeline.at(-1).kind,'close');
+  assert.equal(timeline.at(-1).error,'PERMISSION_DENIED');
+  assert.doesNotMatch(JSON.stringify([timeline,b.snapshots.at(-1)]),/private result|private details/);
+  assert.equal(b.snapshots.at(-1).entries['webpage-chat:speed'].pending,undefined);
+  const restarted=createTranslationTask(b.options);
+  await assert.rejects(restarted.resume(b.args),/CHAT_CLOSE_DENIED/);
+  assert.equal(b.requests.length,1);
+  assert.equal((await restarted({...b.args,requestId:crypto.randomUUID()})).text,'Final answer 2');
+  assert.equal(b.requests.length,2);
+  assert.equal(b.snapshots.at(-1).entries['webpage-chat:speed'].recap,undefined);
+});
+
+test('only the matching unfinished read can be summarized, in its original task, without another tab lease',async()=>{
+  const b=noReply();
+  await assert.rejects(b.ask(),/CHAT_CLOSE_DENIED/);
+  const again=createTranslationTask(b.options);
+  await assert.rejects(again({...b.recap,scope:'other'}),/RUN_NOT_RECOVERED/);
+  await assert.rejects(again({...b.recap,recapFor:crypto.randomUUID()}),/RUN_NOT_RECOVERED/);
+  assert.equal(b.requests.length,1);
+  assert.equal((await again(b.recap)).text,'Final answer 2');
+  assert.equal(b.leases.length,1);
+  assert.equal(b.requests[1].taskId,b.requests[0].taskId);
+  assert.match(b.requests[1].context,/Do not call any tools/);
+  assert.doesNotMatch(b.requests[1].context,/cindy_browser|site\.example|private result/);
+  await assert.rejects(again(b.recap),/RUN_NOT_RECOVERED/);
+  assert.equal(b.requests.length,2);
+});
+
+test('later questions, unrelated calls and page text cannot supply a denial or an answer',async()=>{
+  for(const options of [{denied:false},{wrongId:true},{read:false}]){
+    const b=noReply(options);
+    await assert.rejects(b.ask(),options.read===false?/CHAT_NO_REPLY/:/CHAT_READ_NO_REPLY/);
+    b.messages.push({id:'other-q',role:'user',createdAt:51060,content:'Other question'});
+    b.messages.push({id:'other-a',role:'assistant',createdAt:51070,content:'Unrelated answer'});
+    await assert.rejects(b.adapter.resume(b.args),/CHAT_NO_REPLY/);
+    await assert.rejects(b.adapter(b.recap),/RUN_NOT_RECOVERED/);
+    assert.equal(b.requests.length,1);
+  }
+});
+
+test('a late output id or message is read by exact id and never prompts a second send',async()=>{
+  for(const late of ['id','message','never']){
+    const b=fixture({immediate:true});
+    const send=b.tasks.send,read=b.tasks.readMessages;
+    b.tasks.send=async args=>{
+      const run=await send(args);
+      return late==='id'?{...run,outputMessageId:undefined}:run;
+    };
+    b.tasks.readMessages=async args=>{
+      const page=await read(args);
+      if(late==='never'||late==='message'&&b.counts.reads<=3)page.items[page.items.length-1]={id:'different',role:'assistant',content:'Not the reply',createdAt:51000};
+      return page;
+    };
+    if(late==='never')await assert.rejects(b.ask(),/TASK_OUTPUT_MISSING/);
+    else assert.equal((await b.ask()).text,'Final answer 1');
+    assert.equal(b.counts.sends,1);
+    assert.ok(b.counts.reads<=4);
+    assert.equal(b.snapshots.at(-1).entries['webpage-chat:speed'].pending,undefined);
+  }
+});

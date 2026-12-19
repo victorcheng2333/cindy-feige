@@ -49,6 +49,30 @@
     DOCUMENT_CHANGED:['The page navigated while its address was being checked. Retry on the current page.','地址检查期间页面发生了导航，请在当前页面重试。'],
     DOCUMENT_UNAVAILABLE:['The browser cannot access this document. Check whether the tab is still open and site access is enabled.','浏览器无法访问当前文档，请检查标签是否仍打开，以及是否允许扩展访问此网站。']
   };
+  const chatErrors={
+    CHAT_CLOSE_DENIED:['Pages were read. Closing a tab was denied and the run ended without a reply.','已读到网页内容。关闭标签页未获允许，随后本轮结束，没有生成答复。'],
+    CHAT_READ_NO_REPLY:['Pages were read, but the run ended without a reply.','已读到网页内容，但本轮结束时没有生成答复。'],
+    CHAT_READ_FAILED:['The page was read, but the model could not finish its reply.','已读到网页内容，但模型未能完成答复。'],
+    CHAT_READ_INVALID_ARGUMENT:['The page was read, but Agy reported an invalid argument.','网页已读取，Agy 返回「参数无效」。'],
+    CHAT_NO_REPLY:['The run ended without a reply.','本轮结束时没有生成答复。'],
+    CHAT_RECAP_STALE:['The previous results could not be matched to this question. Open the chat in Cindy to check.','无法确认已有结果属于这条提问。请在 Cindy 中核对原对话。'],
+    CHAT_PERMISSION_LIMIT:['The selected mode exceeds this plugin’s permissions. The chat has not changed.','所选模式超出插件获准的权限，当前对话保持原样。'],
+    CHAT_PERMISSION_PENDING:['A permission request is already open in Cindy.','Cindy 中还有一项权限申请等待确认。'],
+    CHAT_PERMISSION_REVIEW:['Open this chat in Cindy to review the previous permission request.','上次权限申请未通过或未完成。请在 Cindy 的原对话中重新申请。'],
+    TASK_OUTPUT_MISSING:['The reply for this question could not be retrieved.','未能取回这次提问的答复。'],
+    BAD_MODEL_OUTPUT:['The reply was empty or unreadable.','这次答复为空或无法显示。'],
+    TASKS_UNAVAILABLE:['This version of Cindy cannot start a chat.','当前版本的 Cindy 无法启动网页问答。'],
+    REVISION_CONFLICT:['The chat settings changed. Check them and try again.','对话设置已更改，请核对后重试。'],
+    TASK_BUSY:['This chat is busy or unavailable in Cindy.','这条对话正忙或暂时不可用。'],
+    TASK_NOT_FOUND:['Could not find the original chat in Cindy.','未能在 Cindy 中找到原对话。'],
+    TASK_FAILED:['The run failed. Open the chat in Cindy for details.','本轮执行失败，可在 Cindy 原对话中查看详情。'],
+    TASK_INTERRUPTED:['This answer was interrupted in Cindy.','本轮回答在 Cindy 中被中断。'],
+    TASK_STOPPING:['The previous run is still stopping. This question was not sent.','尚未确认上一轮已停止，这条问题没有发送。'],
+    TASK_BINDING_INVALID:['The chat or run did not match. Check the original chat in Cindy.','对话或执行记录不匹配，请在 Cindy 中核对原对话。'],
+  };
+  function chatError(code,locale){
+    return Object.hasOwn(chatErrors,code)?chatErrors[code][locale==='zh-CN'?1:0]:error(code,locale);
+  }
   function error(code,locale,reason){
     // Never guess that an unclassified failure is a connection problem. Do not
     // echo arbitrary exception text (which can contain URLs or private content).
@@ -60,5 +84,5 @@
   // Codes stay available for reports and support, separate from the sentence a person reads.
   function errorDetail(code,reason){const id=typeof code==='string'&&/^[A-Z][A-Z0-9_]{1,63}$/.test(code)?code:'UNKNOWN_ERROR';return id==='ADDRESS_UNVERIFIED'&&Object.hasOwn(addressReasons,reason)?id+' / '+reason:id;}
   const css=`:host,:root,.cindy-root{color-scheme:light;--surface:#f8f8f6;--card:#fff;--board:#d7d7d4;--text:#262626;--muted:#636360;--hover:#e5e5e5;--focus:#3972bc;--danger:#dc2626;--primary:#262626;--on-primary:#fff;font-family:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;font-size:13px;line-height:1.55;color:var(--text);-webkit-font-smoothing:antialiased}@media(prefers-color-scheme:dark){:host,:root,.cindy-root{color-scheme:dark;--surface:#1f1f1e;--card:#2c2c2a;--board:#3c3c3a;--text:#d4d4d4;--muted:#acaca8;--hover:#3c3c3a;--focus:#8fbafb;--danger:#f87171;--primary:#fff;--on-primary:#1f1f1e}}.cindy-root[data-theme=light]{color-scheme:light;--surface:#f8f8f6;--card:#fff;--board:#d7d7d4;--text:#262626;--muted:#636360;--hover:#e5e5e5;--focus:#3972bc;--danger:#dc2626;--primary:#262626;--on-primary:#fff}.cindy-root[data-theme=dark]{color-scheme:dark;--surface:#1f1f1e;--card:#2c2c2a;--board:#3c3c3a;--text:#d4d4d4;--muted:#acaca8;--hover:#3c3c3a;--focus:#8fbafb;--danger:#f87171;--primary:#fff;--on-primary:#1f1f1e}.cindy-root{text-align:left;direction:ltr;font-style:normal;font-weight:400;letter-spacing:normal;word-spacing:normal;white-space:normal;visibility:visible}*{box-sizing:border-box}button,input,select,textarea,.stack>*{min-width:0;max-width:100%}button,small,.status,h1,h2,h3,a{overflow-wrap:anywhere}button{white-space:normal}select{text-overflow:ellipsis}button,input,select,textarea{font:inherit;color:inherit}button,select,input{min-height:32px;border:1px solid var(--board);border-radius:9999px;background:var(--card);padding:4px 12px;transition:background-color .15s,border-color .15s,color .15s}button{cursor:pointer}button:hover{background:var(--hover)}button:disabled{opacity:.45;cursor:default}button.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}button.quiet{border-color:transparent;background:transparent}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}textarea{width:100%;min-height:96px;resize:vertical;background:var(--card);border:1px solid var(--board);border-radius:8px;padding:10px}h1,h2,h3,p{margin:0}h1{font-size:16px;font-weight:600;line-height:24px}h2{font-size:14px;line-height:22px}p{white-space:pre-wrap;overflow-wrap:anywhere}.muted,small{color:var(--muted)}small{font-size:12px;line-height:18px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row .grow{flex:1;min-width:0}.stack{display:flex;flex-direction:column;gap:12px}.error{color:var(--danger)}.divider{border-top:1px solid var(--board);padding-top:12px}.card{border:1px solid var(--board);border-radius:12px;background:var(--card);padding:12px}.status{font-size:12px;min-height:18px;color:var(--muted)}.status.error{color:var(--danger)}label{display:flex;align-items:center;gap:8px}input[type=checkbox]{min-height:0}a{color:inherit;text-underline-offset:3px}img.brand{width:28px;height:28px;border-radius:8px}.list{display:flex;flex-direction:column;gap:8px}.list button{text-align:left;white-space:normal;border-radius:8px;padding:10px}.list .active{border-color:var(--text)}[hidden]{display:none!important}`;
-  root.CindyUI={errorDetail,copy,error,css};
+  root.CindyUI={errorDetail,copy,error,chatError,css};
 })(globalThis);

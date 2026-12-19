@@ -2,13 +2,35 @@
 globalThis.CindyReadChatPage=function readChatPage(budget,brief=false,locale='en'){
   const LIMIT=Number.isInteger(budget)&&budget>0?Math.min(budget,18000):18000,ELEMENTS=25000,LINKS=60;
   const skip='script,style,noscript,template,svg,canvas,iframe,object,input,textarea,select,button,dialog:not([open]),[hidden],[aria-hidden="true"],[data-cindy],[data-cindy-panel],[data-cindy-selection-entry],[data-cindy-translation],[data-cindy-captions],[contenteditable]';
-  let out=[],length=0,truncated=false,omitted=false,seen=0,links=0,buffer='';
-  function push(text){
+  let out=[],length=0,truncated=false,omitted=false,seen=0,links=0,buffer='',scanLimit=LIMIT,sections=[];
+  function push(text,heading=false){
     if(truncated||!text)return;
-    const gap=out.length?1:0,room=LIMIT-length-gap;
+    const gap=out.length?1:0,room=scanLimit-length-gap;
     if(room<=0){truncated=true;return;}
     if(text.length>room){text=text.slice(0,room).replace(/[\uD800-\uDBFF]$/,'');truncated=true;}
-    if(text){out.push(text);length+=gap+text.length;}
+    if(text){
+      if(heading&&out.length)sections.push(out.length);
+      out.push(text);length+=gap+text.length;
+    }
+  }
+  function excerpts(){
+    const starts=[0,...sections],parts=starts.map((start,i)=>out.slice(start,starts[i+1]).join('\n'));
+    const count=Math.min(48,Math.floor(LIMIT/160),parts.length);
+    const chosen=count===parts.length?parts:Array.from({length:count},(_,i)=>parts[Math.round(i*(parts.length-1)/(count-1))]);
+    let remaining=LIMIT-chosen.length+1;
+    const fit=new Array(chosen.length);
+    [...chosen.keys()].sort((a,b)=>chosen[a].length-chosen[b].length).forEach((i,k)=>{
+      const room=Math.floor(remaining/(chosen.length-k)),part=chosen[i];
+      let sample=part;
+      if(part.length>room){
+        const boundary=part.lastIndexOf('\n',room-7);
+        const end=boundary>=room/2?boundary:room-7;
+        const head=part.slice(0,end).replace(/[\uD800-\uDBFF]$/,'').trimEnd();
+        sample=head+((head.match(/^```/gm)||[]).length%2?'\n```':'')+'\n…';
+      }
+      fit[i]=sample;remaining-=sample.length;
+    });
+    return fit.join('\n');
   }
   const flush=()=>{const text=buffer.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').replace(/[ \t\r\f\v ]+/g,' ').replace(/ *\n */g,'\n').trim();buffer='';push(text);};
   const clean=text=>String(text||'').replace(/\s+/g,' ').trim();
@@ -233,7 +255,7 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false,locale='en
       const mode=display(node);
       if(!mode)continue;
       const tag=node.tagName;
-      if(/^H[1-6]$/.test(tag)){flush();const text=clean(inlineText(node));if(text)push('#'.repeat(Number(tag[1]))+' '+text);continue;}
+      if(/^H[1-6]$/.test(tag)){flush();const text=clean(inlineText(node));if(text)push('#'.repeat(Number(tag[1]))+' '+text,true);continue;}
       if(tag==='PRE'){flush();const text=inlineText(node).replace(/\n+$/,'');if(text.length>4000)omitted=true;if(text.trim())push('```\n'+text.slice(0,4000)+'\n```');continue;}
       if(node.matches(grid)){
         flush();readTable(node);continue;
@@ -251,7 +273,15 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false,locale='en
       walk(node);
     }
   }
-  const read=root=>{out=[];length=0;truncated=false;omitted=false;seen=0;links=0;buffer='';if(root&&!root.closest(skip)&&display(root)){walk(root);flush();}return {text:out.join('\n'),truncated:truncated||omitted};};
+  const read=root=>{
+    out=[];sections=[];length=0;truncated=false;omitted=false;seen=0;links=0;buffer='';
+    if(root&&!root.closest(skip)&&display(root)){
+      scanLimit=LIMIT>=2048&&root.querySelector('h2,h3')?LIMIT*5:LIMIT;
+      walk(root);flush();
+    }
+    const text=length>LIMIT&&sections.length?excerpts():out.join('\n').slice(0,LIMIT).replace(/[\uD800-\uDBFF]$/,'');
+    return {text,truncated:truncated||omitted||length>LIMIT};
+  };
   const primary=document.querySelector('main,article,[role="main"]');
   const summary=brief&&document.contentType!=='application/pdf'?highlights(primary||document.body):null;
   let res=summary||(primary?read(primary):{text:'',truncated:false});

@@ -61,6 +61,8 @@
     updateManual:'扩展 v{{version}} 未能自动更新。任务结束后，请在 Chrome 扩展管理页重新加载 Feige。',updateReady:'扩展 v{{version}} 已就绪。收起侧栏后会在空闲时更新。其他标签页的侧栏没有待发内容时也能自动更新。',imageNotSent:'没能添加图片，问题尚未发送。请重新添加图片，或再次发送以略过这张图。',draftLabel:'草稿',reconnecting:'正在重新连接 Cindy，问题尚未发送。',myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
     builtins:[['总结','用几段话总结这个网页。'],['要点','用列表列出这个网页的关键要点。'],['通俗解释','用简单的话解释这个网页里难懂的部分。'],['翻译','把这个网页的主要内容翻译成中文，保留原有结构。'],['行动项','列出这个网页里的待办事项和决定，写明负责人和时间（如果有）。'],['提取数据','把这个网页里的主要数据整理成表格。']]};
   Object.assign(en,{
+    confirmMode:'Confirm the permission change in Cindy.',
+    recap:'Answer from existing results',recapAsk:'Answer my previous question using only the results already obtained. Do not use tools or repeat any actions. Mention any gaps.',
     allBrief:'Extract highlights from all pages',allBriefLabel:'Page highlights',useText:'Use regular text for all pages',
     preview:'Preview page text',previewHint:'Pages are read again when sending. Images may reduce the available space.',
     previewRefresh:'Read again',previewClose:'Close preview',previewLoading:'Reading pages…',previewLength:'{{n}} characters',previewCut:'Shortened',
@@ -104,6 +106,8 @@
     openCindy:'Open Cindy',recheckConnection:'Check again',checkingConnection:'Checking…',
   });
   Object.assign(zh,{
+    confirmMode:'请在 Cindy 中确认权限变更。',
+    recap:'用已有结果回答',recapAsk:'只根据上一轮已取得的结果回答原问题，不调用工具，不重复任何操作。资料不足的地方请说明。',
     allBrief:'提取各页要点',allBriefLabel:'网页要点',useText:'各页改用普通正文',
     preview:'预览网页内容',previewHint:'发送时会重新读取网页。附加图片可能减少可用字数。',
     previewRefresh:'重新读取',previewClose:'关闭预览',previewLoading:'正在读取网页…',previewLength:'{{n}} 字',previewCut:'已截断',
@@ -352,7 +356,7 @@
     // A catch-all error says what actually happened underneath, so it can be acted on.
     // A failure nothing names still carries its code, so it can be looked up or reported.
     if(n?.error){
-      const said=n.error==='TASK_TRANSLATION_ERROR'?copy.chatFailed:U.error(n.error,locale);
+      const said=n.error==='TASK_TRANSLATION_ERROR'?copy.chatFailed:U.chatError(n.error,locale);
       const code=said===U.error('UNKNOWN_ERROR',locale)&&!n.detail?(locale==='zh-CN'?'（错误码：':' (Code: ')+U.errorDetail(n.error)+(locale==='zh-CN'?'）':')'):'';
       const shownInline=chat.messages.at(-1)?.failed===n.error&&
         (n.error==='TASK_PERMISSION_EXCEEDED'||n.error==='TASK_TRANSLATION_ERROR'||!n.detail&&!code);
@@ -390,7 +394,7 @@
   function paintSession(){
     const model=selection&&modelData.models.find(m=>m.route?.providerId===selection.providerId&&m.route?.model===selection.modelId&&m.route?.agentKind===selection.agent);
     sessionStatus.update({chat,locale,projects:features.includes('webpage-chat-projects-v1'),visible:!$('messages').hidden,
-      model:model?.name||selection?.label||defaultModelName,modelWindow:model?.contextWindow,
+      model:(selection&&picker?.resolveName(selection))||model?.name||selection?.label||defaultModelName,modelWindow:model?.contextWindow,
       page:attached()?tab?.title||tab?.url:''});
   }
   function paintConversationBar(){
@@ -1054,9 +1058,23 @@
         meta.append(el('span','tag failed',copy.unfinished));
         const detail=last&&chat.notice?.error===item.failed?chat.notice.detail:null;
         const error=el('div','turn-error',item.failed==='TASK_TRANSLATION_ERROR'?
-          copy.chatFailed+(detail?' '+detail:''):U.error(item.failed,locale));
+          copy.chatFailed+(detail?' '+detail:''):U.chatError(item.failed,locale));
         error.setAttribute('role','status');p.append(error);
-        if(last){const go=el('button','turn-resume',copy.resume);go.type='button';go.disabled=!ready;go.onclick=()=>{if(!guardModel())return;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'ask',chatId:chat.id,question:copy.resumeAsk,resume:true,...(model?{route:model}:{}),modelName});};meta.append(go);}
+        if(last){
+          const hasResults=globalThis.CindyLearning.chatCanRecap(item.failed);
+          const recap=item.requestId&&hasResults&&features.includes('webpage-chat-recap-v1');
+          const inspect=!recap&&(hasResults||['TASK_OUTPUT_MISSING','CHAT_NO_REPLY','BAD_MODEL_OUTPUT','CHAT_RECAP_STALE'].includes(item.failed));
+          const go=el('button','turn-resume',recap?copy.recap:inspect?copy.inCindyOpen:copy.resume);
+          go.type='button';go.disabled=!ready;
+          go.onclick=()=>{
+            if(inspect){$('continue').click();return;}
+            if(!guardModel())return;
+            const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
+            const action=recap?{question:copy.recapAsk,recapFor:item.requestId}:{question:copy.resumeAsk,resume:true};
+            if(!send({type:'ask',chatId:chat.id,...action,...(model?{route:model}:{}),modelName}))setStatus(copy.reconnecting,true);
+          };
+          meta.append(go);
+        }
       }
       if(item.widen&&lastSite(item))meta.append(el('span','tag'+(item.widen==='declined'?' failed':''),(item.widen==='allowed'?copy.widenAllowed:copy.widenDeclined).replace('{{site}}',lastSite(item))));
       // The answer stopped at a site this chat may not use yet: the user decides, once, for this chat.
@@ -2015,7 +2033,7 @@
     if(!send({type:'changeSettings',chatId:chat.id,change,cancel:!change}))setStatus(copy.reconnecting,true);
   }
   function setAgentMode(next){
-    if(next!==agentMode)requestChange({full:next==='full'});
+    requestChange({full:next==='full'});
   }
   function paintChange(){
     const pending=chat?.nextSettings,busy=!!chat?.changing,saving=busy&&!chat.checkingSettings;
@@ -2023,13 +2041,12 @@
     let bar=$('chat-change');
     if(!bar){bar=el('div','chat-change');bar.id='chat-change';bar.setAttribute('role','status');$('project-row').before(bar);}
     bar.replaceChildren();bar.hidden=!pending&&!saving;
-    if(saving){bar.append(el('span',null,copy.savingChat));return;}
+    if(saving){bar.append(el('span',null,chat.confirmingMode?copy.confirmMode:copy.savingChat));return;}
     if(!pending)return;
     const label='full' in pending?(pending.full?copy.actFull:copy.actReview):pending.project?.label||copy.noProject;
     const cancel=el('button','change-cancel',copy.cancelChange);cancel.type='button';cancel.onclick=()=>requestChange(null);
     bar.append(el('span','change-label',copy.queuedChange+label),cancel);
   }
-  // Earlier versions chose per site; those choices are not carried over, so every chat starts reviewed.
   chrome.storage?.local?.remove?.(['cindyAgentAuto','cindyAgentAutoSites'])?.catch?.(()=>{});
   paintAct();
   $('act').addEventListener('mousedown',e=>e.preventDefault());

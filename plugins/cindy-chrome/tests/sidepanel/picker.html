@@ -17,7 +17,9 @@ const models=[
   m('remote~dev-sv~openai','OpenAI · 硅谷','gpt-6','GPT-6','codex'),
   m('remote~dev-m3~anthropic','Anthropic · M3Air','claude-sonnet-5-5','Sonnet 5.5'),
   m('pi-x','Pi','pi-1','Pi model','pi',{efforts:[],defaultEffort:''}),
-  ...(params.get('agy')?[m('antigravity','Agy','gemini-3','Gemini 3','antigravity'),
+  ...(params.get('agy')?[
+    ...['gemini-4-neon','gemini-pro-orchestrator-neon','claude-opus-5-5','claude-sonnet-5-5','gemini-helium'].map(id=>
+      m('antigravity','Agy',id,id,'antigravity',id.includes('orchestrator')?{efforts:[],defaultEffort:'',route:{model:id,providerId:'antigravity',agentKind:'antigravity',effort:''}}:{})),
     m('antigravity-abcdefgh','antigravity-abcdefgh','gemini-3','Gemini 3','antigravity'),
     m('antigravity-abcdefgh','antigravity-abcdefgh','hydrogen','Hydrogen','antigravity'),
     m('antigravity-ijklmnop','Work','gemini-3','Gemini 3','antigravity'),
@@ -49,12 +51,17 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
       document.querySelectorAll('.mp-engine-tab')[3].click();
       const agyRows=()=>[...document.querySelectorAll('.mp-list .mp-row')];
       const sources=document.querySelector('.mp-sources');
-      check('Agy presents each model once and keeps unique models from other sources',agyRows().length===2&&agyRows()[1].textContent.includes('Hydrogen')&&!sources.hidden);
+      const agyNames=()=>agyRows().map(row=>row.querySelector('.mp-name').textContent);
+      check('Agy only shows the current account’s five models with the desktop display names',agyNames().join('|')==='Gemini Neon|Orchestrator (Neon)|Claude Opus 5.5|Claude Sonnet 5.5|Gemini Helium',agyNames().join('|'));
+      check('the desktop Agy mark and Orch badge replace raw ids and inline source tags',document.querySelector('.mp-engine-tab.active svg').getAttribute('viewBox')==='14 14 152 152'&&agyRows()[1].querySelector('.mp-orch')?.textContent==='Orch'&&!document.querySelector('.mp-list .mp-row-device')&&!document.querySelector('.mp-footer .mp-sources'));
+      check('additional Agy accounts open from the section title',sources?.textContent==='Agy · 默认账号'&&!sources.hidden&&sources.getAttribute('aria-expanded')==='false');
       sources.click();
-      check('each Agy source stays available by choice',agyRows().length===4&&sources.getAttribute('aria-expanded')==='true'&&document.querySelector('.mp-list').textContent.includes('Work'));
+      check('each Agy account and its unique models remain available by choice',agyRows().length===8&&sources.getAttribute('aria-expanded')==='true'&&layout().includes('Agy · Work')&&agyNames().includes('Hydrogen')&&!document.querySelector('.mp-list').textContent.includes('antigravity-'));
       selection={agent:'antigravity',modelId:'gemini-3',providerId:'antigravity-ijklmnop'};
       sources.click();
-      check('the active Agy source survives grouping',agyRows().length===2&&agyRows()[0].classList.contains('selected')&&agyRows()[0].textContent.includes('Work'));
+      check('the active Agy account survives grouping without borrowing models from other accounts',agyRows().length===1&&agyRows()[0].classList.contains('selected')&&sources.textContent==='Agy · Work'&&agyNames()[0]==='Gemini 3');
+      picker.refresh();
+      check('refresh keeps the selected account and label in the composer',selection.providerId==='antigravity-ijklmnop'&&document.querySelector('#model .trigger-name')?.textContent==='Gemini 3'&&layout()==='Agy · Work');
       document.querySelectorAll('.mp-engine-tab')[2].click();
       check('other engine tabs do not offer Agy grouping',sources.hidden);
       document.querySelector('.mp-row').click();
