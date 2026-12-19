@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cindy for Chrome · Feige</title><link rel="stylesheet" href="vendor/katex/katex.min.css"><link rel="stylesheet" href="vendor/highlight.css"><link rel="stylesheet" href="sidepanel.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cindy for Chrome · Feige</title><script src="sidepanel-start.js"></script><link rel="preload" href="vendor/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="vendor/app-type.css"><link rel="stylesheet" href="sidepanel.css"></head>
 <body>
 <!-- Chrome's own panel header already shows the Cindy icon and name. -->
 <header class="bar">
-  <div id="bar-context" class="bar-context" hidden></div>
+  <h1 id="conversation-title" hidden></h1>
   <div class="bar-actions">
+    <button id="question-index" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>
     <button id="history" class="icon-button" type="button" aria-pressed="false"></button>
     <button id="new-chat" class="icon-button" type="button" hidden></button>
     <button id="continue" class="icon-button" type="button" hidden></button>
@@ -19,10 +20,13 @@
   <div id="group-hint" class="group-hint" role="group" hidden></div>
   <p id="status" role="status"></p>
   <div id="queue" class="queue" hidden></div>
+  <div id="project-row" class="project-row" hidden>
+    <button id="project" class="project-pill" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false" hidden></button>
+  </div>
   <form id="composer" class="composer">
     <div id="menu" class="menu" role="listbox" hidden></div>
     <div id="context" class="context" hidden></div>
-    <textarea id="question" rows="2" maxlength="4000" aria-controls="menu" aria-expanded="false"></textarea>
+    <textarea id="question" disabled rows="2" maxlength="4000" aria-controls="menu" aria-expanded="false"></textarea>
     <div class="toolbar">
       <button id="attach" class="icon-button" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false"></button>
       <button id="act" class="act-trigger" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false"></button>
@@ -32,9 +36,6 @@
       <button id="stop" class="send" type="button" hidden><span class="stop-square"></span></button>
     </div>
   </form>
-  <div id="project-row" class="project-row" hidden>
-    <button id="project" class="project-pill" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false" hidden></button>
-  </div>
 </footer>
-<script src="learning-core.js"></script><script src="ui.js"></script><script src="model-marks.js"></script><script src="model-picker.js"></script><script src="vendor/marked.umd.js"></script><script src="vendor/katex/katex.min.js"></script><script src="vendor/highlight.min.js"></script><script src="vendor/rich-answer-core.js"></script><script src="vendor/chat-quotes.js"></script><script src="annotate.js"></script><script src="rich-answer.js"></script><script src="markdown.js"></script><script src="tab-group-art.js"></script><script src="composer-menu.js"></script><script src="chat-view.js"></script><script src="sidepanel.js"></script>
+<script defer src="reading-position.js"></script><script defer src="network-guard.js"></script><script defer src="learning-core.js"></script><script defer src="ui.js"></script><script defer src="model-marks.js"></script><script defer src="model-picker.js"></script><script defer src="vendor/marked.umd.js"></script><script defer src="vendor/rich-answer-core.js"></script><script defer src="vendor/chat-quotes.js"></script><script defer src="vendor/chat-stream.js"></script><script defer src="annotate.js"></script><script defer src="rich-answer.js"></script><script defer src="markdown.js"></script><script defer src="tab-group-art.js"></script><script defer src="composer-menu.js"></script><script defer src="chat-view.js"></script><script defer src="chat-sync.js"></script><script defer src="question-nav.js"></script><script defer src="question-card.js"></script><script defer src="work-rhythm.js"></script><script defer src="chat-status.js"></script><script defer src="sidepanel.js"></script>
 </body></html>

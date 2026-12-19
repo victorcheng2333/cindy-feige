@@ -17,7 +17,7 @@ console.log(x);</code></pre>
   <p>More words here to make the main region longer than two hundred characters in total, which is what the reader needs.</p>
 </main>
 <pre id="result" hidden>RUNNING</pre>
-<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
+<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/page-reader.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 const checks=[],check=(n,ok,d='')=>checks.push((ok?'ok ':'FAIL ')+n+(ok?'':' :: '+d));
 const r=CindyChatService.readChatPage(),t=r.text;
@@ -27,6 +27,44 @@ check('code blocks stay fenced',t.includes('```\nconst x = 1;\nconsole.log(x);\n
 check('tables keep rows',t.includes('| Name | Value |')&&t.includes('| alpha | 1 |'),t);
 check('hidden text, scripts, Cindy UI and page chrome are left out',!t.includes('Hidden text')&&!t.includes('notText')&&!t.includes("Cindy's own UI")&&!t.includes('Site menu'),t);
 check('source is the page',r.source.title==='Reader page'&&r.truncated===false,JSON.stringify(r.source));
+const article=document.querySelector('main');
+article.innerHTML='<h2>Public heading <span aria-hidden="true">Hidden icon</span></h2><table><tr><th>Name</th><th>Value</th></tr><tr class="gone"><td>Hidden row</td><td>Internal value</td></tr><tr><td>Visible entry</td><td><span contenteditable="true">Unsent draft</span></td></tr><tr><td aria-hidden="true">Hidden cell</td><td>Public note</td></tr></table>';
+const filtered=CindyChatService.readChatPage().text;
+check('table rows, heading icons and editable cells follow the same exclusion rules as paragraphs',filtered.includes('Public heading')&&filtered.includes('Visible entry')&&filtered.includes('Public note')&&!/Hidden|Internal value|Unsent draft/.test(filtered),filtered);
+article.innerHTML='<table>'+Array.from({length:1600},(_,i)=>'<tr><td>Listing '+i+'</td><td>Row value for '+i+'</td></tr>').join('')+'</table>';
+const native=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'innerText');
+let reads=0;
+Object.defineProperty(HTMLElement.prototype,'innerText',{...native,get(){if(this.tagName==='TD')reads++;return native.get.call(this);}});
+const table=CindyChatService.readChatPage(240);
+Object.defineProperty(HTMLElement.prototype,'innerText',native);
+check('a short context does not read sixty rows of a long table',table.truncated&&table.text.length<=240&&table.text.includes('Listing 0')&&reads<=22,'cells '+reads+' length '+table.text.length);
+article.innerHTML='<table><tr>'+'<th>column</th>'.repeat(200)+'</tr><tr>'+'<td>value</td>'.repeat(200)+'</tr></table>';
+const wide=CindyChatService.readChatPage();
+check('wide table alignment uses only the columns kept in the answer and reports clipping',wide.truncated&&wide.text.split('\n').filter(line=>line.startsWith('| ---')).every(line=>line.split('---').length===13),wide.text.slice(0,120));
+article.innerHTML='<p>abcde</p><p>fghij</p>';
+check('an exact text budget does not add a trailing newline',CindyChatService.readChatPage(5).text==='abcde');
+article.hidden=true;article.textContent='Hidden main region '.repeat(60);
+check('hidden main regions cannot bypass the page filter',!CindyChatService.readChatPage().text.includes('Hidden main region'));
+article.hidden=false;
+const highlights=(html,limit=18000)=>{
+  article.innerHTML=html;
+  return CindyChatService.readChatPage(limit,true);
+};
+const files=highlights('<div class="file-header" data-path="src/a.ts"><div class="file-info"><a href="#diff-a">src/a.ts</a></div><button>Review</button></div><pre>+ implementation only</pre><div class="diff-file"><span class="file-title-name">app/b.ts</span></div><div hidden><div class="file-header" data-path="ignored">hidden.ts</div></div>');
+check('a complete list of visible file paths from GitHub and GitLab is distinct from a cut patch',files.kind==='files'&&!files.truncated&&files.text.endsWith('- src/a.ts\n- app/b.ts')&&!files.text.includes('implementation'),files.text);
+check('a regular request can still use the complete patch',CindyChatService.readChatPage().text.includes('implementation only'));
+const patch=highlights('<pre>diff --git a/old.ts b/new.ts\n--- a/old.ts\n+++ b/new.ts\n@@ -1 +1 @@\n+private line\ndiff --git a/second b/second</pre>');
+check('raw diffs are compacted without repeating a file for each hunk',patch.text.endsWith('- new.ts\n- second')&&!patch.text.includes('private'),patch.text);
+const dashboard=highlights('<h1>留存看板</h1><div class="ant-statistic"><span>DAU</span><span>2,031</span><span aria-hidden="true">hidden metric</span></div><div role="grid"><div role="row"><div role="columnheader">日期</div><div role="columnheader">留存率</div></div><div role="row"><div role="gridcell">周一</div><div role="gridcell">32%</div></div></div><table><caption>渠道</caption><tr><th>平台</th><th>人数</th></tr>'+Array.from({length:500},(_,i)=>'<tr><td>渠道'+i+'</td><td><span contenteditable>私有</span>100</td></tr>').join('')+'</table>');
+check('a dashboard includes metrics, grid fields and only a sample of a native table',dashboard.kind==='tables'&&dashboard.text.includes('samples only')&&dashboard.text.includes('留存看板')&&dashboard.text.includes('2,031')&&dashboard.text.includes('| 日期 | 留存率 |')&&dashboard.text.includes('32%')&&dashboard.text.includes('渠道0')&&!/私有|hidden metric|渠道499/.test(dashboard.text),dashboard.text);
+const doc=highlights('<div data-block-type="heading1">经营周报</div><p>本周口径'+'示例'.repeat(3000)+'</p><h2>下周目标</h2><p>改善体验</p><div contenteditable><h2>未提交内容</h2></div><h2 aria-hidden="true">隐藏章节</h2>');
+check('document excerpts retain later sections and exclude editable or hidden content',doc.kind==='outline'&&doc.text.includes('excerpts')&&doc.text.includes('本周口径')&&doc.text.includes('下周目标')&&doc.text.includes('改善体验')&&!/未提交|隐藏/.test(doc.text)&&doc.text.length<500,doc.text);
+const error=highlights('<h1>502 Bad Gateway</h1><div role="alert">请求失败<span hidden>不应发送</span></div><textarea>草稿</textarea><pre>TypeError: Missing id\n    at read (app.js:27)\n'+'at lib\n'.repeat(1000)+'</pre>');
+check('an error page keeps the error and leading stack frames, with no forms or unrelated content',error.text.includes('502')&&error.text.includes('请求失败')&&error.text.includes('app.js:27')&&!/不应发送|草稿|Site menu/.test(error.text)&&error.text.length<500,error.text);
+const plain=highlights('<p>一个没有结构化标记的普通段落。</p>');
+check('ordinary pages keep readable text',plain.text.includes('普通段落')&&!plain.truncated,plain.text);
+const small=highlights('<h1>星空</h1><h2>'+'🚀'.repeat(80)+'</h2>',62);
+check('a very small budget reports clipping and never leaves half a character',small.truncated&&small.text.length<=62&&!/[\ud800-\udbff]$/.test(small.text),small.text);
 document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 </script>
 </body></html>

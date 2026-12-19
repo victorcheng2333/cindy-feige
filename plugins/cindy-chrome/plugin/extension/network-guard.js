@@ -104,6 +104,10 @@
     }
     return {document,isReady,assertSupported};
   }
-  const api={publicAddress,create,assertSupported};
+  function chatPageIssue(url){
+    try{assertSupported(url);return null;}
+    catch(error){return error.reason==='LOCAL_ADDRESS'?'local':'restricted';}
+  }
+  const api={publicAddress,create,assertSupported,chatPageIssue};
   if(typeof module!=='undefined' && module.exports)module.exports=api;else root.MyBrowserNetwork=api;
 })(globalThis);

@@ -34,7 +34,7 @@
   }
   let localeKnown=false,subtitleCacheSupported=false,expandedLanguages=false,prefs={selectionButton:false,videoTarget:'zh-CN',videoMode:'both',videoSize:'medium',autoVideo:true,bufferPause:false,backgroundFill:false,captionTheme:'dark',autoSites:{}},selectionPoint=null,configuring=null,subtitleSegmentation=false,subtitleEditorial=false,locale=/^zh/i.test(globalThis.navigator?.language||'')?'zh-CN':'en',t=U.copy(locale),target='zh-CN',host,shadow,body,status,footer,cancelButton,selected='',selectedContext='',lastResult='',taskKey='',taskPayload='',generation=0,translated=false;
   let cueMedia,cueMediaSource='',video,cues=[],activeCue=-1,repeat=false,autoPause=false,previousCue=-1,videoHandler,videoSession,videoTimer;
-  const progressHandlers=new Map(),requests=new Set(),translations=new Map();let observer,translateRunning=null;
+  const progressHandlers=new Map(),requests=new Set(),translations=new Map();let observer;
   function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
   function button(text,fn,cls=''){const b=el('button',text,cls);b.type='button';b.addEventListener('click',e=>{if(e.isTrusted&&runtimeReady())Promise.resolve().then(fn).catch(report);});return b;}
   function report(e){if(disposed)return;const code=e?.message||e,message=code==='TIMEOUT'&&videoSession&&!cues.some(c=>c.translation)?U.subtitleStatusCopy(locale).emptyTimeout:U.error(code,locale,e?.reason),detail=U.errorDetail(code,e?.reason);videoSession?.overlay?.notify(message,true,detail);if(status){status.textContent=message;status.title=detail;status.className='status error';updateFooter();}}
@@ -168,7 +168,13 @@
   }});}
   function resetSubtitleTranslation(){if(!videoSession)return;cancel();for(const chunk of videoSession.chunks||[]){chunk.done=false;delete chunk.error;delete chunk.recovery;delete chunk.retryAt;delete chunk.retries;delete chunk.cache;delete chunk.context;}cues=[];videoSession.paused=false;videoSession.failed=false;videoHandler?.();translateCues();}
   function applyVideoMode(mode){prefs.videoMode=mode;if(mode==='both'||mode==='translation')prefs.lastVideoMode=mode;savePreferences({videoMode:mode,lastVideoMode:prefs.lastVideoMode}).catch(report);if(!needsTranslation())cancel();else if(videoSession){videoSession.paused=false;videoSession.failed=false;translateCues();}videoSession?.playback?.update();videoHandler?.();videoSession?.overlay?.update();}
-  function stopPage(){translated=false;observer?.disconnect();observer=null;clearTimeout(translateTimer);translateTimer=null;}
+  function stopPage(){
+    translated=false;pageRound++;observer?.disconnect();observer=null;
+    clearTimeout(translateTimer);translateTimer=null;clearAllWaiting();
+    attempts=new WeakMap();pageFailures=0;
+    for(const [node,rec] of translations)if(!shown(rec))translations.delete(node);
+    updatePageAction();
+  }
   function rememberVideo(enabled){if(disposed)return;sendMessage({type:'cindy-video-state',enabled}).catch(()=>{});}
   function close(){panelEpoch++;rememberVideo(false);cancel();stopVideo();speechSynthesis.cancel();host?.remove();host=null;shadow=null;footer=null;status=null;ensureVideoEntry();}
   function hidePanel(){panelEpoch++;host?.style.setProperty('display','none','important');}
@@ -178,14 +184,29 @@
     shadow=host.attachShadow({mode:'closed'});shadow.append(el('style',U.css+`.selection-actions{gap:4px}.selection-actions button.active{background:var(--hover);font-weight:500}.panel{display:flex;flex-direction:column;max-height:var(--panel-max,calc(100vh - 32px));background:var(--card);border:1px solid var(--board);border-radius:12px;overflow:hidden}header{padding:12px 16px;border-bottom:1px solid var(--board)}.heading{flex-wrap:nowrap}main{padding:20px;overflow:auto;min-height:0}footer{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--board)}footer .status{flex:1;min-width:0}footer button{flex:none}.selection-source{font-size:12px;color:var(--muted);max-height:90px;overflow:auto}.result{font-size:16px;line-height:1.7}.result:empty{display:none}details{border-top:1px solid var(--board);padding-top:12px}summary{cursor:pointer;font-size:12px;color:var(--muted)}details .stack{margin-top:12px}`));
     const panel=el('section',undefined,'panel cindy-root');panel.setAttribute('aria-label','Cindy');const header=el('header',undefined,'row heading'),brand=el('img');brand.className='brand';brand.src=brandURL;brand.alt='';
     header.append(brand,el('h1','Cindy','grow'),iconButton(t.settings,'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4',showSettings),iconButton(t.close,'M6 6l12 12M18 6 6 18',hidePanel));
-    body=el('main',undefined,'stack');status=el('div','','status');status.setAttribute('role','status');footer=el('footer');cancelButton=button(t.cancel,()=>{if(videoSession){videoSession.paused=true;videoSession.retryButton.hidden=false;}cancel();videoSession?.playback?.update();if(!videoSession)stopPage();note(t.cancel);},'quiet');footer.append(status,cancelButton);panel.append(header,body,footer);shadow.append(panel);document.documentElement.append(host);updateFooter();
+    body=el('main',undefined,'stack');status=el('div','','status');status.setAttribute('role','status');footer=el('footer');
+    cancelButton=button(t.cancel,()=>{
+      const page=translated&&body.querySelector('.page-action');
+      if(videoSession){videoSession.paused=true;videoSession.retryButton.hidden=false;}
+      cancel();videoSession?.playback?.update();if(!videoSession)stopPage();
+      note(page?U.pageStatusCopy(locale).cancelled:t.cancel);
+    },'quiet');
+    footer.append(status,cancelButton);panel.append(header,body,footer);shadow.append(panel);document.documentElement.append(host);updateFooter();
   }
   function clear(mode){if(mode!=='settings'){cancel();stopVideo();}body.onkeydown=null;body.replaceChildren();note('');}
   // One primary action per page: translating it. Adapted sites and framed YouTube / Vimeo embeds put the
   // subtitle entry in the player itself; the panel offers it only for players that have no entry of their own.
   // The model lives in settings, behind the header button.
+  function updatePageAction(){
+    const action=body?.querySelector('.page-action');
+    if(!action)return;
+    const active=translated||translations.size>0,only=U.pageStatusCopy(locale);
+    action.textContent=active?t.restore:t.translatePage;
+    body.querySelector('.page-hint').textContent=prefs.webMode==='translation'?(active?only.after:only.before):(active?t.restoreHint:t.readHint);
+  }
   function showPageHome(preserveWork=false){clear(preserveWork?'settings':'page');const embedded=document.querySelector(embeddedPlayers),media=site.id==='generic'&&(allMedia()[0]||embedded&&!embedded.matches(framedPlayers));
-    body.append(field(t.target,languageControl()),button(translated?t.restore:t.translatePage,()=>{const work=togglePage();if(host)showPageHome(true);return work;},'primary full'),el('small',translated?t.restoreHint:t.readHint));
+    body.append(field(t.target,languageControl()),button('',togglePage,'page-action primary full'),el('small','','page-hint'));
+    updatePageAction();
     if(media)body.append(button(t.videoTranslate,()=>showVideo(),'full'));
     body.append(field(t.autoSite,switchControl(t.autoSite,prefs.autoSites[location.origin]===true,value=>{if(value)prefs.autoSites[location.origin]=true;else delete prefs.autoSites[location.origin];return savePreferences({autoSites:{[location.origin]:value?true:undefined}});})));}
   // Connection problems get a guide with ways out, not a red sentence in an empty panel.
@@ -220,7 +241,7 @@
     target=L.validTarget(stored.webTarget)?stored.webTarget:target;
     const webMode=stored.webMode==='translation'?'translation':'both';
     // Switching bilingual / translation only re-presents what is already translated, without new model calls.
-    if(webMode!==prefs.webMode){prefs.webMode=webMode;for(const [n,r] of translations)if(n.isConnected){unpresent(r);present(n,r);}}
+    if(webMode!==prefs.webMode){prefs.webMode=webMode;for(const [n,r] of translations)if(n.isConnected){unpresent(r);present(n,r);}updatePageAction();}
     prefs.webTarget=target;
     // A new language from settings (now in the side panel) re-translates a translated page, so it
     // never mixes old-language blocks with new ones loaded while scrolling.
@@ -254,7 +275,9 @@
   function selection(){
     const s=window.getSelection();const node=s?.anchorNode?.parentElement;
     if(!s||!node||node.closest('input,textarea')){selected='';selectedContext='';return;}
-    const value=s.toString().trim();if(value&&value.length<=20000){selected=value;selectedContext=(node.closest('p,li,article')?.innerText||node.innerText||'').slice(0,4000);lastResult='';}
+    const value=s.toString().trim();
+    if(!value||value.length>20000){selected='';selectedContext='';return;}
+    selected=value;selectedContext=(node.closest('p,li,article')?.innerText||node.innerText||'').slice(0,4000);lastResult='';
   }
   let panelSetup=null,panelEpoch=0;
   function preparePanel(epoch){
@@ -281,7 +304,7 @@
     // Share only setup, never the model operation. Close invalidates all clicks
     // already waiting here; a new explicit click gets the new panel epoch.
     if(!await preparePanel(epoch)||epoch!==panelEpoch||!runtimeReady())return;
-    if(action==='translate-page'){const work=togglePage();showPageHome(true);await work;return;}
+    if(action==='translate-page'){showPageHome(true);await togglePage();return;}
     if(action==='settings'){showSettings();return;}
     if(action==='selection-explain'&&selected){showSelection('explain');await analyze('explain');return;}
     if(action==='video'||(youtubeSite&&action!=='selection'&&action!=='selection-explain')){await showVideo();if(action!=='auto')videoSession?.overlay?.openSettings();return;}
@@ -292,7 +315,7 @@
   // its top and the bottom of the window; a long result scrolls inside it.
   function selectionLabels(){return String(localeKnown?locale:globalThis.navigator?.language||'').startsWith('zh')?{translate:'翻译',explain:'解释',ask:'问 Cindy',copy:'复制',copied:'已复制'}:{translate:'Translate',explain:'Explain',ask:'Ask Cindy',copy:'Copy',copied:'Copied'};}
   // Carries the selected text into the side panel as a quote for a longer conversation there.
-  function askInPanel(text){const value=String(text||'').trim();if(!value)return;api.runtime.sendMessage({type:'cindy-ask-selection',text:value.slice(0,1500)}).catch(()=>{});}
+  function askInPanel(text){const value=String(text||'').trim();if(!value)return;api.runtime.sendMessage({type:'cindy-ask-selection',text:value.slice(0,4001)}).catch(()=>{});}
   function showSelection(mode='translate'){clear('selection');
     if(selectionPoint){
       // Below the selection when there is room, otherwise above it: the card never covers the selected line.
@@ -315,7 +338,7 @@
     try{const r=await request({op,text:selected,context:selectedContext});if(g!==generation||!result?.isConnected||body.querySelector('.result')!==result)return;lastResult=r.text;result.textContent=lastResult;note('');}
     catch(e){if(g===generation&&result?.isConnected&&body.querySelector('.result')===result)throw e;}
   }
-  function restorePage(){cancel();stopPage();clearAllWaiting();pageFailures=0;for(const rec of translations.values())unpresent(rec);translations.clear();if(status)note(t.restore);}
+  function restorePage(){cancel();stopPage();for(const rec of translations.values())unpresent(rec);translations.clear();updatePageAction();if(status)note('');}
   // Bilingual: the translation is added under the original (as its next sibling, or inside a div-built
   // block). Translation only: the block's visible text is replaced in place and put back on restore
   // unless the page has rewritten it meanwhile. Hidden text is left alone (writing there would hide
@@ -346,8 +369,11 @@
   const shown=rec=>!!(rec.host?.isConnected||rec.originals);
   const pageTextSelector='p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption,th,[slot="title"]';
   const skipTranslation='pre,code,nav,footer,header,textarea,input,select,button,[contenteditable],script,style,svg,[aria-hidden="true"],[data-cindy-translation],[data-cindy-panel]';
-  const nearViewport=n=>{if(!n.getClientRects().length)return false;const r=n.getBoundingClientRect();return r.top<innerHeight*2&&r.bottom>0;};
-  const readable=n=>{const text=n.innerText?.trim()||'';return text.length>2&&text.length<=4000&&(text.match(/\p{L}/gu)||[]).length>=2;};
+  const nearViewport=n=>{const r=n.getBoundingClientRect();return r.top<innerHeight*2&&r.bottom>0&&(r.width>0||r.height>0);};
+  function candidateText(node){
+    const text=node.innerText?.trim()||'';
+    return text.length>2&&text.length<=4000&&/\p{L}.*?\p{L}/su.test(text)?text:'';
+  }
   const inlineDisplay=d=>d==='inline'||d==='inline-block'||d==='inline-flex'||d==='contents'||d==='none'||d==='ruby';
   // Paragraph tags keep their translation as the next sibling. Many sites (feeds, cards, hot lists)
   // are built from divs instead: their innermost text block takes the translation inside, so a
@@ -355,15 +381,22 @@
   function candidates(){
     // The whole visible page: portals and feeds put hot lists and cards outside the first article.
     const root=document.body,picked=[];
-    for(const n of root.querySelectorAll(pageTextSelector))
-      if(!translations.has(n)&&!n.closest(skipTranslation)&&readable(n)&&!n.querySelector(pageTextSelector)&&nearViewport(n))picked.push({node:n,inside:false});
+    for(const node of root.querySelectorAll(pageTextSelector)){
+      if(waiting.has(node)||!nearViewport(node)||node.closest(skipTranslation)||node.querySelector(pageTextSelector)||stillTranslated(node))continue;
+      const text=candidateText(node);
+      if(text)picked.push({node,inside:false,text});
+    }
     const seen=new Set(picked.map(c=>c.node)),blocks=[];
-    for(const n of root.querySelectorAll('div,section,td,dd,dt,a,span,label'))
-      if(!seen.has(n)&&nearViewport(n)&&!inlineDisplay(getComputedStyle(n).display)&&!n.closest(skipTranslation)&&!n.closest(pageTextSelector)&&!n.querySelector(pageTextSelector)&&readable(n))blocks.push(n);
-    const outer=new Set();for(const n of blocks){let a=n.parentElement;while(a&&a!==root&&!outer.has(a)){outer.add(a);a=a.parentElement;}}
-    const leaves=blocks.filter(n=>!outer.has(n)&&!translations.has(n));if(!leaves.length)return picked;
+    for(const node of root.querySelectorAll('div,section,td,dd,dt,a,span,label')){
+      if(seen.has(node)||!nearViewport(node)||inlineDisplay(getComputedStyle(node).display)||node.closest(skipTranslation)||node.closest(pageTextSelector)||node.querySelector(pageTextSelector))continue;
+      if(waiting.has(node)||stillTranslated(node)){blocks.push({node});continue;}
+      const text=candidateText(node);
+      if(text)blocks.push({node,inside:true,text});
+    }
+    const outer=new Set();for(const {node} of blocks){let a=node.parentElement;while(a&&a!==root&&!outer.has(a)){outer.add(a);a=a.parentElement;}}
+    const leaves=blocks.filter(c=>c.text&&!outer.has(c.node));if(!leaves.length)return picked;
     // Top of the page first, whichever rule found the text.
-    return picked.concat(leaves.map(node=>({node,inside:true}))).sort((a,b)=>a.node.compareDocumentPosition(b.node)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    return picked.concat(leaves).sort((a,b)=>a.node.compareDocumentPosition(b.node)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
   }
   // The side panel translates without opening the page panel, and shows the state on its own button.
   let pageError=null;
@@ -374,13 +407,18 @@
     return pageError?{ok:false,error:pageError,translated:false}:{ok:true,translated};
   }
   const isOwnMutationNode=n=>n instanceof Element&&(n.hasAttribute('data-cindy-translation')||n.hasAttribute('data-cindy-panel')||n.hasAttribute('data-cindy-captions')||n.hasAttribute('data-cindy-agent-mark')||n.hasAttribute('data-cindy-agent-tab')||n.hasAttribute('data-cindy-selection-entry'));
-  function pruneTranslations(){for(const [n,r]of translations)if(!n.isConnected||n.innerText!==r.text){unpresent(r);translations.delete(n);}}
+  function stillTranslated(node){
+    const rec=translations.get(node);
+    if(!rec)return false;
+    if((!rec.host||rec.host.isConnected)&&node.innerText===rec.text)return true;
+    unpresent(rec);translations.delete(node);return false;
+  }
   // Page translation sends up to three batches at once, each on its own Cindy task, so a long page
   // fills in quickly. Waiting paragraphs show a light placeholder; a failed batch is retried a few
   // times before the page reports an error.
   const LANES=3,BATCH_NODES=8,BATCH_CHARS=6000,MAX_ATTEMPTS=3,FATAL_AFTER=3;
   const RETRYABLE=new Set(['TIMEOUT','BAD_MODEL_OUTPUT','TASK_FAILED','TASK_INTERRUPTED','TASK_OUTPUT_MISSING','BUSY','MODEL_UNAVAILABLE','TASK_BUSY','TASK_TRANSLATION_ERROR']);
-  const waiting=new Map(),attempts=new WeakMap(),lanesBusy=new Set();let pageFailures=0;
+  const waiting=new Map(),lanesBusy=new Set();let attempts=new WeakMap(),pageFailures=0,pageRound=0;
   function markWaiting(node,inside){
     if(waiting.has(node))return;
     const h=el('span');if(node.hasAttribute('slot'))h.slot=node.slot;
@@ -392,47 +430,52 @@
   function clearWaiting(node){waiting.get(node)?.remove();waiting.delete(node);}
   function clearAllWaiting(){for(const h of waiting.values())h.remove();waiting.clear();lanesBusy.clear();}
   function pageProgress(){
-    if(!status)return;
+    if(!status||!body?.querySelector('.page-action'))return;
+    const copy=U.pageStatusCopy(locale);
     const count=[...translations.values()].filter(shown).length;
-    note(count||waiting.size?`${t.progress} ${count}${waiting.size?' · …':''}`:(t.pageSameLanguage||t.sameLanguage||'').replace('{language}',L.languageName(target)||target));
+    const progress=[count?copy.done(count):'',waiting.size?copy.pending(waiting.size):''].filter(Boolean).join(' · ');
+    const message=progress||(translations.size?(t.pageSameLanguage||t.sameLanguage||'').replace('{language}',L.languageName(target)||target):copy.empty);
+    if(status.textContent!==message)note(message);
   }
-  async function runBatch(g,lane,batch){
+  async function runBatch(round,g,lane,batch){
     const texts=batch.map(c=>c.text);
     try{
       const r=await request({op:'translate',texts,lane});
+      if(round!==pageRound)return;
       for(const c of batch)clearWaiting(c.node);
       if(g!==generation||!translated)return;
       pageFailures=0;
       const normalize=s=>s.replace(/\s+/g,' ').trim();
       batch.forEach(({node,inside},i)=>{
-        if(!node.isConnected||(node.innerText||'').trim()!==texts[i])return;
+        if(!node.isConnected||node.closest(skipTranslation)||!node.getClientRects().length||(node.innerText||'').trim()!==texts[i])return;
         const same=typeof r.translations[i]!=='string'||normalize(r.translations[i])===normalize(texts[i]);
         const rec={inside,translation:same?null:r.translations[i]};present(node,rec);translations.set(node,rec);
       });
       pageProgress();
     }catch(e){
-      for(const c of batch){clearWaiting(c.node);attempts.set(c.node,(attempts.get(c.node)||0)+1);}
+      if(round!==pageRound)return;
+      for(const c of batch)clearWaiting(c.node);
       if(g!==generation||!translated)return;
+      for(const c of batch)attempts.set(c.node,(attempts.get(c.node)||0)+1);
       const code=e?.message||String(e);
-      if(!RETRYABLE.has(code)||++pageFailures>=FATAL_AFTER){translated=false;observer?.disconnect();clearAllWaiting();pageError=code;report(e);}
+      if(!RETRYABLE.has(code)||++pageFailures>=FATAL_AFTER){stopPage();pageError=code;report(e);}
+      else if(body?.querySelector('.page-action'))note(U.pageStatusCopy(locale).retrying);
     }
   }
   async function translateVisible(){
-    const g=generation;
-    if(!translated)return;
-    pruneTranslations();
+    const g=generation,round=pageRound;
+    if(!translated||document.hidden||lanesBusy.size>=LANES)return;
     const pageLang=document.documentElement?.lang||'',queue=[];let skipped=0;
     for(const c of candidates()){
-      const n=c.node;if(waiting.has(n)||(attempts.get(n)||0)>=MAX_ATTEMPTS)continue;
-      const text=(n.innerText||'').trim();if(!text)continue;
+      const {node:n,text}=c;if((attempts.get(n)||0)>=MAX_ATTEMPTS)continue;
       if(L.textMatchesTarget?.(text,target,pageLang)){
         translations.set(n,{inside:c.inside,translation:null,text:n.innerText,host:null,originals:null});
         if(++skipped>=200&&queue.length)break;
         continue;
       }
-      queue.push({...c,text});if(queue.length>=BATCH_NODES*LANES)break;
+      queue.push(c);if(queue.length>=BATCH_NODES*(LANES-lanesBusy.size))break;
     }
-    if(!queue.length){if(!lanesBusy.size&&!waiting.size&&status&&translations.size&&![...translations.values()].some(shown))pageProgress();return;}
+    if(!queue.length){if(!lanesBusy.size&&!waiting.size)pageProgress();return;}
     const jobs=[];
     for(let lane=0;lane<LANES&&queue.length;lane++){
       if(lanesBusy.has(lane))continue;
@@ -440,12 +483,16 @@
       while(queue.length&&batch.length<BATCH_NODES&&(!batch.length||chars+queue[0].text.length<=BATCH_CHARS)){const c=queue.shift();chars+=c.text.length;batch.push(c);}
       for(const c of batch)markWaiting(c.node,c.inside);
       lanesBusy.add(lane);
-      jobs.push(runBatch(g,lane,batch).finally(()=>{lanesBusy.delete(lane);if(translated&&g===generation)queueTranslate();}));
+      jobs.push(runBatch(round,g,lane,batch).finally(()=>{
+        if(round!==pageRound)return;
+        lanesBusy.delete(lane);
+        if(translated&&g===generation)queueTranslate();
+      }));
     }
     pageProgress();
     await Promise.all(jobs);
   }
-  async function togglePage(){if(translated||translations.size){restorePage();return;}translated=true;note(t.working);
+  async function togglePage(){if(translated||translations.size){restorePage();return;}translated=true;updatePageAction();note(t.working);
     observer=new MutationObserver(records=>{
       let external=false;
       for(const rec of records){
@@ -457,7 +504,7 @@
       for(const [n,r]of translations)if(!n.isConnected){unpresent(r);translations.delete(n);}
       queueTranslate();
     });observer.observe(document.body,{subtree:true,childList:true,characterData:true});await translateVisible();}
-  let translateTimer=null;function queueTranslate(){if(translateTimer)return;translateTimer=setTimeout(()=>{translateTimer=null;translateVisible();},350);}
+  let translateTimer=null;function queueTranslate(){if(translateTimer||document.hidden||lanesBusy.size>=LANES)return;translateTimer=setTimeout(()=>{translateTimer=null;translateVisible();},350);}
   window.addEventListener('scroll',()=>{if(translated)queueTranslate();},{passive:true,signal:lifecycle.signal});
   function stopVideo(){if(videoSession)rememberVideo(false);clearTimeout(videoTimer);if(video&&videoSession?.seekHandler)video.removeEventListener('seeked',videoSession.seekHandler);videoSession?.playback?.dispose();videoSession?.overlay?.destroy();videoSession=null;if(video&&videoHandler)video.removeEventListener('timeupdate',videoHandler);videoHandler=null;video=null;activeCue=-1;previousCue=-1;}
   function ensureVideoEntry(){
@@ -501,7 +548,7 @@
     const root=overlayHost.attachShadow({mode:'closed'});
     const css=U.css+`
       .captions-root{position:absolute;inset:0;pointer-events:none}
-      .caption-box{position:absolute;bottom:var(--caption-bottom,16px);transition:bottom .18s ease-out,left .18s ease-out;left:50%;transform:translateX(-50%);width:max-content;max-width:min(90%,1400px);padding:6px 14px 8px;border-radius:8px;background:rgba(18,18,17,.55);color:#fff;text-align:center;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-weight:400;text-shadow:0 1px 2px rgba(0,0,0,.6);line-height:1.3;overflow-wrap:anywhere}.caption-box[data-caption-theme=light]{background:rgba(255,255,255,.8);color:#1a1a1a;text-shadow:none}.caption-box[data-provisional=true] .caption-translation{opacity:.82}.caption-hint{position:absolute;bottom:var(--caption-bottom,16px);left:50%;transform:translateX(-50%);max-width:88%;padding:6px 14px;border-radius:9999px;background:rgba(18,18,17,.6);color:#fff;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px;line-height:18px;text-align:center}
+      .caption-box{position:absolute;bottom:var(--caption-bottom,16px);transition:bottom .18s ease-out,left .18s ease-out;left:50%;transform:translateX(-50%);width:max-content;max-width:min(90%,1400px);padding:6px 14px 8px;border-radius:8px;background:rgba(18,18,17,.55);color:#fff;text-align:center;font-family:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;font-weight:400;text-shadow:0 1px 2px rgba(0,0,0,.6);line-height:1.3;overflow-wrap:anywhere}.caption-box[data-caption-theme=light]{background:rgba(255,255,255,.8);color:#1a1a1a;text-shadow:none}.caption-box[data-provisional=true] .caption-translation{opacity:.82}.caption-hint{position:absolute;bottom:var(--caption-bottom,16px);left:50%;transform:translateX(-50%);max-width:88%;padding:6px 14px;border-radius:9999px;background:rgba(18,18,17,.6);color:#fff;font-family:"Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;font-size:13px;line-height:18px;text-align:center}
       .caption-original{font-size:calc(var(--caption-size)*.78);font-weight:400;opacity:.86;white-space:pre-line}
       .caption-translation{font-size:var(--caption-size);margin-top:5px;white-space:pre-line}
       .caption-box[data-measuring=true] .caption-original,.caption-box[data-measuring=true] .caption-translation{white-space:pre}
@@ -927,7 +974,7 @@
     const mark=el('img');mark.src=brandURL;mark.alt='';mark.className='mark';bar.append(mark);
     for(const [label,action] of [[labels.translate,'selection'],[labels.explain,'selection-explain']]){const b=el('button',label);b.type='button';b.onclick=()=>{h.remove();selectionButton=null;return open(action);};bar.append(b);}
     const ask=el('button',labels.ask);ask.type='button';ask.onclick=()=>{const text=selected;h.remove();selectionButton=null;askInPanel(text);};bar.append(ask);
-    s.append(el('style',`:host{all:initial}.bar{display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 6px;border:1px solid #d7d7d4;border-radius:10px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.15);font:13px/18px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",Inter,sans-serif;color:#262626;animation:in .12s ease-out}
+    s.append(el('style',`:host{all:initial}.bar{display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 6px;border:1px solid #d7d7d4;border-radius:10px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.15);font:13px/18px "Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;color:#262626;animation:in .12s ease-out}
       .mark{width:18px;height:18px;border-radius:5px;margin-right:4px}button{all:unset;height:28px;padding:0 10px;border-radius:7px;cursor:pointer;color:inherit;white-space:nowrap}button:hover{background:#e5e5e5}button:focus-visible{box-shadow:0 0 0 2px rgba(65,124,221,.5)}
       @keyframes in{from{opacity:0;transform:translateY(4px)}}@media(prefers-reduced-motion:reduce){.bar{animation:none}}
       @media(prefers-color-scheme:dark){.bar{background:#2c2c2a;border-color:#3c3c3a;color:#d4d4d4;box-shadow:0 4px 16px rgba(0,0,0,.5)}button:hover{background:#3c3c3a}}`),bar);
@@ -980,7 +1027,7 @@
     openedMark=el('div');openedMark.setAttribute('data-cindy-agent-tab','');
     isolateHost(openedMark,{position:'fixed',right:'12px',bottom:'12px',display:'block','z-index':'2147483644','pointer-events':'none'});
     const root=openedMark.attachShadow({mode:'closed'});
-    root.append(el('style',`.pill{display:flex;align-items:center;gap:6px;padding:5px 11px 5px 6px;border-radius:999px;background:rgba(32,32,32,.86);color:#fff;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.2);white-space:nowrap}
+    root.append(el('style',`.pill{display:flex;align-items:center;gap:6px;padding:5px 11px 5px 6px;border-radius:999px;background:rgba(32,32,32,.86);color:#fff;font:600 12px/1.2 "Inter Variable",Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",Roboto,sans-serif;box-shadow:0 3px 12px rgba(0,0,0,.2);white-space:nowrap}
 .pill img{width:15px;height:15px;border-radius:50%;background:#fff}.dot{width:6px;height:6px;border-radius:50%;background:#d93a3a}`));
     const pill=el('div',undefined,'pill');const icon=el('img');icon.src=brandURL;icon.alt='';pill.append(icon,el('span',copy.agentOpened),el('span',undefined,'dot'));
     root.append(pill);document.documentElement.append(openedMark);
@@ -1114,7 +1161,7 @@
   document.addEventListener('visibilitychange',()=>{
     schedulePageChecks();
     if(document.hidden)clearTimeout(selectionReportTimer);
-    else checkPage();
+    else{checkPage();if(translated)queueTranslate();}
   },{signal:lifecycle.signal});
   schedulePageChecks();
   document.addEventListener('yt-navigate-finish',()=>{ensureVideoEntry();autoOpen();},{signal:lifecycle.signal});

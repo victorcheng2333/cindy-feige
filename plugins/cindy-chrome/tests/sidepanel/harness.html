@@ -2,10 +2,10 @@
 <html><head><meta charset="utf-8"><title>sidepanel harness</title></head>
 <body>
 <pre id="result">RUNNING</pre>
-<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/chat-service.js"></script>
+<script src="../../plugin/extension/network-guard.js"></script><script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/page-reader.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
-let projectsOn=false,manyProjects=false;
+let projectsOn=false,manyProjects=false,offline=false,externalFull=null;
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
 const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[],callsAsked=[];
@@ -21,7 +21,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
+  config:async()=>offline?Promise.reject(Error('NATIVE_HOST_UNAVAILABLE')):({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-settings-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -31,6 +31,11 @@ const service=CindyChatService.create({
   request:(message,id)=>{
     const r=message.request;
     // Reading a chat back from Cindy happens on its own while the panel is open; it is kept apart.
+    if(r.op==='task'&&r.text==='settings'){
+      const {boundTask,change}=JSON.parse(r.context);
+      const current=service._chats.get(message.chatId).settings;
+      return Promise.resolve(boundTask?{ok:true,bound:true,task:boundTask,project:change?.project??current.project?.id??'',full:change?.full??externalFull??current.full}:{ok:true,bound:false});
+    }
     if(r.op==='task'&&r.text==='call'){callsAsked.push(message);return Promise.resolve({ok:true,outcome:{ok:true,result:{id:'m1'}}});}
     if(r.op==='task'&&r.text==='media'){mediaAsked.push(message);return Promise.resolve({ok:true,mimeType:'image/png',size:70,data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='});}
     if(r.op==='task'&&r.text==='sync'){syncs.push({...message,id});return Promise.resolve(syncReply);}
@@ -126,7 +131,7 @@ window.fakeChrome={
     sendMessage:async()=>({ok:true,translated:false}),
     create:async()=>({}),
     onActivated:{addListener:f=>listeners.activated.push(f)},
-    onUpdated:{addListener:f=>listeners.updated.push(f)},
+    onUpdated:{addListener:f=>listeners.updated.push(f),removeListener:f=>{listeners.updated=listeners.updated.filter(v=>v!==f);}},
   },
   windows:{getCurrent:async()=>({id:1})},
   storage:{local:storage(localStore),session:storage(sessionStore)},
@@ -139,7 +144,7 @@ window.fakeChrome={
     sendMessage:async m=>{
       const op=m.request?.op;
       if(op==='models'&&JSON.parse(m.request.context||'{}').projects===true)return {ok:true,projects:manyProjects
-        ?[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'},{id:'/Users/u/cindy-feige',label:'cindy-feige'},{id:'/Users/u/notes',label:'notes'},{id:'/Users/u/xdial',label:'XDial'}]
+        ?[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'},{id:'/Users/u/cindy-feige',label:'cindy-feige'},{id:'/Users/u/notes',label:'notes'},{id:'/Users/u/xdial',label:'XDial'.repeat(20)}]
         :[{id:'/Users/u/app',label:'app'},{id:'/Users/u/site',label:'site'}]};
       if(op==='models')return {ok:true,preferences:'ok',favorites:[],recents:[{providerId:'anthropic',modelId:'claude-sonnet-5-5',agent:'cc'}],
         models:[...['claude-opus-5-5','claude-sonnet-5-5'].map((id,i)=>({name:['Opus 5.5','Sonnet 5.5'][i],provider:'Anthropic',visible:true,efforts:[],defaultEffort:'',route:{agentKind:'cc',providerId:'anthropic',model:id,effort:'',fastMode:false}})),
@@ -169,8 +174,16 @@ const chips=(f,where='#context')=>[...f.contentDocument.querySelectorAll(where+'
 async function submit(f,text){await type(f,text);f.contentDocument.getElementById('composer').requestSubmit();await wait(80);}
 (async()=>{
   try{
+    offline=true;localStore.cindyMenuLocale='zh-CN';
     let f=await mount();await wait(500);
     const d=()=>f.contentDocument,$=id=>d().getElementById(id);
+    check('offline guidance starts in Cindy’s last language without duplicate errors',d().querySelector('.connect-card-title')?.textContent==='尚未连接到 Cindy'&&!$('status').textContent&&!d().querySelector('.suggestion'));
+    await type(f,'offline draft');
+    $('composer').requestSubmit();await wait(60);
+    check('offline draft stays put and cannot queue a request',$('question').value==='offline draft'&&$('send').disabled&&requests.length===0);
+    offline=false;d().querySelector('.connect-card-actions button:last-child').click();await wait(500);
+    check('reconnecting keeps the draft and makes it sendable',!d().querySelector('.connect-card')&&!$('send').disabled&&$('question').value==='offline draft');
+    await type(f,'');
     check('starts on the model used last in Cindy',$('model').textContent.includes('Sonnet 5.5'),$('model').textContent);
     check('auto pick is not saved as a choice',!('sidepanelModel' in localStore),JSON.stringify(localStore.sidepanelModel));
     check('the page goes with questions without a page chip above the box',!d().querySelector('.chip')&&$('context').hidden&&$('question').placeholder.includes('网页'),d().getElementById('context').textContent);
@@ -180,7 +193,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'What is page A about?');
     {const opening=JSON.parse(requests.at(-1)?.request.context||'{}');check('the first question of a chat carries no earlier beginning or requests',!('first' in opening)&&!('asked' in opening)&&!('earlier' in opening),JSON.stringify(opening).slice(0,300));}
     await wait(300);
-    {const bubble=()=>{const n=d().querySelector('.message.user');return n&&f.contentWindow.getComputedStyle(n).backgroundColor;},plain='rgb(255, 255, 255)',sage=bubble();
+    {const bubble=()=>{const n=d().querySelector('.message.user');return n&&f.contentWindow.getComputedStyle(n).backgroundColor;},plain=f.contentWindow.matchMedia('(prefers-color-scheme: dark)').matches?'rgb(31, 31, 31)':'rgb(253, 253, 248)',sage=bubble();
     check('your bubble takes the colour chosen in Cindy',!!sage&&sage!==plain,sage);
     $('settings').click();await wait(120);const swatch=v=>d().querySelector(`#settings-view .bubble-swatch[data-value="${v}"]`);
     const place=$('panel-tab-mode'),style=$('panel-tab-style');
@@ -258,6 +271,17 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     a=texts(f);
     check('stop keeps the partial answer',a.length===6&&a[5].includes('Partial')&&!!d().querySelector('.meta .tag'),JSON.stringify(a));
     check('stop cancels the request',log.some(x=>x.startsWith('cancel')),log.join(','));
+    {
+      tabs[4]={id:4,url:'http://127.0.0.1:8080/reader',title:'Local-only document',windowId:1,active:false};
+      activate(4);await wait(240);
+      check('a local page announces plain chat before sending instead of offering to read it',d().querySelector('.empty-lead')?.textContent.includes('本机或内网')&&!d().querySelector('.suggestion')&&$('question').placeholder.includes('Cindy'));
+      await service.selection(4,'private page selection');
+      await submit(f,'Ask without a page');
+      const noPage=requests.at(-1);
+      check('a local conversation sends neither page text nor an automatic selection',noPage.pageless===true&&noPage.request.text==='-'&&!noPage.request.source.url&&JSON.parse(noPage.request.context).page===false&&!JSON.parse(noPage.request.context).tab&&!chips(f).length);
+      await wait(answerDelay+200);
+      await service.tabClosed(4);delete tabs[4];
+    }
     // A tab without a webpage still chats, without a page.
     activate(3);await wait(300);
     check('a tab without a webpage offers plain chat',$('question').placeholder.includes('Cindy')&&!d().querySelector('.suggestion'),$('question').placeholder);
@@ -347,11 +371,24 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(150);
     for(const x of [...d().querySelectorAll('.queued .chip-close')]){x.click();await wait(40);}
     await type(f,'');
-    // The last question can be taken back and edited.
     const turns=texts(f).length;
-    [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
-    check('editing takes the last question back into the box',$('question').value==='queued-2'&&texts(f).length<turns,$('question').value+' '+texts(f).length+'/'+turns);
-    await submit(f,'typed while answering, revised');
+    const startEdit=()=>[...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-action').click();
+    const editBox=()=>d().querySelector('.turn-edit textarea');
+    await type(f,'next draft');
+    startEdit();await wait(60);
+    check('editing opens on the last question without removing its answer or consuming the next draft',editBox()?.value==='queued-2'&&texts(f).length===turns&&$('question').value==='next draft'&&d().activeElement===editBox());
+    editBox().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check('Escape cancels an edit without changing history',!editBox()&&texts(f).length===turns&&$('question').value==='next draft');
+    startEdit();
+    editBox().value='typed while answering, revised';
+    const beforeEdit=requests.length;
+    for(const init of [{isComposing:true},{shiftKey:true}])editBox().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,...init}));
+    await wait(40);
+    check('composition and Shift Enter do not resend an edit',requests.length===beforeEdit&&!!editBox());
+    editBox().dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    await wait(100);
+    check('resending replaces only the last question and keeps the follow-up draft',!editBox()&&requests.length===beforeEdit+1&&requests.at(-1).request.instruction==='typed while answering, revised'&&$('question').value==='next draft'&&!texts(f).includes('user=queued-2'));
+    await type(f,'');
     check('the revised question says it replaces the earlier one',JSON.parse(requests.at(-1).request.context).revised===true,requests.at(-1).request.context);
     await wait(answerDelay+200);
     // Up arrow in an empty box recalls earlier questions.
@@ -369,7 +406,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await type(f,'');
     // The + button adds other open tabs to the question.
     $('attach').click();await wait(50);
-    check('the + button offers a screenshot, an image, tabs and prompts',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='截取当前页面|添加图片|添加标签页|快捷指令',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
+    check('the + button offers a screenshot, an image, tabs, page highlights and prompts',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='截取当前页面|添加图片|添加标签页|提取本页要点|快捷指令',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
     [...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);
     check('only other webpages are offered',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|')==='Page B',[...d().querySelectorAll('.menu-label')].map(n=>n.textContent).join('|'));
     d().querySelector('.menu-item').click();await wait(100);
@@ -379,6 +416,26 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const ctxTabs=JSON.parse(last.request.context);
     check('the added tab rides along in the page text',new RegExp('## Other tab '+ctxTabs.tabMark+': Page B \\(https://b\\.example/page\\)').test(last.request.text)&&/^[a-z0-9]{8}$/.test(ctxTabs.tabMark)&&last.request.text.includes('Readable text of Page B')&&ctxTabs.tabs===1&&!!d().querySelector('.user-tabs'),last.request.text.slice(0,200));
     await wait(answerDelay+200);
+    {
+      const before=texts(f),originalUrl=tabs[1].url,beforeRequests=requests.length;
+      await type(f,'A separate draft');
+      await service.quote(tabs[1],'A separate reference');
+      await wait(80);
+      startEdit();
+      check('the edit has the original tab and does not borrow a new quote',d().querySelector('.turn-edit .chip.tab')?.title===tabs[2].url&&!d().querySelector('.turn-edit .quote-chip'));
+      editBox().value='Edited comparison';
+      tabs[1].url='https://a.example/changed-before-dispatch';
+      d().querySelector('.turn-edit .primary').click();
+      await wait(100);
+      check('an edit rejected before dispatch restores the original answer, edit and draft',requests.length===beforeRequests&&JSON.stringify(texts(f))===JSON.stringify(before)&&editBox()?.value==='Edited comparison'&&$('question').value==='A separate draft'&&chips(f).includes('A separate reference'));
+      tabs[1].url=originalUrl;
+      d().querySelector('.turn-edit .primary').click();
+      await wait(100);
+      const revised=requests.at(-1).request;
+      check('retry keeps the original tab separate from the follow-up quote and draft',revised.instruction==='Edited comparison'&&JSON.parse(revised.context).tabs===1&&revised.text.includes('Readable text of Page B')&&!revised.text.includes('A separate reference')&&chips(f).includes('A separate reference')&&$('question').value==='A separate draft');
+      await wait(answerDelay+200);
+      d().querySelector('#context .quote-close').click();await type(f,'');await wait(60);
+    }
     // A tab that moved to another page since it was added is left out.
     $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);d().querySelector('.menu-item').click();await wait(100);
     tabs[2].url='https://other.example/elsewhere';
@@ -445,10 +502,15 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'Asked during the capture');await wait(500);last=requests.at(-1);
     check('a question sent during the capture takes the screenshot',last.request.instruction==='Asked during the capture'&&last.request.image==='/9j/'+'B'.repeat(200)&&!d().querySelector('.chip.shot'),Object.keys(last.request).join(','));
     captureDelay=0;await wait(answerDelay+200);
-    // Edit brings the screenshot back with the question.
-    [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
-    check('editing a question brings its screenshot back',!!d().querySelector('.chip.shot')&&$('question').value==='Asked during the capture',$('context').innerHTML.slice(0,120));
-    d().querySelector('.chip.shot .chip-close').click();await type(f,'');await wait(80);
+    startEdit();await wait(60);
+    check('editing a question brings its screenshot back',!!d().querySelector('.turn-edit .chip.shot')&&editBox().value==='Asked during the capture');
+    d().querySelector('.turn-edit .chip.shot .chip-close').click();
+    check('the screenshot can be removed from the edit only',!d().querySelector('.turn-edit .chip.shot')&&!!d().querySelector('.editing .user-shot'));
+    d().querySelector('.turn-edit .waiting-action').click();
+    startEdit();editBox().value='Resend with original screenshot';
+    d().querySelector('.turn-edit .primary').click();await wait(120);
+    check('editing reuses the original screenshot after cancelling a removal',requests.at(-1).request.instruction==='Resend with original screenshot'&&requests.at(-1).request.image==='/9j/'+'B'.repeat(200));
+    await wait(answerDelay+200);
     // A code block names its language in its top bar, across from the copy button.
     await submit(f,'Show code\n```css\na{color:red}\n```');await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: Show code'));
     const codeBlock=[...d().querySelectorAll('#messages .message.assistant .md-code')].at(-1);
@@ -537,9 +599,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       check('regenerating sends the same quotes',JSON.stringify(sentQuotes(requests.at(-1).request)?.list)===JSON.stringify([acrossFull,pickedText])&&JSON.parse(requests.at(-1).request.context).regenerate===true,requests.at(-1).request.text.slice(0,200));
       await wait(answerDelay+200);
       [...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-actions .icon-button:nth-child(2)').click();await wait(150);
-      check('editing a question brings its quotes back as pills',JSON.stringify(chips(f))===JSON.stringify([across,pickedText])&&$('question').value==='Compare these',JSON.stringify(chips(f)));
-      // A long pick is cut at 4000 characters with an ellipsis, like the app.
-      for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
+      check('editing a question brings its quotes back as pills',JSON.stringify(chips(f,'.turn-edit'))===JSON.stringify([across,pickedText])&&editBox().value==='Compare these');
+      d().querySelector('.turn-edit .quote-close').click();
+      d().querySelector('.turn-edit .primary').click();await wait(100);
+      check('only retained references go with the edit',JSON.stringify(sentQuotes(requests.at(-1).request)?.list)===JSON.stringify([pickedText]));
+      await wait(answerDelay+200);
       $('question').value='';await submit(f,'L'.repeat(3995));await until(()=>texts(f).at(-1)?.startsWith('assistant=Answer to: LLL'));await wait(100);
       const longMd=[...d().querySelectorAll('#messages .message.assistant .md')].at(-1),longRange=d().createRange();longRange.selectNodeContents(longMd);
       d().getSelection().removeAllRanges();d().getSelection().addRange(longRange);await letGo();
@@ -668,6 +732,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'Please FAILS this');await wait(500);
     const failedTurn=[...d().querySelectorAll('.message.assistant')].at(-1);
     check('a run that failed partway keeps the question and what it did',[...d().querySelectorAll('.turn.user .user-text')].at(-1)?.textContent==='Please FAILS this'&&$('question').value===''&&failedTurn?.querySelector('.tag.failed')?.textContent==='未完成'&&!!failedTurn.querySelector('.turn-error')&&!!failedTurn.querySelector('.work'),failedTurn?.innerHTML?.slice(0,300));
+    check('an inline failure is announced once without a duplicate footer error',!!failedTurn?.querySelector('.turn-error[role=status]')&&!$('status').textContent,$('status').textContent);
     failedTurn?.querySelector('.turn-resume')?.click();await wait(120);
     const resumeCtx=JSON.parse(requests.at(-1).request.context);
     check('finishing the rest tells the agent what to finish, not to start again',resumeCtx.resume==='Please FAILS this'&&requests.at(-1).request.instruction==='继续完成我上一个请求里还没做完的部分。',requests.at(-1).request.context);
@@ -771,7 +836,6 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a stop that cannot be checked is not reported as stopped',!d().querySelector('.assistant-live')&&$('status').textContent.includes('没有确认停止'),$('status').textContent);
     noStateFeature=false;await wait(answerDelay+200);
     // The composer's switch, the same two modes as a task in Cindy: auto-review by default, or full access.
-    // It is one choice for every chat, not tied to a site, so the menu has no site line above it.
     const fullOn=()=>localStore.cindyAgentMode==='full';
     check('chats run with auto-review by default',d().getElementById('act').getAttribute('aria-label').includes('Auto')&&!d().querySelector('#act .act-label')&&!fullOn());
     d().getElementById('act').click();await wait(40);
@@ -786,7 +850,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     press(d().getElementById('act'));await wait(40);
     check('and once more opens it again',!modeMenu.hidden&&d().querySelectorAll('#menu .menu-item').length===2);
     actItems[1]?.click();await wait(60);
-    check('full access is kept for every chat and shown',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().getElementById('act').getAttribute('aria-label').includes('Full')&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
+    check('full access is shown on this chat and remembered for new chats',fullOn()&&!('cindyAgentAutoSites' in localStore)&&d().getElementById('act').getAttribute('aria-label').includes('Full')&&d().getElementById('act').classList.contains('auto')&&!d().getElementById('act').title.includes('a.example'),JSON.stringify(localStore.cindyAgentMode));
     await submit(f,'Fill the form for me');
     const fullCtx=JSON.parse(requests.at(-1).request.context);
     check('a question says the chat has full access',fullCtx.full===true,requests.at(-1).request.context);
@@ -794,6 +858,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await submit(f,'LIMITED run');await wait(700);
     const limitedAnswer=[...d().querySelectorAll('.message.assistant, .assistant')].filter(n=>n.textContent.includes('Limited: LIMITED run')).at(-1);
     check('an answer Cindy ran with less than full access says so on the answer itself',!!limitedAnswer&&limitedAnswer.textContent.includes('按自动审批运行'),limitedAnswer?.outerHTML?.slice(0,400));
+    limitedAnswer?.querySelector('.work summary')?.click();await wait(40);
     check('a step handed to review reads as sent to review, not as failed',!!limitedAnswer&&limitedAnswer.textContent.includes('先交给 Cindy 审批'),limitedAnswer?.outerHTML?.slice(0,600));
     await wait(answerDelay+200);
     await submit(f,'UNASKED run');await wait(700);
@@ -845,13 +910,96 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       disclosure.click();await wait(30);
       const completed=[{...read,status:'done'}];
       await report({stage:'model',timeline:completed});
-      check('the label stops claiming to read when the tools finish',label()==='正在思考…'&&!panel().querySelector('[data-status=running]'));
+      check('the label stops claiming to read when the tools finish',label()==='正在工作…'&&panel().querySelector('.work-label').title==='正在思考…'&&!panel().querySelector('[data-status=running]'));
       await report({stage:'generating',timeline:completed,text:'**正在回复**'});
-      check('writing keeps the same activity row and streams into the answer',label()==='正在回复'&&summary===panel().querySelector('summary')&&panel().querySelector('.live-body strong')?.textContent==='正在回复');
+      check('writing keeps the same activity row and streams into the answer',label()==='正在工作…'&&panel().querySelector('.work-label').title==='正在回复'&&summary===panel().querySelector('summary')&&panel().querySelector('.live-body strong')?.textContent==='正在回复');
+      await report({stage:'model',timeline:completed});
+      check('a transient gap between preview and recorded narration never brings the older step back',panel().querySelector('.live-body strong')?.textContent==='正在回复'&&!panel().querySelector('.work-tail')&&label()==='正在工作…');
+      const narration={type:'text',text:'**正在回复**'},command={type:'step',kind:'run',label:'计算总数',status:'running'};
+      await report({stage:'model',timeline:[...completed,narration,command]});
+      check('a committed preamble turns into a single narration above the new step without switching the header',label()==='正在工作…'&&panel().querySelectorAll('.work-note strong').length===1&&panel().querySelector('.live-body').textContent===''&&panel().querySelector('.work-text').textContent==='计算总数');
+      await report({stage:'generating',timeline:completed,text:'**结果**'});
+      await report({stage:'generating',timeline:completed,text:'**结果**如下'});
+      const atReply=label();
+      await report({stage:'generating',timeline:completed,text:'**结果**如下。'});
+      check('the work clock freezes at the first answer chunk and the answer keeps growing',atReply.startsWith('已工作 ')&&label()===atReply&&clock.hidden&&panel().querySelector('.live-body p').textContent==='结果如下。',JSON.stringify([atReply,label(),clock.hidden,panel().querySelector('.live-body').innerHTML]));
       live.get(request.id)({ok:true,text:'Finished',model:'test-model',timeline:completed});
       await until(()=>!panel());
       request.onTabOpened?.(42);
       check('finishing a turn retires the live indicator and ignores late open events',!panel()&&!d().querySelector('.activity-note')&&lastAnswer().querySelector('.work')?.open===false);
+    }
+    {
+      const steps=[
+        {type:'text',text:'先查看清单。'},
+        {type:'step',kind:'read',label:'读取清单',status:'done',detail:'guide.md'},
+        {type:'text',text:'再核对账单。'},
+        {type:'step',kind:'run',label:'核对金额',detail:'check',status:'done'},
+        {type:'step',kind:'run',label:'复核总数',detail:'total',status:'failed',error:'PAGE_LEASE_ENDED'},
+      ];
+      await submit(f,'Batched page activity');
+      const turn=requests.at(-1);
+      turn.onProgress({stage:'model',timeline:steps.slice(0,2)});await wait(60);
+      const solo=d().querySelector('.assistant-live');
+      check('a single action group follows its opening narration as in the app',solo.firstElementChild?.classList.contains('work-lead')&&solo.firstElementChild.textContent.trim()==='先查看清单。'&&!solo.querySelector('.work-tail .work-note')&&solo.querySelector('.work-tail .work-step')?.textContent==='读取清单');
+      turn.onProgress({stage:'model',timeline:steps});await wait(60);
+      check('the next action group absorbs the first lead without duplicating it',!solo.querySelector('.work-lead')&&solo.querySelector('.work-tail .work-note')?.textContent.trim()==='再核对账单。');
+      const summary=d().querySelector('.assistant-live summary'),clusters=summary.querySelectorAll('.work-rhythm-cluster');
+      check('work phases show one mark per tool with the failure in its own phase',clusters.length===2&&clusters[1].querySelectorAll('.work-rhythm-beat').length===2&&!!clusters[1].querySelector('[data-error]'));
+      clusters[0].focus();clusters[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+      check('arrow keys move between phases',d().activeElement===clusters[1]);
+      clusters[1].click();await wait(70);
+      check('a failed phase opens its first failure with keyboard focus',summary.parentElement.open&&d().activeElement.dataset.status==='failed'&&d().activeElement.getAttribute('aria-expanded')==='true'&&d().activeElement.textContent.includes('这个页面已不再交给 Cindy 操作'));
+      const failedCount=d().querySelector('.assistant-live .work-overview-failed');
+      failedCount.focus();failedCount.click();
+      check('the failure count also locates the failed step',d().activeElement.dataset.status==='failed'&&d().activeElement.getAttribute('aria-expanded')==='true');
+      live.get(turn.id)({ok:true,text:'Finished',model:'test-model',timeline:steps});
+      await until(()=>!d().querySelector('.assistant-live'));
+      check('the completed turn keeps its phase navigation',lastAnswer().querySelectorAll('.work-rhythm-cluster').length===2);
+    }
+    {
+      await submit(f,'Batched page activity');
+      const turn=requests.at(-1),askedAt=Date.now()+60;
+      const step={type:'step',kind:'tool',status:'done',label:'在 Cindy 中提问',detail:'ask_user_question_async'};
+      live.get(turn.id)({ok:true,text:'请选一个时长。',model:'test-model',timeline:[step]});
+      await until(()=>!!d().querySelector('.question-link'));
+      const link=d().querySelector('.question-link button'),prior=opened.length;
+      check('a completed asynchronous question offers a direct task link without a fake submit button',link?.textContent==='在 Cindy 中查看问题'&&!d().querySelector('.assistant-live .waiting'));
+      syncReply={ok:true,turns:[{id:'answered-id',question:'> 夜读安排多久？\n\n45 分钟',answer:'19:45 结束。',at:askedAt,answeredAt:askedAt+1}],cursor:'k-answer'};
+      link.click();await until(()=>!!d().querySelector('.answered-choice'),700);
+      check('the original task opens, the answer syncs back and the completed link retires',opened.length===prior+1&&opened.at(-1)==='task-of-'+turn.chatId&&!d().querySelector('.question-link')&&d().querySelector('.answered-question')?.textContent==='夜读安排多久？'&&d().querySelector('.answered-choice')?.textContent==='45 分钟'&&lastAnswer().textContent.includes('19:45'));
+      syncReply={ok:true,turns:[],cursor:null};
+    }
+    {
+      const originalMode=localStore.cindyAgentMode;
+      const shownFull=()=>$('act').getAttribute('aria-label').includes('Full');
+      externalFull=true;
+      syncReply={ok:true,turns:[],settingsChanged:true};
+      f.contentWindow.dispatchEvent(new Event('focus'));
+      await until(()=>shownFull(),600);
+      check('a permission change made in Cindy reaches the visible panel without changing defaults',shownFull()&&localStore.cindyAgentMode===originalMode);
+      externalFull=null;syncReply={ok:true,turns:[],cursor:null};
+      await submit(f,'Batched page activity');
+      const turn=requests.at(-1);
+      live.get(turn.id)({ok:false,error:'TASK_PERMISSION_EXCEEDED',detail:'Task permission exceeds plugin dispatch policy'});
+      await until(()=>!d().querySelector('.assistant-live'));
+      const recovery=lastAnswer().querySelector('.turn-resume');
+      check('permission refusal offers a scoped recovery without showing raw errors twice',recovery?.textContent==='此对话改用 Auto'&&!$('status').textContent&&lastAnswer().querySelector('.tag.failed').textContent==='未发送');
+      await type(f,'draft while recovering');const dispatches=requests.length;
+      recovery.click();await until(()=>!shownFull()&&!$('act').disabled);
+      const review=lastAnswer().querySelector('.turn-resume');
+      check('recovering sets Auto for only the affected chat, never auto-resubmitting',!shownFull()&&localStore.cindyAgentMode===originalMode&&dispatches===requests.length&&review?.textContent==='检查后重发',JSON.stringify([shownFull(),localStore.cindyAgentMode,originalMode,dispatches,requests.length,review?.textContent]));
+      review.click();
+      check('a rejected dispatch reopens its original text for review without eating the draft',editBox()?.value==='Batched page activity'&&$('question').value==='draft while recovering');
+      d().querySelector('.turn-edit .waiting-action')?.click();await type(f,'');
+    }
+    {
+      await submit(f,'Batched page activity');
+      const turn=requests.at(-1);
+      turn.onProgress({stage:'generating',text:'直接回答'});await wait(60);
+      check('a plain streaming reply has no extra work header',d().querySelector('.assistant-live .work')?.hidden&&d().querySelector('.assistant-live .live-body p')?.textContent==='直接回答');
+      live.get(turn.id)({ok:true,text:'直接回答',model:'test-model',worked:2000});
+      await until(()=>!d().querySelector('.assistant-live'));
+      check('a reply with no observable work has no disabled disclosure',!lastAnswer().querySelector('.work')&&lastAnswer().querySelector('.md p')?.textContent==='直接回答');
     }
     const savedDelay=answerDelay;answerDelay=3200;
     await submit(f,'Please WORK on this');await wait(400);
@@ -860,7 +1008,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('a live run folds its work and keeps the latest narration and steps in view',!!work&&!work.open&&work.querySelector('.work-label')?.textContent==='等你确认'&&work.dataset.state==='waiting'&&!!work.querySelector('.elapsed')&&!work.querySelector('.work-count')
       &&tail?.querySelector('.work-note strong')?.textContent==='运营方'&&[...tail.querySelectorAll('.work-step')].map(x=>x.dataset.status+':'+x.textContent).join('|')==='done:搜索IANA operator|running:编辑note.txt',(tail||work)?.outerHTML?.slice(0,400));
     work.querySelector('summary').click();await wait(40);
-    check('opening the live run shows every step in place of the tail',work.open&&!d().querySelector('.assistant-live .work-tail')&&work.querySelectorAll('.work-step').length===2&&work.querySelector('.work-overview')?.textContent==='共 2 步 · 查看 1 · 操作 1',work.innerHTML.slice(0,300));
+    check('opening the live run shows every step in place of the tail',work.open&&!d().querySelector('.assistant-live .work-tail')&&work.querySelectorAll('.work-step').length===2&&[...work.querySelectorAll('.work-overview > *')].map(el=>el.textContent).join('|')==='共 2 步|查看 1|修改 1',work.innerHTML.slice(0,300));
     work.querySelector('summary').click();await wait(40);
     const note=d().querySelector('.assistant-live .waiting');
     check('the waiting note names the step',note?.querySelector('.waiting-text')?.textContent==='Cindy 需要你确认这一步：编辑 note.txt',note?.textContent);
@@ -873,14 +1021,16 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     d().querySelector('.queued .chip-close')?.click();await wait(80);
     answerDelay=savedDelay;await wait(2400);
     const done=[...d().querySelectorAll('.message.assistant')].at(-1),group=done?.querySelector('.work');
-    check('a finished answer keeps its steps folded',!!group&&!group.open&&group.querySelector('.work-label')?.textContent.startsWith('已工作')&&group.querySelectorAll('.work-step').length===5&&!d().querySelector('.waiting'),done?.innerHTML?.slice(0,300));
+    check('a finished answer keeps its steps folded',!!group&&!group.open&&group.querySelector('.work-label')?.textContent.startsWith('已工作')&&!group.querySelector('.work-body')&&!d().querySelector('.waiting'),done?.innerHTML?.slice(0,300));
+    group?.querySelector('summary')?.click();await wait(40);
+    check('opening the completed run renders all five steps',group?.open&&group.querySelectorAll('.work-step').length===5,done?.innerHTML?.slice(0,300));
     const runRows=[...(group?.querySelectorAll('.work-steps>li')||[])];
     check('the finished run keeps what was said, each outcome and the reason a step failed',runRows.map(x=>x.className.replace('work-','')+(x.dataset.status?'/'+x.dataset.status:'')).join('|')==='note|step/done|step work-think/done|step/failed|step/done|step/skipped'
-      &&group.querySelector('.work-step[data-status=failed] .work-error')?.textContent==='这个页面已不再交给 Cindy 操作'&&group.querySelector('.work-think')?.textContent==='思考 2 秒'
-      &&group.querySelector('.work-overview')?.textContent==='共 4 步 · 查看 2 · 操作 2 · 出错 1'&&group.querySelector('.work-step[data-status=failed]')?.getAttribute('aria-label')==='读取页面 · Example page · 失败',runRows.map(x=>x.outerHTML.slice(0,80)).join('\n'));
+      &&group.querySelector('.work-step[data-status=failed] .work-error')?.textContent==='这个页面已不再交给 Cindy 操作'&&group.querySelector('.work-think')?.textContent==='思考 2s'
+      &&[...group.querySelectorAll('.work-overview > *')].map(el=>el.textContent).join('|')==='共 5 步|思考 1|查看 2|执行 1|修改 1|出错 1'&&group.querySelector('.work-step[data-status=failed]')?.getAttribute('aria-label')==='读取页面 · Example page · 失败',runRows.map(x=>x.outerHTML.slice(0,80)).join('\n'));
     const keptRun=JSON.parse(JSON.stringify(localStore.cindyChats||[])).flatMap(c=>c.messages).find(m=>m.role==='assistant'&&m.text==='Done: Please WORK on this');
     check('the run is saved with its timeline and nothing still running',keptRun?.timeline?.length===6&&!keptRun.timeline.some(i=>i.status==='running'),JSON.stringify(keptRun?.timeline));
-    group?.querySelector('summary')?.click();await wait(40);await service.selection(1,'repaint');await wait(80);
+    await service.selection(1,'repaint');await wait(80);
     check('opened steps stay open while the chat repaints',(()=>{const g=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');return !!g&&g.open;})());
     await service.selection(1,'');await wait(80);
     // The words being written show once, as the answer; a step held for the user reads as such.
@@ -889,11 +1039,13 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('the answer being written is not repeated as narration',!!heldLive&&heldLive.open&&!heldLive.querySelector('.work-note')&&!d().querySelector('.assistant-live .work-tail .work-note')&&d().querySelector('.assistant-live .live-body strong')?.textContent==='回答',d().querySelector('.assistant-live')?.innerHTML?.slice(0,400));
     heldLive?.querySelector('summary')?.click();await wait(1500);
     const held=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');
+    held?.querySelector('summary')?.click();await wait(40);
     check('a step held for the user reads as asked, one the user has to take says so',held?.querySelector('.work-step[data-status=waiting] .work-held')?.textContent==='已请你确认'&&!held.querySelector('.work-step[data-status=waiting] .work-error')
       &&held.querySelector('.work-step[data-status=failed] .work-error')?.textContent==='这一步需要你在页面上自己完成'&&!held.querySelector('.work-step[data-status=failed] .work-error')?.title,held?.innerHTML?.slice(0,500));
     // Stop leaves the step it cut off as not run, never as done.
     await submit(f,'Please WORK then stop');await wait(400);$('stop').click();await wait(200);
     const cutOff=[...d().querySelectorAll('.message.assistant')].at(-1)?.querySelector('.work');
+    cutOff?.querySelector('summary')?.click();await wait(40);
     check('a step cut off by Stop reads as not confirmed',[...(cutOff?.querySelectorAll('.work-step')||[])].map(x=>x.dataset.status).join(',')==='done,unknown',cutOff?.innerHTML?.slice(0,300));
     await wait(3400);
     // What the run waits for shows as a card: deny or answer here, allow through Cindy.
@@ -960,19 +1112,20 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const portA=portPair('cindy-chat');service.connect(portA[1]);portA[0].postMessage({type:'ask',chatId:fresh,question:'asked before the restart'});await wait(500);
     // A question that reached Cindy is read on by its run after a restart, never asked again.
     const reads=[];
-    const again=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
-      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async(m,id)=>{reads.push({...m,id});return {ok:true,text:'answer read on',model:'m',timeline:[{type:'step',kind:'page',detail:'B',status:'done'}]};}});
+    const again=CindyChatService.create({chrome:{storage:{local:storage(structuredClone(localStore)),session:storage(structuredClone(sessionStore))},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+      config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async(m,id)=>{reads.push({...m,id});return {ok:true,text:'answer read on',model:'m',worked:61500,timeline:[{type:'step',kind:'page',detail:'B',status:'done'}]};}});
     await again.load();await wait(50);const revived=again._chats.get(fresh);
     check('a question that reached Cindy is read on after a restart, not asked again',reads.length===1&&reads[0].attach===true&&revived?.messages.at(-2)?.text==='asked before the restart'&&revived?.messages.at(-1)?.text==='answer read on'&&!revived.draft.includes('asked before the restart')&&!revived.pending,JSON.stringify({reads:reads.map(r=>r.attach),last:revived?.messages.slice(-2).map(m=>m.text),draft:revived?.draft}));
+    check('a reattached answer uses the duration measured in Cindy',revived.messages.at(-1)?.worked===61500);
     // The plugin restarted too and lost the request: the panel reads the same run on by its id, never asks again.
     const resumeReads=[];
-    const resumed=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+    const resumed=CindyChatService.create({chrome:{storage:{local:storage(structuredClone(localStore)),session:storage(structuredClone(sessionStore))},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
       config:async()=>({features:['webpage-chat-v1','webpage-chat-resume-v1']}),cancel:()=>{},openTask:async()=>{},
       request:async(m,id)=>{resumeReads.push({...m,id});return m.resume?{ok:true,text:'answer read on after the plugin restarted',model:'m'}:{ok:false,error:'REQUEST_EXPIRED'};}});
     await resumed.load();await wait(80);const readBack=resumed._chats.get(fresh);
     const askedId=resumeReads[0]?.id,resumeAsk=resumeReads[1];
     check('an answer the plugin lost in a restart is read on under the same id, not asked again',resumeReads.length===2&&resumeReads[0].attach===true&&resumeAsk?.resume===true&&resumeAsk.id===askedId&&resumeAsk.request?.op==='task'&&resumeAsk.request.text==='resume'&&JSON.parse(resumeAsk.request.context).request===askedId&&readBack?.messages.at(-1)?.text==='answer read on after the plugin restarted'&&!readBack.pending,JSON.stringify({reads:resumeReads.map(r=>({attach:r.attach,resume:r.resume,id:r.id,op:r.request?.op})),last:readBack?.messages.at(-1)}));
-    const lostRun=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage(sessionStore)},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
+    const lostRun=CindyChatService.create({chrome:{storage:{local:storage(structuredClone(localStore)),session:storage(structuredClone(sessionStore))},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
       config:async()=>({}),cancel:()=>{},openTask:async()=>{},request:async()=>({ok:false,error:'REQUEST_EXPIRED'})});
     await lostRun.load();await wait(50);const notRead=lostRun._chats.get(fresh);
     check('a run Cindy no longer holds ends as unfinished, keeping the question',notRead?.messages.at(-1)?.failed==='RUN_NOT_RECOVERED'&&notRead.messages.at(-2)?.text==='asked before the restart'&&!notRead.pending,JSON.stringify(notRead?.messages.slice(-2)));
@@ -992,7 +1145,8 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     // A turn keeps the mode it was asked in across a reload: an answer read on afterwards says it ran with
     // less than that, whatever the switch says by then.
     const modeBefore=localStore.cindyAgentMode;
-    localStore.cindyAgentMode='full';answerDelay=5000;portA[0].postMessage({type:'ask',chatId:fresh,question:'asked with full access'});await wait(500);
+    portA[0].postMessage({type:'watch',tab:tabs[2]});await wait(100);
+    portA[0].postMessage({type:'changeSettings',chatId:fresh,change:{full:true}});await wait(120);answerDelay=5000;portA[0].postMessage({type:'ask',chatId:fresh,question:'asked with full access'});await wait(500);
     const keptMode=localStore.cindyChatRunning?.[fresh]?.full;
     localStore.cindyAgentMode='auto';
     const lessRun=CindyChatService.create({chrome:{storage:{local:storage(localStore),session:storage({})},tabs:{get:async()=>{throw Error('No tab');}},scripting:{executeScript:async()=>[]}},
@@ -1180,10 +1334,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const runChatBack=runChat;
     service.allowanceUsed(2);await wait(answerDelay+300);
     tabs[2].url='https://b.example/page';
-    // Picker: Pi is left out.
     $('model').click();await wait(400);
-    check('picker leaves Pi out',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(',')==='Claude',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(','));
-    d().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check('picker includes available Pi models',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(',')==='Claude,Pi',[...d().querySelectorAll('.mp-engine-tab')].map(t=>t.textContent).join(','));
+    d().querySelectorAll('.mp-engine-tab')[1]?.click();
+    d().querySelector('.mp-row')?.click();await wait(350);
+    check('Pi is selected on the composer',$('model').textContent.includes('Pi model'));
     // Streaming keeps finished blocks in place so a selection survives.
     const box=f.contentDocument.createElement('div');const M=f.contentWindow.CindyMarkdown;
     M.update(box,'First para.\n\nSecond');const first=box.firstElementChild;
@@ -1197,6 +1352,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     f=await mount('frame.html?tab=2');await wait(500);
     await submit(f,'Which tab is this?');await until(()=>requests.at(-1)?.request.instruction==='Which tab is this?');
     const ownAsk=requests.at(-1)?.request;
+    check('the selected Pi route survives reopening and reaches the request',ownAsk?.route?.agentKind==='pi'&&ownAsk.route.providerId==='pi-x'&&ownAsk.route.model==='pi-1',JSON.stringify(ownAsk?.route));
     check('a panel opened for a tab asks about that tab, not the active one',ownAsk?.source?.url==='https://b.example/page'&&JSON.parse(ownAsk.context||'{}').tab?.id===2,JSON.stringify({url:ownAsk?.source?.url,ctx:ownAsk?.context?.slice(0,120)}));
     await wait(400);activate(3);await wait(300);
     await submit(f,'Still this tab?');await until(()=>requests.at(-1)?.request.instruction==='Still this tab?');
@@ -1207,10 +1363,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     f=await mount();await wait(500);
     check('the project button starts on Chats',!$('project').hidden&&$('project').getAttribute('aria-label').includes('对话'),$('project').hidden+' '+$('project').getAttribute('aria-label'));
     $('project').click();await wait(200);
+    check('the menu leaves the project selector visible',$('menu').getBoundingClientRect().bottom<=$('project').getBoundingClientRect().top);
     const projectRows=[...d().querySelectorAll('#menu .menu-item')];
     check('the project menu offers Chats and the user\'s projects',projectRows.map(r=>r.querySelector('.menu-label')?.textContent).join(',')==='对话,app,site',projectRows.map(r=>r.textContent).join('|'));
     projectRows.find(r=>r.textContent.includes('app'))?.click();await wait(100);
-    check('a chosen project is kept and shown below the composer',localStore.cindyProject?.id==='/Users/u/app'&&$('project').getAttribute('aria-label').includes('app')&&$('project').textContent.includes('app')&&$('project').closest('#composer')===null,JSON.stringify([localStore.cindyProject,$('project').textContent]));
+    check('a chosen project is kept and shown above the composer',localStore.cindyProject?.id==='/Users/u/app'&&$('project').getAttribute('aria-label').includes('app')&&$('project').textContent.includes('app')&&$('project').closest('#composer')===null&&$('project').getBoundingClientRect().bottom<=$('composer').getBoundingClientRect().top,JSON.stringify([localStore.cindyProject,$('project').textContent]));
     await submit(f,'In the project');await until(()=>requests.at(-1)?.request.instruction==='In the project');
     check('a question carries the chosen project',JSON.parse(requests.at(-1)?.request.context||'{}').project==='/Users/u/app',requests.at(-1)?.request.context?.slice(0,200));
     await wait(400);unmount(f);
@@ -1226,10 +1383,39 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('project menu shows search box at 5+ projects and filters by name',!!projectSearch&&filteredProjects.join(',')==='cindy-feige',JSON.stringify([!!projectSearch,filteredProjects]));
     if(projectSearch)projectSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     if(projectSearch)projectSearch.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    $('project').click();await wait(200);
+    [...d().querySelectorAll('#menu .menu-item')].find(r=>r.textContent.includes('XDial'))?.click();await wait(60);
+    const longName=$('project').querySelector('.project-pill-name');
+    check('long project names ellipsize without hiding the switch icon',longName.scrollWidth>longName.clientWidth&&$('project').title.includes('XDial'.repeat(20))&&$('project').lastElementChild.getBoundingClientRect().right<=d().documentElement.clientWidth);
+    $('project').click();await wait(200);
+    d().querySelector('#menu .menu-item')?.click();await wait(80);
     manyProjects=false;await wait(40);
     await submit(f,'Back to chats');await until(()=>requests.at(-1)?.request.instruction==='Back to chats');
     check('choosing Chats sends no project',localStore.cindyProject===null&&!('project' in JSON.parse(requests.at(-1)?.request.context||'{}')),requests.at(-1)?.request.context?.slice(0,200));
     await until(()=>!d().querySelector('.assistant-live'));
+    const changeProject=async label=>{
+      $('project').click();await wait(130);
+      [...d().querySelectorAll('#menu .menu-item')].find(r=>r.querySelector('.menu-label')?.textContent===label)?.click();
+      await wait(80);
+    };
+    const currentChat=[...service._chats.values()].find(c=>c.tabId===1);
+    const otherChat=await service.quote(tabs[2],'keep my own settings');
+    const otherSettings=JSON.stringify(service._chats.get(otherChat).settings);
+    answerDelay=2600;
+    await submit(f,'verify deferred changes');
+    await changeProject('app');
+    check('while running, the current project stays visible with a cancel option',!!d().querySelector('.change-cancel')&&$('project').textContent==='对话'&&currentChat.nextSettings?.project?.label==='app');
+    d().querySelector('.change-cancel')?.click();await wait(100);
+    check('cancel keeps the original settings',!currentChat.nextSettings&&!currentChat.settings.project&&!localStore.cindyProject);
+    await changeProject('site');
+    await submit(f,'queued after move');
+    await until(()=>requests.at(-1)?.request.instruction==='queued after move');
+    check('the queued question goes out after the project move',JSON.parse(requests.at(-1).request.context).project==='/Users/u/site'&&$('project').textContent==='site');
+    check('a different chat keeps its own settings',JSON.stringify(service._chats.get(otherChat).settings)===otherSettings);
+    await until(()=>!currentChat.pending);
+    answerDelay=100;
+    await changeProject('对话');
+    check('moving back to Chats clears the project',!currentChat.settings.project&&$('project').textContent==='对话');
     const beforeMedia=mediaAsked.length;
     await submit(f,'My first image ![a](/work/shared.png)');
     await until(()=>d().querySelector('.md-media[data-src="/work/shared.png"] img'));
@@ -1281,15 +1467,42 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));
     $('question').dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
     check('Tab leaves the permission menu without committing the highlighted mode',$('menu').hidden&&localStore.cindyAgentMode===previousMode);
-    // New UI/UX checks: top context pill, queue edit, history site filter + running badge, settings sections & prompt edit, step/think expand, user-shot lightbox.
-    check('top bar shows the attached page context during an active chat',!$('bar-context').hidden&&$('bar-context').textContent.includes(tabs[1].title),$('bar-context').textContent);
+    const topBar=d().querySelector('header.bar');
+    check('the toolbar reserves its text for the conversation, including when a page is attached',
+      !$('conversation-title').hidden&&$('conversation-title').textContent===d().title&&
+      !topBar.querySelector('.bar-context,img')&&!topBar.textContent.includes(tabs[1].title),topBar.innerText);
+    const contextTrigger=d().querySelector('.session-context');
+    contextTrigger.click();
+    check('the context details identify the attached page while the answer is running',
+      !$('session-details').hidden&&$('session-details').textContent.includes(tabs[1].title),$('session-details').innerText);
+    escape(contextTrigger);
+    check('closing page details does not stop the active answer',$('session-details').hidden&&!$('stop').hidden);
     const queuedBefore=d().querySelectorAll('.queued').length;
-    await type(f,'');
-    d().querySelector('.queued .queued-edit')?.click();await wait(80);
-    check('editing a queued question moves it back into the input box',d().querySelectorAll('.queued').length===queuedBefore-1&&$('question').value==='Question 1',JSON.stringify([d().querySelectorAll('.queued').length,$('question').value]));
+    const compactChat=[...service._chats.values()].find(c=>c.pending?.question==='Busy in a compact window');
+    const firstQueued=compactChat.queue[0],originalQuestion=firstQueued.question;
+    const editFirst=async()=>{d().querySelector('.queued .queued-edit').click();await wait(80);};
+    firstQueued.question='A'.repeat(2500);
+    await type(f,'B'.repeat(2000));await editFirst();
+    check('overlong edits preserve both the latest draft and queued question',compactChat.queue[0]===firstQueued&&$('question').value==='B'.repeat(2000)&&compactChat.draft===$('question').value&&$('status').textContent.includes('4000'));
+    firstQueued.question=originalQuestion;
+    await type(f,'draft');
+    for(const [field,items,notice] of [
+      ['shots',ids=>ids.map(id=>({id:String(id),kind:'upload',thumb:'AAAA',base64:'AAAA'})),'3 张图片'],
+      ['tabs',ids=>ids.map(id=>({id,url:'https://example.org/'+id,title:'Tab '+id})),'3 个标签页'],
+    ]){
+      compactChat[field]=items([10,11]);firstQueued[field]=items([12,13]);
+      await editFirst();
+      check('over-limit '+field+' leave both sets intact',compactChat.queue[0]===firstQueued&&compactChat[field].length===2&&firstQueued[field].length===2&&$('status').textContent.includes(notice));
+      compactChat[field]=[];firstQueued[field]=[];
+    }
+    firstQueued.quotes=['another quote'];await editFirst();
+    check('editing cannot drop a ninth quote',compactChat.queue[0]===firstQueued&&compactChat.quotes.length===8&&$('status').textContent.includes('8 段引用'));
+    firstQueued.quotes=[];
+    await type(f,'D'.repeat(3989));await editFirst();
+    check('editing a queued question moves it back into the input box',d().querySelectorAll('.queued').length===queuedBefore-1&&$('question').value==='Question 1\n'+'D'.repeat(3989)&&compactChat.draft===$('question').value,JSON.stringify([d().querySelectorAll('.queued').length,$('question').value.length]));
     $('history').click();await until(()=>d().querySelector('.history-scope')&&!$('history-view').hidden);
-    check('history shows a pulsing badge for running chats and offers site filtering',!!d().querySelector('.history-running-badge')&&d().querySelectorAll('.history-scope-tab').length===2,$('bar-context').hidden+'');
-    check('top bar context hides while browsing history',$('bar-context').hidden);
+    check('history shows a pulsing badge for running chats and offers site filtering',!!d().querySelector('.history-running-badge')&&d().querySelectorAll('.history-scope-tab').length===2,String(d().querySelectorAll('.history-scope-tab').length));
+    check('history hides the active conversation title and the context card',$('conversation-title').hidden&&$('session-details').hidden);
     d().querySelector('.history-scope-tab[data-scope="site"]')?.click();await wait(40);
     check('filtering history by this site keeps only matching chats',d().querySelectorAll('.history-row').length>=1&&[...d().querySelectorAll('.history-row')].every(r=>r.textContent.includes('a.example')));
     $('history').click();await wait(40);
@@ -1305,13 +1518,25 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const activeBusy=requests.at(-1);
     activeBusy.onProgress({stage:'model',timeline:[{type:'think',ms:1800,text:'Considering the whole page layout before answering.'},{type:'step',kind:'search',detail:'long query about chrome sidepanel UX',status:'running'}]});
     await wait(50);
-    check('live search step updates the activity header and preserves thinking summary',d().querySelector('.assistant-live .work-label')?.textContent==='正在搜索'&&d().querySelector('.assistant-live .work-note-think')?.textContent.includes('Considering the whole page'),d().querySelector('.assistant-live')?.textContent?.slice(0,200));
+    check('live search step updates the activity header and preserves thinking summary',d().querySelector('.assistant-live .work-label')?.textContent==='正在工作…'&&d().querySelector('.assistant-live .work-label').title==='正在搜索'&&d().querySelector('.assistant-live .work-note-think')?.textContent.includes('Considering the whole page'),d().querySelector('.assistant-live')?.textContent?.slice(0,200));
     const thinkNote=d().querySelector('.assistant-live .work-note-think');
     thinkNote?.click();
     check('clicking a thinking summary expands it in place',thinkNote?.classList.contains('expanded'));
     const stepRow=d().querySelector('.assistant-live .work-tail .work-step');
     stepRow?.click();
     check('clicking a step expands its detail in place',stepRow?.hasAttribute('data-expanded'));
+    stepRow.focus();
+    activeBusy.onProgress({stage:'model',workStartedAt:Date.now()-42000,timeline:[
+      {type:'think',ms:1800,text:'Considering the whole page layout before answering.'},
+      {type:'step',kind:'search',detail:'long query about chrome sidepanel UX',status:'done',ms:1500},
+      {type:'step',kind:'read',detail:'file.ts',label:'读取 file.ts',status:'running'},
+    ]});
+    await wait(70);
+    const updated=d().querySelector('.assistant-live .work-tail .work-step');
+    check('live steps retain focus and expansion across completion',updated.hasAttribute('data-expanded')&&d().activeElement===updated&&updated.querySelector('.work-info')?.textContent==='2s'&&thinkNote.isConnected&&thinkNote.classList.contains('expanded'));
+    check('desktop start time corrects the running clock, and read labels have a file chip',d().querySelector('.assistant-live .elapsed').textContent==='42s'&&d().querySelector('.assistant-live .work-file')?.textContent==='file.ts');
+    updated.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    check('keyboard can fold step details',updated.getAttribute('aria-expanded')==='false'&&!updated.hasAttribute('data-expanded'));
     activeBusy.onProgress({stage:'model',timeline:[
       {type:'step',kind:'find',detail:'nonexistent',label:'搜索 nonexistent',status:'done',empty:true},
       {type:'step',kind:'run',detail:'Run the unit tests',label:'Run the unit tests',status:'running'},
@@ -1321,6 +1546,13 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('host step label renders directly without duplicate verb prefix and marks empty state',
       tailRows.length===2&&tailRows[0].dataset.empty==='1'&&tailRows[0].querySelector('.work-text')?.textContent==='搜索 nonexistent'&&tailRows[1].querySelector('.work-text')?.textContent==='Run the unit tests'&&!tailRows[1].querySelector('.work-verb'),
       tailRows.map(r=>r.textContent+':'+r.dataset.empty).join('|'));
+    const rowA={type:'step',kind:'read',detail:'a.ts',status:'done',ms:210};
+    const rowB={...rowA,detail:'b.ts'},rowC={...rowA,detail:'c.ts'},rowD={...rowA,detail:'d.ts'};
+    activeBusy.onProgress({stage:'model',timeline:[rowA,rowB,rowC]});await wait(50);
+    const middle=d().querySelectorAll('.assistant-live .work-tail .work-step')[1];
+    middle.focus();middle.click();
+    activeBusy.onProgress({stage:'model',timeline:[rowA,rowB,rowC,rowD]});await wait(50);
+    check('the visible tail slides without replacing the selected step',middle.isConnected&&middle.getAttribute('aria-expanded')==='true'&&d().activeElement===middle&&middle===d().querySelector('.assistant-live .work-tail .work-step'));
     const userShot=d().querySelector('.turn.user .user-shot');
     if(userShot){userShot.click();await wait(30);check('clicking a sent picture opens the lightbox preview',!!d().querySelector('dialog.md-lightbox[open]'));d().querySelector('dialog.md-lightbox .md-lightbox-close')?.click();await wait(20);}
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}

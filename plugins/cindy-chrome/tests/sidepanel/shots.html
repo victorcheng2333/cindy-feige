@@ -3,9 +3,9 @@
 <style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden}iframe{width:100vw;height:100vh;border:0;display:block}</style>
 </head>
 <body>
-<script src="../../plugin/extension/learning-core.js"></script>
+<script src="../../plugin/extension/network-guard.js"></script><script src="../../plugin/extension/learning-core.js"></script>
 <script src="../../plugin/extension/vendor/chat-quotes.js"></script>
-<script src="../../plugin/extension/chat-service.js"></script>
+<script src="../../plugin/extension/page-reader.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
 const params=new URLSearchParams(location.search);
@@ -90,9 +90,14 @@ const historyChats=[
   },
 ];
 
-if(shotCase==='chat-collapsed'||shotCase==='chat-expanded'||shotCase==='view-history'){
+if(shotCase==='chat-long'){
+  const question=historyChats[0].messages[0];
+  delete question.shots;
+  question.text='帮我看看 https://example.org/docs 。'+('请按先后顺序整理修改记录，指出哪些改动会影响现有对话，以及出了问题怎么恢复。').repeat(8);
+}
+if(shotCase.startsWith('chat-')||shotCase==='view-history'){
   localStore.cindyChats=structuredClone(historyChats);
-  if(shotCase==='chat-collapsed'||shotCase==='chat-expanded'){
+  if(shotCase.startsWith('chat-')){
     sessionStore.cindyChatTabs=[[1,'chat-main']];
   }
 }
@@ -171,7 +176,7 @@ const service=CindyChatService.create({
         }),60);
       }else if(shotCase==='compare-work'){
         setTimeout(()=>message.onProgress?.({
-          stage:'model',
+          stage:'model',workStartedAt:Date.now()-42000,
           timeline:[
             {type:'step',kind:'read',detail:'workActivityProjection.ts',label:'读取 workActivityProjection.ts',status:'done',ms:120},
             {type:'step',kind:'read',detail:'historyWorkLines.ts',label:'读取 historyWorkLines.ts',status:'done',ms:110},
@@ -195,6 +200,7 @@ const modelItem=(providerId,provider,model,name,agentKind='cc')=>({
   route:{agentKind,providerId,model,effort:'high',fastMode:false},
 });
 window.fakeChrome={
+  i18n:{getUILanguage:()=>locale},
   commands:{getAll:async()=>[{name:'translate-page',shortcut:'⌥⇧T'},{name:'open-cindy',shortcut:'⌥⇧C'}]},
   tabs:{
     query:async q=>Object.values(tabs).filter(t=>q?.active?t.active:true).map(t=>({...t})),
@@ -235,6 +241,7 @@ window.fakeChrome={
             modelItem('anthropic','Anthropic','claude-sonnet-4-5','Claude Sonnet 4.5','cc'),
             modelItem('remote~m1max~anthropic','Anthropic · M1Max','claude-sonnet-4-5','Claude Sonnet 4.5','cc'),
             modelItem('openai','OpenAI','gpt-5-codex','GPT-5 Codex','codex'),
+            modelItem('pi-local','Pi','pi-model','Local model','pi'),
             modelItem('antigravity','Agy','gemini-3-pro','Gemini 3 Pro','antigravity'),
           ],
         };
@@ -257,7 +264,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 
   await wait(350);
 
-  if(shotCase==='chat-expanded'){
+  if(shotCase==='chat-edit'){
+    doc.querySelector('.turn.user .turn-action').click();
+  }else if(shotCase==='chat-long'){
+    doc.getElementById('messages').scrollTop=0;
+  }else if(shotCase==='chat-expanded'){
     const det=doc.querySelector('details.work');
     if(det)det.open=true;
     await wait(120);
@@ -272,14 +283,6 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
       q.dispatchEvent(new Event('input',{bubbles:true}));
       doc.getElementById('composer').requestSubmit();
       await wait(250);
-    }
-    if(shotCase==='compare-work'){
-      const det=doc.querySelector('details.work');
-      if(det){
-        det.open=true;
-        det.dispatchEvent(new Event('toggle'));
-      }
-      await wait(120);
     }
   }else if(shotCase==='menu-permission'){
     doc.getElementById('act').click();

@@ -30,12 +30,16 @@ test('two concurrent sidebar reads share three real Chrome tabs through the desk
   const source = await worker.evaluate(async url => {
     const [origin] = await chrome.tabs.query({ url });
     const live = new Set();
-    const metrics = self.metrics = { windows: 0, switches: 0, peak: 0, groups: [] };
+    const metrics = self.metrics = { windows: 0, switches: 0, peak: 0, groups: [], events: [] };
     chrome.tabs.onCreated.addListener(tab => {
       live.add(tab.id);
+      metrics.events.push(['open', tab.id, live.size]);
       metrics.peak = Math.max(metrics.peak, live.size);
     });
-    chrome.tabs.onRemoved.addListener(id => live.delete(id));
+    chrome.tabs.onRemoved.addListener(id => {
+      live.delete(id);
+      metrics.events.push(['close', id, live.size]);
+    });
     chrome.windows.onCreated.addListener(() => metrics.windows++);
     chrome.tabs.onActivated.addListener(() => metrics.switches++);
     return { id: origin.id, url, version: chrome.runtime.getManifest().version };
@@ -78,7 +82,7 @@ test('two concurrent sidebar reads share three real Chrome tabs through the desk
   };
   for (const withFailures of [false, true]) {
     actions.length = 0;
-    await worker.evaluate(() => { self.metrics.groups = []; self.metrics.peak = 0; });
+    await worker.evaluate(() => { self.metrics.groups = []; self.metrics.events = []; self.metrics.peak = 0; });
     const urls = Array.from({ length: 16 }, (_, i) => baseUrl + (withFailures && i % 2 ? '/offline-' : '/channel-') + i);
     const results = (await Promise.all([read(urls.slice(0, 8)), read(urls.slice(8))])).flat();
     await queue;
@@ -101,12 +105,12 @@ test('two concurrent sidebar reads share three real Chrome tabs through the desk
     assert.ok(checks.length > 0 && checks.every(r => r.response.tabs.length === 1 && r.response.tabs[0].id === r.payload.tabId));
     assert.equal(actions.filter(r => r.action === 'close' && r.response.ok).length, withFailures ? 8 : 16);
     const observed = await worker.evaluate(async () => ({
-      ...self.metrics, groups: [...new Set(self.metrics.groups)], remaining: (await chrome.tabs.query({})).map(tab => tab.id),
+      ...self.metrics, groupCount: new Set(self.metrics.groups).size, remaining: (await chrome.tabs.query({})).map(tab => tab.id),
     }));
     assert.equal(observed.windows, 0);
     assert.equal(observed.switches, 0);
     assert.equal(observed.peak, 3);
-    assert.equal(observed.groups.length, 1);
+    assert.equal(observed.groupCount, 1, JSON.stringify({ withFailures, events: observed.events, groups: observed.groups }));
     assert.notEqual(observed.groups[0], -1);
     assert.deepEqual(observed.remaining, [source.id]);
   }

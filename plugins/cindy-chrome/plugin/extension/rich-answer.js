@@ -2,14 +2,16 @@
 (()=>{
   const core=globalThis.CindyRichCore;
   const STATE_KEY='cindy.richAnswer.viewState.v1';
+  let initialized=false,dirty=false;
+  const save=value=>{
+    try{localStorage.setItem(STATE_KEY,value);dirty=false;}catch{}
+  };
   const store={
     read:async()=>{try{return localStorage.getItem(STATE_KEY);}catch{return null;}},
-    write:async value=>{try{localStorage.setItem(STATE_KEY,value);}catch{}},
-    writeSync:value=>{try{localStorage.setItem(STATE_KEY,value);}catch{}},
+    write:async value=>save(value),
+    writeSync:save,
   };
   const memory=new core.RichInteractionMemory(store),submissions=new core.RichSubmissionController(memory),calls=new core.RichCallController(memory);
-  memory.load();
-  addEventListener('pagehide',()=>memory.flushSync());
 
   const TEXT={
     zh:{incomplete:'部分内容未能显示。',calculationUnavailable:'此项暂时无法计算。',invalidImageReference:'图片引用无效，无法显示。',send:'发送消息',sending:'正在发送…',sent:'已提交',sendFailed:'消息未提交，已保留填写内容',sendTooManyArguments:'这条消息一次处理的内容超过 {{limit}} 项。请让助手分组处理后重新生成。',sendValueUnavailable:'这条消息需要的值无法读取。请让助手检查表单字段。',sendTextUnavailable:'无法生成要发送的消息。',run:'执行',callDone:'已提交',calling:'正在执行…如果 Cindy 弹出确认，请在 Cindy 里处理',callFailed:'没有成功，填写内容已保留，可以重试。',callUnavailable:'这个按钮的操作无法使用，请让助手检查。',resultTooLarge:'已执行，但结果太大，这里显示不下。',video:'视频',audio:'音频',addRow:'添加一行',removeRow:'删除这一行',expand:'全屏查看',close:'关闭',step:{done:'已完成',current:'进行中',pending:'未开始',failed:'未通过'}},
@@ -94,6 +96,11 @@
   function schedule(){if(scheduled)return;scheduled=true;queueMicrotask(()=>{scheduled=false;repaintAll();});}
 
   function mount(host,options){
+    if(!initialized){
+      initialized=true;
+      memory.load().then(()=>memory.subscribe(()=>{dirty=true;}));
+      addEventListener('pagehide',()=>{if(dirty)memory.flushSync();});
+    }
     const annotate=globalThis.CindyAnnotate;
     for(const view of mounted)if(view.seen&&!view.host.isConnected)view.dispose();
     const stream=new core.RichAnswerStream(),doc=stream.update(options.source,options.complete);

@@ -11,6 +11,9 @@ const RECENT_KEYS=40,SENDS_PER_TASK=100,RECENT_SCOPES=8,RULES_EVERY=20,STATE_VER
 // error code is dropped. The version conflicts the engine retries on are recognised by the exact
 // messages Cindy sends with them, so a stale revision is re-read instead of failing the request.
 const HOST_CODES=[
+  [/^Confirm this looser permission in Cindy first$/,'CONFIRMATION_REQUIRED'],
+  [/^Wait for the current task to finish$/,'TASK_BUSY'],
+  [/^Project permission exceeds plugin dispatch policy$/,'PERMISSION_DENIED'],
   [/^Task configuration changed$/,'REVISION_CONFLICT'],
   [/^(Task settings changed|任务配置已变化，请刷新后重试|插件模型设置已变化，请重试以使用当前设置)$/,'STALE_REVISION'],
   [/^Task permission exceeds plugin dispatch policy$/,'TASK_PERMISSION_EXCEEDED'],
@@ -102,6 +105,16 @@ const cut=(value,max)=>{if(typeof value!=='string')return '';if(value.length<=ma
 // one item per real action with its outcome, and how long it thought. Typed text, command lines, file
 // contents and page text stay in Cindy; a failed browser step keeps Cindy's own one-line reason.
 export const TIMELINE_MAX=80;
+function visibleTaskModel(task){
+  const cfg=task?.resolvedConfig;
+  if(!cfg||cfg.modelGroup||!cfg.providerId||typeof cfg.providerId!=='string'||cfg.providerId.startsWith('remote~'))return null;
+  const device=cfg.agentDeviceId;
+  if(device!=null&&device!=='local'&&(typeof device!=='string'||!/^[A-Za-z0-9_.:-]{1,128}$/.test(device)))return null;
+  return globalThis.CindyLearning.chatModelRoute({
+    agentKind:cfg.agentKind,model:cfg.model,effort:cfg.effort??'',fastMode:cfg.fastMode??false,
+    providerId:device&&device!=='local'?'remote~'+device+'~'+cfg.providerId:cfg.providerId,
+  });
+}
 // How long a run may wait for the user's answer, on top of its working time.
 export const WAIT_FOR_USER_MAX=30*60*1000;
 const TIMELINE_TEXT_MAX=600,TIMELINE_TEXT_TOTAL=4000,TIMELINE_ERROR_MAX=160,TIMELINE_THINK_MAX=300,TIMELINE_MS_MAX=3_600_000;
@@ -158,6 +171,7 @@ const unfold=json=>json?.summary&&typeof json.summary==='object'&&!json.data?jso
 const held=json=>json?.data?.error==='CONFIRMATION_REQUIRED'||/^CONFIRMATION_REQUIRED\b/.test(typeof json?.message==='string'?json.message:'')?(json?.data?.review===true?'review':json?.data?.askedUser===true?'asked':'yours'):null;
 // Failures the side panel words itself; Cindy's own text for them is written to the agent, not the user.
 export const STEP_ERRORS=['CONFIRMATION_REQUIRED','REVIEW_REQUIRED','PAGE_LEASE_FORBIDDEN','PAGE_LEASE_ENDED','PAGE_LEASE_TAB_GONE','TAB_CLOSED','PAGE_OUT_OF_SCOPE','CONTENT_NOT_READY','PAGE_LOAD_TIMEOUT','STALE_REF','PAGE_CHANGED','ELEMENT_NOT_FOUND','ELEMENT_NOT_VISIBLE','ELEMENT_DISABLED','SESSION_CHANGED','TAB_ACCESS_FAILED','PAGE_ACCESS','PAGE_LEASE_TAB_UNREADABLE','SCREENSHOT_TIMEOUT','TAB_NOT_VISIBLE','WAIT_TIMEOUT','STOPPED','INVALID_ELEMENT','OPTION_NOT_FOUND','PAGE_OPERATION_FAILED','SNAPSHOT_SUPERSEDED','USER_WINDOW','EXTENSION_TIMEOUT','REDIRECT_BLOCKED'];
+const toolErrors=new Set(['INVALID_ARGS','INVALID_PARAMS','PERMISSION_DENIED','TIMEOUT','TASK_BUSY','REQUEST_CANCELLED','MODEL_UNAVAILABLE']);
 const browserError=json=>{
   if(held(json))return held(json)==='review'?'REVIEW_REQUIRED':'CONFIRMATION_REQUIRED';
   const message=typeof json?.message==='string'?json.message:typeof json?.error==='string'?json.error:'';
@@ -188,10 +202,42 @@ function readBatch(pages,zh){
   }};
 }
 export function createTimeline(locale='en'){
-  const items=[],open=[],names=new Map();let narration=0,dropped=0,firstAt=0,lastAt=0;
+  const items=[],open=[],names=new Map();let narration=0,dropped=0,firstAt=0,lastAt=0,leadAt=0;
+  const moments=new WeakMap();
+  let eventAt=0,silentAt=0,incomplete=false;
   const touch=(start,end=start)=>{if(start>0&&(!firstAt||start<firstAt))firstAt=start;if(end>lastAt)lastAt=end;};
   // A long run keeps its newest items: what runs now, the last failure and a held step stay in view.
-  const push=item=>{items.push(item);while(items.length>TIMELINE_MAX){const gone=items.shift();if(gone.type==='step')dropped++;else if(typeof gone.text==='string')narration-=gone.text.length;}return item;};
+  const push=item=>{
+    moments.set(item,{at:eventAt,silentAt});silentAt=0;
+    items.push(item);
+    while(items.length>TIMELINE_MAX){
+      incomplete=true;
+      const gone=items.shift();
+      if(gone.type==='step')dropped++;
+      else if(typeof gone.text==='string')narration-=gone.text.length;
+    }
+    return item;
+  };
+  function view(start,end){
+    const result=[...(dropped?[{type:'more',count:dropped}]:[]),...items.map(item=>({...item}))];
+    if(incomplete||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<=0||end<=start||end-start>TIMELINE_MS_MAX)return result;
+    if(!items.length&&firstAt>=start&&firstAt<=end&&end-start>=1000)return [{type:'elapsed',ms:end-start}];
+    if(!items.some(item=>item.type==='text'))return result;
+    const groups=[];
+    let previous=start,index=0,last=start;
+    for(let i=0;i<=items.length;i++){
+      const item=items[i],moment=moments.get(item);
+      const at=item?moment.at:end;
+      if(!Number.isSafeInteger(at)||at<last)return result;
+      last=at;
+      if(item&&item.type!=='text')continue;
+      if(i>index&&at>previous)groups.push([index,'phaseMs',at-previous]);
+      else if(item&&moment.silentAt>=previous&&moment.silentAt<=at&&at>previous)groups.push([i,'beforeMs',at-previous]);
+      previous=at;index=i+1;
+    }
+    for(const [i,key,ms] of groups)result[i][key]=ms;
+    return result;
+  }
   const learn=(json,depth=0)=>{
     // A step can end with a fresh snapshot of the page (afterSnapshot); later steps use its refs.
     if(depth<2&&json?.afterSnapshot&&typeof json.afterSnapshot==='object')learn(unfold(json.afterSnapshot),depth+1);
@@ -218,6 +264,10 @@ export function createTimeline(locale='en'){
       // Pressed, then held back before the click: the page may have acted on the press.
       if(step.status==='failed'&&(own||json)?.data?.halted===true){step.status='unknown';step.error='STEP_HALTED';}
       if(at>group.at&&step.status!=='skipped')step.ms=at-group.at;
+      if(step.status==='failed'&&!group.browser){
+        const code=own?.errorCode??own?.code??own?.error?.code;
+        if(toolErrors.has(code))step.error=code;
+      }
       if(step.status==='failed'&&group.browser){
         const reason=browserError(own||json);if(reason)step.error=reason;
         // A site the chat may not use yet: the side panel offers the user to allow it.
@@ -249,6 +299,7 @@ export function createTimeline(locale='en'){
       let value=message.content;
       if(typeof value==='string'&&message.role!=='assistant'&&message.role!=='tool_result'){try{value=JSON.parse(value);}catch{}}
       const at=Number(message.createdAt)||0;
+      eventAt=at;
       const hostWork=message.work&&typeof message.work==='object'&&!Array.isArray(message.work)?message.work:null;
       if(message.role==='thinking'){
         // Engines that summarise their thinking (Agy) show that summary, as the app does; Claude's is empty.
@@ -257,7 +308,7 @@ export function createTimeline(locale='en'){
         if(at>0)touch(at,at+ms);
         const hostTitle=typeof hostWork?.title==='string'?oneLine(hostWork.title,TIMELINE_THINK_MAX):'';
         const said=value?.isRedacted===true?'':(hostTitle||oneLine(value?.text,TIMELINE_THINK_MAX));
-        if(!(ms>=1000)&&!said)return;
+        if(!(ms>=1000)&&!said){silentAt ||= at;return;}
         const item={type:'think',ms};
         if(said&&narration<TIMELINE_TEXT_TOTAL){item.text=cut(said,TIMELINE_TEXT_TOTAL-narration);narration+=item.text.length;}
         push(item);return;
@@ -267,7 +318,9 @@ export function createTimeline(locale='en'){
         if(typeof value==='string'&&/^\s*\{/.test(value)){try{const v=JSON.parse(value);if(v&&typeof v==='object'&&!Array.isArray(v))value=v;}catch{}}
         const text=(typeof value==='string'?value:Array.isArray(value)?value.filter(x=>x?.type==='text').map(x=>x.text||'').join(''):typeof value?.text==='string'?value.text:'').trim();
         if(at>0&&text&&at>lastAt)lastAt=at;
-        if(!text||narration>=TIMELINE_TEXT_TOTAL)return;
+        if(at>0&&text&&!firstAt)leadAt=at;
+        if(!text)return;
+        if(narration>=TIMELINE_TEXT_TOTAL){incomplete=true;return;}
         const kept=cut(text,Math.min(TIMELINE_TEXT_MAX,TIMELINE_TEXT_TOTAL-narration));narration+=kept.length;push({type:'text',text:kept});return;
       }
       if(message.role==='tool_use'){
@@ -277,12 +330,23 @@ export function createTimeline(locale='en'){
         const browser=!!full&&(/browser/i.test(server)||/^browser_/.test(tool));
         let calls=[];
         if(raw&&!QUIET_TOOLS.test(tool)){
-          if(browser)calls=browserCalls(tool,input);
-          else{
+          if(browser){
+            const action=input.args?.action||input.action;
+            if(server==='cindy_browser'&&action==='status'){
+              calls=[{kind:'browse',ref:null,detail:'status',label:locale.startsWith('zh')?'检查浏览器连接':'Check browser connection'}];
+            }else calls=browserCalls(tool,input);
+          }else{
             const step=toolStep(raw,value?.input);
             const hostLabel=typeof hostWork?.label==='string'?oneLine(hostWork.label,240):'';
             const hostKind=STEP_KINDS.includes(hostWork?.kind)?hostWork.kind:'';
-            if(hostLabel)calls=[{kind:hostKind||step?.kind||'tool',ref:null,detail:step?.detail||'',label:hostLabel}];
+            const reached=/^(call_tool|run_tool)$/.test(tool)?input.name:tool;
+            if(server==='cindy_helper'&&reached==='ask_user_question_async'){
+              calls=[{kind:'tool',ref:null,detail:'ask_user_question_async',label:locale.startsWith('zh')?'在 Cindy 中提问':'Ask in Cindy'}];
+            }else if(server==='cindy_helper'&&reached==='manage_user_questions'){
+              calls=[{kind:'tool',ref:null,detail:'manage_user_questions',label:locale.startsWith('zh')?'管理提问卡片':'Manage questions'}];
+            }else if(server==='cindy_helper'&&reached==='get_capabilities'&&input.args?.key==='rich-answers'){
+              calls=[{kind:'read',ref:null,detail:'rich-answers',label:locale.startsWith('zh')?'查看图文回答说明':'Read the rich answer guide'}];
+            }else if(hostLabel)calls=[{kind:hostKind||step?.kind||'tool',ref:null,detail:step?.detail||'',label:hostLabel}];
             else if(step)calls=[{kind:step.kind,ref:null,detail:step.detail}];
           }
         }
@@ -310,9 +374,10 @@ export function createTimeline(locale='en'){
       for(const group of open.splice(0))for(const step of group.steps)step.status='unknown';
       while(items.length&&items.at(-1).type==='text')items.pop();
     },
-    items:()=>[...(dropped?[{type:'more',count:dropped}]:[]),...items.map(item=>({...item}))],
+    items:view,
     steps:()=>items.filter(item=>item.type==='step').slice(0,STEP_MAX).map(item=>({kind:legacyKind(item.kind),detail:item.detail})),
-    startedAt(startBound){
+    startedAt(startBound,showLead=false){
+      if(showLead&&!dropped&&leadAt>0&&leadAt<=firstAt&&leadAt>=(startBound||0)&&globalThis.CindyLearning.workLeadSize(items))return Math.round(leadAt);
       const s=Number.isFinite(startBound)&&startBound>0&&(!firstAt||startBound<=firstAt)?startBound:firstAt;
       return s>0?Math.round(s):null;
     },
@@ -332,7 +397,7 @@ export function interactionOf(value){
   if(value.kind==='plan'&&typeof value.plan==='string')return {ref,kind:'plan',plan:cut(value.plan,4000),truncated:value.truncated===true||Array.from(value.plan).length>4000,allowHere:value.allowHere===true};
   return {ref,kind:'other',title:typeof value.title==='string'?cut(value.title,400):null};
 }
-export function createTranslationTask({tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null}) {
+export function createTranslationTask({tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
   const tasks=withHostCodes(hostTasks);
   // A page screenshot rides with its question's send only; it is never written to the saved state.
   const pendingImages=new Map();
@@ -386,7 +451,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   const validEntry=e=>e&&typeof e==='object'&&!Array.isArray(e)&&nonempty(e.taskId)&&nonempty(e.requestKey)&&nonempty(e.title)&&(e.messageCursor===undefined||nonempty(e.messageCursor));
   const validPending=p=>p&&typeof p==='object'&&nonempty(p.key)&&(nonempty(p.text)||nonempty(p.runId)||p.textDropped===true)&&Number.isSafeInteger(p.revision)&&(p.runId===undefined||nonempty(p.runId));
 
-  let memory=null,loading=null,writes=Promise.resolve();
+  let memory=null,loading=null,writes=Promise.resolve(),lastWritten=null;
   function migrate(raw){
     if(raw==null)return {v:STATE_VERSION,entries:{},creating:{},recent:[],current:{},serial:0};
     if(typeof raw!=='object'||Array.isArray(raw))fail('TASK_BINDING_INVALID');
@@ -422,6 +487,12 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     const oldest=Object.keys(snapshot.entries).sort((a,b)=>rank(b)-rank(a));
     for(const key of oldest){const p=snapshot.entries[key].pending;if(p&&!p.runId&&p.text){delete p.text;delete p.context;p.textDropped=true;if(size()<=STATE_BUDGET)return snapshot;}}
     for(const key of oldest){
+      const e=snapshot.entries[key];
+      if(!pageChatKey(key)||e.pending||e.warm)continue;
+      snapshot.entries[key]={taskId:e.taskId,requestKey:e.requestKey,title:'Chat',sends:e.sends,project:e.project,requested:e.requested,quiet:e.quiet,shown:e.shown,messageCursor:e.messageCursor};
+      if(size()<=STATE_BUDGET)return snapshot;
+    }
+    for(const key of oldest){
       if(locks.has(key)||snapshot.entries[key].pending||key===snapshot.recent[0])continue;
       delete snapshot.entries[key];snapshot.recent=snapshot.recent.filter(k=>k!==key);if(size()<=STATE_BUDGET)return snapshot;
     }
@@ -429,7 +500,14 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   }
   function persist(){
     const snapshot=fitted(JSON.parse(JSON.stringify(memory)));
-    const next=writes.then(()=>save(snapshot));writes=next.catch(()=>{});return next;
+    const serialized=JSON.stringify(snapshot);
+    const next=writes.then(async()=>{
+      if(lastWritten===serialized)return;
+      lastWritten=null;
+      await save(snapshot);
+      lastWritten=serialized;
+    });
+    writes=next.catch(()=>{});return next;
   }
 
   const locks=new Map();
@@ -585,26 +663,65 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     if(task.hidden===true&&!await tasks.setHidden({taskId:task.taskId,hidden:false}).then(()=>true,()=>false))return;
     entry.quiet=true;delete entry.visible;
   }
+  const currentProject=(task,entry)=>task.workspaceKind==='dialogue'?'':task.workspaceKind==='project'&&task.workingDir?task.workingDir:entry.project||'';
+  async function configure(entry,task,caps,change,active,progress){
+    if(!caps.operations.includes('configureChat')||typeof tasks.configureChat!=='function')fail('UPDATE_CINDY');
+    if(entry.pending||task.running||task.waitingForUser||task.status!=='active')fail('TASK_BUSY');
+    const project=change.project??currentProject(task,entry);
+    const mode=change.full===undefined?undefined:change.full?'bypassPermissions':'auto';
+    const move=currentProject(task,entry)!==project;
+    const permissionMode=move?undefined:mode;
+    const params={taskId:entry.taskId,expectedRevision:task.revision,imProject:project||'chat',...(permissionMode?{permissionMode}:{})};
+    await active();
+    let updated;
+    try{updated=await tasks.configureChat(params);}
+    catch(e){
+      if(e.code!=='CONFIRMATION_REQUIRED')throw e;
+      const permission=permissionMode||task.permissionMode;
+      await progress('opening-task',{waiting:true});
+      const approved=await tasks.confirmImPermission({imProject:params.imProject,permissionMode:permission,conversation:{label:'Cindy Chrome',kind:'direct'}});
+      if(!approved?.granted)fail('CHAT_CHANGE_DECLINED');
+      await active();
+      updated=await tasks.configureChat({...params,...(approved.grant?{permissionGrant:approved.grant}:{})});
+    }
+    if(updated?.taskId!==entry.taskId||!Number.isSafeInteger(updated.revision))fail('TASK_BINDING_INVALID');
+    entry.project=project;
+    delete entry.modelSet;
+    if(permissionMode){entry.requested=permissionMode;delete entry.asking;}
+    await persist();
+    if(move&&mode&&mode!==(entry.requested||'auto'))return configure(entry,updated,caps,{full:change.full},active,progress);
+    return updated;
+  }
   async function binding(args,caps,progress,active=async()=>{},{warm=false}={}){
     const s=await state(),key=keyFor(args,caps);if(!key)fail('INVALID_INPUT');
     let entry=s.entries[key],task;
     if(warm&&entry?.pending)return null;
-    // A chat the user opened in Cindy keeps showing there, also when its task is replaced by a new one.
+    if(pageChatKey(key)&&args.boundTask&&entry?.taskId!==args.boundTask)fail('TASK_BINDING_INVALID');
     const shown=entry?.shown===true;
-    if(entry&&entry.sends>=SENDS_PER_TASK&&!entry.pending){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);if(!pageChatKey(key))await archive(entry,caps);entry=undefined;}
+    if(entry&&!pageChatKey(key)&&entry.sends>=SENDS_PER_TASK&&!entry.pending){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);await archive(entry,caps);entry=undefined;}
     if(entry){
       task=await tasks.get({taskId:entry.taskId}).catch(e=>{if(['TASK_NOT_FOUND','TASK_DELETED','TASK_ARCHIVED'].includes(e?.code))return null;throw e;});
       if(task&&(task.taskId!==entry.taskId||!Number.isSafeInteger(task.revision)))fail('TASK_BINDING_INVALID');
-      if(!task||['archived','deleted'].includes(task.status)){if(entry.pending)pendingImages.delete(entry.pending.key);delete s.entries[key];entry=undefined;task=undefined;}
+      if(!task||['archived','deleted'].includes(task.status)){if(pageChatKey(key)&&!entry.warm)fail('TASK_NOT_FOUND');if(entry.pending)pendingImages.delete(entry.pending.key);delete s.entries[key];entry=undefined;task=undefined;}
       else{
+        if(pageChatKey(key)&&!entry.pending){
+          const wanted=chatPermission(args),project=chatProject(args);
+          if(!entry.warm&&currentProject(task,entry)!==(entry.project||'')){
+            if(warm)return null;
+            fail('STALE_REVISION');
+          }
+          const changed=(entry.requested||'auto')!==wanted||(entry.project||'')!==project;
+          if(changed&&warm)return null;
+          if(changed){
+            if(!entry.warm&&args.boundTask)fail('STALE_REVISION');
+            task=await configure(entry,task,caps,{project,full:wanted==='bypassPermissions'},active,progress);
+          }
+        }
         // A chat from before quiet delivery (a background task, or a visible one from older builds) is muted
         // and shown in Cindy's task list once; without quiet delivery, an old visible one goes to the background.
         // Warming up leaves a chat's place in Cindy as it is: that changes only when a question goes out.
         if(!warm&&pageChatKey(key)&&!entry.quiet&&!entry.pending&&quietly(caps))await deliverQuietly(entry,task,caps);
         else if(!warm&&pageChatKey(key)&&entry.visible&&!entry.shown&&!quietly(caps)&&caps.operations.includes('setHidden')){await tasks.setHidden({taskId:task.taskId,hidden:true}).catch(()=>{});delete entry.visible;}
-        // A chat runs with the permission chosen in the side panel. When the user switches it, the chat goes
-        // on in a new task with that permission (an earlier task stays as it was), once no answer is running.
-        if(pageChatKey(key)&&!entry.pending&&(entry.requested!==chatPermission(args)||(entry.project||'')!==chatProject(args))){delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);if(entry.warm)await archive(entry,caps);entry=undefined;task=undefined;}
       }
     }
     // A chat warmed up before its first question gets a background task with the chosen permission and
@@ -649,7 +766,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       s.entries[key]=entry;delete s.creating[key];
     }
     s.recent=[key,...s.recent.filter(k=>k!==key)];
-    for(let i=s.recent.length-1;i>=RECENT_KEYS;i--)await retire(s,s.recent[i],caps);
+    for(let i=s.recent.length-1;i>=(kind==='chat'?50:RECENT_KEYS);i--)await retire(s,s.recent[i],caps);
     await persist();
     if(warm)return task.status==='active'?{s,entry,key,task}:null;
     let unasked=null;
@@ -660,7 +777,14 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   // An explicit route already set on this task, with nothing changed since (same revision), is not
   // written again: one less round trip before each question. The plugin default is always re-applied
   // because Cindy resolves it when it is set.
-  async function syncModel(entry,task,caps,route){
+  async function syncModel(entry,task,caps,route,matchTaskModel=false){
+    if(matchTaskModel){
+      const active=visibleTaskModel(task),requested=visibleTaskModel({resolvedConfig:route});
+      if(task?.taskId!==entry.taskId||task.status!=='active'||!Number.isSafeInteger(task.revision))fail('TASK_BINDING_INVALID');
+      if(!active||!requested||active.agentKind!==requested.agentKind||active.providerId!==requested.providerId||
+        active.model!==requested.model||active.fastMode!==requested.fastMode||active.effort&&active.effort!==requested.effort)fail('TASK_MODEL_CHANGED');
+      return task;
+    }
     const chosen=route||await defaultRoute()||null;
     if(!chosen&&caps.pluginDefaultModel!==true)return task;
     if(!caps.operations.includes('setModel'))fail('TASKS_UNAVAILABLE');
@@ -690,7 +814,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     // Its text was too big to save, and the plugin restarted before Cindy took it.
     if(!nonempty(pending.text)){delete entry.pending;await persist();fail('QUESTION_LOST');}
     try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pending.quotesEncoded?{quotesEncoded:true}:{}),...(pictures?{attachments:pictures}:{})});}
-    catch(e){if(['REVISION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(e.code)){pendingImages.delete(pending.key);delete entry.pending;await persist();}throw e;}
+    catch(e){if(['REVISION_CONFLICT','IDEMPOTENCY_CONFLICT','TASK_PERMISSION_EXCEEDED','PERMISSION_DENIED','PROJECT_MISMATCH','PROJECT_UNAVAILABLE'].includes(e.code)){pendingImages.delete(pending.key);delete entry.pending;await persist();}throw e;}
     pendingImages.delete(pending.key);
     ownedRun(entry,run);entry.pending={...pending,runId:run.runId};remember(entry,run,pending.text);await persist();return run;
   }
@@ -716,17 +840,30 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     }
     await clearPending(entry);
   }
-  async function outputMessage(entry,run){
+  function answerFrom(message){
+    if(message.role!=='assistant')fail('TASK_OUTPUT_MISSING');
+    const text=textOf(message.content).trim();
+    if(!text)fail('BAD_MODEL_OUTPUT');
+    return {text,createdAt:Number(message.createdAt)||0};
+  }
+  async function outputMessage(entry,run,work){
     if(!run.outputMessageId)fail('TASK_OUTPUT_MISSING');
+    const output=work?.output;
+    if(output?.runId===run.runId&&output.message.id===run.outputMessageId){
+      const answer=answerFrom(output.message);
+      entry.messageCursor=output.after;
+      if(!entry.pending)await persist();
+      return answer;
+    }
     let after=entry.messageCursor;
     for(let pageNo=0;pageNo<100;pageNo++){
       const page=await tasks.readMessages({taskId:entry.taskId,limit:100,...(after?{after}:{})});
       const message=page.items.find(x=>x.id===run.outputMessageId);
       if(message){
-        if(message.role!=='assistant')fail('TASK_OUTPUT_MISSING');
-        entry.messageCursor=after;await persist();
-        const text=textOf(message.content).trim();if(!text)fail('BAD_MODEL_OUTPUT');
-        return {text,createdAt:Number(message.createdAt)||0};
+        const answer=answerFrom(message);
+        entry.messageCursor=after;
+        if(!entry.pending)await persist();
+        return answer;
       }
       if(!page.nextCursor||page.nextCursor===after)break;
       after=page.nextCursor;
@@ -736,12 +873,15 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   // The run's messages (narration, tool calls and their results, thinking), read as they are written into
   // its timeline. Reads start where the last answer was found and skip anything older than the run, so
   // earlier turns never show up.
-  async function readSteps(entry,run,work){
+  async function readSteps(entry,run,work,stale=()=>false){
     let after=work.after;
-    for(let pageNo=0;pageNo<20;pageNo++){
+    for(let pageNo=0;pageNo<20&&!stale();pageNo++){
       const page=await tasks.readMessages({taskId:entry.taskId,limit:100,...(after?{after}:{})});
+      if(stale())return;
       for(const item of page.items||[]){
         if(!item)continue;
+        if(run.status==='completed'&&run.outputMessageId&&item.id===run.outputMessageId)
+          work.output={runId:run.runId,message:item,after};
         if(run.inputMessageId&&item.id===run.inputMessageId&&Number(item.createdAt)>0)work.inputAt=Number(item.createdAt);
         if(work.seen.has(item.id))continue;work.seen.add(item.id);
         if(!(item.createdAt>=run.acceptedAt))continue;
@@ -760,28 +900,47 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   }
   async function waitForRun(entry,run,active,progress,stream=false,work=null,until=null){
     let deadline=until??now()+timeout,tick=now(),waited=0;const started=now();let reported='',lastRead=-Infinity;
-    while(!terminal.has(run.status)){
-      await active();
-      // Time spent waiting for the user's answer is not the run's working time: the budget pauses while
-      // the run waits, up to a limit, so a late reply still finds the task where it stopped.
-      const at=now();
-      if(run.status==='running'&&run.waitingForUser===true){deadline+=at-tick;waited+=at-tick;if(waited>WAIT_FOR_USER_MAX)fail('WAITED_TOO_LONG');}
-      tick=at;
-      if(at>=deadline)fail('TIMEOUT');
-      const preview=stream&&run.status==='running'&&typeof run.preview?.text==='string'&&run.preview.text.trim()?run.preview.text.slice(0,progressTextMax):'';
-      const stage=preview?'generating':run.status==='reconciling'?'accepted':run.status==='queued'?'queued':run.status==='stopping'?'stopping':'model';
-      if(work&&run.status==='running'&&now()-lastRead>=(now()-started>30000?3*stepEvery:stepEvery)){lastRead=now();try{await readSteps(entry,run,work);}catch{}}
-      const waiting=stream&&run.status==='running'&&run.waitingForUser===true,steps=work?work.timeline.steps():[],timeline=work?work.timeline.items():[];
-      // What the run waits for, so the side panel can show it and answer: read again while it waits.
-      if(waiting&&work&&now()-(work.askedAt||-Infinity)>=stepEvery){work.askedAt=now();work.interaction=await readInteraction(run);}
-      if(!waiting&&work)work.interaction=null;
+    let snapshot=null,reading=null,closed=false;
+    const report=async(stage,preview,waiting)=>{
+      snapshot??={steps:work?.timeline.steps()||[],timeline:work?.timeline.items()||[]};
+      const {steps,timeline}=snapshot;
       const interaction=waiting?work?.interaction||null:null;
-      const workStartedAt=work?work.timeline.startedAt(work.inputAt||run.acceptedAt):null;
-      // Report only changes: answers stream fast and each report crosses into Cindy.
-      const key=[stage,preview,JSON.stringify(timeline),waiting,JSON.stringify(interaction),workStartedAt].join('\n');
-      if(key!==reported){reported=key;await progress(stage,{...(preview?{text:preview}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(waiting?{waiting:true}:{}),...(interaction?{interaction}:{}),...(workStartedAt?{workStartedAt}:{})});}
-      await sleep(interval);run=ownedRun(entry,await tasks.getRun({runId:run.runId}));
-    }
+      const workStartedAt=work?work.timeline.startedAt(work.inputAt||run.acceptedAt,!preview&&!waiting):null;
+      const key=JSON.stringify([stage,preview,timeline,waiting,interaction,workStartedAt]);
+      if(key===reported)return;
+      reported=key;
+      await progress(stage,{...(preview?{text:preview}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(waiting?{waiting:true}:{}),...(interaction?{interaction}:{}),...(workStartedAt?{workStartedAt}:{})});
+    };
+    try{
+      while(!terminal.has(run.status)){
+        await active();
+        const at=now();
+        if(run.status==='running'&&run.waitingForUser===true){deadline+=at-tick;waited+=at-tick;if(waited>WAIT_FOR_USER_MAX)fail('WAITED_TOO_LONG');}
+        tick=at;
+        if(at>=deadline)fail('TIMEOUT');
+        const preview=stream&&run.status==='running'&&typeof run.preview?.text==='string'&&run.preview.text.trim()?run.preview.text.slice(0,progressTextMax):'';
+        const stage=preview?'generating':run.status==='reconciling'?'accepted':run.status==='queued'?'queued':run.status==='stopping'?'stopping':'model';
+        const waiting=stream&&run.status==='running'&&run.waitingForUser===true;
+        if(waiting&&work&&at-(work.askedAt??-Infinity)>=stepEvery){work.askedAt=at;work.interaction=await readInteraction(run);}
+        if(!waiting&&work)work.interaction=null;
+        const due=work&&!reading&&run.status==='running'&&at-lastRead>=(at-started>30000?3*stepEvery:stepEvery);
+        await report(stage,preview,waiting);
+        if(due){
+          lastRead=at;
+          reading=readSteps(entry,run,work,()=>closed).catch(()=>{}).finally(()=>{
+            snapshot=null;reading=null;
+          });
+        }
+        const pause=sleep(work?Math.max(0,interval-(now()-at)):interval);
+        if(due&&reading){
+          await Promise.race([reading,pause]);
+          if(!reading)await report(stage,preview,waiting);
+        }
+        await pause;
+        run=ownedRun(entry,await tasks.getRun({runId:run.runId}));
+      }
+      if(reading)await reading;
+    }finally{closed=true;}
     // One last read however the run ended, so a failed or stopped run keeps its last step and reason.
     if(work){try{await readSteps(entry,run,work);}catch{}}
     if(work)work.timeline.finish(run.status!=='completed');
@@ -865,7 +1024,8 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         await active();
         if(!entry.pending){
           attempted=false;
-          try{task=await syncModel(entry,await tasks.get({taskId:entry.taskId}),caps,pageChat?args.route:undefined);}
+          try{task=await syncModel(entry,await tasks.get({taskId:entry.taskId}),caps,pageChat?args.route:undefined,
+            pageChat&&args.boundTask===entry.taskId&&args.matchTaskModel===true);}
           catch(e){if(retryable(e)){configRetries++;continue;}throw e;}
           identity=await identityFor(task.revision);
           await active();
@@ -895,12 +1055,12 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
         break;
       }
       if(run.status!=='completed')fail(run.status==='cancelled'?'REQUEST_CANCELLED':run.status==='interrupted'?'TASK_INTERRUPTED':'TASK_FAILED');
-      const answer=await outputMessage(entry,run);await active();
+      const answer=await outputMessage(entry,run,work);await active();
       if(pageChat){entry.turns=(entry.turns||0)+1;entry.routeKey=routeKey;if(pageDigest)entry.page=pageDigest;}
       if(rules&&entry.pending?.rules)entry.rules=entry.pending.rules==='full'?{digest:rulesDigest,revision:entry.pending.revision,count:0}:{...entry.rules,count:(entry.rules?.count||0)+1};
       await clearPending(entry);
       release();
-      const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items():[];
+      const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt):[];
       const worked=work&&(steps.length||timeline.length)?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
       return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
     }catch(e){
@@ -954,13 +1114,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       try{await readSteps(entry,run,work);}catch{}
       work.timeline.finish(false);
     }
-    const answer=await outputMessage(entry,run);await active();
+    const answer=await outputMessage(entry,run,work);await active();
     if(live){
       entry.turns=(entry.turns||0)+1;
       if(typeof live.chat?.routeKey==='string'){entry.routeKey=live.chat.routeKey;if(live.chat.page)entry.page=live.chat.page;}
       await clearPending(entry);
     }
-    const steps=work.timeline.steps(),timeline=work.timeline.items();
+    const steps=work.timeline.steps(),timeline=work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt);
     const worked=steps.length||timeline.length?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
     return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
   }
@@ -969,14 +1129,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       await active();
       const caps=await capabilities();
       const key=keyFor(args,caps);if(!key)fail('INVALID_INPUT');
-      try{return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));}
-      catch(e){
-        // A chat task whose permission was raised past what the plugin may use (for example by an
-        // engine switch) is left behind: the chat continues in a new task, which gets the earlier turns.
-        if(args?.purpose!=='webpage-chat'||(e.code||e.message)!=='TASK_PERMISSION_EXCEEDED')throw e;
-        const s=await state();if(s.entries[key]?.pending)pendingImages.delete(s.entries[key].pending.key);delete s.entries[key];s.recent=s.recent.filter(k=>k!==key);await persist();
-        return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));
-      }
+      return await withLock(key,active,progress,()=>execute(args,caps,{active,progress}));
     }catch(e){
       throw Object.assign(Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'TASK_TRANSLATION_ERROR')),{detail:e?.detail||detailOf(e)});
     }
@@ -1075,7 +1228,11 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       // Whether the task is working right now, as Cindy reports it; an older Cindy does not say.
       const task=await tasks.get({taskId:entry.taskId}).catch(()=>null);
       const busy=typeof task?.running==='boolean'?task.running:null;
+      const bound=task?.taskId===entry.taskId&&task?.status==='active';
+      const title=bound?visibleTitle(task.title).slice(0,200):'';
       const sent=new Set(entry.sent||[]),marks=new Set(entry.sentMarks||[]);
+      const timing=bound&&busy===false&&args.status===true&&args.timing?.task===entry.taskId?args.timing:null;
+      let recent=null,ended=false;
       let after=given??entry.messageCursor??null,keep=after,turn=null,last='',lastAt=0;const turns=[];
       for(let pageNo=0;pageNo<SYNC_PAGES;pageNo++){
         const start=after,page=await tasks.readMessages({taskId:entry.taskId,limit:100,...(after?{after}:{})});
@@ -1087,16 +1244,35 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
             // Cindy names the messages this plugin sent: those ids decide. Only a host that names none is
             // matched by the words, and only against the last few questions sent.
             const ours=sent.has(item.id)||PANEL_SENT.test(userText(item.content))||(!sent.size&&marks.has(textMark(text)));
+            recent=timing&&sent.has(item.id)?{at:Number(item.createdAt),rows:[]}:null;
             turn=text&&!ours?{id:cut(item.id,100),question:cut(text,SYNC_TEXT_MAX),answer:'',at:Number(item.createdAt)||0,work:createTimeline(locale()),lastAt:0}:null;
             if(turn)turns.push(turn);
+          }else if(recent&&['assistant','tool_use','tool_result','thinking'].includes(item.role)){
+            recent.rows.push(item);
           }else if(turn&&['assistant','tool_use','tool_result','thinking'].includes(item.role)){
             turn.work.add(item);turn.lastAt=Number(item.createdAt)||turn.lastAt;
             if(item.role==='assistant'){const text=saidText(item.content).trim();if(text){turn.answer=cut(text,SYNC_TEXT_MAX);turn.answeredAt=Number(item.createdAt)||0;}}
           }
           if(['user','assistant','tool_use','tool_result'].includes(item.role)&&!(item.role==='assistant'&&!saidText(item.content).trim())){last=item.role;lastAt=Number(item.createdAt)||0;}
         }
-        if(!page.nextCursor||page.nextCursor===after)break;
+        if(!page.nextCursor){ended=true;break;}
+        if(page.nextCursor===after)break;
         after=page.nextCursor;
+      }
+      let timed=null,timedMarker=null;
+      if(ended&&recent&&last==='assistant'&&(lastAt-recent.at===timing.worked||
+        timing.at&&Math.abs(lastAt-timing.at)<=30000)){
+        const flow=createTimeline(locale());
+        for(const item of recent.rows)flow.add(item);
+        flow.finish();
+        const rows=flow.items(recent.at,lastAt);
+        if(timing.at){
+          const answer=recent.rows.findLast(item=>item.role==='assistant'&&item.createdAt===lastAt&&saidText(item.content).trim());
+          if(rows[0]?.type==='elapsed'&&answer&&saidText(answer.content).trim().length===timing.length){
+            timedMarker=await globalThis.CindyLearning.answerMarker(saidText(answer.content)).catch(()=>null);
+            if(timedMarker)timed=rows;
+          }
+        }else if(rows.some(i=>i.phaseMs||i.beforeMs))timed=rows;
       }
       // The latest question asked in Cindy is answered once Cindy says the task stopped working; until
       // then what the agent said is progress, not the answer. An older Cindy is read from the messages.
@@ -1105,17 +1281,56 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       if(open&&turn.running&&task?.waitingForUser===true)turn.waiting=true;
       const shown=turns.slice(-SYNC_TURNS).map(({work,lastAt:end,...t})=>{
         if(!t.running)work.finish(false);
-        const timeline=work.items();
+        const timeline=t.running?work.items():work.items(t.at,t.answeredAt||end);
         const worked=!t.running&&timeline.length?work.worked(t.at,t.answeredAt||end):null;
         return {...t,...(timeline.length?{timeline,...(worked!==null?{worked}:{})}:{})};
       });
-      return {turns:shown,cursor:keep,...(busy!==null?{busy}:{})};
+      const settingsChanged=task?.taskId===entry.taskId&&task.status==='active'&&(
+        currentProject(task,entry)!==(entry.project||'')||
+        (typeof task.permissionMode==='string'&&(task.permissionMode==='bypassPermissions')!==(entry.requested==='bypassPermissions'))
+      );
+      let usage=null,quota=null;
+      if((args.status===true||args.quota===true)&&bound&&busy!==true){
+        const [summary,account]=await Promise.all([
+          args.status===true&&caps.operations.includes('getTeam')&&typeof tasks.getTeam==='function'?tasks.getTeam({taskId:entry.taskId}).catch(()=>null):null,
+          accountUsage?accountUsage(task).catch(()=>null):null,
+        ]);
+        usage=globalThis.CindyLearning.chatUsage(summary?.coordinatorUsage);
+        quota=globalThis.CindyLearning.chatQuota(account);
+      }
+      const taskModel=args.modelTask===entry.taskId&&bound&&busy===false?visibleTaskModel(task):null;
+      return {turns:shown,cursor:keep,...(timed?{timed}:{}),...(busy!==null?{busy}:{}),...(settingsChanged?{settingsChanged:true}:{}),
+        ...(timedMarker?{timedMarker}:{}),
+        ...(taskModel?{modelTask:entry.taskId,taskModel}:{}),
+        ...(title&&title!=='New Maker'?{chatTitle:title}:{}),...(usage?{usage}:{}),...(quota?{quota}:{})};
     }catch(e){throw Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'SYNC_FAILED'));}
   };
   // The user started typing in a side panel chat: Cindy gets the chat's task ready with the chosen model,
   // so the agent is already running when the question goes out, as the app does while one types. It only
   // prepares: nothing is sent, nothing is asked of the user, and a chat already answering is left alone.
   // The task and model are set under the chat's lock; starting the agent is Cindy's and is not waited on.
+  run.settings=async(args,change,active=async()=>{},progress=async()=>{})=>{
+    const caps=await capabilities(),key=keyFor(args,caps);
+    if(!pageChatKey(key))fail('INVALID_INPUT');
+    return withLock(key,active,progress,async()=>{
+      const s=await state(),entry=s.entries[key];
+      if(args.boundTask&&entry?.taskId!==args.boundTask)fail('TASK_BINDING_INVALID');
+      if(!entry)return {bound:false};
+      let task=await tasks.get({taskId:entry.taskId});
+      if(task?.taskId!==entry.taskId||task.status!=='active')fail('TASK_NOT_FOUND');
+      if(change){
+        try{task=await configure(entry,task,caps,change,active,progress);}
+        catch(e){fail(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'CHAT_CHANGE_FAILED'));}
+      }
+      const project=currentProject(task,entry);
+      const full=task.permissionMode==='bypassPermissions'||(!task.permissionMode&&entry.requested==='bypassPermissions');
+      if(!entry.pending&&(project!==(entry.project||'')||full!==(entry.requested==='bypassPermissions'))){
+        entry.project=project;entry.requested=full?'bypassPermissions':'auto';delete entry.modelSet;await persist();
+      }
+      const taskModel=args.includeModel?visibleTaskModel(task):null;
+      return {bound:true,task:entry.taskId,project,full,...(taskModel?{taskModel}:{})};
+    });
+  };
   run.prewarm=async args=>{
     try{
       const caps=await capabilities();
@@ -1125,7 +1340,9 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
       const bound=await withLock(key,async()=>{},async()=>{},async()=>{
         const b=await binding(args,caps,async()=>{},async()=>{},{warm:true});
         if(!b)return null;
-        await syncModel(b.entry,b.task,caps,args.route);await persist();
+        const match=args.boundTask===b.entry.taskId&&args.matchTaskModel===true;
+        await syncModel(b.entry,b.task,caps,args.route,match);
+        if(!match)await persist();
         return {taskId:b.entry.taskId};
       });
       if(!bound)return {warmed:false,reason:'SKIPPED'};

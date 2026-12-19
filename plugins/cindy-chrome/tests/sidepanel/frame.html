@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Cindy for Chrome · Feige</title><link rel="stylesheet" href="../../plugin/extension/vendor/katex/katex.min.css"><link rel="stylesheet" href="../../plugin/extension/vendor/highlight.css"><link rel="stylesheet" href="../../plugin/extension/sidepanel.css"></head>
+<html lang="en"><head><meta charset="utf-8"><title>Cindy for Chrome · Feige</title><script>window.chrome=parent.fakeChrome;</script><script src="../../plugin/extension/sidepanel-start.js"></script><link rel="stylesheet" href="../../plugin/extension/vendor/app-type.css"><link rel="stylesheet" href="../../plugin/extension/sidepanel.css"></head>
 <body>
 <!-- Chrome's own panel header already shows the Cindy icon and name. -->
 <header class="bar">
-  <div id="bar-context" class="bar-context" hidden></div>
+  <h1 id="conversation-title" hidden></h1>
   <div class="bar-actions">
+    <button id="question-index" class="icon-button" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>
     <button id="history" class="icon-button" type="button" aria-pressed="false"></button>
     <button id="new-chat" class="icon-button" type="button" hidden></button>
     <button id="continue" class="icon-button" type="button" hidden></button>
@@ -18,10 +19,13 @@
   <button id="to-bottom" class="to-bottom" type="button" hidden></button>
   <p id="status" role="status"></p>
   <div id="queue" class="queue" hidden></div>
+  <div id="project-row" class="project-row" hidden>
+    <button id="project" class="project-pill" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false" hidden></button>
+  </div>
   <form id="composer" class="composer">
     <div id="menu" class="menu" role="listbox" hidden></div>
     <div id="context" class="context" hidden></div>
-    <textarea id="question" rows="2" maxlength="4000" aria-controls="menu" aria-expanded="false"></textarea>
+    <textarea id="question" disabled rows="2" maxlength="4000" aria-controls="menu" aria-expanded="false"></textarea>
     <div class="toolbar">
       <button id="attach" class="icon-button" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false"></button>
       <button id="act" class="act-trigger" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false"></button>
@@ -31,10 +35,6 @@
       <button id="stop" class="send" type="button" hidden><span class="stop-square"></span></button>
     </div>
   </form>
-  <div id="project-row" class="project-row" hidden>
-    <button id="project" class="project-pill" type="button" aria-haspopup="listbox" aria-controls="menu" aria-expanded="false" hidden></button>
-  </div>
 </footer>
-<script>window.chrome=parent.fakeChrome;</script>
-<script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/ui.js"></script><script src="../../plugin/extension/model-marks.js"></script><script src="../../plugin/extension/model-picker.js"></script><script src="../../plugin/extension/vendor/marked.umd.js"></script><script src="../../plugin/extension/vendor/katex/katex.min.js"></script><script src="../../plugin/extension/vendor/highlight.min.js"></script><script src="../../plugin/extension/vendor/rich-answer-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/annotate.js"></script><script src="../../plugin/extension/rich-answer.js"></script><script src="../../plugin/extension/markdown.js"></script><script src="../../plugin/extension/tab-group-art.js"></script><script src="../../plugin/extension/composer-menu.js"></script><script src="../../plugin/extension/chat-view.js"></script><script src="../../plugin/extension/sidepanel.js"></script>
+<script defer src="../../plugin/extension/reading-position.js"></script><script defer src="../../plugin/extension/network-guard.js"></script><script defer src="../../plugin/extension/learning-core.js"></script><script defer src="../../plugin/extension/ui.js"></script><script defer src="../../plugin/extension/model-marks.js"></script><script defer src="../../plugin/extension/model-picker.js"></script><script defer src="../../plugin/extension/vendor/marked.umd.js"></script><script defer src="../../plugin/extension/vendor/rich-answer-core.js"></script><script defer src="../../plugin/extension/vendor/chat-quotes.js"></script><script defer src="../../plugin/extension/vendor/chat-stream.js"></script><script defer src="../../plugin/extension/annotate.js"></script><script defer src="../../plugin/extension/rich-answer.js"></script><script defer src="../../plugin/extension/markdown.js"></script><script defer src="../../plugin/extension/tab-group-art.js"></script><script defer src="../../plugin/extension/composer-menu.js"></script><script defer src="../../plugin/extension/chat-view.js"></script><script defer src="../../plugin/extension/chat-sync.js"></script><script defer src="../../plugin/extension/question-nav.js"></script><script defer src="../../plugin/extension/question-card.js"></script><script defer src="../../plugin/extension/work-rhythm.js"></script><script defer src="../../plugin/extension/chat-status.js"></script><script defer src="../../plugin/extension/sidepanel.js"></script>
 </body></html>

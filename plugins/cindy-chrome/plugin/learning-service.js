@@ -11,7 +11,7 @@ function quotedOf(ctx,text){
   return {quotes,pageText:text.slice(head.length+sent.length).replace(/^\n/,'')};
 }
 // Host-side learning actions use declared Cindy capabilities, never provider credentials.
-export function createLearningService({model,models,projects,extensionVersion,favorite,translationModel,revealChat,syncChat,stateChat,rescopeChat,answerChat,mediaChat,callChat,warmChat,resumeChat,userBubble,library,tasks,core,locale=()=> 'en',now=Date.now}) {
+export function createLearningService({model,models,subscriptions,projects,extensionVersion,favorite,translationModel,chatSettings,revealChat,syncChat,stateChat,rescopeChat,answerChat,mediaChat,callChat,warmChat,resumeChat,userBubble,library,tasks,core,locale=()=> 'en',now=Date.now}) {
   const queues=new Map(),cache=new Map(),subtitleCache=createSubtitleCache({library,core});
   // Keep each slot until the Host call settles (including cancellation), so
   // seeks/retries and other tabs cannot pile up provider calls.
@@ -107,7 +107,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     const active=async()=>{if(!await isActive())throw Error('REQUEST_CANCELLED');};
     const progress=(stage,detail={})=>onProgress({stage,...detail});
     await active();
-    if(req.op==='config'){const bundled=await extensionVersion?.().catch(()=>null);return {ok:true,locale:locale(),...(userBubble?{userBubble:await userBubble().catch(()=>'default')}:{}),languages:core.languages,...(typeof bundled==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(bundled)?{extensionVersion:bundled}:{}),features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1','webpage-chat-quotes-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(resumeChat?['webpage-chat-resume-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(warmChat?['webpage-chat-warm-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};}
+    if(req.op==='config'){const bundled=await extensionVersion?.().catch(()=>null);return {ok:true,locale:locale(),...(userBubble?{userBubble:await userBubble().catch(()=>'default')}:{}),languages:core.languages,...(typeof bundled==='string'&&/^\d{1,5}(\.\d{1,5}){1,3}$/.test(bundled)?{extensionVersion:bundled}:{}),features:['webpage-chat-v1','webpage-chat-image-v1','webpage-chat-upload-v1','webpage-chat-images-v1','webpage-chat-quotes-v1',...(answerChat?['webpage-chat-answer-v1']:[]),...(syncChat?['webpage-chat-sync-v1']:[]),...(stateChat?['webpage-chat-state-v1']:[]),...(resumeChat?['webpage-chat-resume-v1']:[]),...(rescopeChat?['webpage-chat-scope-v1']:[]),...(chatSettings?['webpage-chat-settings-v1']:[]),...(warmChat?['webpage-chat-warm-v1']:[]),...(models?['webpage-chat-models-v1']:[]),...(projects?['webpage-chat-projects-v1']:[]),...(translationModel?['translation-model-v1']:[]),'translation-task-v1','subtitle-progress-v1','subtitle-cache-v1','subtitle-segmentation-v1','subtitle-editorial-v1','language-target-v1']};}
     if(req.op==='subtitle-cache-clear'){
       await subtitleCache.clear(client,req);for(const k of cache.keys())if(JSON.parse(k)[0]===client)cache.delete(k);
       return {ok:true};
@@ -160,8 +160,13 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       let command=null,asked=null;if(req.context){try{asked=JSON.parse(req.context);command=asked?.translationModel;}catch{throw Error('INVALID_INPUT');}}
       // The user's local projects, for the side panel's project choice; borrows this read-only request.
       if(asked?.projects===true){if(!projects)throw Error('UPDATE_CINDY');return {ok:true,projects:await projects()};}
+      if(typeof asked?.subscriptionEngine==='string'){
+        return {ok:true,providers:subscriptions?await subscriptions(asked.subscriptionEngine):[]};
+      }
       if(command&&typeof command==='object'){if(!translationModel)throw Error('UPDATE_CINDY');const route=command.route?core.validate({op:'conversation',scenario:'webpage-chat',instruction:'x',text:'x',route:command.route}).route:undefined;return {ok:true,...await translationModel({...(route?{route}:{}),...(command.clear===true?{clear:true}:{})})};}
-      if(!models)throw Error('UPDATE_CINDY');return {ok:true,...await models()};
+      if(!models)throw Error('UPDATE_CINDY');
+      const initialProvider=typeof asked?.initialProvider==='string'&&asked.initialProvider.length<=200?asked.initialProvider:undefined;
+      return {ok:true,...await models(initialProvider,!initialProvider&&asked?.localOnly===true)};
     }
     if(req.op==='translation-model'){if(!translationModel)throw Error('UPDATE_CINDY');return {ok:true,...await translationModel(req)};}
     if(req.op==='model-favorite'){if(!favorite)throw Error('UPDATE_CINDY');return {ok:true,...await favorite(req.mutation)};}
@@ -209,7 +214,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const followUp=(withPage?'Answer the user question about the same webpage as earlier in this conversation, using it as evidence.':'Answer the user question directly. No webpage is attached to this question.')+
         style+JSON.stringify({question:req.instruction,...(quotes.length?{quotes}:{})});
       await active();
-      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(typeof requestId==='string'&&/^[a-f0-9-]{36}$/.test(requestId)?{requestId}:{}),...(quotes.length?{quotes}:{}),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
+      const r=await invokeModel({scope:scopeOf(client,req),source:req.source,purpose:'webpage-chat',question:req.instruction,...(typeof ctx.boundTask==='string'?{boundTask:ctx.boundTask}:{}),...(ctx.matchTaskModel===true&&ctx.boundTask?{matchTaskModel:true}:{}),...(typeof requestId==='string'&&/^[a-f0-9-]{36}$/.test(requestId)?{requestId}:{}),...(quotes.length?{quotes}:{}),...(req.route?{route:req.route}:{}),...(pictures.length?{images:pictures.map((image,i)=>({image,name:names[i]}))}:{}),...(tabId?{tabId}:{}),...(sites.length?{sites}:{}),...(ctx.full===true?{fullAccess:true}:{}),...(project?{project}:{}),...(earlier||ctx.first||asked.length?{hasEarlier:true}:{}),prompt,followUp,page:withPage?(req.source.url||'')+'\n'+pageText:'',expectJson:false,maxTokens:3000},active,progress);
       await active();
       return chatAnswer(r);
     }
@@ -231,6 +236,20 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     }
     // "Continue in Cindy" from the side panel: the chat's own task, shown in the app's task list.
     // Whether the chat's run has really ended, asked after Stop.
+    if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='settings'){
+      if(!chatSettings)throw Error('UPDATE_CINDY');
+      const data=JSON.parse(req.context||'{}');
+      const change=data.change;
+      if(change!==undefined){
+        if(!change||typeof change!=='object'||Object.keys(change).length!==1)throw Error('INVALID_INPUT');
+        if(typeof change.full!=='boolean'&&!(typeof change.project==='string'&&change.project.length<=4096&&
+            (!change.project||/^(\/|[A-Za-z]:[\\/])/.test(change.project))&&!/[\u0000-\u001f]/.test(change.project)))throw Error('INVALID_INPUT');
+      }
+      await active();
+      const settings=await chatSettings({purpose:'webpage-chat',scope:scopeOf(client,req),boundTask:data.boundTask,
+        ...(data.includeModel===true?{includeModel:true}:{})},change,active,progress);
+      return {ok:true,...settings};
+    }
     if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='state'){
       if(!stateChat)throw Error('UPDATE_CINDY');
       await active();
@@ -250,7 +269,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       const route=c.route?core.validate({op:'conversation',scenario:'webpage-chat',instruction:'x',text:'x',route:c.route}).route:undefined;
       const project=typeof c.project==='string'&&c.project.length<=4096&&/^(\/|[A-Za-z]:[\\/])/.test(c.project)&&!/[\u0000-\u001f]/.test(c.project)?c.project:'';
       await active();
-      return {ok:true,...await warmChat({purpose:'webpage-chat',scope:scopeOf(client,req),...(route?{route}:{}),...(c.full===true?{fullAccess:true}:{}),...(project?{project}:{})})};
+      return {ok:true,...await warmChat({purpose:'webpage-chat',scope:scopeOf(client,req),boundTask:c.boundTask,...(route?{route}:{}),...(c.matchTaskModel===true&&c.boundTask?{matchTaskModel:true}:{}),...(c.full===true?{fullAccess:true}:{}),...(project?{project}:{})})};
     }
     // The same chat read back from Cindy, after it was opened there: what was asked there since a point.
     if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='media'){
@@ -269,9 +288,21 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
     }
     if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&req.text==='sync'){
       if(!syncChat)throw Error('UPDATE_CINDY');
-      let cursor=null;try{const c=JSON.parse(req.context||'{}')?.cursor;if(typeof c==='string')cursor=c;}catch{}
+      let cursor=null,status=false,quota=false,timing=null,modelTask=null;
+      try{
+        const data=JSON.parse(req.context||'{}');
+        if(typeof data?.cursor==='string')cursor=data.cursor;
+        if(typeof data?.modelTask==='string'&&data.modelTask.length<=100)modelTask=data.modelTask;
+        status=data?.status===true;quota=data?.quota===true;
+        const job=data?.timing;
+        if(status&&typeof job?.task==='string'&&job.task.length<=100&&Number.isSafeInteger(job.worked)&&job.worked>0&&job.worked<=36e5)
+          timing={task:job.task,worked:job.worked};
+        else if(status&&typeof job?.task==='string'&&job.task.length<=100&&Number.isSafeInteger(job.at)&&job.at>0&&
+          Number.isSafeInteger(job.length)&&job.length>0&&job.length<=120000)timing={task:job.task,at:job.at,length:job.length};
+      }catch{}
       await active();
-      return {ok:true,...await syncChat({purpose:'webpage-chat',scope:scopeOf(client,req),cursor})};
+      return {ok:true,...await syncChat({purpose:'webpage-chat',scope:scopeOf(client,req),cursor,
+        ...(modelTask?{modelTask}:{}),...(status?{status:true}:quota?{quota:true}:{}),...(timing?{timing}:{})})};
     }
     if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')){
       if(!revealChat)throw Error('UPDATE_CINDY');

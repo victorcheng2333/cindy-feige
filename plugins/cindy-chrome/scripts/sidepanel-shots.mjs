@@ -13,6 +13,8 @@ const ALL_CASES = [
   'running-waiting',
   'running-question',
   'running-queued',
+  'chat-edit',
+  'chat-long',
   'chat-collapsed',
   'chat-expanded',
   'menu-permission',
@@ -87,7 +89,10 @@ const server = createServer((req, res) => {
 await new Promise((done, fail) => server.once('error', fail).listen(0, '127.0.0.1', done));
 const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true }).catch(error => {
+  if (!error.message.includes("Executable doesn't exist") || !existsSync(chromium.executablePath())) throw error;
+  return chromium.launch({ headless: true, channel: 'chromium' });
+});
 const captured = [];
 
 try {

@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','chat-service.js','agent-tabs.js','extension-update.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','page-reader.js','chat-service.js','agent-tabs.js','extension-update.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;
@@ -2595,7 +2595,7 @@ async function learningRequest(message,sender) {
       request.view='page-chat:'+message.chatId;
     }
     // "Continue in Cindy" shows that chat's own task in the app.
-    if(internal && request.op==='task' && (message.reveal===true||message.sync===true||message.state===true||message.scope===true||message.media===true||message.warm===true||message.resume===true)) {
+    if(internal && request.op==='task' && (message.settings===true||message.reveal===true||message.sync===true||message.state===true||message.scope===true||message.media===true||message.warm===true||message.resume===true)) {
       if(!/^[a-f0-9-]{36}$/.test(message.chatId||''))throw Error('INVALID_SOURCE');
       request.view='page-chat:'+message.chatId;
       if(message.resume===true){call.panelTabId=Number.isInteger(message.tabId)?message.tabId:null;if(typeof message.onTabOpened==='function')call.onTabOpened=message.onTabOpened;}
@@ -2738,8 +2738,12 @@ async function cancelLearning(id){
 }
 const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,transcript:videoTranscriptText,pdfText:pdfTabText,shrink:shrinkForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
-  cancel:cancelLearning,config:chatConfig,restoreTabs:globalThis.CindyExtensionUpdate.restoreTabs,
-  openTask:taskId=>chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)})});
+  cancel:cancelLearning,config:chatConfig,connection:()=>bridge,restoreTabs:globalThis.CindyExtensionUpdate.restoreTabs,
+  openTask:async(taskId,tabId)=>{
+    const source=Number.isInteger(tabId)?await chrome.tabs.get(tabId).catch(()=>null):null;
+    const from=source?{openerTabId:source.id,windowId:source.windowId,index:source.index+1}:{};
+    return chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId),...from});
+  }});
 const extensionUpdate=globalThis.CindyExtensionUpdate.create({
   chrome,load:chatService.load,notify:chatService.notifyUpdate,tabs:chatService.updateTabs,idlePanelTabs:chatService.idlePanelTabs,
   blocked:()=>pageJobActive||wsJobPending||targets.size>0||agentMarkUntil.size>0||learningCalls.size>0||chatService.updateBlocked(),
@@ -2751,7 +2755,10 @@ chrome.runtime.onConnect?.addListener(port=>{
     if(extensionUpdate.pending)setTimeout(extensionUpdate.check,750);
   });
 });
-chrome.tabs.onRemoved?.addListener(id=>{chatService.tabClosed(id).catch(()=>{});});
+chrome.tabs.onRemoved?.addListener(id=>{
+  chatService.tabClosed(id).catch(()=>{});
+  chrome.storage.session?.remove('cindyReadingPosition:'+id).catch(()=>{});
+});
 chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(sender.id!==chrome.runtime.id)return;
   if(message?.type==='cindy-selection'&&sender.tab?.id!=null&&sender.frameId===0) {

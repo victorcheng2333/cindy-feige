@@ -125,9 +125,32 @@
     else if(svg===undefined)draw(source);
   }
 
+  const libraries=new Map();
+  function loadResource(file){
+    return new Promise((resolve,reject)=>{
+      const style=file.endsWith('.css'),resource=document.createElement(style?'link':'script');
+      if(style){resource.rel='stylesheet';resource.href=base+file;}
+      else resource.src=base+file;
+      resource.onload=resolve;
+      resource.onerror=()=>{resource.remove();reject(Error('RENDER_LIBRARY_UNAVAILABLE'));};
+      if(style)document.head.insertBefore(resource,document.querySelector('link[href$="sidepanel.css"]'));
+      else document.head.append(resource);
+    });
+  }
+  function library(file){
+    if(!libraries.has(file)){
+      libraries.set(file,loadResource(file).catch(()=>loadResource(file)).catch(error=>{
+        libraries.delete(file);
+        throw error;
+      }));
+    }
+    return libraries.get(file);
+  }
+  let mathReady=!!globalThis.katex,codeReady=!!globalThis.CindyHighlight;
+  let loadingMath=null,loadingCode=null;
   function highlight(text,lang){
     const hljs=globalThis.CindyHighlight;
-    if(!hljs||!lang||text.length>100000||!hljs.getLanguage(lang))return escape(text);
+    if(!codeReady||!hljs||!lang||text.length>100000||!hljs.getLanguage(lang))return escape(text);
     try{return hljs.highlight(text,{language:lang,ignoreIllegals:true}).value;}catch{return escape(text);}
   }
   function diffHtml(text){
@@ -142,7 +165,10 @@
   }
   function math(source,display){
     const katex=globalThis.katex;
-    if(!katex)return escape(display?`$$${source}$$`:`$${source}$`);
+    if(!katex||!mathReady){
+      const tag=display?'div':'span',raw=display?'$$'+source+'$$':'$'+source+'$';
+      return '<'+tag+' class="math-pending" data-math="'+escape(source)+'">'+escape(raw)+'</'+tag+'>';
+    }
     const html=katex.renderToString(source,{displayMode:display,throwOnError:false,strict:'ignore',errorColor:'inherit',maxSize:20,maxExpand:200,output:'htmlAndMathml'});
     return display?`<div class="md-math">${html}</div>`:html;
   }
@@ -246,6 +272,23 @@
   }
   function hydrate(root,options){
     decorate(root,options);
+    const codeSelector='.md-code code.hljs[data-lang]:not([data-lang="mermaid" i])';
+    if(!codeReady&&!loadingCode&&root.querySelector(codeSelector)){
+      loadingCode=Promise.all([library('highlight.css'),library('highlight.min.js')]).then(()=>{
+        if(!globalThis.CindyHighlight)return;
+        codeReady=true;
+        for(const node of document.querySelectorAll(codeSelector))node.innerHTML=highlight(node.textContent,node.dataset.lang.toLowerCase());
+        config.changed?.();
+      }).catch(()=>{}).finally(()=>{loadingCode=null;});
+    }
+    if(!mathReady&&!loadingMath&&root.querySelector('.math-pending')){
+      loadingMath=Promise.all([library('katex/katex.min.css'),library('katex/katex.min.js')]).then(()=>{
+        if(!globalThis.katex)return;
+        mathReady=true;
+        for(const node of document.querySelectorAll('.math-pending'))node.outerHTML=math(node.dataset.math,node.tagName==='DIV');
+        config.changed?.();
+      }).catch(()=>{}).finally(()=>{loadingMath=null;});
+    }
     for(const node of root.querySelectorAll('.md-mermaid'))paintDiagram(node);
     for(const node of root.querySelectorAll('.md-media[data-kind=host]'))if(!media.has(node.dataset.src))queueMedia(node.dataset.src);
   }
@@ -269,23 +312,65 @@
   // While an answer streams, blocks that are already complete keep their nodes: only the block being
   // written is rebuilt, so the reader can select and copy earlier text mid-answer.
   const streamSnapshots=new WeakMap();
+  const renderedTokens=new WeakMap();
+  const safeBoundary=new Set(['paragraph','heading','hr','code','mathBlock','table','cindyUi']);
+  function streamPart(source,previous,options){
+    const lex=text=>withOptions({...options,blocks:[]},()=>parser.lexer(text));
+    let offset=previous?.offset||0,count=previous?.count||0,richCount=previous?.richCount||0;
+    let tokens=lex(source.slice(offset));
+    if(offset&&Object.keys(tokens.links).length){
+      offset=count=richCount=0;
+      tokens=lex(source);
+    }
+    const base=count,baseRich=richCount,links=JSON.stringify(tokens.links);
+    let boundary=null,kind='';
+    if(!Object.keys(tokens.links).length){
+      for(let i=0;i<tokens.length-1;i++){
+        const token=tokens[i];
+        if(!source.startsWith(token.raw,offset))break;
+        if(token.type!=='mathBlock'&&/(?:^|\n) {0,3}\$\$/.test(token.raw))break;
+        if(token.type==='cindyUi'&&!token.complete)break;
+        offset+=token.raw.length;
+        if(token.type!=='space'){
+          count++;
+          if(token.type==='cindyUi')richCount++;
+          kind=token.type;
+        }
+        if(safeBoundary.has(kind)&&source.slice(offset-2,offset)==='\n\n')boundary={offset,count,richCount};
+      }
+      if(!boundary&&base)boundary={offset:previous.offset,count:base,richCount:baseRich};
+    }
+    return {base,baseRich,tokens,links,boundary};
+  }
   function update(box,text,options={}){
     const previous=streamSnapshots.get(box);
-    if(previous?.text===text&&previous.stateKey===options.stateKey&&previous.locale===options.locale&&box.classList.contains('md-live'))return box;
+    const same=previous&&previous.stateKey===options.stateKey&&previous.locale===options.locale&&box.classList.contains('md-live');
+    if(same&&previous.text===text)return box;
     box.classList.add('md','md-live');
-    const tokens=withOptions({...options,blocks:[]},()=>parser.lexer(prepare(text))),blocks=tokens.filter(t=>t.type!=='space');
-    const nodes=[...box.children];let i=0;
-    while(i<blocks.length-1&&i<nodes.length&&nodes[i].dataset.raw===blocks[i].raw)i++;
-    for(const node of nodes.slice(i))node.remove();
-    let richBefore=blocks.slice(0,i).filter(t=>t.type==='cindyUi').length;
+    const source=prepare(text).replace(/\r\n?/g,'\n');
+    const resume=same&&previous.boundary&&box.childElementCount>=previous.boundary.count&&
+      source.startsWith(previous.source.slice(0,previous.boundary.offset))?previous.boundary:null;
+    const {base,baseRich,tokens,links,boundary}=streamPart(source,resume,options);
+    const blocks=tokens.filter(t=>t.type!=='space');
+    let i=0,richBefore=baseRich;
+    if(same&&links===previous.links){
+      while(i<blocks.length){
+        const prior=renderedTokens.get(box.children[base+i]),next=blocks[i];
+        if(!prior||prior.raw!==next.raw||prior.type!==next.type)break;
+        if(next.type==='cindyUi')richBefore++;
+        i++;
+      }
+    }
+    while(box.childElementCount>base+i)box.lastElementChild.remove();
     for(const token of blocks.slice(i)){
-      const wrap=document.createElement('div');wrap.className='md-block';wrap.dataset.raw=token.raw;
+      const wrap=document.createElement('div');wrap.className='md-block';
+      renderedTokens.set(wrap,{raw:token.raw,type:token.type});
       const found=[],template=document.createElement('template');
       template.innerHTML=withOptions({...options,blocks:found,streaming:true},()=>parser.parser(Object.assign([token],{links:tokens.links})));
-      wrap.append(template.content);box.append(wrap);hydrate(wrap,options);
+      wrap.append(template.content);options.decorateStream?.(wrap,box.childElementCount);box.append(wrap);hydrate(wrap,options);
       mountRich(wrap,options,found,richBefore);richBefore+=found.length;
     }
-    streamSnapshots.set(box,{text,stateKey:options.stateKey,locale:options.locale});
+    streamSnapshots.set(box,{text,source,links,boundary,stateKey:options.stateKey,locale:options.locale});
     return box;
   }
   function zoom(content){

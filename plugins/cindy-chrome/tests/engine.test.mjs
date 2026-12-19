@@ -5,8 +5,16 @@ function fakeHost({runMs=200}={}){
   const tasksById=new Map(),runs=new Map(),log=[];let seq=0,active=new Map(),maxParallel=0,overlapSameTask=false;
   const t0=Date.now();
   const tasks={
-    capabilities:async()=>({operations:['create','get','send','getRun','readMessages','cancel','setModel','archive','setHidden'],hiddenTasks:true,pluginDefaultModel:true,remoteRoutes:true}),
+    capabilities:async()=>({operations:['create','get','send','getRun','readMessages','cancel','setModel','archive','setHidden','configureChat'],hiddenTasks:true,pluginDefaultModel:true,remoteRoutes:true}),
     create:async a=>{for(const t of tasksById.values())if(t.requestKey===a.requestKey)return {...t};const t={taskId:'t'+(++seq),requestKey:a.requestKey,revision:1,status:'active',title:a.title,messages:[],permissionMode:a.permissionMode||'ask'};tasksById.set(t.taskId,t);log.push(['create',a.requestKey,a.title,a.hidden===true,a.permissionMode]);return {...t};},
+    configureChat:async a=>{
+      const t=tasksById.get(a.taskId);
+      assert.equal(t.revision,a.expectedRevision);
+      log.push(['configureChat',a.taskId,a.imProject,a.permissionMode]);
+      t.workingDir=a.imProject==='chat'?undefined:a.imProject;t.workspaceKind=t.workingDir?'project':'dialogue';
+      if(a.permissionMode)t.permissionMode=a.permissionMode;
+      t.revision++;return {...t};
+    },
     setHidden:async a=>{log.push(['setHidden',a.taskId,a.hidden]);},
     get:async a=>{const t=tasksById.get(a.taskId);if(!t)throw Object.assign(Error('x'),{code:'TASK_NOT_FOUND'});return {...t};},
     setModel:async a=>{const t=tasksById.get(a.taskId);log.push(['setModel',a.taskId,a.route]);return {task:{...t}};},
@@ -154,6 +162,8 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const L=globalThis.CindyLearning;
   const req=route=>L.validate({op:'conversation',scenario:'webpage-chat',instruction:'q',text:'t',route});
   const agy={agentKind:'antigravity',providerId:'antigravity',model:'gemini-3-pro',effort:'',fastMode:false};
+  const pi={agentKind:'pi',providerId:'pi-x',model:'pi-1',effort:'',fastMode:false};
+  assert.deepEqual(req(pi).route,pi);
   assert.deepEqual(req(agy).route,agy);
   assert.throws(()=>req({...agy,fastMode:true}),/INVALID_INPUT/);
   assert.throws(()=>req({...agy,agentKind:'acp'}),/INVALID_INPUT/);
@@ -198,7 +208,6 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.ok((await chat({scope:'r15',source:{url:'https://j.com'},purpose:'webpage-chat',question:'q',prompt:'P'})).ok);
   console.log('14 ok frozen host tasks object');
 }
-// 15. a chat task raised past the plugin's permission is replaced by a new task once
 {
   const h=fakeHost({runMs:20}),st=mkStore();
   const send=h.tasks.send;let refused=0;
@@ -207,9 +216,10 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
   const ask=()=>chat({scope:'r16',source:{url:'https://k.com'},purpose:'webpage-chat',question:'q',prompt:'P',followUp:'F',page:'x'});
   firstTask=(await ask()).taskId;refused=0;
-  const again=await ask();
-  assert.ok(again.ok&&again.taskId!==firstTask,'moved to a new task');
-  console.log('15 ok over-permissioned chat task replaced');
+  await assert.rejects(ask(),/TASK_PERMISSION_EXCEEDED/);
+  assert.equal((await ask()).taskId,firstTask);
+  assert.equal(h.log.filter(x=>x[0]==='create').length,1);
+  console.log('15 ok permission refusal never replaces a chat task');
 }
 
 // 16. a side panel chat reports the agent's tool calls as they happen and when it waits for the user
@@ -844,8 +854,6 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   console.log('33 ok turns of one task lease in order');
 }
 
-// 34. a chat runs with the side panel's permission: auto-review by default, full access when chosen; a switch
-// moves the chat to a new task with that permission, and a plugin that may not use it gets its default
 {
   const h=fakeHost({runMs:20}),st=mkStore();
   const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
@@ -856,8 +864,11 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   await chat({scope:'mode',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q2',prompt:'q2'});
   assert.equal(creates().length,1,'the same permission keeps the same task');
   await chat({scope:'mode',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q3',prompt:'q3',fullAccess:true});
-  assert.equal(creates().length,2);assert.equal(creates().at(-1)[4],'bypassPermissions');
-  assert.notEqual(st.s.value.entries['webpage-chat:mode'].taskId,first,'a switch moves the chat to a new task');
+  assert.equal(creates().length,1);
+  assert.equal(st.s.value.entries['webpage-chat:mode'].taskId,first);
+  assert.equal((await h.tasks.get({taskId:first})).permissionMode,'bypassPermissions');
+  assert.equal((await chat.settings({scope:'mode',purpose:'webpage-chat'},{full:false})).full,false);
+  assert.equal((await h.tasks.get({taskId:first})).permissionMode,'auto');
   const old=mkStore({v:3,entries:{'webpage-chat:old':{taskId:'t1',requestKey:creates()[0][1],title:'t',sends:1,base:'webpage-chat:old'}},creating:{},recent:[],current:{},serial:9});
   const chat2=createTranslationTask({tasks:h.tasks,load:old.load,save:old.save,kind:'chat',...opts});
   await chat2({scope:'old',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'q',prompt:'q'});
@@ -1093,12 +1104,12 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(created.length,1,'a follow-up in the same project stays in the same task');
 
   assert.ok((await ask()).ok);
-  made=created.at(-1);
-  assert.equal(created.length,2,'choosing no project goes on in a new task');
-  assert.equal(made.imProject,undefined);
-  assert.equal(made.isolatedWorkspace,true,'no project is a chat in Chats');
-
-  assert.ok((await ask({project:'/Users/u/app',fullAccess:true})).ok);
+  assert.equal(created.length,1);
+  assert.equal((await h.tasks.get({taskId:projectTask.taskId})).workspaceKind,'dialogue');
+  assert.equal((await ask({project:'/Users/u/site'})).taskId,projectTask.taskId);
+  assert.equal((await ask({project:'/Users/u/app'})).taskId,projectTask.taskId);
+  assert.equal(created.length,1);
+  assert.ok((await ask({scope:'confirm',project:'/Users/u/app',fullAccess:true})).ok);
   assert.equal(confirms.length,1,'a looser permission than the project allows asks the user in Cindy');
   assert.deepEqual(confirms[0],{imProject:'/Users/u/app',permissionMode:'bypassPermissions',conversation:{label:'Cindy Chrome',kind:'direct'}});
   assert.deepEqual(created.at(-1).imOverride,{permissionMode:'bypassPermissions',permissionGrant:'grant-1'},'the yes is used for the task');
@@ -1320,7 +1331,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const unusedSt=mkStore(),unused=createTranslationTask({tasks:host,load:unusedSt.load,save:unusedSt.save,kind:'chat',...opts});
   await unused.prewarm({...args,scope:'gone'});
   const gone=unusedSt.s.value.entries['webpage-chat:gone'].taskId;
-  for(let i=0;i<40;i++)await unused.prewarm({...args,scope:'other'+i});
+  for(let i=0;i<50;i++)await unused.prewarm({...args,scope:'other'+i});
   assert.ok(h.log.some(x=>x[0]==='archive'&&x[1]===gone),'a warmed task never asked in is archived once the chat drops out');
   console.log('46 ok typing warms a chat\'s task up without showing it or asking the user');
 }
@@ -1434,4 +1445,140 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   assert.equal(tl.worked(9_500,18_000),8_500,'worked duration uses Cindy message timestamps');
   assert.equal(tl.worked(undefined,undefined),5_600,'falls back to first/last work timestamps');
   console.log('49 ok host work presentation and Cindy-based worked duration');
+}
+
+{
+  const h=fakeHost({runMs:15}),st=mkStore(),changes=[];
+  const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),operations:[...(await h.tasks.capabilities()).operations,'prewarm','setNotificationsMuted']}),
+    setNotificationsMuted:async()=>{},prewarm:async()=>({accepted:true}),
+    configureChat:async a=>{
+      changes.push(a);
+      if(a.imProject==='/denied')throw Error('Confirm this looser permission in Cindy first');
+      return h.tasks.configureChat(a);
+    },confirmImPermission:async()=>({granted:false})};
+  const make=()=>createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const args={scope:'after',source:{url:'https://a.com/'},purpose:'webpage-chat',question:'initial',prompt:'p'};
+  let chat=make();
+  const {taskId}=await chat(args);
+  const bound={...args,boundTask:taskId};
+  assert.equal((await chat.prewarm({...bound,project:'/app'})).warmed,false);
+  assert.equal(changes.length,0);
+  assert.equal((await chat.settings(bound,{project:'/app'})).task,taskId);
+  assert.equal((await chat({...bound,project:'/app',question:'next'})).taskId,taskId);
+  await assert.rejects(chat.settings(bound,{project:'/denied'}),/CHAT_CHANGE_DECLINED/);
+  assert.equal((await chat.settings(bound)).project,'/app');
+  chat=make();
+  assert.equal((await chat.settings(bound)).project,'/app');
+  assert.equal((await chat.settings(bound,{project:'/other'})).task,taskId);
+  assert.equal((await chat.settings(bound,{project:''})).task,taskId);
+  assert.equal((await chat.settings(bound,{full:true})).task,taskId);
+  assert.equal((await chat.settings(bound,{full:false})).task,taskId);
+  await assert.rejects(chat.settings({...args,boundTask:'wrong'},{project:'/other'}),/TASK_BINDING_INVALID/);
+  const old=await h.tasks.get({taskId});
+  assert.equal(old.messages.length,2);
+  st.s.value.entries['webpage-chat:after'].sends=100;
+  chat=make();
+  assert.equal((await chat(bound)).taskId,taskId);
+  assert.equal(h.log.filter(([k])=>k==='create').length,1);
+  const noMove=createTranslationTask({tasks:{...h.tasks,configureChat:undefined},load:st.load,save:st.save,kind:'chat',...opts});
+  await assert.rejects(noMove.settings(bound,{project:'/other'}),/UPDATE_CINDY/);
+  assert.equal((await noMove.settings(bound)).task,taskId);
+  console.log('settings preserve a chat across project changes, prewarming, restart, limits and refusals');
+}
+
+{
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const h=fakeHost({runMs:20}),st=mkStore();
+  const chat=createTranslationTask({tasks:h.tasks,load:st.load,save:st.save,kind:'chat',...opts});
+  const client='00000000-0000-4000-8000-0000000000c1',view='page-chat:00000000-0000-4000-8000-0000000000c2';
+  const svc=createLearningService({model:chat,chatSettings:chat.settings,core:globalThis.CindyLearning,library:async()=>({ok:true})});
+  const settings=(change,boundTask)=>svc.handle(client,{op:'task',text:'settings',view,id:crypto.randomUUID(),context:JSON.stringify({change,boundTask}),source:{url:'',title:''}});
+  const ask=ctx=>svc.handle(client,{op:'conversation',view,scenario:'webpage-chat',instruction:'test',text:'page',context:JSON.stringify(ctx),source:{url:'https://example.org/',title:'QA'}});
+  assert.deepEqual(await settings(),{ok:true,bound:false});
+  await ask({});
+  const before=await settings();
+  assert.equal(before.project,'');
+  assert.equal(before.bound,true);
+  await assert.rejects(settings({project:'relative'}),/INVALID_INPUT/);
+  await assert.rejects(settings({project:'/dir',full:true}),/INVALID_INPUT/);
+  const moved=await settings({project:'/dir'},before.task);
+  assert.deepEqual(moved,{ok:true,bound:true,task:before.task,project:'/dir',full:false});
+  await ask({boundTask:before.task,project:'/dir'});
+  assert.equal(h.log.filter(([k])=>k==='create').length,1);
+  assert.equal((await h.tasks.get({taskId:before.task})).messages.length,2);
+}
+
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const timeline=createTimeline('zh-CN');
+  timeline.add({role:'tool_use',toolUseId:'async-card',content:{toolName:'mcp__cindy_helper__call_tool',input:{name:'ask_user_question_async',args:{questions:[{question:'Private question'}]}}},work:{label:'调用 cindy_helper · ask user question async',kind:'tool'}});
+  timeline.add({role:'tool_result',toolUseId:'async-card',content:'queued'});
+  timeline.finish();
+  const [step]=timeline.items();
+  assert.equal(step.detail,'ask_user_question_async');
+  assert.equal(step.label,'在 Cindy 中提问');
+  assert.equal(step.status,'done');
+  assert.ok(!JSON.stringify(step).includes('Private question'));
+  console.log('50 ok asynchronous question links use a safe label and no question data');
+}
+
+{
+  const host=fakeHost({runMs:10}),store=mkStore();
+  const tasks={...host.tasks,capabilities:async()=>({...await host.tasks.capabilities(),operations:[...(await host.tasks.capabilities()).operations,'setNotificationsMuted']}),setNotificationsMuted:async()=>{}};
+  const chat=createTranslationTask({tasks,load:store.load,save:store.save,kind:'chat',...opts});
+  const args={scope:'mode-sync',purpose:'webpage-chat',source:{url:'https://a.example'},question:'hello',prompt:'hello'};
+  const {taskId}=await chat(args);
+  const start=await host.tasks.get({taskId});
+  await host.tasks.configureChat({taskId,expectedRevision:start.revision,imProject:'chat',permissionMode:'bypassPermissions'});
+  assert.equal((await chat.sync(args)).settingsChanged,true);
+  assert.equal((await chat.settings({...args,boundTask:taskId})).full,true);
+  assert.equal((await chat.sync(args)).settingsChanged,undefined);
+  assert.equal(host.log.filter(([kind])=>kind==='configureChat').length,1);
+  console.log('51 ok settings sync notices a desktop permission change without changing it');
+}
+
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const timeline=createTimeline('zh-CN');
+  const run=(toolUseId,server,name,args)=>{
+    timeline.add({role:'tool_use',toolUseId,content:{toolName:'mcp__'+server+'__call_tool',input:{name,args}},work:{kind:'tool',label:'调用 '+server+' · call tool'}});
+    timeline.add({role:'tool_result',toolUseId,content:{ok:true,action:args.action,data:{deviceName:'Private computer',token:'not-for-display'}}});
+  };
+  run('status','cindy_browser','browser',{action:'status'});
+  run('help','cindy_helper','get_capabilities',{key:'rich-answers'});
+  timeline.finish();
+  assert.deepEqual(timeline.items().map(s=>[s.label,s.status]),[['检查浏览器连接','done'],['查看图文回答说明','done']]);
+  assert.doesNotMatch(JSON.stringify(timeline.items()),/Private computer|not-for-display/);
+  console.log('52 ok standalone browser status and help are shown as two safe steps');
+}
+
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const timeline=createTimeline('zh-CN');
+  for(const errorCode of ['INVALID_ARGS','DO_NOT_FORWARD']){
+    timeline.add({role:'tool_use',toolUseId:errorCode,content:{toolName:'mcp__cindy_helper__call_tool',input:{name:'manage_user_questions',args:{}}}});
+    timeline.add({role:'tool_result',toolUseId:errorCode,content:{ok:false,errorCode,message:'sensitive tool output'}});
+  }
+  timeline.finish();
+  const [known,unknown]=timeline.items();
+  assert.equal(known.label,'管理提问卡片');
+  assert.equal(known.error,'INVALID_ARGS');
+  assert.equal(unknown.error,undefined);
+  assert.doesNotMatch(JSON.stringify(timeline.items()),/sensitive tool output|DO_NOT_FORWARD/);
+  console.log('53 ok only known tool error codes appear in the timeline');
+}
+
+{
+  const {createTimeline}=await import(P+'/translation-task.js');
+  const t=createTimeline('zh-CN');
+  t.add({role:'assistant',createdAt:3000,content:'第一步'});
+  t.add({role:'tool_use',createdAt:3900,toolUseId:'a',content:{toolName:'Read',input:{file_path:'one.txt'}}});
+  assert.equal(t.startedAt(1000,true),3000);
+  assert.equal(t.startedAt(1000),1000);
+  t.add({role:'tool_result',createdAt:4900,toolUseId:'a',content:'one'});
+  t.add({role:'assistant',createdAt:5000,content:'第二步'});
+  t.add({role:'tool_use',createdAt:5100,toolUseId:'b',content:{toolName:'Read',input:{file_path:'two.txt'}}});
+  assert.equal(t.startedAt(1000,true),1000);
+  assert.equal(t.worked(1000,8500),7500);
+  console.log('54 ok the first activity starts after its lead while grouped and completed turns use the full duration');
 }

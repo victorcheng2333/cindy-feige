@@ -20,6 +20,7 @@ test('checking the release is read-only and a release only changes the extension
   const { dir, read } = fixture(t);
   const original = read();
   assert.equal(original.name, 'Cindy for Chrome · Feige');
+  assert.equal(original.short_name, 'Cindy');
   assert.equal(original.action.default_title, original.name);
   assert.equal(updateExtension(dir, { checkOnly: true }), '0.4.184');
   assert.deepEqual(read(), original);
@@ -30,6 +31,14 @@ test('checking the release is read-only and a release only changes the extension
 
 test('a broken worker, panel, content script or module cannot publish a version', t => {
   const { dir, read } = fixture(t);
+  for (const file of ['vendor/katex/katex.min.js','vendor/highlight.min.js','vendor/mermaid.min.js','vendor/app-type.css','vendor/fonts/inter-latin-wght-normal.woff2']) {
+    const path = join(dir,file);
+    const original = readFileSync(path);
+    rmSync(path);
+    assert.throws(() => updateExtension(dir), { code: 'ENOENT' }, file);
+    writeFileSync(path,original);
+    assert.equal(read().version,'0.4.184');
+  }
   for (const file of ['extension-update.js', 'chat-view.js', 'content.js', 'pdf-text.js', 'icons/mark-16.png']) {
     const path = join(dir, file);
     const original = readFileSync(path);

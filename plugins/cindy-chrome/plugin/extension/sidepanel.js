@@ -6,10 +6,12 @@
   const $=id=>document.getElementById(id),U=globalThis.CindyUI;
   // Lucide outlines, the icon set of the Cindy app.
   const paths={
+    stats:['M4 19V9','M10 19V4','M16 19v-6','M22 19V7'],
+    file:['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z','M14 2v6h6','m9 12-2 2 2 2','m15 12 2 2-2 2'],
     pen:['M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7','M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'],
     languages:['m5 8 6 6','m4 14 6-6 2-3','M2 5h12','M7 2h1','m22 22-5-10-5 10','M14 18h6'],
     globe:['M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20','M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20','M2 12h20'],
-    up:['m5 12 7-7 7 7','M12 19V5'],down:['m6 9 6 6 6-6'],check:['M20 6 9 17l-5-5'],
+    up:['m5 12 7-7 7 7','M12 19V5'],down:['m6 9 6 6 6-6'],switchProject:['m7 9 5-5 5 5','m7 15 5 5 5-5'],check:['M20 6 9 17l-5-5'],
     copy:['M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2','M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2'],
     external:['M15 3h6v6','M10 14 21 3','M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
     list:['M3 12h.01','M3 18h.01','M3 6h.01','M8 12h13','M8 18h13','M8 6h13'],
@@ -46,24 +48,47 @@
     suggest:{article:['Summarize this page','List the key points','Explain the hard parts in simple words'],video:['Summarize this video','List the main points in order','What are the key takeaways?'],code:['Summarize this page','Explain the key concepts and how to use them','Show an example'],pdf:['Summarize this PDF','List the key findings','How is this document organized?']},
     privacy:'Page text is sent to your AI when you send.',partial:'Only part of this page was read.',tabMoved:'An added tab has moved to another page, so it was left out.',screenshot:'Screenshot this page',screenshotHint:'Send what you see on the page with your question',removeShot:'Remove screenshot',shotLabel:'Page screenshot',shotFailed:'Could not take a screenshot of this page. Make sure it is showing in the current window.',shotDropped:'The screenshot was left out: it shows another page, or this Cindy cannot take pictures yet.',withShot:'With a screenshot',addToChat:'Add to chat',pageQuote:'Selected on the page. It goes when you clear the selection.',quotesMax:'A question takes up to 8 quotes.',quotesCut:'The quotes were long, so some were shortened when sent.',shortcutHint:'Press {{keys}} anytime to open or close Cindy.',addImage:'Add image',addImageHint:'Send a picture from your computer with your question',imageLabel:'Image',removeImage:'Remove image',withImage:'With an image',imageFailed:'This picture could not be added. Use a PNG, JPEG, WebP or GIF image.',imagesMax:'Up to 3 pictures per question: the rest were left out.',imagesLimit:'Up to 3 pictures per question',imagesOne:'Only the first picture went with this question: update Cindy to send several at once.',imageDropped:'The picture was left out: update Cindy Chrome in Cindy to send pictures.',dropImage:'Drop to add the picture',queueFull:'Up to 5 questions can wait. Send this one after an answer finishes.',noText:'This page has no readable text; Cindy looks at the page itself.',upgrade:'Update Cindy Chrome in Cindy to use webpage chat.',stopped:'Stopped',stopping:'Stopping…',permissionLimited:'Cindy ran this answer with auto-review: the plugin\'s AI settings in Cindy do not allow full access.',ranReviewed:'Ran with auto-review',ranAsking:'Ran asking you step by step',permissionAsking:'Cindy ran this answer with its default permission, asking you before steps with consequences: the plugin\'s AI settings in Cindy do not allow the chosen one, or you did not allow it there.',permissionUnasked:'Cindy could not ask you for the chosen permission this time (another request may be open, or Cindy was busy), so this answer ran with its default permission, asking you before steps with consequences. Your next question tries again.',permissionRetryInCindy:'An earlier request for the chosen permission did not finish, so this answer ran with Cindy\'s default permission, asking you before steps with consequences. Open this chat in Cindy to ask for it again there.',stageReconnecting:'Picking the answer up again…',stopUnconfirmed:'Stopped waiting, but Cindy did not confirm the stop: the step under way may still have taken effect. Check the page.',unfinished:'Not finished',resume:'Finish the rest',resumeAsk:'Finish what is left of my last request.',widenTitle:'To go on, Cindy needs to work on {{site}}.',widenHint:'Only for this chat. You can take it back any time.',widenAllow:'Allow and continue',widenDecline:'Not now',widenAsk:'I allowed this chat to work on {{site}}. Go on with the task.',widenAllowed:'Allowed on {{site}}',widenDeclined:'Not allowed on {{site}}; what was done is kept',scopeSite:'Also works on {{site}}',inCindy:'In Cindy',inCindyRunning:'Still answering in Cindy…',inCindyOpen:'Open in Cindy',scopeStopped:'The site was taken back, so this answer was stopped.',scopeRemove:'Stop working on {{site}} in this chat',queuePaused:{stopped:'Stopped: the questions below wait until you go on.',failed:'The last question did not finish: the questions below wait until you go on.',restored:'Cindy Chrome restarted: the questions below were kept and wait for you.',pageChanged:'The page changed: the questions below were asked about the page before.'},queueResume:'Go on',queueResumeHere:'Ask about this page',queueFor:'About: {{title}}',queueImagesLost:'Pictures not kept',send:'Send',stop:'Stop',thinking:'Reading the page…',copy:'Copy',copied:'Copied',bubbleColor:'My message bubble',bubbleFollow:'Same as Cindy',bubbleCustom:'Custom colour',bubbleNames:{default:'Default',peach:'Peach',yellow:'Yellow',sage:'Sage',blue:'Blue',lavender:'Lavender',red:'Red'},truncated:'This answer is too long to show in full. Continue in Cindy to read the rest.',waitingInCindy:'Cindy is waiting for your OK before it goes on.',regenerate:'Regenerate',removeQuote:'Remove quote',historyEmpty:'No chats yet.',deleteChat:'Delete chat',deletedChat:'Deleted “{{title}}”',undo:'Undo',answering:'Answering…',noTask:'Ask something first, then continue in Cindy.',openFailed:'Could not open this chat in Cindy. Check that Cindy is running.',justNow:'just now',chatFailed:'Cindy ran into a problem answering this question. Try again or pick another model.',
     queueSend:'Send after this answer',askMore:'Ask a follow-up…',attach:'Add',addTabs:'Add tabs',addTabsHint:'Use other open pages in this question',prompts:'Quick prompts',actReview:'Auto',actReviewHint:'An AI model approves actions, which may take extra time; you confirm when needed.',actFull:'Full',actFullHint:'Routine actions are allowed directly, including files outside the workspace and network commands.',actLabel:'Permission: {{mode}}',modeNextTurn:'The answer under way keeps its permission; the new one applies from your next question.',promptsHint:'Type / in the box to open these',noTabs:'No other webpages are open in this window.',tabsLimit:'Up to 3 tabs',removeTab:'Remove tab',queued:'Queued',removeQueued:'Remove from queue',edit:'Edit and resend',toBottom:'Jump to latest',working:'Working…',worked:'Worked {{duration}}',stepCount:'{{n}} steps',stepOne:'1 step',waitingUser:'Cindy needs your OK before it goes on.',waitingStep:'Cindy needs your OK for this step: {{step}}',askTitle:{command:'Cindy wants to run a command','file-read':'Cindy wants to read files','file-write':'Cindy wants to change files',browser:'Cindy wants to take a step in the browser',plugin:'Cindy wants to use {{tool}}',tool:'Cindy wants to use {{tool}}'},questionTitle:'Cindy has a question for you',planTitle:'Cindy wants to start on this plan',deny:'Deny',allow:'Allow',allowInCindy:'Allow in Cindy',approveTitle:'Cindy needs your OK for this step',approveHint:'Allowing lets Cindy take this one step once, within two minutes.',approveAllow:'Allow this step',approveDeny:'Not now',approvedAsk:'I allow this step: {{step}}. Take it once, then continue.',approveKinds:{submit:'Submit',action:'Click',edit:'Change',choose:'Choose'},approveAfter:'Allow it now and it runs once this answer ends.',approveQueued:'Allowed: it runs once this answer ends.',approveAllowed:'Allowed',askedOn:'On {{page}}',readTranscript:'Read the video captions',allowOnce:'Allow once',handleInCindy:'Open in Cindy',submitAnswer:'Send answer',answerPlaceholder:'Or write your own answer',answeringNow:'Sending…',answeredNote:'Sent. Cindy carries on.',allowHint:'Confirm once more in the Cindy window that opened.',allowCancelled:'You cancelled in Cindy. This step is still waiting for you.',allowElsewhere:'This step has to be handled in Cindy.',allowBusy:'Cindy already has a confirmation open, or you just cancelled this one. Try again in a moment.',planCut:'The plan is longer than shown here.',searchChats:'Search chats',noChatMatch:'No matching chats.',reviewInCindy:'Review in Cindy',
-    verbs:{search:'Searched',fetch:'Opened',run:'Ran',read:'Read',find:'Looked for',edit:'Edited',browse:'Browser',agent:'Delegated',tool:'Used',page:'Read page',click:'Clicked',type:'Typed in',key:'Pressed',choose:'Chose',hover:'Pointed at',drag:'Dragged',scroll:'Scrolled',open:'Opened',tabs:'Checked tabs',shot:'Took a screenshot',wait:'Waited for',close:'Closed',upload:'Uploaded'},thought:'Thought for {{duration}}',thoughtBrief:'Thought',moreSteps:'{{n}} more steps',workOverview:'{{n}} steps',workLooked:'{{n}} looked',workActed:'{{n}} acted',workFailed:'{{n}} failed',stepStates:{running:'In progress',done:'Done',failed:'Failed',skipped:'Not run',waiting:'Asked for your OK',unknown:'Outcome not confirmed'},stepErrors:{CONFIRMATION_REQUIRED:'Needs you to do it on the page',STEP_HALTED:'Pressed, but it turned into a step with consequences before the click, so the click was not sent; the page may have reacted to the press',REVIEW_REQUIRED:'Sent to Cindy\'s review first',PAGE_LEASE_FORBIDDEN:'Not available in the side panel',PAGE_LEASE_ENDED:'The page is no longer lent to Cindy',PAGE_LEASE_TAB_GONE:'The tab was closed',TAB_CLOSED:'The tab was closed',PAGE_OUT_OF_SCOPE:'Outside this site',CONTENT_NOT_READY:'The page content did not show up in time',PAGE_LOAD_TIMEOUT:'The page did not finish loading in time',STALE_REF:'The page changed; it is read again',PAGE_CHANGED:'The page changed; it is read again',ELEMENT_NOT_FOUND:'Not found on the page',ELEMENT_NOT_VISIBLE:'Not visible on the page',ELEMENT_DISABLED:'That control is turned off',SESSION_CHANGED:'The browser connection changed',TAB_ACCESS_FAILED:'Cindy cannot reach this page',PAGE_ACCESS:'Cindy cannot reach this page',PAGE_LEASE_TAB_UNREADABLE:'Cindy cannot read this page',SCREENSHOT_TIMEOUT:'Chrome did not take the screenshot in time',TAB_NOT_VISIBLE:'The tab is not showing, so no screenshot',WAIT_TIMEOUT:'Waited, and it did not happen in time',STOPPED:'You stopped Cindy on the page',INVALID_ELEMENT:'That element cannot take this step',OPTION_NOT_FOUND:'That option is not in the list',PAGE_OPERATION_FAILED:'The step was cut short; the page is checked again',SNAPSHOT_SUPERSEDED:'The page changed; it is read again',USER_WINDOW:'It would change the window you are using, so it was not done',EXTENSION_TIMEOUT:'The Chrome extension did not answer in time',REDIRECT_BLOCKED:'The page went to a site that is not allowed'},stepFailed:'This step did not work',today:'Today',yesterday:'Yesterday',earlier:'Earlier',withTabs:'{{n}} more tabs',
-    updateManual:'Extension v{{version}} did not load. When tasks finish, reload Feige in Chrome’s extensions page.',updateReady:'Extension v{{version}} is ready. Close the side panel to update when work finishes. Idle panels on other tabs can update automatically.',imageNotSent:'The picture could not be added. Your question is still here. Add another picture or send again without it.',draftLabel:'Draft',reconnecting:'Reconnecting to Cindy… Your question has not been sent.',expandQuestion:'Show full question',myPrompts:'My prompts',builtinPrompts:'Built-in',noPromptMatch:'No matching prompt. Keep typing to ask it as is.',promptsSetting:'Quick prompts',promptsSettingHint:'Type / in the box to use them',promptName:'Name',promptText:'What Cindy should do',addPrompt:'Add',deletePrompt:'Delete prompt',
+    verbs:{search:'Searched',fetch:'Opened',run:'Ran',read:'Read',find:'Looked for',edit:'Edited',browse:'Browser',agent:'Delegated',tool:'Used',page:'Read page',click:'Clicked',type:'Typed in',key:'Pressed',choose:'Chose',hover:'Pointed at',drag:'Dragged',scroll:'Scrolled',open:'Opened',tabs:'Checked tabs',shot:'Took a screenshot',wait:'Waited for',close:'Closed',upload:'Uploaded'},thought:'Thought for {{duration}}',thoughtBrief:'Thought',moreSteps:'{{n}} more steps',workOverview:'{{n}} steps',workFailed:'{{n}} failed',stepStates:{running:'In progress',done:'Done',failed:'Failed',skipped:'Not run',waiting:'Asked for your OK',unknown:'Outcome not confirmed'},stepErrors:{CONFIRMATION_REQUIRED:'Needs you to do it on the page',STEP_HALTED:'Pressed, but it turned into a step with consequences before the click, so the click was not sent; the page may have reacted to the press',REVIEW_REQUIRED:'Sent to Cindy\'s review first',PAGE_LEASE_FORBIDDEN:'Not available in the side panel',PAGE_LEASE_ENDED:'The page is no longer lent to Cindy',PAGE_LEASE_TAB_GONE:'The tab was closed',TAB_CLOSED:'The tab was closed',PAGE_OUT_OF_SCOPE:'Outside this site',CONTENT_NOT_READY:'The page content did not show up in time',PAGE_LOAD_TIMEOUT:'The page did not finish loading in time',STALE_REF:'The page changed; it is read again',PAGE_CHANGED:'The page changed; it is read again',ELEMENT_NOT_FOUND:'Not found on the page',ELEMENT_NOT_VISIBLE:'Not visible on the page',ELEMENT_DISABLED:'That control is turned off',SESSION_CHANGED:'The browser connection changed',TAB_ACCESS_FAILED:'Cindy cannot reach this page',PAGE_ACCESS:'Cindy cannot reach this page',PAGE_LEASE_TAB_UNREADABLE:'Cindy cannot read this page',SCREENSHOT_TIMEOUT:'Chrome did not take the screenshot in time',TAB_NOT_VISIBLE:'The tab is not showing, so no screenshot',WAIT_TIMEOUT:'Waited, and it did not happen in time',STOPPED:'You stopped Cindy on the page',INVALID_ELEMENT:'That element cannot take this step',OPTION_NOT_FOUND:'That option is not in the list',PAGE_OPERATION_FAILED:'The step was cut short; the page is checked again',SNAPSHOT_SUPERSEDED:'The page changed; it is read again',USER_WINDOW:'It would change the window you are using, so it was not done',EXTENSION_TIMEOUT:'The Chrome extension did not answer in time',REDIRECT_BLOCKED:'The page went to a site that is not allowed'},stepFailed:'This step did not work',today:'Today',yesterday:'Yesterday',earlier:'Earlier',withTabs:'{{n}} more tabs',
+    updateManual:'Extension v{{version}} did not load. When tasks finish, reload Feige in Chrome’s extensions page.',updateReady:'Extension v{{version}} is ready. Close the side panel to update when work finishes. Idle panels on other tabs can update automatically.',imageNotSent:'The picture could not be added. Your question is still here. Add another picture or send again without it.',draftLabel:'Draft',reconnecting:'Reconnecting to Cindy… Your question has not been sent.',myPrompts:'My prompts',builtinPrompts:'Built-in',noPromptMatch:'No matching prompt. Keep typing to ask it as is.',promptsSetting:'Quick prompts',promptsSettingHint:'Type / in the box to use them',promptName:'Name',promptText:'What Cindy should do',addPrompt:'Add',deletePrompt:'Delete prompt',
     builtins:[['Summarize','Summarize this page in a few short paragraphs.'],['Key points','List the key points of this page as bullets.'],['Explain simply','Explain the hard parts of this page in simple words.'],['Translate','Translate the main content of this page into Chinese, keeping its structure.'],['Action items','List the action items and decisions on this page, with who and when if stated.'],['Extract data','Extract the main data on this page into a table.']]};
   const zh={project:'项目',noProject:'对话',chatOrProject:'对话或选择项目',projectsHeading:'项目',searchProjects:'搜索项目',noProjectMatch:'没有匹配的项目。',projectHint:'在这个项目文件夹里运行，可以使用项目里的文件',projectLabel:'项目：{{name}}',projectsLoading:'正在读取项目…',projectsRetry:'重试',projectNextTurn:'新项目从下一个问题开始生效。',defaultModel:'默认模型',chooseModel:'选择模型',newChat:'新聊天',history:'历史对话',continueInCindy:'在 Cindy 中继续',opening:'正在 Cindy 中打开…',settings:'设置',back:'返回',target:'翻译为',webMode:'显示方式',bilingual:'双语',translationOnly:'仅译文',autoSite:'此网站自动翻译',autoSiteHint:'适用于 {{site}}',selectionButton:'选中文字时显示 Cindy 按钮',autoVideo:'打开视频时自动开启字幕',translationModel:'翻译和字幕使用的模型',translationModelHint:'网页翻译和视频字幕都用它',translationDefault:'跟随 Cindy',translationSaved:'已保存，之后的翻译使用这个模型。',stagePreparing:'正在准备…',stageQueued:'正在等待模型…',stageSending:'正在发送…',stageModel:'正在思考…',changeInCindy:'在 Cindy 中更改',panelTabs:'侧栏新开的标签页',tabGroup:'当前窗口分组',tabBehind:'当前窗口不分组',tabSeparate:'独立窗口',tabHereHint:'新页在后台打开。新组默认展开，手动收起后再加页也会保持收起。',tabBehindHint:'在当前窗口后台打开，不加入标签组。',tabSeparateHint:'在 Cindy 的独立后台窗口打开，与你的标签页分开。',tabGroups:'用绿色标记「Cindy」标签组',tabGroupsHint:'需标签组权限。点击组名可收起或展开。',tabWindowGroups:'给独立窗口的标签页分组',tabWindowHint:'用绿色「Cindy」标签组标出 Cindy 后台任务打开的页面。',agentWindow:'Cindy 任务的浏览器窗口',agentWindowDock:'收在{{dock}}',agentWindowDesk:'留在桌面',agentWindowDockHintMac:'不用时收在程序坞。需要截图时在其他窗口后面打开，任务停下后收回。',agentWindowDockHint:'不用时收在任务栏，截图时短暂显示。',agentWindowDeskHint:'打开时不抢焦点，留在桌面上你上次摆放的位置，不会自动收起。',dockMac:'程序坞',dockOther:'任务栏',groupDenied:'Chrome 未授予标签组权限，标签页打开方式保持不变。',
     ask:'问问当前网页…',askAny:'问 Cindy 任何问题…',emptyTitle:'问问这个网页',emptyTitleAny:'有什么可以帮你？',emptyBody:'发送时，Cindy 会读取你正在看的网页。',emptyBodyAny:'这次没有附带网页，直接提问即可。',
     suggest:{article:['总结这个网页','列出关键要点','用简单的话解释难懂的部分'],video:['总结这个视频','按顺序列出主要内容','有哪些关键结论？'],code:['总结这个页面','解释关键概念和用法','给一个示例'],pdf:['总结这份 PDF','列出关键结论','这份文档的结构是怎样的？']},
     privacy:'发送时会把网页文字交给你配置的 AI。',partial:'本次只读取了部分网页内容。',tabMoved:'有一个添加的标签页已经换了网页，这次没有带上它。',screenshot:'截取当前页面',screenshotHint:'把你现在看到的页面画面一起发给 Cindy',removeShot:'去掉截图',shotLabel:'页面截图',shotFailed:'没能截取这个页面，请确认它正显示在当前窗口里。',shotDropped:'这次没有带上截图：截图不是当前页面，或者这版 Cindy 还不能接收图片。',withShot:'附带页面截图',addToChat:'添加到对话',pageQuote:'网页上选中的文字，取消选中后自动去掉。',quotesMax:'一个问题最多带 8 段引用。',quotesCut:'引用的文字较多，发送时缩短了一部分。',shortcutHint:'随时按 {{keys}} 打开或关闭 Cindy。',addImage:'添加图片',addImageHint:'从电脑里选一张图片，和问题一起发送',imageLabel:'图片',removeImage:'去掉图片',withImage:'附带图片',imageFailed:'这张图片没能添加，请换一张 PNG、JPEG、WebP 或 GIF 图片。',imagesMax:'每次提问最多带 3 张图片，多出的没有添加。',imagesLimit:'每次最多带 3 张图片',imagesOne:'这次只带上了第一张图片：更新 Cindy 后可以一次发送多张。',imageDropped:'这次没有带上图片：请在 Cindy 中更新 Cindy Chrome 插件后再发送图片。',dropImage:'松开即可添加图片',queueFull:'最多排队 5 个问题，等一条回答完成后再发送这一条。',noText:'当前网页没有可读取的文字，Cindy 会自己查看页面。',upgrade:'请在 Cindy 中更新 Cindy Chrome 插件后使用网页聊天。',stopped:'已停止',stopping:'正在停止…',permissionLimited:'这次回答按「自动审批」运行：Cindy 里这个插件的 AI 设置不允许完全访问。',ranReviewed:'按自动审批运行',ranAsking:'按逐项确认运行',permissionAsking:'这次回答按 Cindy 的默认权限运行，有后果的操作逐项问你：Cindy 里这个插件的 AI 设置不允许所选的权限，或你在 Cindy 中没有允许。',permissionUnasked:'这次没能向你申请所选的权限（可能已有一个授权窗口开着，或 Cindy 正忙），先按默认权限运行，有后果的操作逐项问你；下次提问会再试。',permissionRetryInCindy:'之前申请所选权限没有完成，这次先按 Cindy 的默认权限运行，有后果的操作逐项问你。在 Cindy 中打开这个对话，可以在那里重新申请。',stageReconnecting:'正在接回这次回答…',stopUnconfirmed:'已停止等待，但 Cindy 没有确认停止：正在进行的那一步可能已经生效，请以页面为准。',unfinished:'未完成',resume:'继续完成剩下的',resumeAsk:'继续完成我上一个请求里还没做完的部分。',widenTitle:'要接着做，Cindy 需要在 {{site}} 上操作。',widenHint:'只对这个对话有效，可以随时收回。',widenAllow:'允许并继续',widenDecline:'不用了',widenAsk:'我允许这个对话在 {{site}} 上操作了，请接着完成刚才的任务。',widenAllowed:'已允许在 {{site}} 上操作',widenDeclined:'没有允许在 {{site}} 上操作，已完成的部分保留',scopeSite:'也可在 {{site}} 操作',inCindy:'在 Cindy 中',inCindyRunning:'Cindy 里还在回答…',inCindyOpen:'在 Cindy 中查看',scopeStopped:'已收回这个网站，当前回答也随之停止。',scopeRemove:'不再允许这个对话在 {{site}} 上操作',queuePaused:{stopped:'已停止：下面排队的问题等你决定再发。',failed:'上一条没有完成：下面排队的问题等你决定再发。',restored:'Cindy Chrome 重新启动过：下面排队的问题都保留着，等你决定再发。',pageChanged:'页面已经变了：下面排队的问题是针对之前的页面提的。'},queueResume:'继续发送',queueResumeHere:'按当前页面发送',queueFor:'针对：{{title}}',queueImagesLost:'图片未能保留',send:'发送',stop:'停止',thinking:'正在阅读网页…',copy:'复制',copied:'已复制',bubbleColor:'我的消息气泡颜色',bubbleFollow:'跟随 Cindy',bubbleCustom:'自定义颜色',bubbleNames:{default:'默认',peach:'蜜桃',yellow:'暖黄',sage:'鼠尾草绿',blue:'天蓝',lavender:'薰衣草紫',red:'浅红'},truncated:'回答太长，这里没有显示完。去 Cindy 里看完整内容。',waitingInCindy:'Cindy 里在等你确认，确认后才能继续。',regenerate:'重新生成',removeQuote:'去掉引用',historyEmpty:'还没有历史对话。',deleteChat:'删除对话',deletedChat:'已删除「{{title}}」',undo:'撤销',answering:'回答中…',noTask:'先问一个问题，再到 Cindy 中继续。',openFailed:'没能在 Cindy 中打开这个对话，请确认 Cindy 正在运行。',justNow:'刚刚',chatFailed:'Cindy 回答这个问题时出错了，请重试或换一个模型。',
     queueSend:'这条回答完成后发送',askMore:'继续聊一聊…',attach:'添加',addTabs:'添加标签页',addTabsHint:'把其他打开的网页一起带进这次提问',prompts:'快捷指令',actReview:'Auto',actReviewHint:'操作由 AI 模型审批，可能需要额外等待；必要时由你确认。',actFull:'Full',actFullHint:'常规操作直接允许，可访问工作区外文件和联网执行命令。',actLabel:'权限：{{mode}}',modeNextTurn:'正在进行的回答保持原来的权限，新的权限从下一次提问起生效。',promptsHint:'在输入框里输入 / 也能打开',noTabs:'这个窗口里没有其他可添加的网页。',tabsLimit:'最多添加 3 个',removeTab:'移除标签页',queued:'排队中',removeQueued:'取消排队',edit:'修改后重发',toBottom:'回到最新',working:'正在工作…',worked:'已工作 {{duration}}',stepCount:'{{n}} 步',stepOne:'1 步',waitingUser:'Cindy 需要你确认一个操作才能继续。',waitingStep:'Cindy 需要你确认这一步：{{step}}',askTitle:{command:'Cindy 想运行命令','file-read':'Cindy 想读取文件','file-write':'Cindy 想修改文件',browser:'Cindy 想在浏览器里执行一步',plugin:'Cindy 想使用 {{tool}}',tool:'Cindy 想使用 {{tool}}'},questionTitle:'Cindy 有问题想问你',planTitle:'Cindy 想按这份计划开始',deny:'拒绝',allow:'允许',allowInCindy:'去 Cindy 允许',approveTitle:'这一步需要你确认',approveHint:'允许后，Cindy 只会执行这一步一次，两分钟内有效。',approveAllow:'允许这一步',approveDeny:'不用了',approvedAsk:'我允许这一步：{{step}}。执行一次，然后继续。',approveKinds:{submit:'提交',action:'点击',edit:'修改',choose:'选择'},unnamed:{'this control':'页面上的一个控件','a spot between controls':'控件之间的空白处','a control':'页面上的一个控件','this link':'这个链接','a form':'这个表单','an editable area':'一个可编辑区域','a field that already has text':'一个已有内容的输入框','an element it could not identify':'一个无法识别的元素','a choice':'一个选项','a keyboard shortcut':'一个快捷键','a password or security code field':'密码或验证码输入框','file upload':'上传文件','drag and drop':'拖放','a link to another site':'通往其他网站的链接','Enter':'回车键'},approveAfter:'现在允许，这条回答结束后就执行这一步。',approveQueued:'已允许，这条回答结束后就执行这一步。',approveAllowed:'已允许',askedOn:'在「{{page}}」上',readTranscript:'已读视频字幕',allowOnce:'允许一次',handleInCindy:'去 Cindy 处理',submitAnswer:'提交回答',answerPlaceholder:'或者直接写你的回答',answeringNow:'正在提交…',answeredNote:'已提交，Cindy 会接着做。',allowHint:'请在弹出的 Cindy 窗口里再确认一次。',allowCancelled:'你在 Cindy 的确认框里取消了，这一步还在等你。',allowElsewhere:'这一步需要在 Cindy 里处理。',allowBusy:'Cindy 里已经开着一个确认框，或者你刚取消过这一步，稍等一下再试。',planCut:'计划比这里显示的更长。',searchChats:'搜索对话',noChatMatch:'没有匹配的对话。',reviewInCindy:'去 Cindy 确认',
-    verbs:{search:'搜索',fetch:'访问',run:'运行',read:'读取',find:'查找',edit:'编辑',browse:'浏览器',agent:'委派',tool:'调用',page:'读取页面',click:'点击',type:'输入',key:'按键',choose:'选择',hover:'悬停',drag:'拖动',scroll:'滚动',open:'打开',tabs:'查看标签页',shot:'截图',wait:'等待',close:'关闭',upload:'上传'},thought:'思考 {{duration}}',thoughtBrief:'思考',moreSteps:'另有 {{n}} 步',workOverview:'共 {{n}} 步',workLooked:'查看 {{n}}',workActed:'操作 {{n}}',workFailed:'出错 {{n}}',stepStates:{running:'进行中',done:'已完成',failed:'失败',skipped:'未执行',waiting:'已请你确认',unknown:'结果未确认'},stepErrors:{CONFIRMATION_REQUIRED:'这一步需要你在页面上自己完成',STEP_HALTED:'已经按下，但点击前它变成了有后果的操作，所以没有点下去；页面可能已对按下有反应',REVIEW_REQUIRED:'先交给 Cindy 审批',PAGE_LEASE_FORBIDDEN:'侧边栏对话里不能用这种操作',PAGE_LEASE_ENDED:'这个页面已不再交给 Cindy 操作',PAGE_LEASE_TAB_GONE:'标签页已关闭',TAB_CLOSED:'标签页已关闭',PAGE_OUT_OF_SCOPE:'超出了当前网站',CONTENT_NOT_READY:'等了一会儿，页面内容还没出现',PAGE_LOAD_TIMEOUT:'页面没能及时加载完',STALE_REF:'页面已变化，需要重新读取',PAGE_CHANGED:'页面已变化，需要重新读取',ELEMENT_NOT_FOUND:'页面上找不到它',ELEMENT_NOT_VISIBLE:'它不在页面可见区域',ELEMENT_DISABLED:'这个控件当前不可用',SESSION_CHANGED:'浏览器连接已切换',TAB_ACCESS_FAILED:'Cindy 访问不了这个页面',PAGE_ACCESS:'Cindy 访问不了这个页面',PAGE_LEASE_TAB_UNREADABLE:'Cindy 读不了这个页面',SCREENSHOT_TIMEOUT:'Chrome 没能及时截图',TAB_NOT_VISIBLE:'标签页当前不在前面，截不了图',WAIT_TIMEOUT:'等到时限也没有出现',STOPPED:'你已在页面上停止 Cindy',INVALID_ELEMENT:'这个元素不能这样操作',OPTION_NOT_FOUND:'列表里没有这个选项',PAGE_OPERATION_FAILED:'这一步被中途打断，正在重新查看页面',SNAPSHOT_SUPERSEDED:'页面已变化，需要重新读取',USER_WINDOW:'这样会改变你正在用的窗口，没有执行',EXTENSION_TIMEOUT:'Chrome 扩展没有及时响应',REDIRECT_BLOCKED:'页面跳到了不允许的网站'},stepFailed:'这一步没有成功',today:'今天',yesterday:'昨天',earlier:'更早',withTabs:'另附 {{n}} 个标签页',
-    updateManual:'扩展 v{{version}} 未能自动更新。任务结束后，请在 Chrome 扩展管理页重新加载 Feige。',updateReady:'扩展 v{{version}} 已就绪。收起侧栏后会在空闲时更新。其他标签页的侧栏没有待发内容时也能自动更新。',imageNotSent:'没能添加图片，问题尚未发送。请重新添加图片，或再次发送以略过这张图。',draftLabel:'草稿',reconnecting:'正在重新连接 Cindy，问题尚未发送。',expandQuestion:'展开完整问题',myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
+    verbs:{search:'搜索',fetch:'访问',run:'运行',read:'读取',find:'查找',edit:'编辑',browse:'浏览器',agent:'委派',tool:'调用',page:'读取页面',click:'点击',type:'输入',key:'按键',choose:'选择',hover:'悬停',drag:'拖动',scroll:'滚动',open:'打开',tabs:'查看标签页',shot:'截图',wait:'等待',close:'关闭',upload:'上传'},thought:'思考 {{duration}}',thoughtBrief:'思考',moreSteps:'另有 {{n}} 步',workOverview:'共 {{n}} 步',workFailed:'出错 {{n}}',stepStates:{running:'进行中',done:'已完成',failed:'失败',skipped:'未执行',waiting:'已请你确认',unknown:'结果未确认'},stepErrors:{CONFIRMATION_REQUIRED:'这一步需要你在页面上自己完成',STEP_HALTED:'已经按下，但点击前它变成了有后果的操作，所以没有点下去；页面可能已对按下有反应',REVIEW_REQUIRED:'先交给 Cindy 审批',PAGE_LEASE_FORBIDDEN:'侧边栏对话里不能用这种操作',PAGE_LEASE_ENDED:'这个页面已不再交给 Cindy 操作',PAGE_LEASE_TAB_GONE:'标签页已关闭',TAB_CLOSED:'标签页已关闭',PAGE_OUT_OF_SCOPE:'超出了当前网站',CONTENT_NOT_READY:'等了一会儿，页面内容还没出现',PAGE_LOAD_TIMEOUT:'页面没能及时加载完',STALE_REF:'页面已变化，需要重新读取',PAGE_CHANGED:'页面已变化，需要重新读取',ELEMENT_NOT_FOUND:'页面上找不到它',ELEMENT_NOT_VISIBLE:'它不在页面可见区域',ELEMENT_DISABLED:'这个控件当前不可用',SESSION_CHANGED:'浏览器连接已切换',TAB_ACCESS_FAILED:'Cindy 访问不了这个页面',PAGE_ACCESS:'Cindy 访问不了这个页面',PAGE_LEASE_TAB_UNREADABLE:'Cindy 读不了这个页面',SCREENSHOT_TIMEOUT:'Chrome 没能及时截图',TAB_NOT_VISIBLE:'标签页当前不在前面，截不了图',WAIT_TIMEOUT:'等到时限也没有出现',STOPPED:'你已在页面上停止 Cindy',INVALID_ELEMENT:'这个元素不能这样操作',OPTION_NOT_FOUND:'列表里没有这个选项',PAGE_OPERATION_FAILED:'这一步被中途打断，正在重新查看页面',SNAPSHOT_SUPERSEDED:'页面已变化，需要重新读取',USER_WINDOW:'这样会改变你正在用的窗口，没有执行',EXTENSION_TIMEOUT:'Chrome 扩展没有及时响应',REDIRECT_BLOCKED:'页面跳到了不允许的网站'},stepFailed:'这一步没有成功',today:'今天',yesterday:'昨天',earlier:'更早',withTabs:'另附 {{n}} 个标签页',
+    updateManual:'扩展 v{{version}} 未能自动更新。任务结束后，请在 Chrome 扩展管理页重新加载 Feige。',updateReady:'扩展 v{{version}} 已就绪。收起侧栏后会在空闲时更新。其他标签页的侧栏没有待发内容时也能自动更新。',imageNotSent:'没能添加图片，问题尚未发送。请重新添加图片，或再次发送以略过这张图。',draftLabel:'草稿',reconnecting:'正在重新连接 Cindy，问题尚未发送。',myPrompts:'我的指令',builtinPrompts:'内置',noPromptMatch:'没有匹配的指令，继续输入会按原文提问。',promptsSetting:'快捷指令',promptsSettingHint:'在输入框里输入 / 使用',promptName:'名称',promptText:'让 Cindy 做什么',addPrompt:'添加',deletePrompt:'删除指令',
     builtins:[['总结','用几段话总结这个网页。'],['要点','用列表列出这个网页的关键要点。'],['通俗解释','用简单的话解释这个网页里难懂的部分。'],['翻译','把这个网页的主要内容翻译成中文，保留原有结构。'],['行动项','列出这个网页里的待办事项和决定，写明负责人和时间（如果有）。'],['提取数据','把这个网页里的主要数据整理成表格。']]};
   Object.assign(en,{
+    pageBrief:'Extract page highlights',briefLabel:'Page highlights',briefHint:'Use changed files, sample rows, headings or errors for this question',removeBrief:'Use regular page text instead',
+    briefKinds:{files:'Changed files',tables:'Metrics & sample rows',outline:'Document outline',errors:'Error excerpts',plain:'Page text'},
+    chooseLookupProject:'Choose a project to search',lookupCode:'Find code',lookupData:'Check data',lookupHint:'Send just this quote to {{name}} · {{action}}',
+    codeQuestion:'Use this quote as evidence. Trace it in the current project and explain the relevant code path with file references. Read only.',
+    dataQuestion:'Check how the quoted metric is defined in the current project. Use authorized read-only warehouse tools if available. Cite the tables, fields and filters you verified and flag anything unknown.',
+    tabsDone:'Done',tabsCount:'{{n}} / 3 selected',tabsFull:'3 / 3 selected',searchTabs:'Search by title or site',noMatchingTabs:'No matching tabs',
+    nextQuestion:'Next',backQuestion:'Previous',multiSelect:'Select all that apply',
+    questionsCount:'{{n}} questions',questionNav:'Questions in this chat',closeNav:'Close questions',findTurn:'Search questions and answers',noTurn:'No matching questions or answers',jumpQuestion:'Answer a question',jumpApproval:'Review a request',jumpReply:'New reply',
+    manageQuestions:'Manage questions',invalidToolInput:'The tool rejected these parameters.',toolDenied:'This operation was not authorized.',toolTimeout:'The tool timed out.',toolBusy:'The task is busy.',toolCancelled:'This request was cancelled.',modelUnavailable:'The model is unavailable.',
+    missingRoute:'The selected model is unavailable. Retry or choose another model.',checkModels:'Retry',
+    imagePreparing:'Preparing image',waitingImages:'Preparing images… Press Esc to cancel sending.',
+    preparingModel:'Loading your model… Esc cancels sending.',modelNotReady:'The selected model is unavailable. Your draft is saved. Check the model before sending.',
+    preparingChat:'Connecting to Cindy… Press Esc to cancel sending.',checkBeforeSend:'Chat settings or context changed. Review your draft before sending.',
+    retryAuto:'Use Auto for this chat',reviewRetry:'Review and resend',notSent:'Not sent',noDispatch:'Cindy could not start this request. Review it before resending.',
+    rhythm:'Work rhythm',openFailedStep:'Show first failure',openPhase:'Show steps',asyncQuestion:'Question in Cindy',openQuestion:'View question in Cindy',answerSync:'Your answer will appear here.',workDetails:'Work details',localPage:'This local or private page isn’t attached. You can still ask a question.',restrictedPage:'Chrome restricts access to this page. You can still chat without it.',resendEdit:'Resend',
+    editChanged:'The conversation changed. Check the latest question before editing again.',editQueuedFirst:'Finish or remove queued questions before editing.',editMissing:'Some original attachments are unavailable and will be left out.',editHint:'Resending replaces this reply. Actions already taken will remain.',
+    expandQuestion:'Show full text',collapseQuestion:'Collapse',previousQuestion:'Jump to previous question',noResults:'No results',
     sent:'Sent',reading:'Reading pages',checkingTabs:'Checking tabs',closingTabs:'Closing temporary tabs',
     searching:'Searching the web',openingPage:'Opening page',readingFiles:'Reading content',editing:'Editing',runningCmd:'Running command',
     openedPages:'{{n}} pages opened',openedOne:'1 page opened',awaitingReply:'Thinking…',writing:'Writing the reply',
     confirm:'Waiting for you',keptTab:'This tab was kept because it could not be closed safely.',
     groupHint:'Pages Cindy opens are in a tab group. Allow tab group access to label it with a green “Cindy”.',groupHintAllow:'Allow',groupHintLater:'No thanks',
-    noPageBadge:'No webpage attached',extraContext:'+{{n}} more',
+    savingChat:'Updating chat settings…',queuedChange:'After this answer: ',cancelChange:'Cancel change',changeInterrupted:'The pending change was interrupted. Select it again.',
+    questionTooLong:'Shorten this question to 4,000 characters before sending.',
+    queueTextLimit:'Over 4,000 characters. Shorten the draft first. The question is still queued.',
+    queueImageLimit:'Over 3 images. Remove an image from the draft first. The question is still queued.',
+    queueTabLimit:'Over 3 tabs. Remove a tab from the draft first. The question is still queued.',
+    queueQuoteLimit:'Over 8 quotes. Remove a quote from the draft first. The question is still queued.',
+    queueShotMoved:'The screenshot belongs to a different page. The question is still queued.',
     editQueued:'Edit in input box',previewImage:'Preview image',closePreview:'Close preview',
     historyAll:'All chats',historyThisSite:'This site',historyNoSiteMatch:'No chats on {{site}} yet.',
     sectionAppearance:'Appearance',sectionReading:'Translation & Subtitles',sectionTabs:'Tabs & Windows',sectionPrompts:'Quick Prompts',
@@ -73,12 +98,35 @@
     openCindy:'Open Cindy',recheckConnection:'Check again',checkingConnection:'Checking…',
   });
   Object.assign(zh,{
+    pageBrief:'提取本页要点',briefLabel:'本页要点',briefHint:'本次优先带上改动文件、表格样例、文档提纲或报错',removeBrief:'改用普通网页正文',
+    briefKinds:{files:'改动文件',tables:'指标与表格样例',outline:'文档提纲',errors:'报错摘要',plain:'网页正文'},
+    chooseLookupProject:'选择项目查代码或数仓',lookupCode:'查代码',lookupData:'查数仓',lookupHint:'仅发送这段引用到「{{name}}」{{action}}',
+    codeQuestion:'把引用当作线索，在当前项目里只读排查相关代码，说明触发条件和调用路径，标出文件位置。',
+    dataQuestion:'结合当前项目核对引用中的指标口径。有已授权的数仓工具时做只读核实，列出依据、来源表、字段和筛选条件，说明未能核实的部分。',
+    tabsDone:'完成',tabsCount:'已选 {{n}} / 3',tabsFull:'已选 3 / 3，已达上限',searchTabs:'搜索标题或网站',noMatchingTabs:'没有匹配的标签页',
+    nextQuestion:'下一题',backQuestion:'上一题',multiSelect:'可多选',
+    questionsCount:'{{n}} 条提问',questionNav:'提问导航',closeNav:'关闭提问导航',findTurn:'搜索提问和回答',noTurn:'没有匹配的提问或回答',jumpQuestion:'有问题等你回答',jumpApproval:'有操作等你确认',jumpReply:'有新回复',
+    manageQuestions:'管理提问卡片',invalidToolInput:'工具没有接受这次调用的参数。',toolDenied:'这项操作未获授权。',toolTimeout:'工具响应超时。',toolBusy:'任务正忙。',toolCancelled:'这次请求已取消。',modelUnavailable:'模型暂时不可用。',
+    missingRoute:'所选模型暂不可用，重试或选择其他模型。',checkModels:'重试',
+    imagePreparing:'正在处理图片',waitingImages:'正在准备图片，按 Esc 可取消发送。',
+    preparingModel:'正在加载所选模型，按 Esc 可取消发送。',modelNotReady:'所选模型不可用，已保留草稿，请检查模型后再发送。',
+    preparingChat:'正在准备对话，按 Esc 可取消发送。',checkBeforeSend:'对话设置或上下文已变化，请检查后再发送。',
+    retryAuto:'此对话改用 Auto',reviewRetry:'检查后重发',notSent:'未发送',noDispatch:'这条提问未执行，可以检查原文后重发。',
+    rhythm:'工作节奏',openFailedStep:'查看第一处出错',openPhase:'点击跳到这一段',asyncQuestion:'在 Cindy 中提问',openQuestion:'在 Cindy 中查看问题',answerSync:'回答后会同步到这里。',workDetails:'工作过程',localPage:'本机或内网页面不会附带到对话中。你仍可直接提问。',restrictedPage:'Chrome 限制了此页的访问。你仍可直接提问。',resendEdit:'重发',
+    editChanged:'对话已变化，请核对最后一条提问后再修改。',editQueuedFirst:'请先发完或移除排队中的问题，再修改上一条。',editMissing:'部分原附件已失效，重发时不会附带。',editHint:'重发会替换这条回复，已执行的操作不会撤销。',
+    expandQuestion:'展开全文',collapseQuestion:'收起',previousQuestion:'跳到上一条提问',noResults:'无结果',
     sent:'已发送',reading:'正在查阅网页',checkingTabs:'正在核对标签页',closingTabs:'正在关闭临时页',
     searching:'正在搜索',openingPage:'正在打开网页',readingFiles:'正在读取内容',editing:'正在编辑',runningCmd:'正在运行命令',
     openedPages:'已打开 {{n}} 页',openedOne:'已打开 1 页',awaitingReply:'正在思考…',writing:'正在回复',
     confirm:'等你确认',keptTab:'无法确认能否安全关闭，已保留此页。',
     groupHint:'Cindy 打开的网页已放进标签组。允许访问标签组后，这个组会显示为绿色的「Cindy」。',groupHintAllow:'允许',groupHintLater:'不用了',
-    noPageBadge:'未关联网页',extraContext:'+{{n}} 项',
+    savingChat:'正在更新对话设置…',queuedChange:'本轮结束后切换到',cancelChange:'取消切换',changeInterrupted:'上次切换已中断，请重新选择。',
+    questionTooLong:'请将问题精简到 4000 个字符以内再发送。',
+    queueTextLimit:'合并后超过 4000 个字符，请先精简草稿。问题仍在队列中。',
+    queueImageLimit:'合并后超过 3 张图片，请先移除草稿中的图片。问题仍在队列中。',
+    queueTabLimit:'合并后超过 3 个标签页，请先移除草稿中的标签页。问题仍在队列中。',
+    queueQuoteLimit:'合并后超过 8 段引用，请先移除草稿中的引用。问题仍在队列中。',
+    queueShotMoved:'截图来自其他页面，问题仍在队列中。',
     editQueued:'放回输入框修改',previewImage:'查看大图',closePreview:'关闭预览',
     historyAll:'全部对话',historyThisSite:'当前网站',historyNoSiteMatch:'{{site}} 还没有历史对话。',
     sectionAppearance:'外观',sectionReading:'网页翻译与字幕',sectionTabs:'标签页与窗口',sectionPrompts:'快捷指令',
@@ -88,9 +136,14 @@
     openCindy:'打开 Cindy',recheckConnection:'重新检查',checkingConnection:'正在检查…',
   });
   let locale='en',copy=en,tab=null,windowId,lookup=0,ready=false,configured=false,connectError=null,features=[],chat=null;
-  let recall=-1,recalling=false;
+  let recall=-1,recalling=false,delayedSend=null,focusOnOpen=true;
+  const {ownTab,tabInfo}=globalThis.CindyPanelStart;
+  const readingPosition=globalThis.CindyReadingPosition.create($('messages'),chrome.storage.session,globalThis.CindyPanelStart.position);
   const pageable=t=>!!t&&/^https?:/.test(t.url||'');
-  const attached=()=>!!chat&&pageable(tab)&&!chat.detached;
+  const pageIssue=t=>pageable(t)?globalThis.MyBrowserNetwork.chatPageIssue(t.url):null;
+  const attachable=t=>pageable(t)&&!pageIssue(t);
+  const pageHint=()=>pageIssue(tab)==='local'?copy.localPage:pageIssue(tab)?copy.restrictedPage:'';
+  const attached=()=>!!chat&&attachable(tab)&&!chat.detached;
   // Cindy and the plugin both have to carry pictures for a screenshot to reach the model.
   const canScreenshot=()=>attached()&&features.includes('learning-image-v1')&&features.includes('webpage-chat-image-v1');
   // A picture the user adds belongs to no page, so it can go with any chat.
@@ -106,53 +159,84 @@
 
   // ---- Connection to the background ----
   let port=null,needsWatch=true,configWaiters=[],pendingUpdate=null;
-  function connect(){
-    port=chrome.runtime.connect({name:'cindy-chat'});
+  function connect(start){
     needsWatch=true;
-    port.onMessage.addListener(onPortMessage);
-    // The background restarted (an update or Chrome's idle timer): reconnect and show the same chat.
-    port.onDisconnect.addListener(()=>{
-      port=null;pendingUpdate=null;paintUpdate();scheduleSync();dropUndo();
+    const onDisconnect=()=>{
+      port=null;ready=false;configured=false;pendingUpdate=null;
+      modelsPromise=null;modelData={...modelData,state:'idle'};
+      cancelDelayedSend();editor?.unlock();paintUpdate();scheduleSync();dropUndo();controls();
       for(const waiter of configWaiters)waiter.reject(Error('CINDY_DISCONNECTED'));
       configWaiters=[];
       for(const done of mediaWaiters.values())done(null);
       for(const done of shotFullWaiters.values())done(null);
+      for(const item of imageWaiters.values())item.done(false);
       setTimeout(()=>{
         connect();flushDraft();refresh(true).catch(()=>{});
         if(!$('history-view').hidden)send({type:'history',open:true});
-        configure().then(()=>loadModels()).catch(()=>{});
+        checkConnection();
       },200);
-    });
+    };
+    port=start?.take(onPortMessage,onDisconnect);
+    if(port)return true;
+    port=chrome.runtime.connect({name:'cindy-chat'});
+    port.onMessage.addListener(onPortMessage);
+    port.onDisconnect.addListener(onDisconnect);
+    return false;
   }
   const send=m=>{
     if(!port)return false;
     try{port.postMessage(m);return true;}catch{return false;}
   };
   // A chat opened in Cindy may go on there: while the panel is in view, what is asked there is read back.
-  let syncTimer=null,syncChat=null,syncDelay=0;
-  function scheduleSync(immediate=false){
+  const syncSchedule=globalThis.CindyChatSync.create({send:chatId=>send({type:'sync',chatId})});
+  function scheduleSync(immediate=false,changed=false){
     const id=port&&chat?.inCindy&&!chat.pending&&!document.hidden&&!$('messages').hidden?chat.id:null;
-    const delay=chat?.messages.at(-1)?.running?1500:4500;
-    if(id===syncChat&&delay===syncDelay&&!immediate)return;
-    clearInterval(syncTimer);syncChat=id;syncDelay=delay;
-    if(!id)return;
-    const sync=()=>send({type:'sync',chatId:id});
-    if(immediate)sync();
-    syncTimer=setInterval(sync,delay);
+    const last=chat?.messages.at(-1);
+    syncSchedule.watch(id,{immediate,changed,working:!!last?.running,waiting:!!last?.waiting||askedInApp(last)});
   }
-  const tabInfo=t=>t&&{id:t.id,url:t.url||'',title:t.title||'',favIconUrl:t.favIconUrl||''};
-  const watch=()=>{needsWatch=!send({type:'watch',tab:tabInfo(tab)});};
-  function configure(){
-    return new Promise((resolve,reject)=>{configWaiters.push({resolve,reject});send({type:'config'});});
+  const watch=()=>{needsWatch=!send({type:'watch',tab:tabInfo(tab),compactCheck:true});};
+  function configure(requested=false){
+    return new Promise((resolve,reject)=>{
+      if(!requested&&!configWaiters.length&&!send({type:'config'})){reject(Error('CINDY_DISCONNECTED'));return;}
+      configWaiters.push({resolve,reject});
+    });
+  }
+  async function checkConnection(requested=false){
+    try{
+      await configure(requested);
+      if(features.includes('webpage-chat-models-v1'))loadInitialModel();
+      else paintModelWarning();
+      resumePreparedSend();
+    }catch(error){
+      cancelDelayedSend();
+      configured=false;ready=false;
+      connectError=error?.message||'CINDY_DISCONNECTED';
+      render();controls();
+    }
+  }
+  function retryConnection(button){
+    button.disabled=true;button.textContent=copy.checkingConnection;
+    checkConnection().finally(()=>{
+      if(button.isConnected){button.disabled=false;button.textContent=copy.recheckConnection;}
+    });
   }
   function reportUpdateIdle(){
     if(!pendingUpdate||pendingUpdate.manual)return;
     const idle=document.hidden&&ownTab!=null&&tab?.id===ownTab&&chat&&!chat.pending&&!pendingDraft&&!$('question').value&&
-      !imageJobs.size&&!callWaiters.size&&!undoable&&!document.querySelector('dialog[open]')&&
+      !editor&&!imageJobs.size&&!callWaiters.size&&!undoable&&!document.querySelector('dialog[open]')&&
       ![...document.querySelectorAll('.prompt-form input,.prompt-form textarea')].some(field=>field.value);
     send({type:'updateIdle',version:pendingUpdate.version,tabId:idle?ownTab:null});
   }
   function onPortMessage(m){
+    if(m?.type==='revisionRetry'){
+      const edit=m.edit,button=$('messages').querySelector('.turn.user .turn-action');
+      if(button&&chat?.id===edit.chatId&&chat.messages.findLast(item=>item.role==='user')?.at===edit.at&&chat.url===edit.url)
+        editQuestion(button.closest('.turn'),button,edit);
+      return;
+    }
+    if(m?.type==='revisionRejected'&&m.chatId===chat?.id){
+      editor?.unlock();setStatus(copy[m.key]||copy.editChanged,true);return;
+    }
     if(m?.type==='extensionUpdate'){
       pendingUpdate=m.version?m:null;
       paintUpdate();reportUpdateIdle();
@@ -160,14 +244,44 @@
     }
     if(m?.type==='config'){
       const waiters=configWaiters;configWaiters=[];
-      if(m.ok){configured=true;connectError=null;if(typeof m.userBubble==='string'){appBubble=m.userBubble;paintBubble();}locale=m.locale||'en';features=m.features||[];labels();if(features.includes('webpage-chat-projects-v1'))loadProjects().catch(()=>{});ready=features.includes('webpage-chat-v1');if(!ready)setStatus(copy.upgrade);else if($('status').textContent===copy.upgrade)setStatus('');render();controls();for(const w of waiters)w.resolve(m);}
-      else for(const w of waiters)w.reject(Error(m.error||'CINDY_DISCONNECTED'));
+      if(m.ok){
+        configured=true;connectError=null;
+        if(typeof m.userBubble==='string'){appBubble=m.userBubble;paintBubble();}
+        locale=m.locale||'en';features=m.features||[];ready=features.includes('webpage-chat-v1');
+        labels();
+        if(project&&features.includes('webpage-chat-projects-v1'))loadProjects().catch(()=>{});
+        if(!ready)setStatus(copy.upgrade);
+        else if($('status').textContent===copy.upgrade)setStatus('');
+        if(chat){render();controls();}
+        for(const w of waiters)w.resolve(m);
+      }else for(const w of waiters)w.reject(Error(m.error||'CINDY_DISCONNECTED'));
       return;
     }
     if(m?.type==='media'){mediaWaiters.get(m.id)?.(m);return;}
     if(m?.type==='shotFull'){shotFullWaiters.get(m.id)?.(m);return;}
+    if(m?.type==='imageResult'){
+      const item=imageWaiters.get(m.uploadId);
+      if(item&&item.chatId===m.chatId)item.done(m.ok===true);
+      return;
+    }
     if(m?.type==='call'){callWaiters.get(m.id)?.(m);return;}
     if(m?.type==='bubble'){appBubble=m.userBubble||'default';paintBubble();return;}
+    if(m?.type==='chatStatus'){
+      if(m.chatId!==chat?.id||chat.pending)return;
+      chat.chatTitle=m.chatTitle||'';
+      chat.usage=globalThis.CindyLearning.chatUsage(m.usage);
+      chat.quota=globalThis.CindyLearning.chatQuota(m.quota);
+      if(m.taskModel)applyTaskModel(m.taskModel);
+      paintSession();return;
+    }
+    if(m?.type==='taskModel'){
+      if(chat&&chat.id===m.chatId)applyTaskModel(m.taskModel);
+      return;
+    }
+    if(m?.type==='settingsChecked'){
+      if(chat?.checkingSettings&&m.chat?.id===chat.id)applyChat({...m.chat,messages:chat.messages});
+      return;
+    }
     if(m?.type==='chat'){if(m.reset||(!m.chat&&tab)){watch();return;}applyChat(m.chat);return;}
     if(m?.type==='readActivity'){
       const p=chat?.pending;
@@ -178,22 +292,37 @@
       }
       return;
     }
-    if(m?.type==='stream'){if(chat?.pending&&chat.id===m.chatId&&(!m.runId||m.runId===chat.pending.id)){Object.assign(chat.pending,{text:m.text,stage:m.stage,stopping:m.stopping===true,steps:Array.isArray(m.steps)?m.steps:[],timeline:Array.isArray(m.timeline)?m.timeline:[],waiting:m.waiting===true,interaction:m.interaction||null,answering:m.answering||null,answered:m.answered||null});paintStream();}return;}
+    if(m?.type==='stream'){if(chat?.pending&&chat.id===m.chatId&&(!m.runId||m.runId===chat.pending.id)){Object.assign(chat.pending,{started:m.started||chat.pending.started,text:m.text,stage:m.stage,stopping:m.stopping===true,steps:Array.isArray(m.steps)?m.steps:[],timeline:Array.isArray(m.timeline)?m.timeline:[],waiting:m.waiting===true,interaction:m.interaction||null,answering:m.answering||null,answered:m.answered||null});paintStream();}return;}
     if(m?.type==='history'){paintHistory(m.items||[]);return;}
     if(m?.type==='continued'){if(m.chatId!==chat?.id)return;$('continue').disabled=false;
+      const questionLink=$('messages').querySelector('.question-link button');
+      if(questionLink)questionLink.disabled=false;
       if(m.ok){setStatus('');chat.inCindy=true;scheduleSync(true);}else setStatus(m.error==='NO_TASK'?copy.noTask:copy.openFailed,true);}
   }
   let appliedRestore=null,wasPending=false,allowing=null,openShortcut='',localNote=null,focusedAsk=null;
   function applyChat(next){
     if(next)withQuoteEdits(next);
-    const previous=chat,switched=next?.id!==previous?.id;chat=next;
-    scheduleSync();
+    const previous=chat,switched=next?.id!==previous?.id;
+    if(switched)readingPosition.save(previous?.id);
+    chat=next;
+    const recoveryChanged=chat?.messages.at(-1)?.failed==='TASK_PERMISSION_EXCEEDED'&&
+      (chat?.settings?.full!==previous?.settings?.full||chat?.changing!==previous?.changing);
+    if(editor&&(switched||next?.pending||!sameSnapshot(next?.messages,previous?.messages)||next?.url!==previous?.url))editor.close(false);
+    agentMode=chat?.settings?.full?'full':'auto';
+    project=chat?.settings?.project||null;
+    if(project&&projectList.state==='idle'&&features.includes('webpage-chat-projects-v1'))loadProjects().catch(()=>{});
+    paintAct();paintProject();paintChange();
+    const messagesChanged=switched||!sameSnapshot(next?.messages,previous?.messages);
+    scheduleSync(!switched&&wasPending&&!chat?.pending,messagesChanged);
     if(switched)for(const done of mediaWaiters.values())done(null);
     globalThis.CindyMarkdown.configure({mediaScope:chat?.id,mediaPaused:!!chat?.pending});
     const ended=!switched&&wasPending&&!chat?.pending;wasPending=!!chat?.pending;
+    if(switched)unreadReply=false;
+    else if(!stuck&&chat?.messages.at(-1)?.role==='assistant'&&!chat.messages.at(-1).running&&
+      (ended||previous?.messages?.at(-1)?.running||chat.messages.length>previous.messages.length))unreadReply=true;
     const box=$('question');
     if(switched){
-      flushDraft();menu.close();picker.close();
+      cancelDelayedSend();flushDraft();menu.close();picker.close();
       box.value=chat?.draft||'';appliedRestore=chat?.restore??null;recall=-1;grow();
     }
     // Questions given back (a failure, Stop with questions waiting, or Edit) join what is being typed
@@ -210,16 +339,26 @@
     if(n?.error){
       const said=n.error==='TASK_TRANSLATION_ERROR'?copy.chatFailed:U.error(n.error,locale);
       const code=said===U.error('UNKNOWN_ERROR',locale)&&!n.detail?(locale==='zh-CN'?'（错误码：':' (Code: ')+U.errorDetail(n.error)+(locale==='zh-CN'?'）':')'):'';
-      setStatus(said+code+(n.detail?(locale==='zh-CN'?'（详情：':' (Details: ')+n.detail+(locale==='zh-CN'?'）':')'):''),true);
+      const shownInline=chat.messages.at(-1)?.failed===n.error&&
+        (n.error==='TASK_PERMISSION_EXCEEDED'||(!n.detail&&!code&&n.error!=='TASK_TRANSLATION_ERROR'));
+      setStatus(shownInline?'':said+code+(n.detail?(locale==='zh-CN'?'（详情：':' (Details: ')+n.detail+(locale==='zh-CN'?'）':')'):''),true);
     }
     else if(n?.key)setStatus(copy[n.key]||'',false);
     // A note about the picture being added to this chat stays while an answer runs, until the question
     // it goes with is sent; another chat never shows it.
-    else if(switched||ended||chat?.pending){const own=localNote&&localNote.chatId===chat?.id?localNote:null;if(configured&&!ready)setStatus(copy.upgrade);else setStatus(own?.text||'',!!own?.error);}
-    paintContext();paintBarContext();controls();
-    if(switched||!chat||chat.title!==previous.title||chat.url!==previous.url||chat.widen!==previous.widen||chat.pending?.id!==previous.pending?.id||
-        !sameSnapshot(chat.approval,previous.approval)||!sameSnapshot(chat.messages,previous.messages))render();
+    else if(switched||ended||chat?.pending||previous?.changing||previous?.notice?.key?.startsWith('queue')){const own=localNote&&localNote.chatId===chat?.id?localNote:null;if(configured&&!ready)setStatus(copy.upgrade);else setStatus(own?.text||'',!!own?.error);}
+    if(chat&&(switched||!sameSnapshot(chat.taskModel,previous?.taskModel)))applyTaskModel(chat.taskModel,switched);
+    loadInitialModel();
+    paintContext();paintConversationBar();controls();
+    if(switched||!chat||recoveryChanged||chat.title!==previous.title||chat.url!==previous.url||chat.widen!==previous.widen||chat.pending?.id!==previous.pending?.id||
+        !sameSnapshot(chat.approval,previous.approval)||messagesChanged)render();
     else if(chat.pending)paintStream();
+    if(chat&&focusOnOpen){
+      focusOnOpen=false;
+      if(!$('messages').hidden&&document.activeElement===document.body)box.focus({preventScroll:true});
+    }
+    resumePreparedSend();
+    if(chat&&warmWhenReady===chat.id&&document.activeElement===box)warmUp();
     if(document.hidden)reportUpdateIdle();
   }
 
@@ -228,31 +367,20 @@
   function setStatus(text,error=false){$('status').textContent=text||'';$('status').classList.toggle('error',!!text&&error);}
   function labels(){copy=locale==='zh-CN'?zh:en;document.documentElement.lang=locale;
     for(const [id,label] of [['new-chat',copy.newChat],['history',copy.history],['continue',copy.continueInCindy],['settings',copy.settings],['send',copy.send],['stop',copy.stop],['attach',copy.attach],['to-bottom',copy.toBottom]]){$(id).setAttribute('aria-label',label);$(id).title=label;}
-    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();paintBarContext();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();paintGroupHint();}
-  function paintBarContext(){
-    const bar=$('bar-context');if(!bar)return;
-    const inChat=!$('messages').hidden&&!!chat&&(chat.messages.length>0||!!chat.pending);
-    if(!inChat){bar.hidden=true;bar.replaceChildren();return;}
-    const withPage=attached();
-    const extras=(chat.tabs?.length||0)+(chat.sites?.length||0);
-    bar.replaceChildren();
-    bar.classList.toggle('detached',!withPage);
-    if(withPage){
-      const iconBox=el('span','bar-context-icon');
-      const fav=tab?.favIconUrl||chat.favicon||'';
-      if(/^(https?:|data:image\/)/.test(fav)){const img=el('img','favicon');img.alt='';img.src=fav;img.onerror=()=>iconBox.replaceChildren(icon('globe',13));iconBox.append(img);}
-      else iconBox.append(icon('globe',13));
-      let host='';try{host=new URL(tab.url).hostname.replace(/^www\./,'');}catch{}
-      const title=tab?.title?.trim()||host||tab?.url||'';
-      bar.append(iconBox,el('span','bar-context-title',title));
-      bar.title=tab.url||title;
-    }else{
-      const iconBox=el('span','bar-context-icon');iconBox.append(icon('chat',13));
-      bar.append(iconBox,el('span','bar-context-title',copy.noPageBadge));
-      bar.title=copy.noPageBadge;
-    }
-    if(extras>0)bar.append(el('span','bar-context-extra',copy.extraContext.replace('{{n}}',extras)));
-    bar.hidden=false;
+    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();paintConversationBar();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();paintGroupHint();}
+  const sessionStatus=globalThis.CindyChatStatus.create({
+    el,icon,duration,openTask:()=>$('continue').click(),
+    refresh:chatId=>send({type:'sync',chatId,refreshUsage:true}),
+  });
+  function paintSession(){
+    const model=selection&&modelData.models.find(m=>m.route?.providerId===selection.providerId&&m.route?.model===selection.modelId&&m.route?.agentKind===selection.agent);
+    sessionStatus.update({chat,locale,projects:features.includes('webpage-chat-projects-v1'),visible:!$('messages').hidden,
+      model:model?.name||selection?.label||defaultModelName,modelWindow:model?.contextWindow,
+      page:attached()?tab?.title||tab?.url:''});
+  }
+  function paintConversationBar(){
+    paintSession();
+    questionNav.update(chat);
   }
   const groupAccess={permissions:['tabGroups']},groupHintKey='cindyTabGroupHint';
   let groupHintGen=0;
@@ -307,7 +435,7 @@
     const actions=el('div','waiting-actions');
     const no=el('button','waiting-action',copy.widenDecline);no.type='button';no.dataset.act='widen-decline';no.onclick=()=>{no.disabled=true;send({type:'widen',chatId:chat.id,site,allow:false});};
     const yes=el('button','waiting-action primary',copy.widenAllow);yes.type='button';yes.dataset.act='widen-allow';yes.disabled=true;
-    yes.onclick=()=>{yes.disabled=true;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'widen',chatId:chat.id,site,allow:true,question:copy.widenAsk.replace('{{site}}',site),...(model?{route:model}:{}),modelName});};
+    yes.onclick=()=>{if(!guardModel())return;yes.disabled=true;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'widen',chatId:chat.id,site,allow:true,question:copy.widenAsk.replace('{{site}}',site),...(model?{route:model}:{}),modelName});};
     setTimeout(()=>{if(yes.isConnected)yes.disabled=!ready;},600);
     actions.append(no,yes);box.append(actions);return box;
   }
@@ -371,8 +499,53 @@
     hideTip();paintContext();send({type:'removeQuote',chatId:chat.id,id});$('question').focus();
   }
   let contextState=null,queueState=null;
+  function composerShots(){
+    const ready=chat?.shots||[],job=imageJobs.get(chat?.id);
+    if(!job)return ready;
+    const shots=ready.filter(r=>!job.pending.some(s=>s.id===r.id));
+    for(const s of job.pending){
+      if(s.removed)continue;
+      shots.push(ready.find(r=>r.id===s.id)||{id:s.id,kind:s.kind,pending:true,thumb:s.thumb});
+    }
+    return shots;
+  }
+  function setBrief(enabled){
+    if(!attached())return;
+    cancelDelayedSend();menu.close();
+    if(!send({type:'brief',chatId:chat.id,tabId:tab.id,url:tab.url,enabled}))setStatus(copy.reconnecting,true);
+    $('question').focus({preventScroll:true});
+  }
+  function lookupActions(picked){
+    const actions=el('span','lookup-actions');
+    if(!project){
+      const choose=el('button',null,copy.chooseLookupProject);
+      choose.type='button';choose.prepend(icon('folder',13));choose.onclick=()=>$('project').click();
+      actions.append(choose);return actions;
+    }
+    const target={chatId:chat.id,tabId:tab.id,url:tab.url,id:picked.id,text:picked.text,project:project.id,full:chat.settings.full};
+    for(const [label,question] of [[copy.lookupCode,copy.codeQuestion],[copy.lookupData,copy.dataQuestion]]){
+      const button=el('button',null,label);
+      button.type='button';button.append(icon('up',12));
+      button.title=copy.lookupHint.replace('{{name}}',project.label).replace('{{action}}',label);
+      button.setAttribute('aria-label',button.title);
+      const run=()=>{
+        if(!ready||chat?.pending||chat?.changing||chat?.id!==target.chatId||project?.id!==target.project||
+          !boxQuotes().some(q=>q.id===target.id&&q.text===target.text))return;
+        if(deferForModel(run))return;
+        menu.close();picker.close();flushDraft();
+        const route=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
+        if(!send({type:'lookup',...target,question,route,modelName}))setStatus(copy.reconnecting,true);
+      };
+      button.onclick=run;actions.append(button);
+    }
+    return actions;
+  }
   function paintContext(){
-    const state=[chat?.id,locale,boxQuotes(),chat?.shots,chat?.tabs,chat?.sites];
+    const shots=composerShots();
+    const quotes=boxQuotes();
+    const lookup=ready&&attached()&&features.includes('webpage-chat-projects-v1')&&!chat.pending&&!chat.changing&&!chat.nextSettings&&!chat.approval&&
+      (chat.live?quotes.at(-1):quotes.length===1?quotes[0]:null);
+    const state=[chat?.id,locale,quotes,shots,chat?.tabs,chat?.sites,chat?.brief,!!lookup,chat?.settings,tab?.id,tab?.url];
     if(chat?.detached)send({type:'detach',chatId:chat.id,detached:false});
     const question=$('question'),label=chat?.messages.length||chat?.pending?copy.askMore:attached()?copy.ask:copy.askAny;
     if(question.placeholder!==label){question.placeholder=label;question.setAttribute('aria-label',label);}
@@ -382,23 +555,43 @@
     const row=$('context'),oldCount=row.childElementCount;
     row.replaceChildren();
     // Quotes, like the app's: those added first, then what is selected on the page; each can be removed.
-    for(const q of boxQuotes()){
+    for(const q of quotes){
       const c=quoteChip(q.text,{live:q.id==='live'});c.dataset.quoteId=q.id;
       const x=iconButton('quote-close','x',copy.removeQuote,12);x.onclick=()=>removeQuote(q.id);c.append(x);row.append(c);
+      if(q===lookup)row.append(lookupActions(q));
     }
     if(!tip.hidden&&!tipFor?.isConnected)hideTip();
+    if(chat?.brief&&attached()){
+      const c=el('div','chip page-brief');c.title=copy.briefHint;
+      const x=iconButton('chip-close','x',copy.removeBrief,12);x.onclick=()=>setBrief(false);
+      c.append(icon('list',14),el('span','chip-text',copy.briefLabel),x);row.append(c);
+    }
     // Pictures go with the question in the order they were added, so several are numbered.
-    const shots=chat?.shots||[];
     shots.forEach((shot,i)=>{
       const upload=shot.kind==='upload',label=(upload?copy.imageLabel:copy.shotLabel)+(shots.length>1?' '+(i+1):'');
       const c=el('div','chip shot');c.title=label;
       const preview=el('button','chip-preview');preview.type='button';preview.setAttribute('aria-label',copy.previewImage+' · '+label);
       const mark=el('span','chip-icon');
-      const img=el('img','shot-thumb');img.alt='';img.src='data:image/jpeg;base64,'+shot.thumb;mark.append(img);
+      if(shot.pending){
+        c.setAttribute('aria-busy','true');c.title=copy.imagePreparing;
+        preview.disabled=true;preview.setAttribute('aria-label',copy.imagePreparing+' · '+label);
+      }
+      if(shot.thumb){
+        const img=el('img','shot-thumb');img.alt='';img.src='data:image/jpeg;base64,'+shot.thumb;mark.append(img);
+      }else mark.append(icon('image',14));
       preview.append(mark,el('span','chip-text',label));
       preview.onclick=()=>openImageLightbox('data:image/jpeg;base64,'+shot.thumb,label,shot.id);
       c.append(preview);
-      const x=iconButton('chip-close','x',(upload?copy.removeImage:copy.removeShot)+(shots.length>1?' '+(i+1):''),12);x.onclick=()=>{if(localNote?.chatId===chat.id){localNote=null;setStatus('');}send({type:'unshot',chatId:chat.id,id:shot.id});};c.append(x);row.append(c);
+      const x=iconButton('chip-close','x',(upload?copy.removeImage:copy.removeShot)+(shots.length>1?' '+(i+1):''),12);
+      x.onclick=()=>{
+        cancelDelayedSend();
+        if(localNote?.chatId===chat.id){localNote=null;setStatus('');}
+        const item=imageJobs.get(chat.id)?.pending.find(p=>p.id===shot.id);
+        if(item){item.removed=true;paintContext();}
+        if(!shot.pending||item?.sent)send({type:'unshot',chatId:chat.id,id:shot.id});
+        $('question').focus({preventScroll:true});
+      };
+      c.append(x);row.append(c);
     });
     for(const t of chat?.tabs||[]){
       const c=el('div','chip tab');c.title=t.url;const mark=el('span','chip-icon');
@@ -435,7 +628,7 @@
       const notes=[item.page?copy.queueFor.replace('{{title}}',item.page.title||item.page.url):'',item.lostImages?copy.queueImagesLost:''].filter(Boolean);
       if(notes.length)text.append(el('span','queued-note',notes.join(' · ')));
       row.append(text);row.title=item.question;
-      const editBtn=iconButton('queued-action queued-edit','pen',copy.editQueued,12);editBtn.onclick=()=>{send({type:'editQueue',chatId:chat.id,id:item.id});$('question').focus();};
+      const editBtn=iconButton('queued-action queued-edit','pen',copy.editQueued,12);editBtn.onclick=()=>{flushDraft();send({type:'editQueue',chatId:chat.id,id:item.id,draft:$('question').value});$('question').focus();};
       const x=iconButton('chip-close','x',copy.removeQueued,12);x.onclick=()=>send({type:'unqueue',chatId:chat.id,id:item.id});row.append(editBtn,x);box.append(row);
     });
     box.hidden=!box.childElementCount;
@@ -505,39 +698,89 @@
   let appBubble='default',ownBubble='follow';
   const bubbleDark=matchMedia('(prefers-color-scheme: dark)');
   function paintBubble(){
-    const core=globalThis.CindyRichCore,root=document.documentElement,style=getComputedStyle(root);
-    const roles=['--sp-text','--sp-secondary-mid','--sp-tertiary'].map(name=>style.getPropertyValue(name).trim()).filter(v=>/^#[0-9a-f]{6}$/i.test(v));
-    const colors=core.resolveUserBubbleColors(core.parseUserBubblePreference(ownBubble==='follow'?appBubble:ownBubble),bubbleDark.matches?'dark':'light',roles);
+    const core=globalThis.CindyRichCore,root=document.documentElement;
+    const preference=core.parseUserBubblePreference(ownBubble==='follow'?appBubble:ownBubble);
+    if(preference==='default'&&!root.style.getPropertyValue('--sp-user-bg'))return;
+    const style=preference==='default'?null:getComputedStyle(root);
+    const roles=style?style.getPropertyValue('--sp-bubble-roles').trim().split(/\s+/).filter(v=>/^#[0-9a-f]{6}$/i.test(v)):[];
+    const colors=core.resolveUserBubbleColors(preference,bubbleDark.matches?'dark':'light',roles);
     // Quote pills in your bubble take a shade between its fill and outline, as in the app.
     const chip=colors?core.userBubbleChipColors(colors):null;
     for(const [name,value] of [['--sp-user-bg',colors?.background],['--sp-user-border',colors?.border],['--sp-user-text',colors?.foreground],['--sp-user-chip',chip?.background],['--sp-user-chip-border',chip?.border]])
       if(value)root.style.setProperty(name,value);else root.style.removeProperty(name);
   }
   const setBubble=value=>{ownBubble=value;paintBubble();chrome.storage?.local?.set({cindyUserBubble:value})?.catch?.(()=>{});};
-  chrome.storage?.local?.get('cindyUserBubble').then(r=>{if(typeof r?.cindyUserBubble==='string')ownBubble=r.cindyUserBubble;paintBubble();}).catch(()=>{});
   chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cindyUserBubble){ownBubble=changes.cindyUserBubble.newValue||'follow';paintBubble();}});
   bubbleDark.addEventListener?.('change',paintBubble);
-  window.addEventListener('focus',()=>send({type:'bubble'}));
-  let stuck=true;
-  globalThis.CindyMarkdown.configure({openTask:()=>{if(chat)send({type:'continue',chatId:chat.id});},loadMedia,changed:()=>{const list=$('messages');if(stuck)list.scrollTop=list.scrollHeight;paintToBottom();}});
+  window.addEventListener('focus',()=>{
+    send({type:'bubble'});
+    if(chat?.inCindy&&!chat.pending)scheduleSync(true);
+    if(connectError&&port&&!configWaiters.length)checkConnection();
+  });
+  let stuck=true,unreadReply=false,picked=null;
+  function followLayout(list){
+    if(!stuck||readingPosition.pending)return false;
+    const range=document.getSelection();
+    if(range&&!range.isCollapsed&&list.contains(range.anchorNode))stuck=false;
+    return stuck;
+  }
+  globalThis.CindyMarkdown.configure({openTask:()=>{if(chat)send({type:'continue',chatId:chat.id});},loadMedia,changed:()=>{
+    const list=$('messages');
+    if(followLayout(list))list.scrollTop=list.scrollHeight;
+    paintToBottom();
+  }});
   let streamNode=null;
   function copyButton(text){
     const c=iconButton('icon-button','copy',copy.copy,14);
     c.onclick=async()=>{try{await navigator.clipboard.writeText(globalThis.CindyRichAnswer?.text(text)??text);c.replaceChildren(icon('check',14));c.title=copy.copied;c.classList.add('done');setTimeout(()=>{c.replaceChildren(icon('copy',14));c.title=copy.copy;c.classList.remove('done');},1500);}catch{}};
     return c;
   }
-  const {sameSnapshot}=globalThis.CindyChatView;
+  const {sameSnapshot,askedInApp,answeredQuestion,questionStep,narration}=globalThis.CindyChatView;
   const messageList=globalThis.CindyChatView.create({list:$('messages'),messageRow,updateTurnAction,approvalCard});
   let shownFor=null,emptyState=null;
+  const previous=iconButton('to-previous','up','',15);
+  previous.hidden=true;
+  $('messages').before(previous);
+  $('messages').tabIndex=0;
+  const resetPrevious=globalThis.CindyChatView.previousQuestion($('messages'),previous,()=>copy.previousQuestion);
+  const questionNav=globalThis.CindyQuestionNav.create({
+    list:$('messages'),trigger:$('question-index'),icon,words:()=>copy,
+    onJump:()=>{readingPosition.cancel();resetPrevious();stuck=false;hideTip();hidePicked();},
+  });
+  const measureQuestions=new ResizeObserver(entries=>{
+    let changed=false;
+    for(const {target,contentRect} of entries){
+      if(!target.isConnected||!contentRect.width)continue;
+      const body=target.parentElement,toggle=body.nextElementSibling;
+      const long=Math.round(contentRect.height/parseFloat(getComputedStyle(target).lineHeight))>14;
+      if(long===!toggle.hidden)continue;
+      toggle.hidden=!long;
+      body.classList.toggle('clamped',long&&toggle.getAttribute('aria-expanded')!=='true');
+      changed=true;
+    }
+    if(changed){
+      const list=$('messages');
+      if(followLayout(list))list.scrollTop=list.scrollHeight;
+      if(picked){
+        const aligned=readPicked();
+        if(aligned?.text===picked.text)showPicked(aligned);
+        else hidePicked();
+      }
+      paintToBottom();
+    }
+  });
   function resetMessages(){
+    progressViews.get(streamNode)?.reveal.cancel();
+    resetPrevious();measureQuestions.disconnect();
     clearInterval(elapsedTimer);elapsedNode=streamNode=null;
-    messageList.reset();workOpen.clear();hideTip();
+    messageList.reset();workOpen.clear();hideTip();rhythm.hide();
   }
-  const nearEnd=list=>list.scrollHeight-list.scrollTop-list.clientHeight<48;
+  const nearEnd=globalThis.CindyReadingPosition.atBottom;
+  const followingTail=list=>followLayout(list)&&globalThis.CindyReadingPosition.canFollow(list);
   function render(){
     const list=$('messages'),switched=shownFor!==chat?.id;
     if(switched){
-      resetMessages();emptyState=null;shownFor=chat?.id;
+      readingPosition.cancel();resetMessages();emptyState=null;shownFor=chat?.id;
     }
     if(!chat?.messages.length&&!chat?.pending){
       const state=[attached(),tab?.url,tab?.title,openShortcut,locale,ready,configured,connectError];
@@ -546,7 +789,7 @@
       emptyState=state;
       $('to-bottom').hidden=true;stuck=true;
       const withPage=attached(),box=el('div','empty'),mark=el('img','empty-mark');mark.alt='';mark.src='icons/mark-48.png';
-      const lead=el('p','empty-lead',withPage?tab.title?.trim()||copy.emptyBody:copy.emptyBodyAny);
+      const lead=el('p','empty-lead',withPage?tab.title?.trim()||copy.emptyBody:pageHint()||copy.emptyBodyAny);
       if(withPage)lead.title=lead.textContent;
       box.append(mark,el('h1',undefined,withPage?copy.emptyTitle:copy.emptyTitleAny),lead);
       if(connectError||(configured&&!ready)){
@@ -555,11 +798,11 @@
         const actions=el('div','connect-card-actions');
         const openBtn=el('button','waiting-action primary',copy.openCindy);openBtn.type='button';openBtn.onclick=()=>chrome.tabs.create({url:'cindy://plugins/my-browser'}).catch(()=>{});
         const retryBtn=el('button','waiting-action',copy.recheckConnection);retryBtn.type='button';
-        retryBtn.onclick=async()=>{retryBtn.disabled=true;retryBtn.textContent=copy.checkingConnection;try{await configure();if(features.includes('webpage-chat-models-v1'))loadModels();setStatus('');}catch(e){connectError=e?.message||'CINDY_DISCONNECTED';setStatus(U.error(connectError,locale),true);render();}finally{if(retryBtn.isConnected){retryBtn.disabled=false;retryBtn.textContent=copy.recheckConnection;}}};
+        retryBtn.onclick=()=>retryConnection(retryBtn);
         actions.append(openBtn,retryBtn);card.append(actions);box.append(card);
       }
       // Suggested questions sit together in one card, like the app's quick starts; the send arrow shows on the one under the pointer.
-      if(withPage){
+      if(withPage&&!connectError&&(!configured||ready)){
         const suggestions=el('div','suggestions');
         copy.suggest[pageKind(tab.url)].forEach((text,i)=>{
           const b=el('button','suggestion');b.type='button';b.disabled=!ready;
@@ -575,18 +818,102 @@
       if(withPage)foot.append(el('p','privacy',copy.privacy));
       if(openShortcut){const [before,after]=copy.shortcutHint.split('{{keys}}'),hint=el('p','shortcut-hint');hint.append(before,el('kbd',undefined,openShortcut),after);foot.append(hint);}
       if(foot.childElementCount)box.append(foot);
-      list.replaceChildren(box);return;
+      list.replaceChildren(box);rhythm.releaseDetached();return;
     }
-    const follow=switched||!!emptyState||(list.hidden?stuck:nearEnd(list));
+    const follow=switched||!!emptyState||followingTail(list);
     emptyState=null;
     const nextStream=messageList.update(chat,{locale,ready,askedOn:copy.askedOn,animate:!switched});
+    rhythm.releaseDetached();
     if(nextStream!==streamNode){
+      progressViews.get(streamNode)?.reveal.cancel();
       clearInterval(elapsedTimer);elapsedNode=null;streamNode=nextStream;
     }
+    if(editor&&!editor.form.isConnected)editor.close(false);
     if(tipFor&&!tipFor.isConnected)hideTip();
+    rhythm.hide();
     if(streamNode)paintStream(follow);
     else if(follow)list.scrollTop=list.scrollHeight;
-    stuck=follow;paintToBottom();
+    stuck=follow;
+    if(switched&&readingPosition.restore(shownFor))stuck=!readingPosition.pending&&nearEnd(list);
+    paintToBottom();
+  }
+
+  let editor=null;
+  function editQuestion(row,button,retry=null){
+    if(!chat||chat.pending||editor)return;
+    cancelDelayedSend();
+    if(chat.queue.length){setStatus(copy.editQueuedFirst,true);return;}
+    const item=chat.messages.findLast(m=>m.role==='user'),available=chat.editAvailability;
+    if(!item||!available||chat.approval){setStatus(copy.editChanged,true);return;}
+    const form=el('form','composer turn-edit'),box=el('textarea'),context=el('div','context');
+    form.dataset.chatCopyExclude='';
+    box.value=retry?.question??item.text;box.maxLength=$('question').maxLength;box.rows=2;box.setAttribute('aria-label',copy.edit);
+    const retained={quotes:[],images:[],tabs:[]};
+    let missing=false;
+    const attach=(kind,i,chip,label)=>{
+      if(retry&&!retry[kind].includes(i))return;
+      retained[kind].push(i);
+      const remove=iconButton(kind==='quotes'?'quote-close':'chip-close','x',label,12);
+      remove.onclick=()=>{
+        retained[kind]=retained[kind].filter(index=>index!==i);
+        hideTip();chip.remove();context.hidden=!context.childElementCount;box.focus();
+      };
+      chip.append(remove);context.append(chip);
+    };
+    item.quotes?.forEach((text,i)=>attach('quotes',i,quoteChip(text),copy.removeQuote));
+    item.shots?.forEach((shot,i)=>{
+      if(!available.images[i]){missing=true;return;}
+      const chip=el('div','chip shot'),preview=el('button','chip-preview'),img=el('img','shot-thumb');
+      const upload=shot.kind==='upload',label=upload?copy.imageLabel:copy.shotLabel;
+      preview.type='button';img.src='data:image/jpeg;base64,'+shot.thumb;img.alt='';
+      preview.append(img,el('span','chip-text',label));preview.onclick=()=>openImageLightbox(img.src,label);
+      chip.append(preview);attach('images',i,chip,upload?copy.removeImage:copy.removeShot);
+    });
+    item.tabs?.forEach((t,i)=>{
+      if(i>=available.tabs){missing=true;return;}
+      const chip=el('div','chip tab');chip.title=t.url;
+      chip.append(icon('window',13),el('span','chip-text',t.title));attach('tabs',i,chip,copy.removeTab);
+    });
+    context.hidden=!context.childElementCount;
+    const actions=el('div','turn-edit-actions'),cancel=el('button','waiting-action',copy.cancelEdit),submit=el('button','waiting-action primary',copy.resendEdit);
+    cancel.type='button';submit.type='submit';actions.append(cancel,submit);
+    form.append(context,box);
+    if(missing)form.append(el('div','turn-edit-hint missing',copy.editMissing));
+    form.append(el('div','turn-edit-hint',copy.editHint),actions);
+    const size=()=>{
+      box.style.height='auto';box.style.height=box.scrollHeight+'px';
+      submit.disabled=!box.value.trim()||box.value.length>box.maxLength||box.readOnly;
+    };
+    const close=focus=>{
+      hideTip();form.remove();row.classList.remove('editing');editor=null;
+      if(focus)button.focus({preventScroll:true});
+    };
+    editor={form,close,cancel,unlock(){box.readOnly=false;cancel.disabled=false;size();}};
+    cancel.onclick=()=>close(true);
+    form.onkeydown=e=>{
+      if(e.isComposing||e.keyCode===229)return;
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel.click();}
+      if(e.target===box&&e.key==='Enter'&&!e.shiftKey){
+        e.preventDefault();e.stopPropagation();if(!e.repeat&&!submit.disabled)form.requestSubmit();
+      }
+    };
+    box.oninput=size;
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(submit.disabled||!form.isConnected)return;
+      if(!ready||chat.changing){setStatus(chat.changing&&!chat.checkingSettings?copy.savingChat:copy.reconnecting,true);return;}
+      if(!guardModel())return;
+      const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
+      flushDraft();
+      if(!send({type:'revise',chatId:chat.id,url:chat.url,count:chat.messages.length,at:item.at,original:item.text,
+        question:box.value.trim(),...retained,...(model?{route:model}:{}),modelName})){setStatus(copy.reconnecting,true);return;}
+      submit.disabled=cancel.disabled=box.readOnly=true;
+      $('messages').scrollTop=$('messages').scrollHeight;
+      $('question').focus({preventScroll:true});
+    };
+    row.classList.add('editing');row.append(form);size();
+    box.focus({preventScroll:true});box.setSelectionRange(box.value.length,box.value.length);
+    form.scrollIntoView({block:'nearest'});
   }
 
   function updateTurnAction(row,user,enabled){
@@ -594,10 +921,10 @@
     if(!actions)return;
     const current=actions.querySelector('.turn-action');
     if(!enabled){current?.remove();return;}
-    if(current)return;
+    if(current){current.disabled=!user&&!ready;return;}
     const button=iconButton('icon-button turn-action',user?'pen':'refresh',user?copy.edit:copy.regenerate,14);
     button.disabled=!user&&!ready;
-    button.onclick=user?()=>{send({type:'edit',chatId:chat.id});$('question').focus();}:()=>ask({regenerate:true});
+    button.onclick=user?()=>editQuestion(row,button):()=>ask({regenerate:true});
     actions.insertBefore(button,actions.querySelector(':scope > :not(.icon-button)'));
   }
 
@@ -609,11 +936,32 @@
         if(quoted.length){const box=el('div','user-quotes');for(const text of quoted){const chip=quoteChip(text);chip.tabIndex=0;box.append(chip);}p.append(box);}
         const pictures=item.shots||(item.shot?[item.shot]:[]);
         if(pictures.length){const box=el('div','user-shots'+(pictures.length>1?' several':''));for(const shot of pictures){const img=el('img','user-shot');const alt=shot.kind==='upload'?copy.withImage:copy.withShot;img.alt=alt;img.title=copy.previewImage;img.src='data:image/jpeg;base64,'+shot.thumb;img.tabIndex=0;img.setAttribute('role','button');img.onclick=()=>openImageLightbox(img.src,alt);img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImageLightbox(img.src,alt);}};box.append(img);}p.append(box);}
-        const body=el('div','user-text',item.text);body.dataset.selectionQuoteBody='';p.append(body);
-        // A long question shows its first ten lines; the rest opens in place.
-        if(item.text.length>600||item.text.split('\n').length>10){
-          body.classList.add('clamped');const more=el('button','show-more');more.type='button';more.setAttribute('aria-label',copy.expandQuestion);more.append(icon('down',12));
-          more.onclick=()=>{body.classList.remove('clamped');more.remove();};p.append(more);
+        const body=el('div','user-text'),content=el('div','user-content');
+        const answer=answeredQuestion(item,chat.messages[index-1]);
+        if(answer){
+          const question=el('div','answered-question',answer.question),choice=el('div','answered-choice');
+          choice.append(icon('check',15),el('span',undefined,answer.answer));
+          content.append(question,choice);
+        }else globalThis.CindyChatView.linkQuestion(content,item.text);
+        body.dataset.selectionQuoteBody='';body.append(content);p.append(body);
+        const more=el('button','show-more');more.type='button';more.hidden=true;more.dataset.chatCopyExclude='';
+        const show=expanded=>{
+          more.setAttribute('aria-expanded',String(expanded));
+          more.replaceChildren(expanded?copy.collapseQuestion:copy.expandQuestion,icon('down',13));
+          body.classList.toggle('clamped',!expanded&&!more.hidden);
+        };
+        show(false);
+        more.onclick=()=>{
+          const list=$('messages'),offset=row.getBoundingClientRect().top-list.getBoundingClientRect().top;
+          const expand=more.getAttribute('aria-expanded')!=='true';
+          show(expand);
+          if(!expand&&offset<0)list.scrollTop+=offset-8;
+          stuck=nearEnd(list);paintToBottom();
+        };
+        p.append(more);measureQuestions.observe(content);
+        if(item.page?.brief){
+          const t=el('div','user-tabs');t.title=item.page.title;
+          t.append(icon('list',12),el('span',undefined,copy.briefKinds[item.page.kind]||copy.briefLabel));p.append(t);
         }
         if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
         const actions=el('div','turn-actions');actions.append(copyButton(item.text));
@@ -627,8 +975,25 @@
         const placeTail=()=>{p.querySelector(':scope > .work-tail')?.remove();const tail=group.open?null:workTail(work);if(tail)group.after(tail);};
         placeTail();group.addEventListener('toggle',placeTail);
         const tick=setInterval(()=>{if(!time.isConnected){clearInterval(tick);return;}time.textContent=elapsed(item);},1000);
-      }else if(work.length)p.append(workGroup(work,{key:'m'+item.at,label:copy.worked.replace('{{duration}}',duration(item.worked||0))}));
+      }else if(hasWorkDetails(work)){
+        const label=Number.isFinite(item.worked)?copy.worked.replace('{{duration}}',duration(item.worked)):copy.workDetails;
+        p.append(workGroup(work,{key:'m'+item.at,label,history:!last}));
+      }else if(work.length===1&&work[0].type==='elapsed'&&!item.running){
+        const line=el('div','work-interval work-duration');
+        line.dataset.chatCopyExclude='';
+        line.append(el('span','work-glyph'),el('span','work-label',copy.worked.replace('{{duration}}',duration(work[0].ms))));
+        p.append(line);
+      }
       if(item.text&&!liveInCindy){const body=markdown(item.text,chat.id+':'+(item.cindyId||item.at||index));body.dataset.selectionQuoteBody='';p.append(body);}
+      if(last&&askedInApp(item)&&!item.failed&&!item.stopped&&!item.running){
+        const section=el('div','question-link'),go=el('button','waiting-action primary',copy.openQuestion);
+        section.dataset.chatCopyExclude='';go.type='button';go.append(icon('external',13));
+        go.onclick=()=>{
+          if(!chat?.canContinue||$('continue').disabled)return;
+          go.disabled=true;$('continue').click();
+        };
+        section.append(go,el('span',undefined,copy.answerSync));p.append(section);
+      }
       if(item.truncated)p.append(el('div','turn-note',copy.truncated));
       // Still being answered in Cindy: it is watched and stopped there.
       if(item.running){const note=el('div','in-cindy-running'+(item.waiting?' needs-user':''),item.waiting?copy.waitingInCindy:copy.inCindyRunning),go=el('button','turn-resume',item.waiting?copy.handleInCindy:copy.inCindyOpen);go.type='button';go.onclick=()=>{go.disabled=true;send({type:'continue',chatId:chat.id});setTimeout(()=>{go.disabled=false;},3000);};note.append(go);p.append(note);}
@@ -636,10 +1001,27 @@
       if(item.inCindy)meta.append(el('span','tag',copy.inCindy));
       if(item.stopped)meta.append(el('span','tag',copy.stopped));
       // A turn that ended partway keeps what it did; the user finishes it rather than asking again.
-      if(item.failed){
+      if(item.failed==='TASK_PERMISSION_EXCEEDED'&&!work.length&&!item.text){
+        const canLower=chat.settings?.full&&features.includes('webpage-chat-settings-v1');
+        const error=el('div','turn-error',!last||canLower?U.error(item.failed,locale):copy.noDispatch);
+        error.setAttribute('role','status');p.append(error);
+        meta.append(el('span','tag failed',copy.notSent));
+        if(last){
+          const action=el('button','turn-resume',canLower?copy.retryAuto:copy.reviewRetry);
+          action.type='button';action.disabled=!ready||chat.changing;
+          action.onclick=()=>{
+            if(canLower){
+              if(send({type:'useAutoForRetry',chatId:chat.id}))action.disabled=true;
+              else setStatus(copy.reconnecting,true);
+            }else $('messages').querySelector('.turn.user .turn-action')?.click();
+          };
+          meta.append(action);
+        }
+      }else if(item.failed){
         meta.append(el('span','tag failed',copy.unfinished));
-        p.append(el('div','turn-error',U.error(item.failed,locale)));
-        if(last){const go=el('button','turn-resume',copy.resume);go.type='button';go.disabled=!ready;go.onclick=()=>{const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'ask',chatId:chat.id,question:copy.resumeAsk,resume:true,...(model?{route:model}:{}),modelName});};meta.append(go);}
+        const error=el('div','turn-error',U.error(item.failed,locale));
+        error.setAttribute('role','status');p.append(error);
+        if(last){const go=el('button','turn-resume',copy.resume);go.type='button';go.disabled=!ready;go.onclick=()=>{if(!guardModel())return;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'ask',chatId:chat.id,question:copy.resumeAsk,resume:true,...(model?{route:model}:{}),modelName});};meta.append(go);}
       }
       if(item.widen&&lastSite(item))meta.append(el('span','tag'+(item.widen==='declined'?' failed':''),(item.widen==='allowed'?copy.widenAllowed:copy.widenDeclined).replace('{{site}}',lastSite(item))));
       // The answer stopped at a site this chat may not use yet: the user decides, once, for this chat.
@@ -654,22 +1036,65 @@
       return p;
   }
   // While scrolled up, a button brings the latest message back; new text does not pull the view down.
-  function paintToBottom(){const list=$('messages');$('to-bottom').hidden=list.hidden||list.scrollHeight-list.scrollTop-list.clientHeight<160;}
+  const jumpLabel=el('span','jump-label');
+  function activeCard(){
+    if(chat?.pending?.waiting)return streamNode?.querySelector('.waiting');
+    if(chat?.approval)return $('messages').querySelector('.approval.card');
+    const last=chat?.messages.at(-1);
+    if(last?.waiting||askedInApp(last))return $('messages').querySelector('.in-cindy-running.needs-user,.question-link');
+    return null;
+  }
+  function insideViewport(node){
+    if(!node?.isConnected||$('messages').hidden)return false;
+    const rect=node.getBoundingClientRect(),bounds=$('messages').getBoundingClientRect();
+    return rect.height>0&&rect.top>=bounds.top-1&&rect.bottom<=bounds.bottom+1;
+  }
+  function paintToBottom(){
+    const list=$('messages'),button=$('to-bottom');
+    if(list.hidden){button.hidden=true;return;}
+    const gap=list.scrollHeight-list.scrollTop-list.clientHeight;
+    if(stuck&&gap<=globalThis.CindyStream.REPIN_AT_BOTTOM_PX)unreadReply=false;
+    const card=activeCard(),target=card?.querySelector('.waiting-actions')||card;
+    const offscreen=target&&!insideViewport(target)&&target.getBoundingClientRect().top>=list.getBoundingClientRect().bottom-2;
+    const question=chat?.pending?.interaction?.kind==='question'||card?.classList.contains('question-link');
+    const label=offscreen?(question?copy.jumpQuestion:copy.jumpApproval):unreadReply?copy.jumpReply:'';
+    if(jumpLabel.textContent!==label){
+      jumpLabel.textContent=label;
+      button.classList.toggle('with-label',!!label);
+      button.title=label||copy.toBottom;button.setAttribute('aria-label',button.title);
+    }
+    button.hidden=!label&&gap<160;
+  }
   new ResizeObserver(()=>{
     const list=$('messages');
     if(list.hidden)return;
-    if(stuck&&!list.querySelector('.empty'))list.scrollTop=list.scrollHeight;
+    resetPrevious();
+    if(readingPosition.resume(shownFor))stuck=nearEnd(list);
+    else if(followLayout(list)&&!list.querySelector('.empty'))list.scrollTop=list.scrollHeight;
     paintToBottom();
   }).observe($('messages'));
-  $('to-bottom').append(icon('arrowDown',15));
-  $('to-bottom').onclick=()=>{const list=$('messages');list.scrollTo({top:list.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});};
-  $('messages').addEventListener('scroll',()=>{const list=$('messages');if(!list.hidden)stuck=nearEnd(list);paintToBottom();},{passive:true});
+  $('to-bottom').append(icon('arrowDown',15),jumpLabel);
+  $('to-bottom').onclick=()=>{
+    const list=$('messages'),card=activeCard();
+    resetPrevious();
+    if(card&&jumpLabel.textContent&&jumpLabel.textContent!==copy.jumpReply){
+      const focus=card.querySelector('.waiting-actions')||card;
+      const top=list.scrollTop+focus.getBoundingClientRect().bottom-list.getBoundingClientRect().bottom+12;
+      list.scrollTo({top,behavior:'instant'});
+      card.tabIndex=-1;card.focus({preventScroll:true});paintToBottom();return;
+    }
+    list.scrollTo({top:list.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+    paintToBottom();
+  };
+  globalThis.CindyReadingPosition.followIntent($('messages'),()=>stuck,follow=>{
+    if(!readingPosition.pending)stuck=follow;
+  },()=>{
+    if(!$('messages').hidden&&!readingPosition.pending)readingPosition.schedule(shownFor);
+    paintToBottom();
+  });
   // Seconds since the question was sent, next to the stage, until the answer starts.
   let elapsedTimer=null,elapsedNode=null;
-  const elapsed=p=>{
-    const s=Math.max(0,Math.floor((Date.now()-(p.started||Date.now()))/1000));
-    return locale==='zh-CN'?(s<60?s+' 秒':Math.floor(s/60)+' 分 '+s%60+' 秒'):s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';
-  };
+  const elapsed=p=>duration(Math.max(0,Date.now()-(p.started||Date.now())));
   function stageLabel(p){
     if(p.stage==='opening-task')return copy.stagePreparing;
     if(p.stage==='reconnecting')return copy.stageReconnecting;
@@ -679,14 +1104,55 @@
     return attached()?copy.thinking:copy.stagePreparing;
   }
   // Seconds or minutes, as the app says how long it worked.
-  function duration(ms){const s=Math.max(1,Math.round(ms/1000));if(locale==='zh-CN')return s<60?s+' 秒':Math.floor(s/60)+' 分 '+(s%60)+' 秒';return s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';}
+  function duration(ms){
+    return Q.formatSessionDuration(ms,locale==='zh-CN'?(_key,{days,hours,minutes})=>
+      (days?days+' 天 ':'')+hours+' 小时 '+minutes+' 分':undefined);
+  }
   // The tool calls behind an answer, like the app's work group: a summary line that opens into one
   // line per step. A group keeps the open state the user gave it while the chat repaints.
   const workOpen=new Map();
   // A run as the app shows a turn's work: a header that folds it, then in order what the agent said and
   // each step on a rail of dots (done, live, failed, not run). Older answers only have plain steps.
-  const LOOKING=new Set(['page','tabs','shot','read','find','search','fetch']);
+  const LOOKING=new Set(['page','tabs','shot','read','find','search','fetch','wait']);
+  const looking=item=>LOOKING.has(item.kind)||(item.kind==='browse'&&item.detail==='status');
+  const hasWorkDetails=items=>items.some(item=>item.type==='step'||item.type==='think');
   const timelineOf=item=>Array.isArray(item?.timeline)&&item.timeline.length?item.timeline:(Array.isArray(item?.steps)?item.steps:[]).map(s=>({type:'step',kind:s.kind,detail:s.detail,status:'done'}));
+  function expandable(node,attribute='data-expanded'){
+    node.tabIndex=0;
+    node.setAttribute('role','button');
+    node.setAttribute('aria-expanded','false');
+    const toggle=e=>{
+      e.stopPropagation();
+      const open=node.getAttribute('aria-expanded')!=='true';
+      node.setAttribute('aria-expanded',String(open));
+      if(attribute==='class')node.classList.toggle('expanded',open);
+      else node.toggleAttribute(attribute,open);
+    };
+    node.onclick=e=>{if(!window.getSelection()?.toString())toggle(e);};
+    node.onkeydown=e=>{
+      if(!e.repeat&&(e.key==='Enter'||e.key===' ')){e.preventDefault();toggle(e);}
+    };
+  }
+  function workLabel(item,label){
+    const text=el('span',label?'work-text':'work-detail',label||item.detail);
+    if(item.kind!=='read'&&item.kind!=='edit')return text;
+    const match=/(?:^|\s)([^\s/\\]+\.[a-zA-Z0-9]{1,12})(?::\d+(?:-\d+)?)?$/.exec(text.textContent);
+    if(!match)return text;
+    const name=match[0].trim(),file=el('span','work-file');
+    file.append(icon('file',13),el('span',undefined,name));
+    text.replaceChildren(text.textContent.slice(0,-name.length),file);
+    return text;
+  }
+  const toolErrorCopy={INVALID_ARGS:'invalidToolInput',INVALID_PARAMS:'invalidToolInput',PERMISSION_DENIED:'toolDenied',TIMEOUT:'toolTimeout',TASK_BUSY:'toolBusy',REQUEST_CANCELLED:'toolCancelled',MODEL_UNAVAILABLE:'modelUnavailable'};
+  function visibleStepError(item){
+    const code=item.error;
+    if(!code)return copy.stepFailed;
+    if(item.kind==='close'&&code==='USER_WINDOW')return copy.keptTab;
+    if(Object.hasOwn(copy.stepErrors,code))return copy.stepErrors[code];
+    if(Object.hasOwn(toolErrorCopy,code))return copy[toolErrorCopy[code]];
+    const said=code.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,'');
+    return locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?copy.stepFailed:said;
+  }
   function workItem(item){
     if(item.type==='text'){const note=el('li','work-note');note.append(markdown(item.text));return note;}
     if(item.type==='more')return el('li','work-more',copy.moreSteps.replace('{{n}}',item.count));
@@ -694,45 +1160,150 @@
       const row=el('li','work-step work-think');row.dataset.status='done';
       row.append(el('span','work-verb',item.ms>=1000?copy.thought.replace('{{duration}}',duration(item.ms)):copy.thoughtBrief));
       // The engine's own summary of its thinking, as the app shows it: two lines, click to expand in place.
-      if(item.text){const said=el('div','work-think-text expandable',item.text);said.title=item.text;said.onclick=e=>{e.stopPropagation();said.classList.toggle('expanded');};row.append(said);}
+      if(item.text){const said=el('div','work-think-text expandable',item.text);said.title=item.text;expandable(said,'class');row.append(said);}
       return row;
     }
     const row=el('li','work-step'),status=item.status||'done';row.dataset.status=status;row.dataset.kind=item.kind;
     if(item.empty===true&&status==='done')row.dataset.empty='1';
-    const shownLabel=typeof item.label==='string'&&item.label.trim()?item.label.trim():'';
+    const manage=item.kind==='tool'&&(item.detail==='manage_user_questions'||item.detail==='manage user questions'&&/\bcindy_helper\b/.test(item.label||''));
+    const shownLabel=questionStep(item)?copy.asyncQuestion:manage?copy.manageQuestions:typeof item.label==='string'&&item.label.trim()?item.label.trim():'';
     row.title=shownLabel||item.detail||'';
     row.setAttribute('aria-label',shownLabel?[shownLabel,copy.stepStates[status]].filter(Boolean).join(' · '):[copy.verbs[item.kind]||copy.verbs.tool,item.detail,copy.stepStates[status]].filter(Boolean).join(' · '));
     const line=el('span','work-line');
     if(shownLabel){
-      line.append(el('span','work-text',shownLabel));
+      line.append(workLabel(item,shownLabel));
     }else{
       line.append(el('span','work-verb',copy.verbs[item.kind]||copy.verbs.tool));
-      if(item.detail)line.append(el('span','work-detail',item.detail));
+      if(item.detail)line.append(workLabel(item,''));
     }
     if(item.times>1)line.append(el('span','work-times','×'+item.times));
     row.append(line);
     // The reason in a person's words: Cindy's code prefix goes, the whole text expands on click.
-    const hasError=(status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED')&&item.error;
-    if(hasError){const known=item.kind==='close'&&item.error==='USER_WINDOW'?copy.keptTab:Object.hasOwn(copy.stepErrors,item.error)?copy.stepErrors[item.error]:'',said=item.error.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,''),reason=el('div','work-error',known||(locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?copy.stepFailed:said));if(!known)reason.title=item.error;row.append(reason);}
+    const hasError=status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED';
+    if(hasError){
+      const reason=el('div','work-error',visibleStepError(item));
+      if(item.error&&!Object.hasOwn(copy.stepErrors,item.error)&&!Object.hasOwn(toolErrorCopy,item.error))reason.title=item.error;
+      row.append(reason);
+    }
     if(status==='waiting')row.append(el('div','work-held',copy.stepStates.waiting));
     // It may or may not have happened on the page: said plainly rather than shown as done.
     if(status==='unknown')row.append(el('div','work-unknown',copy.stepStates.unknown));
-    if(shownLabel||item.detail||hasError){row.dataset.expandable='1';row.onclick=e=>{if(window.getSelection?.().toString())return;e.stopPropagation();row.toggleAttribute('data-expanded');};}
+    if(shownLabel||item.detail||hasError){
+      row.dataset.expandable='1';expandable(row);
+      const info=[item.empty&&copy.noResults,Number.isFinite(item.ms)&&status!=='running'&&(item.ms<1000?item.ms+' ms':duration(item.ms))].filter(Boolean);
+      if(info.length){
+        row.append(el('div','work-info',info.join(' · ')));
+        row.title=[row.title,...info].join(' · ');
+      }
+      const reason=row.querySelector('.work-error')?.textContent;
+      if(info.length||reason)row.setAttribute('aria-description',[reason,...info].filter(Boolean).join(' · '));
+    }
     return row;
   }
   // The same finished step repeated (a page read again, another wait) shows once with a count, as the app does.
   const sameStep=(a,b,tail)=>a?.type==='step'&&b?.type==='step'&&a.kind===b.kind&&a.detail===b.detail&&(a.label||'')===(b.label||'')&&!!a.empty===!!b.empty&&a.status===b.status&&
     (a.status==='done'||tail&&a.status==='running'&&a.kind==='page');
-  function compact(items,tail){const out=[];for(const item of items){const last=out.at(-1);if(sameStep(last,item,tail))last.times=(last.times||1)+1;else out.push({...item});}return out;}
-  function workList(items,tail=false){const list=el('ol','work-steps');for(const item of compact(items,tail))list.append(workItem(item));return list;}
-  function workGroup(items,{key,label,live=false,time=null,receipt=null}){
+  function compact(items,tail){
+    const out=[];
+    for(const item of items){
+      const last=out.at(-1);
+      if(!sameStep(last,item,tail)){out.push({...item});continue;}
+      last.times=(last.times||1)+1;
+      if(Number.isFinite(last.ms)&&Number.isFinite(item.ms))last.ms+=item.ms;
+      else delete last.ms;
+    }
+    return out;
+  }
+  const workSnapshots=new WeakMap();
+  const sameWorkItem=(a,b)=>a?.type===b.type&&a.kind===b.kind&&a.detail===b.detail&&a.text===b.text&&a.label===b.label;
+  function workList(items,tail=false,list=el('ol','work-steps')){
+    const rows=compact(items,tail);
+    if(tail&&rows.length){
+      const offset=Array.from(list.children).findIndex(node=>sameWorkItem(workSnapshots.get(node),rows[0]));
+      for(let i=0;i<offset;i++)list.firstElementChild.remove();
+    }
+    for(const [index,item] of rows.entries()){
+      const old=list.children[index],before=workSnapshots.get(old);
+      if(sameSnapshot(before,item))continue;
+      const row=workItem(item);
+      workSnapshots.set(row,item);
+      if(!old){list.append(row);continue;}
+      const same=sameWorkItem(before,item);
+      const target=same&&(row.matches('[aria-expanded]')?row:row.querySelector('[aria-expanded]'));
+      const focused=old.contains(document.activeElement);
+      if(target&&old.matches('[aria-expanded=true],:has([aria-expanded=true])')){
+        target.setAttribute('aria-expanded','true');
+        if(target===row)target.dataset.expanded='';
+        else target.classList.add('expanded');
+      }
+      old.replaceWith(row);
+      if(focused&&target)target.focus({preventScroll:true});
+    }
+    while(list.children.length>rows.length)list.lastElementChild.remove();
+    return list;
+  }
+  function recordedWork(items,key){
+    const list=el('ol','work-steps work-phases');
+    const title=ms=>copy.worked.replace('{{duration}}',duration(ms));
+    for(let i=0;i<items.length;){
+      const item=items[i];
+      if(item.beforeMs){
+        const span=el('li','work-interval');
+        span.append(el('span','work-glyph'),el('span','work-label',title(item.beforeMs)));
+        list.append(span);
+      }
+      if(!item.phaseMs){
+        const row=workItem(item);
+        workSnapshots.set(row,item);
+        list.append(row);i++;continue;
+      }
+      const start=i++,id=key+':'+start;
+      while(i<items.length&&items[i].type!=='text'&&!items[i].phaseMs)i++;
+      const entries=items.slice(start,i);
+      const row=el('li','work-phase'),section=el('details'),toggle=el('summary'),arrow=el('span','work-chevron');
+      row.dataset.start=String(start);
+      row.dataset.end=String(i);
+      arrow.append(icon('down',12));
+      toggle.append(el('span','work-glyph'),el('span','work-label',title(item.phaseMs)),arrow);
+      const ensure=()=>{if(!toggle.nextElementSibling)section.append(workList(entries));};
+      toggle.onclick=()=>{
+        workOpen.set(id,!section.open);
+        if(!section.open)ensure();
+      };
+      section.append(toggle);
+      section.open=workOpen.get(id)??entries.some(s=>s.status==='failed'||s.status==='waiting');
+      if(section.open)ensure();
+      section.ontoggle=()=>{
+        if(section.open)ensure();
+        if(!section.isConnected||readingPosition.pending)return;
+        readingPosition.schedule(shownFor,true);paintToBottom();
+      };
+      row.append(section);list.append(row);
+    }
+    return list;
+  }
+  function workGroup(items,{key,label,live=false,time=null,receipt=null,history=false}){
     const box=el('details','work'+(live?' live':''));box.open=workOpen.has(key)?workOpen.get(key):false;
     const summary=el('summary'),chevron=el('span','work-chevron');chevron.append(icon('down',12));
+    const showDetails=()=>{
+      if(!box.querySelector(':scope > .work-body'))updateWorkItems(box,workSnapshots.get(box),true);
+    };
     summary.addEventListener('click',event=>{
       if(summary.getAttribute('aria-disabled')==='true')return event.preventDefault();
+      if(!box.open)showDetails();
       workOpen.set(key,!box.open);
     });
-    summary.append(el('span','work-glyph'),el('span','work-label',label));
+    box.addEventListener('toggle',()=>{
+      if(box.open)showDetails();
+      const list=$('messages');
+      if(!box.isConnected||list.hidden||readingPosition.pending)return;
+      stuck=nearEnd(list);
+      readingPosition.schedule(shownFor,true);
+      paintToBottom();
+    });
+    const title=el('span','work-label',[label,rhythm.exploration(items)].filter(Boolean).join(' · '));
+    if(title.textContent!==label)title.title=title.textContent;
+    summary.append(el('span','work-glyph'),title);
     if(time){
       const note=el('span','activity-note');
       note.hidden=true;
@@ -743,42 +1314,89 @@
     }
     summary.append(chevron);
     box.append(summary);
-    updateWorkItems(box,items);
+    box.dataset.workKey=key;
+    updateWorkItems(box,items,box.open,history&&!box.open);
     return box;
   }
-  function updateWorkItems(box,items,draw=true){
+  const rhythm=globalThis.CindyWorkRhythm.create({el,words:()=>copy,locale:()=>locale,looking,reveal:revealPhase});
+  function revealPhase(box,items,phase){
+    workOpen.set(box.dataset.workKey,true);
+    box.open=true;
+    if(!box.querySelector(':scope > .work-body'))updateWorkItems(box,items);
+    const target=phase.failed??phase.start;
+    const group=[...box.querySelectorAll('.work-phase')].find(row=>Number(row.dataset.start)<=target&&target<Number(row.dataset.end));
+    if(group&&!group.firstElementChild.open)group.querySelector('summary').click();
+    const rows=group?group.querySelectorAll(':scope > details > .work-steps > li'):box.querySelectorAll(':scope > .work-body > .work-steps > li');
+    let at=group?Number(group.dataset.start):0;
+    for(const row of rows){
+      if(row.classList.contains('work-interval'))continue;
+      if(row.classList.contains('work-phase')){at=Number(row.dataset.end);continue;}
+      const item=workSnapshots.get(row);
+      at+=item?.times||1;
+      if(at<=target)continue;
+      if(phase.failed!=null&&row.hasAttribute('data-expandable')){
+        row.dataset.expanded='';
+        row.setAttribute('aria-expanded','true');
+      }
+      if(!row.hasAttribute('tabindex'))row.tabIndex=-1;
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'nearest'});
+      return;
+    }
+  }
+  function updateWorkItems(box,items,draw=true,defer=false){
+    workSnapshots.set(box,items);
     const summary=box.querySelector('summary');
-    const hasSteps=items.some(item=>item.type==='step'||item.type==='think');
+    const hasSteps=hasWorkDetails(items);
     summary.tabIndex=hasSteps?0:-1;
     summary.setAttribute('aria-disabled',String(!hasSteps));
     summary.querySelector('.work-chevron').hidden=!hasSteps;
-    box.querySelector(':scope > .work-body')?.remove();
+    rhythm.paint(box,items,defer);
+    const body=box.querySelector(':scope > .work-body');
+    if(!hasSteps||!draw)body?.remove();
     if(hasSteps&&draw){
-      const failed=items.filter(item=>item.status==='failed').length;
-      const looked=items.filter(item=>item.type==='step'&&LOOKING.has(item.kind)).length,acted=items.filter(item=>item.type==='step'&&!LOOKING.has(item.kind)).length;
-      const parts=[copy.workOverview.replace('{{n}}',items.filter(item=>item.type==='step').length+items.filter(item=>item.type==='more').reduce((n,item)=>n+item.count,0))];
-      if(looked)parts.push(copy.workLooked.replace('{{n}}',looked));if(acted)parts.push(copy.workActed.replace('{{n}}',acted));
-      // As in the app, what went wrong is the part of the overview that stands out.
-      const overview=el('div','work-overview',parts.join(' · '));if(failed)overview.append(' · ',el('span','work-overview-failed',copy.workFailed.replace('{{n}}',failed)));
-      const body=el('div','work-body');body.append(overview,workList(items));box.append(body);
+      const overview=rhythm.overview(box,items);
+      const timed=!box.classList.contains('live')&&items.some(item=>item.phaseMs||item.beforeMs);
+      if(body){
+        const focused=body.firstElementChild.contains(document.activeElement);
+        body.firstElementChild.replaceWith(overview);
+        if(timed)body.lastElementChild.replaceWith(recordedWork(items,box.dataset.workKey));
+        else workList(items,false,body.lastElementChild);
+        if(focused)overview.querySelector('button')?.focus({preventScroll:true});
+      }else{
+        const content=el('div','work-body');
+        content.append(overview,timed?recordedWork(items,box.dataset.workKey):workList(items));
+        box.append(content);
+      }
+      overview.hidden=!items.some(item=>item.type==='step'||item.type==='more')||
+        timed&&items.filter(item=>item.type==='step').length===1&&!items.some(item=>item.status==='failed');
     }
   }
   // While the run goes on, its latest narration and the last few steps after it stay in view below the
   // folded group, as in the app; the text being written right now is shown as the answer, not here.
   // An engine that rarely narrates (Agy) still says what it is thinking about: its latest summary leads.
-  function workTail(list){
+  function workTail(list,previous){
     const from=list.findLastIndex(item=>item.type==='text'||item.type==='think'&&item.text);
-    const note=from>=0?list[from]:null,after=list.slice(from+1).filter(item=>item.type!=='text'&&!(item.type==='think'&&item.text)).slice(-3);
+    const latest=from>=0?list[from]:null;
+    const note=latest?.type==='text'?{type:'text',text:narration(list,from+1).text}:latest;
+    const after=list.slice(from+1).filter(item=>item.type!=='text'&&!(item.type==='think'&&item.text)).slice(-3);
     if(!note&&!after.length)return null;
-    const tail=el('div','work-tail');
-    if(note?.type==='think'){const n=el('div','work-note work-note-think expandable',note.text);n.title=note.text;n.onclick=()=>n.classList.toggle('expanded');tail.append(n);}
-    else if(note){const n=el('div','work-note');n.append(markdown(note.text));tail.append(n);}
-    if(after.length)tail.append(workList(after,true));
+    const tail=previous||el('div','work-tail');
+    const oldNote=tail.querySelector(':scope > .work-note'),steps=tail.querySelector(':scope > .work-steps');
+    if(workSnapshots.get(tail)?.text!==note?.text||workSnapshots.get(tail)?.type!==note?.type){
+      oldNote?.remove();
+      workSnapshots.set(tail,note);
+      if(note?.type==='think'){const n=el('div','work-note work-note-think expandable',note.text);n.title=note.text;expandable(n,'class');tail.prepend(n);}
+      else if(note){const n=el('div','work-note');n.append(markdown(note.text));tail.prepend(n);}
+    }
+    if(!after.length)steps?.remove();
+    else if(steps)workList(after,true,steps);
+    else tail.append(workList(after,true));
     return tail;
   }
   // What the run waits for, answered here like the app's confirmation card. Deny and answers take
   // effect at once; Allow is confirmed once more in Cindy's own window, so a page cannot approve.
-  function waitingCard(p){
+  function waitingCard(p,view){
     const it=p.interaction,box=el('div','waiting card');box.setAttribute('role','group');
     const busy=!!p.answering,done=p.answered===it.ref;
     const title=it.kind==='permission'?(copy.askTitle[it.action]||copy.askTitle.tool).replace('{{tool}}',it.tool||''):it.kind==='question'?copy.questionTitle:it.kind==='plan'?copy.planTitle:(it.title||copy.waitingUser);
@@ -788,42 +1406,15 @@
     if(it.kind==='plan'){box.append(el('pre','waiting-preview',it.plan));if(it.truncated)box.append(el('div','waiting-subject',copy.planCut));}
     const actions=el('div','waiting-actions');
     const button=(label,cls,run)=>{const b=el('button',cls,label);b.type='button';b.disabled=busy||done;b.onclick=run;return b;};
-    const answer=value=>{allowing=value.decision==='allow'?it.ref:null;send({type:'answer',chatId:chat.id,ref:it.ref,answer:value});};
+    const answer=value=>{
+      allowing=value.decision==='allow'?it.ref:null;
+      const posted=send({type:'answer',chatId:chat.id,ref:it.ref,answer:value});
+      if(!posted)setStatus(copy.reconnecting,true);
+      return posted;
+    };
     const openInCindy=()=>{setStatus(copy.opening);send({type:'continue',chatId:chat.id});};
     if(it.kind==='question'){
-      const picks=it.questions.map(()=>new Set()),texts=it.questions.map(()=>'');
-      const numbered=it.questions.length===1&&it.questions[0].options.length<=9;
-      const submit=button(copy.submitAnswer,'waiting-action primary',()=>answer({kind:'question',answers:it.questions.map((q,i)=>({choices:[...picks[i]],...(texts[i].trim()?{text:texts[i].trim()}:{})}))}));
-      const ready=()=>{submit.disabled=busy||done||it.questions.some((q,i)=>!picks[i].size&&!texts[i].trim());};
-      it.questions.forEach((q,i)=>{
-        const part=el('div','waiting-question');
-        if(q.header)part.append(el('div','waiting-subject',q.header));
-        part.append(el('div','waiting-ask',q.question));
-        const options=el('div','waiting-options');options.setAttribute('role',q.multiSelect?'group':'radiogroup');
-        const own=el('input','waiting-input');own.type='text';own.placeholder=copy.answerPlaceholder;own.setAttribute('aria-label',copy.answerPlaceholder);own.disabled=busy||done;
-        for(const o of q.options){
-          const b=el('button','waiting-option');b.type='button';b.disabled=busy||done;if(o.description)b.title=o.description;b.dataset.label=o.label;
-          // One question numbers its options, as in the app: the number keys pick them.
-          if(numbered){const n=String(options.childElementCount+1),k=el('kbd','waiting-num',n);k.setAttribute('aria-hidden','true');b.dataset.num=n;b.setAttribute('aria-keyshortcuts',n);b.append(k);}
-          b.append(el('span','waiting-option-label',o.label));b.setAttribute('aria-label',o.label);
-          b.setAttribute('role',q.multiSelect?'checkbox':'radio');b.setAttribute('aria-checked','false');
-          b.onclick=()=>{
-            const had=picks[i].has(o.label);
-            // One choice: picking an option replaces any written answer, and the other way round.
-            if(!q.multiSelect){picks[i].clear();own.value='';texts[i]='';picks[i].add(o.label);}
-            else if(had)picks[i].delete(o.label);else picks[i].add(o.label);
-            for(const x of options.children){const on=picks[i].has(x.dataset.label);x.classList.toggle('on',on);x.setAttribute('aria-checked',String(on));}
-            ready();
-          };
-          options.append(b);
-        }
-        own.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229&&!submit.disabled){e.preventDefault();e.stopPropagation();submit.click();}};
-        own.oninput=()=>{texts[i]=own.value;if(!q.multiSelect&&own.value.trim()){picks[i].clear();for(const x of options.children){x.classList.remove('on');x.setAttribute('aria-checked','false');}}ready();};
-        part.append(options,own);box.append(part);
-      });
-      submit.dataset.act='submit';submit.setAttribute('aria-label',copy.submitAnswer);submit.setAttribute('aria-keyshortcuts','Enter');
-      {const k=el('kbd','waiting-kbd','Enter');k.setAttribute('aria-hidden','true');submit.replaceChildren(el('span','waiting-label',copy.submitAnswer),k);}
-      ready();actions.append(submit);
+      globalThis.CindyQuestionCard.mount({view,it,box,actions,copy,el,icon,button,answer,locked:busy||done});
     }else if(it.kind==='permission'||it.kind==='plan'){
       // Like the app's confirmation card: Esc denies and Enter allows once, with the keys shown.
       const keyed=(b,act,key)=>{const label=b.textContent,k=el('kbd','waiting-kbd',key);k.setAttribute('aria-hidden','true');b.dataset.act=act;b.setAttribute('aria-label',label);b.setAttribute('aria-keyshortcuts',key==='Esc'?'Escape':key);b.replaceChildren(el('span','waiting-label',label),k);return b;};
@@ -842,7 +1433,7 @@
     const named=copy.unnamed?.[a.label]??a.label,step=(copy.approveKinds[a.kind]||'')+(named?' “'+named+'”':'');
     box.append(el('div','waiting-subject',[step,a.site].filter(Boolean).join(' · ')),el('div','waiting-ask',copy.approveHint));
     const actions=el('div','waiting-actions');
-    const decide=(decision,b)=>{b.disabled=true;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'approval',chatId:chat.id,id:a.id,decision,question:copy.approvedAsk.replace('{{step}}',step.trim()),...(model?{route:model}:{}),modelName});};
+    const decide=(decision,b)=>{if(decision==='allow'&&!guardModel())return;b.disabled=true;const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';send({type:'approval',chatId:chat.id,id:a.id,decision,question:copy.approvedAsk.replace('{{step}}',step.trim()),...(model?{route:model}:{}),modelName});};
     const deny=el('button','waiting-action',copy.approveDeny);deny.type='button';deny.dataset.act='deny';deny.onclick=()=>decide('deny',deny);
     {const k=el('kbd','waiting-kbd','Esc');k.setAttribute('aria-hidden','true');deny.setAttribute('aria-label',copy.approveDeny);deny.setAttribute('aria-keyshortcuts','Escape');deny.replaceChildren(el('span','waiting-label',copy.approveDeny),k);}
     // Allow waits a moment after the card appears, so a click meant for something else, as a newer
@@ -882,11 +1473,17 @@
     if(items.some(item=>item.type==='step'))return 'awaitingReply';
     return p.opened?'reading':'stage';
   }
-  function paintActivity({work,receipt,items},p){
+  function paintActivity({work,receipt,items,answerAt,writing},p){
     const label=work.querySelector('.work-label'),note=work.querySelector('.activity-note');
     const phase=activityPhase(p,items);
-    const text=phase==='stage'?stageLabel(p):copy[phase];
-    const state=phase==='confirm'?'waiting':phase;
+    const hint=phase==='stage'?stageLabel(p):copy[phase];
+    const answering=writing&&answerAt!=null&&!p.stopping&&!p.waiting;
+    const active=phase==='stage'?items.length>0&&['accepted','model','generating'].includes(p.stage):
+      !['stopping','confirm'].includes(phase)&&!(phase==='reading'&&p.opened);
+    const text=answering?copy.worked.replace('{{duration}}',duration(Math.max(0,answerAt-p.started))):active?copy.working:hint;
+    const state=answering?'answer':phase==='confirm'?'waiting':phase;
+    work.hidden=writing&&!p.waiting&&!p.stopping&&!hasWorkDetails(items);
+    work.querySelector('.elapsed').hidden=answering;
     const detail=phase==='reading'&&p.opened?(p.opened===1?copy.openedOne:copy.openedPages.replace('{{n}}',p.opened)):'';
     const acked=['model','accepted','generating'].includes(p.stage);
     if(acked&&!receipt.childElementCount){
@@ -894,7 +1491,10 @@
     }
     receipt.hidden=!acked||items.length>0||!!p.text||!!detail;
     if(work.dataset.state!==state)work.dataset.state=state;
-    if(label.textContent!==text){label.textContent=text;label.title=text;}
+    const exploration=active||answering?rhythm.exploration(items):'';
+    const caption=exploration?text+' · '+exploration:text;
+    if(label.textContent!==caption)label.textContent=caption;
+    if(label.title!==hint)label.title=hint;
     if(note.textContent!==detail){note.textContent=detail;note.hidden=!detail;}
   }
   const progressViews=new WeakMap();
@@ -906,19 +1506,26 @@
     const receipt=el('span','activity-receipt');
     receipt.hidden=true;receipt.dataset.chatCopyExclude='';
     const work=workGroup([],{key:'p'+p.id,label:'',live:true,time,receipt});
-    const current={work,time,body,receipt,items:[],tail:null,card:null,waitKey:'',writing:false};
-    work.addEventListener('toggle',()=>{
-      if(work.open&&!work.querySelector('.work-body'))updateWorkItems(work,current.items);
-      refreshTail(current);
+    const options=markdownOptions(chat.id+':live:'+p.id);
+    const reveal=globalThis.CindyStream.createReveal(body,(text,decorateStream)=>{
+      if(!body.isConnected)return;
+      const list=$('messages'),follow=followingTail(list);
+      if(text)globalThis.CindyMarkdown.update(body,text,{...options,decorateStream});
+      else{body.classList.remove('md','md-live');body.replaceChildren();}
+      if(follow&&!list.hidden)list.scrollTop=list.scrollHeight;
+      paintToBottom();
     });
+    const current={work,time,body,receipt,reveal,items:[],tail:null,card:null,waitKey:'',writing:false,preview:'',previewAt:null,answerAt:null};
+    work.addEventListener('toggle',()=>refreshTail(current));
     streamNode.replaceChildren(work,body);
     progressViews.set(streamNode,current);
     return current;
   }
   function refreshTail(view){
-    view.tail?.remove();
-    view.tail=view.work.open||view.writing?null:workTail(view.items);
-    if(view.tail)view.work.after(view.tail);
+    const next=view.work.open||view.writing?null:workTail(view.items,view.tail);
+    if(next===view.tail)return;
+    view.tail?.remove();view.tail=next;
+    if(next)view.work.after(next);
   }
   function paintWaiting(view,p){
     const answerable=!!(p.interaction&&features.includes('learning-answer-v1')&&features.includes('webpage-chat-answer-v1'));
@@ -926,20 +1533,62 @@
     if(view.waitKey===key)return;
     view.waitKey=key;
     view.card?.remove();view.card=null;
+    if(!p.waiting||p.interaction?.kind!=='question')view.response=null;
     if(!p.waiting)return;
-    const card=answerable?waitingCard(p):waitingNote(view.items.filter(item=>item.type==='step'));
+    const card=answerable?waitingCard(p,view):waitingNote(view.items.filter(item=>item.type==='step'));
     view.card=card;
     view.body.before(card);
-    if(answerable&&p.interaction.kind==='question'){
+    if(answerable&&p.interaction.kind==='question'&&stuck&&!questionNav.isOpen()){
       const active=document.activeElement,box=$('question'),idle=!active||active===document.body;
       if(focusedAsk!==p.interaction.ref?idle||(active===box&&!box.value):idle){focusedAsk=p.interaction.ref;card.tabIndex=-1;card.focus({preventScroll:true});}
     }
   }
+  function projectSpeech(view,p,all){
+    let text=p.text||'';
+    const last=all.at(-1);
+    if(!text&&!p.waiting&&!p.stopping&&p.stage==='model'&&view.preview&&sameSnapshot(view.timeline,all))text=view.preview;
+    if(last?.type==='text'&&(text||!p.waiting&&!p.stopping)){
+      const tail=narration(all,all.length,text);
+      if(!text&&last.text.length>=599&&view.preview.startsWith(tail.text.slice(0,-2)))tail.text=view.preview;
+      return {items:all.slice(0,tail.start),text:tail.text};
+    }
+    if(!text)return {items:all,text};
+    if(last?.type==='step'){
+      const previous=all.findLastIndex(item=>item.type==='text');
+      if(previous>=0){
+        const latest=all[previous].text.trim();
+        if(latest===text.trim()||latest.length>=599&&text.trim().startsWith(latest.slice(0,598))||
+          narration(all,previous+1).text===text.trim())return {items:all,text:''};
+      }
+    }
+    return {items:all,text};
+  }
   function paintStream(follow){
-    const p=chat?.pending;if(!streamNode||!p)return;const list=$('messages'),atEnd=follow??(list.hidden?stuck:nearEnd(list));
-    const all=timelineOf(p),items=p.text&&all.at(-1)?.type==='text'?all.slice(0,-1):all;
-    const view=progressView(p),{work,time,body}=view;
-    const changed=!sameSnapshot(view.items,items),writing=!!p.text&&activityPhase(p,items)==='writing';
+    const p=chat?.pending;if(!streamNode||!p)return;const list=$('messages'),atEnd=follow??followingTail(list);
+    const all=timelineOf(p),view=progressView(p),{work,time,body}=view;
+    const {items:spoken,text}=projectSpeech(view,p,all);
+    const count=text||p.waiting?0:globalThis.CindyLearning.workLeadSize(spoken);
+    const lead=count?spoken.slice(0,count).map(item=>item.text).join('\n\n'):'';
+    if(view.lead!==lead){
+      view.lead=lead;view.leadNode?.remove();
+      view.leadNode=lead?markdown(lead,chat.id+':lead:'+p.id):null;
+      if(view.leadNode){
+        view.leadNode.classList.add('work-lead');
+        view.leadNode.dataset.selectionQuoteBody='';
+        work.before(view.leadNode);
+      }
+    }
+    const items=count?spoken.slice(count):spoken,changed=!sameSnapshot(view.items,items);
+    const writing=!!text;
+    if(!writing){
+      view.previewAt=view.answerAt=null;
+    }else if(!view.preview||!text.startsWith(view.preview)){
+      view.previewAt=Date.now();view.answerAt=null;
+    }else if(text.length>view.preview.length&&!items.some(item=>item.status==='running')){
+      view.answerAt=view.previewAt;
+    }
+    view.preview=text;
+    view.timeline=all;
     if(changed){
       view.items=items;
       updateWorkItems(work,items,work.open);
@@ -950,30 +1599,37 @@
     }
     paintActivity(view,p);
     paintWaiting(view,p);
-    if(p.text)globalThis.CindyMarkdown.update(body,p.text,markdownOptions(chat.id+':live:'+p.id));
-    else if(body.childNodes.length){body.classList.remove('md','md-live');body.replaceChildren();}
-    if(time!==elapsedNode){
+    view.reveal.update(text);
+    if(time!==elapsedNode||view.started!==p.started){
+      view.started=p.started;
       clearInterval(elapsedTimer);elapsedNode=time;
       const id=p.id;
       const updateClock=()=>{
+        if(time.hidden)return;
         const label=elapsed(chat.pending);
         if(time.textContent!==label)time.textContent=label;
-        const hidden=Date.now()-chat.pending.started<1000;
-        if(time.hidden!==hidden)time.hidden=hidden;
       };
       updateClock();
       elapsedTimer=setInterval(()=>{
         if(!time.isConnected||chat?.pending?.id!==id){clearInterval(elapsedTimer);return;}
         if(document.hidden||list.hidden)return;
         updateClock();
-      },1000);
+      },500);
     }
     if(atEnd)list.scrollTop=list.scrollHeight;
     paintToBottom();
   }
+  const connectionBar=el('div','connection-bar'),connectionTitle=el('span'),recheck=el('button','waiting-action');
+  connectionBar.hidden=true;recheck.type='button';recheck.onclick=()=>retryConnection(recheck);
+  connectionBar.append(connectionTitle,recheck);$('status').before(connectionBar);
   function controls(){
     const busy=!!chat?.pending,text=$('question').value.trim(),full=busy&&(chat?.queue?.length||0)>=5;
-    $('stop').hidden=!busy;$('stop').disabled=!!chat?.pending?.stopping;$('send').hidden=busy&&!text;$('send').disabled=!chat||!ready||!text||full;
+    connectionBar.hidden=!connectError||!chat?.messages.length;
+    if(!connectionBar.hidden){
+      connectionTitle.textContent=copy.connectGuideTitle;
+      if(!recheck.disabled)recheck.textContent=copy.recheckConnection;
+    }
+    $('stop').hidden=!busy;$('stop').disabled=!!chat?.pending?.stopping;$('send').hidden=busy&&!text;$('send').disabled=!chat||(!ready&&!canPrepareSend())||!text||full||!!delayedSend||!modelWarning.hidden;
     if($('send').dataset.glyph!==(busy?'clock':'up')){$('send').dataset.glyph=busy?'clock':'up';$('send').replaceChildren(busy?icon('clock',15,2):icon('up',15,2.25));$('send').title=busy?copy.queueSend:copy.send;$('send').setAttribute('aria-label',$('send').title);}
     $('attach').disabled=!chat||!ready;
     $('new-chat').hidden=!chat?.messages.length&&!busy;$('continue').hidden=!chat?.canContinue;
@@ -982,7 +1638,8 @@
 
   // ---- Asking ----
   function ask({question,regenerate=false,keepDraft=false}={}){
-    if(!chat||!ready||(chat.pending&&regenerate))return false;
+    if(!chat||chat.changing||!ready||(chat.pending&&regenerate))return false;
+    if(deferForModel(()=>ask({question,regenerate,keepDraft})))return false;
     const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
     const chatId=chat.id,go=()=>{
       const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(model?{route:model}:{}),modelName});
@@ -992,34 +1649,50 @@
     };
     // A picture still being prepared goes with this question, to the chat it was asked in. If the
     // picture cannot be made, the question is not sent without it: it comes back to the box.
-    const imageWork=imageJobs.get(chatId)?.work;
+    const job=imageJobs.get(chatId);
+    const imageWork=job?.pending.some(p=>!p.removed)?job.work:null;
     if(regenerate)return go();
     if(!imageWork){
       if(localNote?.chatId===chatId&&localNote.imageFailed){note(copy.imageNotSent,true);return false;}
       return go();
     }
+    const imageContext=()=>[chat?.id,tab?.id,tab?.url,chat?.detached,chat?.brief,chat?.settings,chat?.nextSettings,
+      chat?.tabs?.map(t=>t.id),composerShots().map(s=>s.id),$('question').value];
+    const intent={images:true,status:copy.waitingImages,context:imageContext()};
+    delayedSend=intent;
+    setStatus(intent.status);controls();
     if(!keepDraft)flushDraft();
     imageWork.then(ok=>{
-      if(ok&&go())return;
-      if(chat?.id!==chatId)return;
-      if(!ok)note(copy.imageNotSent,true);
-      if(keepDraft)return;
-      const box=$('question');
-      box.value=box.value.trim()?question+'\n'+box.value:question;grow();controls();scheduleDraft();
+      if(delayedSend!==intent)return;
+      cancelDelayedSend();
+      if(chat?.id!==chatId||document.hidden)return;
+      if(!ok){note(copy.imageNotSent,true);return;}
+      if(chat.changing||!ready||!sameSnapshot(intent.context,imageContext())||!sameSnapshot(model,routeFor(selection))){
+        setStatus(copy.checkBeforeSend);return;
+      }
+      if(go()&&!keepDraft)clearSentComposer();
     });
-    return true;
+    return keepDraft;
   }
   $('composer').addEventListener('submit',event=>{
     event.preventDefault();const question=$('question').value.trim();
-    if(!question||!chat||!ready)return;
+    if(!question||!chat||delayedSend||(!ready&&!canPrepareSend()))return;
+    if(question.length>$('question').maxLength){setStatus(copy.questionTooLong,true);return;}
     // The queue is full: the question stays in the box rather than being dropped.
     if(chat.pending&&(chat.queue?.length||0)>=5){setStatus(copy.queueFull,true);return;}
     picker.close();menu.close();
-    if(!ask({question}))return;
-    if(!chat.pending)$('messages').scrollTop=$('messages').scrollHeight;
+    if(!ready||chat.changing){
+      delayedSend={preparing:true,context:sendContext(),selection,status:copy.preparingChat};
+      setStatus(delayedSend.status);controls();return;
+    }
+    if(deferForModel(()=>$('composer').requestSubmit()))return;
+    if(ask({question}))clearSentComposer();
+  });
+  function clearSentComposer(){
+    if(!chat.pending){readingPosition.cancel();stuck=true;$('messages').scrollTop=$('messages').scrollHeight;}
     clearTimeout(draftTimer);pendingDraft=null;
     $('question').value='';recall=-1;grow();controls();
-  });
+  }
   let draftTimer=null,pendingDraft=null;
   function flushDraft(){
     clearTimeout(draftTimer);
@@ -1032,15 +1705,23 @@
     draftTimer=setTimeout(flushDraft,250);
   }
   // Typing a question gets the agent ready in Cindy meanwhile, as the app does.
-  let warmAsked={chatId:'',at:0};
+  let warmAsked={chatId:'',at:0},warmWhenReady=null;
   function warmUp(){
-    if(!chat||!ready||chat.pending||!$('question').value.trim()||$('question').value.trimStart().startsWith('/'))return;
-    if(warmAsked.chatId===chat.id&&Date.now()-warmAsked.at<5000)return;
+    warmWhenReady=null;
+    if(!chat||chat.pending||delayedSend||document.hidden||!$('question').value.trim()||$('question').value.trimStart().startsWith('/'))return;
+    if(!ready||chat.changing||modelLoading()){
+      if(!connectError&&(!chat.changing||chat.checkingSettings))warmWhenReady=chat.id;
+      return;
+    }
     const model=routeFor(selection);
-    if(send({type:'warm',chatId:chat.id,...(model?{route:model}:{})}))warmAsked={chatId:chat.id,at:Date.now()};
+    if(selection&&!model)return;
+    const routeKey=JSON.stringify([model,chat.settings]);
+    if(warmAsked.chatId===chat.id&&warmAsked.routeKey===routeKey&&Date.now()-warmAsked.at<5000)return;
+    if(send({type:'warm',chatId:chat.id,...(model?{route:model}:{})}))warmAsked={chatId:chat.id,routeKey,at:Date.now()};
   }
   $('question').addEventListener('input',()=>{
-    grow();controls();
+    cancelDelayedSend();grow();controls();
+    if(chat?.inCindy&&!chat.pending)scheduleSync(false,true);
     if(menu.isOpen&&!slashOpen)menu.close();
     slashMenu();scheduleDraft();warmUp();
   });
@@ -1064,13 +1745,18 @@
   // takes its option numbers and Enter sends the answer. Typing, a focused control elsewhere and open
   // menus keep their keys, and Esc never stops a waiting run.
   document.addEventListener('keydown',event=>{
-    if(event.isComposing||event.keyCode===229||document.querySelector('dialog[open]'))return;
+    if(event.isComposing||event.keyCode===229||questionNav.isOpen()||document.querySelector('dialog[open]'))return;
     if(event.key==='Escape'&&tipFor){event.preventDefault();event.stopPropagation();hideTip();return;}
     const digit=/^[1-9]$/.test(event.key);
     if((event.key!=='Enter'&&event.key!=='Escape'&&!digit)||event.repeat||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
     const card=document.querySelector('.assistant-live .waiting.card')||(event.key==='Escape'&&!chat?.pending?document.querySelector('.approval.card'):null);
     if(!card?.querySelector('[data-act]')||menu.isOpen||picker.isOpen||!$('history-view').hidden||!$('settings-view').hidden)return;
     const target=event.target instanceof Element?event.target:null,inCard=!!target&&card.contains(target);
+    const required=card.querySelector('.waiting-actions')||card;
+    if(!insideViewport(required)&&!(inCard&&card.classList.contains('question-card')&&insideViewport(target))){
+      if(inCard||event.key==='Escape'){event.preventDefault();event.stopPropagation();}
+      return;
+    }
     const typing=!!target?.closest('input,select,[contenteditable="true"]')||(!!target?.matches('textarea')&&target.value!=='');
     const control=!inCard&&!!target?.closest('button,a[href],summary,[role="button"],[role="option"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="tab"]');
     if(event.key==='Escape'){
@@ -1087,7 +1773,7 @@
     }
     // Enter on a picked option sends the answer, instead of pressing (and unpicking) that option again.
     const send=card.querySelector('[data-act="submit"]');
-    if(target?.matches('.waiting-option')&&send&&!send.disabled){event.preventDefault();event.stopPropagation();send.click();return;}
+    if(target?.matches('.waiting-option[aria-checked=true]')&&send&&!send.disabled){event.preventDefault();event.stopPropagation();send.click();return;}
     if(typing||control||(inCard&&target.closest('button,input,textarea,select')))return;
     const allow=card.querySelector('[data-act="allow"],[data-act="submit"]');
     if(!allow||allow.disabled)return;
@@ -1095,11 +1781,13 @@
   },true);
   document.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing||event.keyCode===229||event.defaultPrevented||event.repeat||
-       picker.isOpen||translationPicker?.isOpen||document.querySelector('dialog[open]'))return;
+       picker.isOpen||translationPicker?.isOpen||questionNav.isOpen()||document.querySelector('dialog[open]'))return;
     if(menu.isOpen)menu.close();
+    else if(delayedSend)cancelDelayedSend();
     else if(!$('history-view').hidden)hideHistory();
     else if(!$('settings-view').hidden)hideSettings();
-    else if(chat?.pending)stop();
+    else if(editor)editor.cancel.click();
+    else if(chat?.pending&&!chat.pending.waiting)stop();
     else return;
     event.preventDefault();
   });
@@ -1109,7 +1797,6 @@
   $('attach').append(icon('plus',17));
   let customPrompts=[];
   const promptStore=chrome.storage?.local;
-  async function loadPrompts(){try{const saved=(await promptStore?.get('cindyPrompts'))?.cindyPrompts;customPrompts=(Array.isArray(saved)?saved:[]).filter(p=>p&&typeof p.name==='string'&&typeof p.text==='string').slice(0,30);}catch{}}
   const savePrompts=()=>promptStore?.set({cindyPrompts:customPrompts}).catch(()=>{});
   function promptItems(filter=''){
     const q=filter.trim().toLowerCase(),match=(name,text)=>!q||name.toLowerCase().includes(q)||text.toLowerCase().includes(q);
@@ -1125,22 +1812,33 @@
     else if(slashOpen){slashOpen=false;menu.close();}
   }
   async function tabsMenu(){
-    const revision=menu.revision;
-    const all=await chrome.tabs.query({windowId}).catch(()=>[]),picked=new Set((chat?.tabs||[]).map(t=>t.id));
-    if(!menu.isOpen||revision!==menu.revision)return;
-    const others=all.filter(t=>t.id!==tab?.id&&pageable(t));
+    const revision=menu.revision,chatId=chat?.id;
+    const all=await chrome.tabs.query({windowId}).catch(()=>[]),picked=new Map((chat?.tabs||[]).map(t=>[t.id,t]));
+    if(!menu.isOpen||revision!==menu.revision||!chatId||chatId!==chat?.id)return;
+    const others=all.filter(t=>t.id!==tab?.id&&attachable(t));
+    const multiple=others.length>1;
+    const host=t=>{try{return new URL(t.url).hostname;}catch{return '';}};
     const toggle=t=>()=>{
-      const now=chat.tabs||[],next=picked.has(t.id)?now.filter(o=>o.id!==t.id):[...now,tabInfo(t)].slice(0,3);
-      send({type:'tabs',chatId:chat.id,tabs:next.map(o=>({id:o.id,url:o.url,title:o.title,favIconUrl:o.favIconUrl||o.favicon||''}))});menu.close();$('question').focus();
+      if(chatId!==chat?.id){menu.close();return;}
+      if(picked.has(t.id))picked.delete(t.id);
+      else if(picked.size<3)picked.set(t.id,tabInfo(t));
+      else return;
+      const tabs=Array.from(picked.values(),o=>({...tabInfo(o),favIconUrl:o.favIconUrl||o.favicon||''}));
+      if(!send({type:'tabs',chatId,tabs})){menu.close();setStatus(copy.reconnecting,true);return;}
+      if(!multiple){menu.close();$('question').focus();}
     };
-    menu.show({title:copy.addTabs+' · '+copy.tabsLimit,empty:copy.noTabs,items:others.map(t=>({label:t.title||t.url,hint:(()=>{try{return new URL(t.url).hostname;}catch{return '';}})(),checked:picked.has(t.id),disabled:!picked.has(t.id)&&picked.size>=3,
+    menu.show({title:multiple?copy.addTabs:copy.addTabs+' · '+copy.tabsLimit,empty:copy.noTabs,
+      multiple:multiple?{done:copy.tabsDone,summary:()=>picked.size>=3?copy.tabsFull:copy.tabsCount.replace('{{n}}',picked.size)}:null,
+      search:others.length>=6?{placeholder:copy.searchTabs,emptyText:copy.noMatchingTabs}:null,
+      items:others.map(t=>({label:t.title||t.url,hint:host(t),filterable:true,searchText:[t.title,host(t)].join(' '),
+      get checked(){return picked.has(t.id);},get disabled(){return picked.size>=3&&!picked.has(t.id);},
       icon:()=>{if(/^(https?:|data:image\/)/.test(t.favIconUrl||'')){const img=el('img','favicon');img.alt='';img.src=t.favIconUrl;return img;}return icon('window',14);},
-      trailing:()=>picked.has(t.id)?icon('check',14):el('span'),run:toggle(t)}))});
+      trailing:()=>{const mark=el('span','tab-check');mark.append(icon('check',13));return mark;},run:toggle(t)}))});
   }
   // ---- Pictures: pasted, dropped or picked, made into a JPEG small enough for one question ----
-  const imageJobs=new Map();
+  const imageJobs=new Map(),imageWaiters=new Map();
   const MAX_IMAGES=globalThis.CindyLearning?.maxImages||3;
-  async function imageFrom(file){
+  async function imageFrom(file,thumbnail){
     if(!/^image\/(png|jpeg|webp|gif)$/.test(file?.type||'')||file.size>30*1024*1024)throw Error('IMAGE_UNSUPPORTED');
     const bitmap=await createImageBitmap(file),max=globalThis.CindyLearning?.imageMaxChars||380000;
     const encode=async(edge,quality)=>{
@@ -1154,6 +1852,7 @@
       let thumb='';
       for(const [edge,quality] of [[240,.6],[200,.5],[160,.45],[120,.4]]){thumb=await encode(edge,quality);if(thumb.length<=24000)break;}
       if(thumb.length>24000)throw Error('IMAGE_TOO_LARGE');
+      if(!thumbnail(thumb))return null;
       for(const [edge,quality] of [[1600,.8],[1400,.7],[1100,.6],[900,.5],[700,.5]]){const base64=await encode(edge,quality);if(base64.length<=max)return {base64,thumb};}
     }finally{bitmap.close?.();}
     throw Error('IMAGE_TOO_LARGE');
@@ -1163,30 +1862,67 @@
   const note=(text,error=false,imageFailed=false)=>{
     localNote={chatId:chat?.id,text,error,imageFailed};setStatus(text,error);
   };
-  function addImages(files){
-    if(!files.length||!canAddImage())return;
-    const chatId=chat.id,job=imageJobs.get(chatId)||{remaining:0,work:null};
-    const room=Math.max(0,MAX_IMAGES-(chat.shots?.length||0)-job.remaining),picked=files.slice(0,room);
+  function transferImage(chatId,item,image){
+    return new Promise(resolve=>{
+      const done=ok=>{
+        clearTimeout(timer);imageWaiters.delete(item.id);resolve(ok);
+      };
+      const timer=setTimeout(()=>done(false),15000);
+      imageWaiters.set(item.id,{chatId,done});
+      item.sent=send({type:item.kind==='upload'?'image':'capture',chatId,uploadId:item.id,after:item.after,...(image?{image}:{})});
+      if(!item.sent)done(false);
+    });
+  }
+  function addImages(files,capture=false){
+    if(!files.length||!(capture?canScreenshot():canAddImage()))return;
+    const chatId=chat.id,job=imageJobs.get(chatId)||{pending:[],work:null};
+    const earlier=composerShots().map(s=>s.id);
+    const room=Math.max(0,MAX_IMAGES-earlier.length),picked=files.slice(0,room);
     if(localNote?.chatId===chatId){localNote=null;setStatus('');}
     hideHistory();hideSettings();
     if(!picked.length){note(copy.imagesMax);$('question').focus();return;}
-    job.remaining+=picked.length;
+    cancelDelayedSend();
+    const slots=picked.map(()=>{
+      const slot={id:crypto.randomUUID(),kind:capture?'capture':'upload',removed:false,thumb:'',after:earlier.slice()};
+      earlier.push(slot.id);
+      return slot;
+    });
+    job.pending.push(...slots);
+    const captured=capture?transferImage(chatId,slots[0]):null;
     const work=(job.work||Promise.resolve(true)).then(async previousOK=>{
       let ok=previousOK;
-      for(const file of picked){
+      for(const [index,file] of picked.entries()){
+        const item=slots[index];
         try{
-          const image=await imageFrom(file);
-          if(!send({type:'image',chatId,image}))ok=false;
-        }catch{ok=false;}
-        finally{job.remaining--;}
+          if(item.removed)continue;
+          if(captured){
+            if(!await captured&&!item.removed)ok=false;
+            continue;
+          }
+          const image=await imageFrom(file,thumb=>{
+            if(item.removed)return false;
+            item.thumb=thumb;
+            if(chat?.id===chatId)paintContext();
+            return true;
+          });
+          if(!item.removed&&image){
+            const accepted=await transferImage(chatId,item,image);
+            if(!accepted&&!item.removed)ok=false;
+          }
+        }catch{if(!item.removed)ok=false;}
+        finally{
+          job.pending=job.pending.filter(p=>p!==item);
+          if(chat?.id===chatId)paintContext();
+        }
       }
       if(chat?.id===chatId){
-        if(!ok)note(copy.imageFailed,true,true);
+        if(!ok)note(capture?copy.shotFailed:copy.imageFailed,true,true);
         else if(files.length>picked.length)note(copy.imagesMax);
       }
       return ok;
     });
     job.work=work;imageJobs.set(chatId,job);
+    paintContext();
     work.then(()=>{if(job.work===work)imageJobs.delete(chatId);});
     $('question').focus();
   }
@@ -1217,20 +1953,16 @@
   $('attach').onclick=()=>{
     if(menu.isOpen){menu.close();return;}
     if(!chat||!ready)return;slashOpen=false;
-    const full=(chat.shots?.length||0)+(imageJobs.get(chat.id)?.remaining||0)>=MAX_IMAGES;
+    const full=composerShots().length>=MAX_IMAGES;
     menu.show({items:[
-      ...(canScreenshot()?[{label:copy.screenshot,hint:full?copy.imagesLimit:copy.screenshotHint,disabled:full,icon:()=>icon('camera',14),run:()=>{menu.close();send({type:'capture',chatId:chat.id});$('question').focus();}}]:[]),
+      ...(canScreenshot()?[{label:copy.screenshot,hint:full?copy.imagesLimit:copy.screenshotHint,disabled:full,icon:()=>icon('camera',14),run:()=>{menu.close();addImages([null],true);}}]:[]),
       ...(canAddImage()?[{label:copy.addImage,hint:full?copy.imagesLimit:copy.addImageHint,disabled:full,icon:()=>icon('image',14),run:()=>{menu.close();imagePicker.click();}}]:[]),
       {label:copy.addTabs,hint:copy.addTabsHint,icon:()=>icon('window',14),run:()=>{tabsMenu();}},
+      ...(attached()?[{label:chat.brief?copy.removeBrief:copy.pageBrief,hint:copy.briefHint,icon:()=>icon('list',14),run:()=>setBrief(!chat.brief)}]:[]),
       {label:copy.prompts,hint:copy.promptsHint,icon:()=>icon('zap',14),run:()=>{menu.show({items:promptItems()});}},
     ]});
     $('question').focus();
   };
-  // How the agent works, the same two modes as a task in Cindy: auto-review (steps with consequences are
-  // reviewed by Cindy's review model against the user's request, which asks the user when it wants to) or
-  // full access (ordinary steps run without asking). Passwords, codes, payments, uploads and leaving the
-  // allowed sites always ask. One choice for every chat, kept where the page steps read it; it is not tied
-  // to a site, since the agent works on whichever sites the chat was allowed.
   var agentMode='auto';
   function paintAct(){
     const b=$('act');if(!b)return;
@@ -1239,12 +1971,28 @@
     b.replaceChildren(icon(full?'unlock':'sparkle',16));
     b.classList.toggle('auto',full);b.setAttribute('aria-label',copy.actLabel.replace('{{mode}}',mode));b.title=full?copy.actFullHint:copy.actReviewHint;
   }
-  // A running answer keeps the permission it started with: the switch applies from the next question.
-  async function setAgentMode(next){const was=agentMode;agentMode=next==='full'?'full':'auto';paintAct();if(was!==agentMode&&chat?.pending)setStatus(copy.modeNextTurn);try{await chrome.storage.local.set({cindyAgentMode:agentMode});}catch{}}
-  chrome.storage?.local?.get('cindyAgentMode').then(r=>{agentMode=r?.cindyAgentMode==='full'?'full':'auto';paintAct();}).catch(()=>{});
+  function requestChange(change){
+    if(!chat||chat.changing)return;
+    cancelDelayedSend();
+    if(!send({type:'changeSettings',chatId:chat.id,change,cancel:!change}))setStatus(copy.reconnecting,true);
+  }
+  function setAgentMode(next){
+    if(next!==agentMode)requestChange({full:next==='full'});
+  }
+  function paintChange(){
+    const pending=chat?.nextSettings,busy=!!chat?.changing,saving=busy&&!chat.checkingSettings;
+    $('project').disabled=$('act').disabled=busy||!!pending;
+    let bar=$('chat-change');
+    if(!bar){bar=el('div','chat-change');bar.id='chat-change';bar.setAttribute('role','status');$('project-row').before(bar);}
+    bar.replaceChildren();bar.hidden=!pending&&!saving;
+    if(saving){bar.append(el('span',null,copy.savingChat));return;}
+    if(!pending)return;
+    const label='full' in pending?(pending.full?copy.actFull:copy.actReview):pending.project?.label||copy.noProject;
+    const cancel=el('button','change-cancel',copy.cancelChange);cancel.type='button';cancel.onclick=()=>requestChange(null);
+    bar.append(el('span','change-label',copy.queuedChange+label),cancel);
+  }
   // Earlier versions chose per site; those choices are not carried over, so every chat starts reviewed.
   chrome.storage?.local?.remove?.(['cindyAgentAuto','cindyAgentAutoSites'])?.catch?.(()=>{});
-  chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cindyAgentMode){agentMode=changes.cindyAgentMode.newValue==='full'?'full':'auto';paintAct();}});
   paintAct();
   $('act').addEventListener('mousedown',e=>e.preventDefault());
   $('act').onclick=()=>{
@@ -1257,22 +2005,17 @@
     ]});
     $('question').focus();
   };
-  // The local project a chat runs in: none (the chat goes to Chats in Cindy) or one of the user's projects
-  // in Cindy, where its task then shows and works in that folder. Like the mode, the last choice is kept
-  // for every chat and read again when a question is sent.
   var project=null,projectList={state:'idle',items:[]};
   function paintProject(){
-    const b=$('project'),row=$('project-row');if(!b)return;
+    const b=$('project');if(!b)return;
     const on=features.includes('webpage-chat-projects-v1');
-    b.hidden=!on;if(row)row.hidden=!on;
+    b.hidden=!on;
     const name=project?.label||copy.noProject;
-    b.replaceChildren(icon(project?'folder':'chat',14),el('span','project-pill-name',name));
+    b.replaceChildren(icon(project?'folder':'chat',14),el('span','project-pill-name',name),icon('switchProject',13));
     b.classList.toggle('chosen',!!project);b.setAttribute('aria-label',copy.projectLabel.replace('{{name}}',name));b.title=project?name+'\n'+project.id:name;
   }
-  async function setProject(next){
-    const was=project?.id||'';project=next?{id:next.id,label:next.label}:null;paintProject();
-    if(was!==(project?.id||'')&&chat?.pending)setStatus(copy.projectNextTurn);
-    try{await chrome.storage.local.set({cindyProject:project});}catch{}
+  function setProject(next){
+    if((project?.id||'')!==(next?.id||''))requestChange({project:next?{id:next.id,label:next.label}:null});
   }
   let loadingProjects=null;
   function loadProjects(){
@@ -1285,12 +2028,9 @@
       if(!r?.ok)throw Error(r?.error||'PROJECTS_UNAVAILABLE');
       const items=(Array.isArray(r.projects)?r.projects:[]).filter(p=>typeof p?.id==='string'&&typeof p.label==='string');
       projectList={state:'ready',items};
-      // A project removed in Cindy is no longer offered: its chats go back to Chats.
-      if(project){const found=items.find(p=>p.id===project.id);if(!found)await setProject(null);else if(found.label!==project.label)await setProject(found);}
+      if(project&&!items.some(p=>p.id===project.id))setStatus(U.error('PROJECT_UNAVAILABLE',locale),true);
     }catch(error){projectList={state:'failed',items:[],error:error?.message||'PROJECTS_UNAVAILABLE'};}
   }
-  chrome.storage?.local?.get('cindyProject').then(r=>{const p=r?.cindyProject;project=p&&typeof p.id==='string'&&typeof p.label==='string'?{id:p.id,label:p.label}:null;paintProject();}).catch(()=>{});
-  chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.cindyProject){const p=changes.cindyProject.newValue;project=p&&typeof p.id==='string'?{id:p.id,label:String(p.label||p.id)}:null;paintProject();}});
   paintProject();
   $('project').addEventListener('mousedown',e=>e.preventDefault());
   $('project').onclick=async()=>{
@@ -1305,7 +2045,7 @@
       if(projectList.state==='failed')items.push({label:copy.projectsRetry,hint:U.error(projectList.error,locale),icon:()=>icon('refresh',14),run:()=>{menu.close();$('project').click();}});
       const active=Math.max(0,items.findIndex(item=>item.checked));
       const search=projectList.items.length>=5?{placeholder:copy.searchProjects,emptyText:copy.noProjectMatch}:null;
-      menu.show({active,trigger:$('project'),compact:true,align:'end',search,keepQuery,items});
+      menu.show({active,trigger:$('project'),compact:true,search,keepQuery,items});
       return !!search;
     };
     const loading=loadProjects();
@@ -1363,8 +2103,8 @@
     const q=historyQuery.trim().toLowerCase();
     // A chat is named by what was asked in it: the question the search found, or else the first one.
     const askedIn=item=>(Array.isArray(item.asked)&&item.asked.length?item.asked:[item.preview]).filter(v=>typeof v==='string'&&v);
-    const named=item=>(q&&askedIn(item).find(v=>v.toLowerCase().includes(q)))||item.preview||askedIn(item)[0]||item.title;
-    if(q)items=items.filter(item=>[item.title,item.site,...askedIn(item)].some(v=>typeof v==='string'&&v.toLowerCase().includes(q)));
+    const named=item=>(q&&askedIn(item).find(v=>v.toLowerCase().includes(q)))||item.chatTitle||item.preview||askedIn(item)[0]||item.title;
+    if(q)items=items.filter(item=>[item.title,item.chatTitle,item.site,...askedIn(item)].some(v=>typeof v==='string'&&v.toLowerCase().includes(q)));
     if(!items.length){body.append(el('p','history-empty',!q&&historyScope==='site'?copy.historyNoSiteMatch.replace('{{site}}',site):copy.noChatMatch));return;}
     const list=el('div','history-list');
     const startOfToday=new Date().setHours(0,0,0,0),dayOf=at=>at>=startOfToday?copy.today:at>=startOfToday-864e5?copy.yesterday:copy.earlier;
@@ -1408,10 +2148,12 @@
     undoTimer=setTimeout(dropUndo,8000);paintUndo().querySelector('.history-undo-button').focus();
   }
   function setPane(name,open){
+    resetPrevious();
+    if(open){cancelDelayedSend();readingPosition.save(shownFor);}
     $(name+'-view').hidden=!open;
     $(name).setAttribute('aria-pressed',String(open));
     $('messages').hidden=document.querySelector('footer').hidden=open;
-    paintBarContext();
+    paintConversationBar();
     if(name==='history')send({type:'history',open});
     if(!open)$('question').focus({preventScroll:true});
     scheduleSync(!open);
@@ -1431,33 +2173,34 @@
     chrome.tabs.sendMessage(watchedTab,{type:'cindy-page',action:'unwatch'}).catch(()=>{});
     watchedTab=null;
   }
-  addEventListener('pagehide',()=>{flushDraft();unwatch();});
+  addEventListener('pagehide',()=>{readingPosition.save(shownFor);flushDraft();unwatch();});
   document.addEventListener('visibilitychange',()=>{
     scheduleSync(!document.hidden);
-    if(document.hidden){flushDraft();unwatch();reportUpdateIdle();return;}
+    if(document.hidden){readingPosition.save(shownFor);cancelDelayedSend();flushDraft();unwatch();reportUpdateIdle();return;}
     reportUpdateIdle();
+    if(readingPosition.resume(shownFor)){stuck=nearEnd($('messages'));paintToBottom();}
     send({type:'bubble'});refresh(true).catch(()=>{});
   });
   // A panel Chrome opened for one tab shows that tab only, wherever the tab goes (another window included);
   // an older panel without its tab in the address follows the active tab of its window.
-  const ownTab=(()=>{const id=Number(new URLSearchParams(location.search).get('tab'));return Number.isSafeInteger(id)&&id>0?id:null;})();
   async function currentTab(){
     if(ownTab==null)return (await chrome.tabs.query({active:true,windowId}))[0];
     const found=await chrome.tabs.get(ownTab).catch(()=>null);
     if(found&&found.windowId!==windowId)windowId=found.windowId;
     return found||undefined;
   }
-  async function refresh(forcePageState=false){
+  async function refresh(forcePageState=false,initialTab=undefined,watchRequested=false){
     if(!port)return;
-    const generation=++lookup;const next=await currentTab();if(generation!==lookup||!port)return;
+    const generation=++lookup;const next=initialTab??await currentTab();if(generation!==lookup||!port)return;
     const changed=tab?.id!==next?.id||tab?.url!==next?.url,retitled=!changed&&(tab?.title!==next?.title||tab?.favIconUrl!==next?.favIconUrl);
     tab=next||null;
-    if(changed)flushDraft();
-    if(changed||retitled||needsWatch)watch();
+    if(changed){cancelDelayedSend();flushDraft();}
+    if(watchRequested)needsWatch=false;
+    else if(changed||retitled||needsWatch)watch();
     if(retitled&&!chat?.messages.length&&!chat?.pending)render();
     // Text already selected on the page when the panel turns to it is offered as the quote.
-    if(changed&&(watchedTab!==tab?.id||!pageable(tab)))unwatch();
-    if((changed||forcePageState)&&!document.hidden&&pageable(tab)){
+    if(changed&&(watchedTab!==tab?.id||!attachable(tab)))unwatch();
+    if((changed||forcePageState)&&!document.hidden&&attachable(tab)){
       const asked=tab;watchedTab=asked.id;
       chrome.tabs.sendMessage(asked.id,{type:'cindy-page',action:'selection'}).then(r=>{
         if(watchedTab===asked.id&&tab?.url===asked.url&&typeof r?.text==='string')send({type:'selection',tabId:asked.id,text:r.text});
@@ -1465,43 +2208,177 @@
     }
     if(changed)menu.close();
     if(changed&&!$('settings-view').hidden)showSettings().catch(()=>{});
-    paintContext();paintBarContext();controls();
+    paintContext();paintConversationBar();controls();
   }
 
   // ---- Model picker ----
   let selection=null,modelData={state:'idle',models:[],favorites:[],recents:[],preferences:'unsupported'},memory={},picker=null;
   let translationSel=null,translationPicker=null,defaultModelName='',followDefault=false,autoPicked=false;
+  let preferredModel=null,taskSelection=false;
   const store=chrome.storage?.local;
   let modelsPromise=null;
-  async function loadModels(){
+  const modelLoading=()=>!followDefault&&features.includes('webpage-chat-models-v1')&&modelData.state!=='ready';
+  const modelWarning=el('div','model-warning'),modelHint=el('span'),retryModels=el('button','waiting-action');
+  modelWarning.id='model-warning';modelWarning.setAttribute('role','status');modelWarning.hidden=true;
+  retryModels.type='button';
+  retryModels.onclick=async()=>{
+    retryModels.disabled=true;
+    try{await loadModels();}finally{retryModels.disabled=false;}
+    if(modelWarning.hidden)$('question').focus({preventScroll:true});
+  };
+  modelWarning.append(modelHint,retryModels);$('status').after(modelWarning);
+  function unavailableModel(){
+    return !!selection&&!followDefault&&!routeFor(selection)&&
+      (!features.includes('webpage-chat-models-v1')||modelData.state==='ready'||modelData.state==='failed');
+  }
+  function paintModelWarning(){
+    paintSession();
+    const missing=ready&&unavailableModel();
+    modelWarning.hidden=!missing;
+    if(missing){
+      modelHint.textContent=copy.missingRoute;
+      retryModels.textContent=copy.checkModels;
+    }
+    if(!missing&&$('status').textContent===copy.modelNotReady)setStatus('');
+    controls();
+  }
+  function guardModel(){
+    if(!unavailableModel()&&!modelLoading())return true;
+    paintModelWarning();
+    if(modelWarning.hidden)setStatus(copy.modelNotReady,true);
+    return false;
+  }
+  function cancelDelayedSend(){
+    if(!delayedSend)return;
+    warmWhenReady=null;
+    if($('status').textContent===delayedSend.status)setStatus('');
+    delayedSend=null;
+    controls();
+  }
+  function canPrepareSend(){
+    return !!port&&!configured&&!connectError&&configWaiters.length>0;
+  }
+  function sendContext(){
+    return [chat?.id,tab?.id,tab?.url,chat?.detached,chat?.brief,chat?.pending?.id,chat?.settings,chat?.nextSettings,$('question').value,
+      boxQuotes(),chat?.shots?.map(shot=>shot.id),chat?.tabs?.map(t=>[t.id,t.url]),chat?.messages.at(-1)?.at];
+  }
+  function resumePreparedSend(){
+    const intent=delayedSend;
+    if(!intent?.preparing)return;
+    if(!port||document.hidden||!chat||connectError||configured&&!ready||chat.notice?.error){cancelDelayedSend();return;}
+    if(!sameSnapshot(sendContext(),intent.context)||intent.selection&&!sameSnapshot(intent.selection,selection)){
+      cancelDelayedSend();setStatus(copy.checkBeforeSend);return;
+    }
+    if(!ready||chat.changing){setStatus(intent.status);return;}
+    cancelDelayedSend();
+    $('composer').requestSubmit();
+  }
+  function deferForModel(run){
+    if(delayedSend)return true;
+    if(!modelLoading())return !guardModel();
+    const intent={context:sendContext(),selection,status:copy.preparingModel};delayedSend=intent;
+    setStatus(copy.preparingModel);controls();
+    loadModels().then(()=>{
+      if(delayedSend!==intent)return;
+      cancelDelayedSend();
+      if(document.hidden||!sameSnapshot(sendContext(),intent.context)||!ready)return;
+      if(!guardModel())return;
+      if(intent.selection&&selection!==intent.selection&&!routeFor(intent.selection)){
+        setStatus(copy.modelNotReady,true);return;
+      }
+      run();
+    },()=>{if(delayedSend===intent){cancelDelayedSend();setStatus(copy.modelNotReady,true);}});
+    return true;
+  }
+  function needsDevice(){
+    const provider=selection?.providerId;
+    return modelData.partial&&provider?.startsWith('remote~')&&provider!==modelData.requestedProvider&&!routeFor(selection);
+  }
+  function loadInitialModel(){
+    if(ready&&chat&&!chat.checkingSettings&&features.includes('webpage-chat-models-v1')&&modelData.state==='idle'&&!modelsPromise)
+      void loadModels(true);
+  }
+  function applyTaskModel(taskRoute,switched=false){
+    const route=globalThis.CindyLearning.chatModelRoute(taskRoute);
+    if(!route&&(!switched||!taskSelection))return;
+    if(route)chat.taskModel=route;
+    taskSelection=!!route;
+    const next=route?{...configOfRoute(route),label:route.model}:preferredModel;
+    followDefault=next==='follow';
+    const cfg=followDefault?null:next;
+    const sameChoice=route&&selection&&selection.agent===route.agentKind&&selection.modelId===route.model&&
+      selection.providerId===route.providerId&&(selection.fast||false)===route.fastMode&&(selection.effort||'')===route.effort;
+    if(sameChoice||route&&sameSnapshot(routeFor(selection),route)){autoPicked=false;return;}
+    if(delayedSend){
+      cancelDelayedSend();
+      setStatus(copy.checkBeforeSend);
+    }
+    if(switched)warmWhenReady=null;
+    setSelection(cfg,{remember:false});
+    if(!selection&&modelData.state==='ready')pickLastUsed();
+    if(ready&&!modelsPromise&&needsDevice())void loadModels(true);
+  }
+  async function loadModels(initial=false){
     if(modelsPromise)return modelsPromise;
+    const source=port;
+    const quick=initial||modelData.state==='idle';
+    const initialProvider=quick?selection?.providerId:null;
+    let partial=false;
     const run=(async()=>{
       if(!configured){
-        try{await configure();}
-        catch(error){modelData={...modelData,state:'failed',error:error?.message};picker?.refresh();translationPicker?.refresh();return;}
+        try{await configure();if(port!==source)return;}
+        catch(error){if(port!==source)return;modelData={...modelData,state:'failed',error:error?.message};picker?.refresh();translationPicker?.refresh();return;}
       }
       if(!features.includes('webpage-chat-models-v1')){modelData={...modelData,state:'ready'};picker?.refresh();translationPicker?.refresh();return;}
-      if(modelData.state!=='ready'){
+      if(modelData.state!=='ready'||needsDevice()){
         modelData={...modelData,state:'loading'};picker?.refresh();translationPicker?.refresh();
       }
-      try{const r=await chrome.runtime.sendMessage({type:'cindy-learning',id:crypto.randomUUID(),request:{op:'models'}});if(!r?.ok)throw Error(r?.error);
-        modelData={state:'ready',models:Array.isArray(r.models)?r.models:[],favorites:Array.isArray(r.favorites)?r.favorites:[],recents:Array.isArray(r.recents)?r.recents:[],preferences:r.preferences||'unsupported'};}
+      try{
+        const request={op:'models',...(quick?{context:JSON.stringify(initialProvider?{initialProvider}:{localOnly:true})}:{})};
+        const r=await chrome.runtime.sendMessage({type:'cindy-learning',id:crypto.randomUUID(),request});if(port!==source)return;if(!r?.ok)throw Error(r?.error);
+        partial=quick&&r.partial===true;
+        modelData={state:'ready',partial,requestedProvider:initialProvider,moreUnavailable:r.moreUnavailable===true,models:Array.isArray(r.models)?r.models:[],favorites:Array.isArray(r.favorites)?r.favorites:[],recents:Array.isArray(r.recents)?r.recents:[],preferences:r.preferences||'unsupported'};}
       // An older Cindy does not relay the model list yet: say so instead of showing an empty list.
-      catch(error){if(modelData.state!=='ready'||error?.message==='INVALID_OPERATION')modelData={...modelData,state:'failed',error:error?.message};}
+      catch(error){
+        if(port!==source)return;
+        if(modelData.state!=='ready'||error?.message==='INVALID_OPERATION')modelData={...modelData,state:'failed',error:error?.message};
+        else if(modelData.partial)modelData={...modelData,partial:false,moreUnavailable:true};
+      }
+      if(needsDevice()&&modelData.state==='ready')return;
       picker?.refresh();translationPicker?.refresh();
-      if(selection&&modelData.state==='ready'&&!picker.resolveName(selection))setSelection(null,{remember:false});
-      if(modelData.state==='ready')pickLastUsed();
-      if(modelData.state==='ready'&&features.includes('translation-model-v1'))refreshDefaultModelName();
+      if(!selection||autoPicked&&!$('question').value.trim()&&!delayedSend)pickLastUsed();
+      if(modelData.state==='ready'){
+        if(!delayedSend&&warmWhenReady===chat?.id&&document.activeElement===$('question'))warmUp();
+      }
+      if(!selection&&modelData.state==='ready'&&features.includes('translation-model-v1'))refreshDefaultModelName();
       if(selection?.favoriteUid&&modelData.preferences==='ok'&&!modelData.favorites.some(f=>f.uid===selection.favoriteUid)){const {favoriteUid,...rest}=selection;setSelection(rest);}
-    })().finally(()=>{if(modelsPromise===run)modelsPromise=null;});
+    })().finally(()=>{
+      if(modelsPromise!==run)return;
+      modelsPromise=null;
+      if(port===source&&modelData.state==='ready'&&needsDevice())return loadModels(true);
+      paintModelWarning();
+      if(partial&&port===source&&(picker?.isOpen||translationPicker?.isOpen))void loadModels();
+    });
     modelsPromise=run;return run;
   }
   // remember:false changes only this panel's choice; a pick by the user is saved ('follow' = the user picked Default).
   function setSelection(next,{remember=true}={}){
     const label=next&&(picker?.resolveName(next)||next.label);
     selection=next?{...next,...(label?{label}:{})}:null;autoPicked=false;
-    if(remember){followDefault=!selection;if(store)store.set({sidepanelModel:selection||'follow'}).catch(()=>{});}
-    picker?.paintTrigger();
+    if(remember){
+      cancelDelayedSend();followDefault=!selection;
+      preferredModel=selection||'follow';
+      const route=routeFor(selection);
+      if(route&&chat){
+        taskSelection=false;
+        chat.taskModel=route;
+        send({type:'pickModel',chatId:chat.id,route});
+      }
+      if(followDefault&&features.includes('translation-model-v1'))refreshDefaultModelName();
+      if(store)store.set({sidepanelModel:selection||'follow'}).catch(()=>{});
+      warmUp();
+    }
+    picker?.paintTrigger();paintModelWarning();
   }
   // Like a new task in the app: without a pick of its own, the panel starts on the model you used last in Cindy.
   function pickLastUsed(){
@@ -1517,9 +2394,15 @@
   const favorite=async mutation=>{const r=await chrome.runtime.sendMessage({type:'cindy-learning',id:crypto.randomUUID(),request:{op:'model-favorite',mutation}});if(!r?.ok)throw Error(r?.error||'FAVORITE_FAILED');modelData={...modelData,favorites:r.favorites||[]};};
   const memoryStore={get:k=>memory[k],set:(k,v)=>{memory[k]=v;store?.set({sidepanelModelMemory:memory}).catch(()=>{});},delete:k=>{delete memory[k];store?.set({sidepanelModelMemory:memory}).catch(()=>{});}};
   const configureModels=()=>{chrome.tabs.create({url:'cindy://settings/providers'}).catch(()=>{});};
+  async function subscriptions(subscriptionEngine){
+    const source=port;
+    const r=await chrome.runtime.sendMessage({type:'cindy-learning',id:crypto.randomUUID(),
+      request:{op:'models',context:JSON.stringify({subscriptionEngine})}});
+    return source===port&&r?.ok&&Array.isArray(r.providers)?r.providers:[];
+  }
   picker=globalThis.CindyModelPicker.create({
     trigger:$('model'),locale:()=>locale,data:()=>modelData,selected:()=>selection,
-    select:cfg=>setSelection(cfg),favorite,memory:memoryStore,configure:configureModels,
+    select:cfg=>setSelection(cfg),favorite,memory:memoryStore,configure:configureModels,subscriptions,
     status:{defaultLabel:()=>defaultModelName||copy.defaultModel,reload:()=>loadModels(),error:text=>setStatus(text,true),done:()=>$('question').focus()},
   });
   // The app refreshes its catalog every time the picker opens; so does the side panel.
@@ -1687,7 +2570,7 @@
   async function refreshDefaultModelName(){
     try{const r=await translationModelRequest();const cfg=configOfRoute(r.route);defaultModelName=cfg?(picker.resolveName(cfg)||r.route.model):'';}
     catch{defaultModelName='';}
-    picker.paintTrigger();
+    picker.paintTrigger();paintSession();
   }
   function translationModelRow(){
     const row=el('div','setting-row'),text=el('span','setting-text'),hint=el('small',undefined,copy.translationModelHint);
@@ -1705,7 +2588,7 @@
           hint.textContent=copy.translationSaved;hint.classList.remove('error');refreshDefaultModelName();
         }catch(error){translationSel=previous;translationPicker.paintTrigger();hint.textContent=U.error(error.message,locale);hint.classList.add('error');}
       },
-      favorite,memory:memoryStore,configure:configureModels,
+      favorite,memory:memoryStore,configure:configureModels,subscriptions,
       status:{defaultLabel:()=>copy.translationDefault,reload:()=>loadModels(),error:text=>{hint.textContent=text;hint.classList.add('error');},done:()=>{}},
     });
     translationPicker.refresh();
@@ -1729,14 +2612,27 @@
   chrome.tabs.onActivated.addListener(info=>{if(ownTab==null&&info.windowId===windowId)refresh().catch(()=>{});});
   chrome.tabs.onAttached?.addListener(id=>{if(id===ownTab)refresh().catch(()=>{});});
   chrome.tabs.onUpdated.addListener((id,change)=>{if(id!==tab?.id)return;if(change.url||change.title||change.favIconUrl||change.status==='complete')refresh(change.status==='complete').catch(()=>{});});
-  windowId=(ownTab!=null?(await chrome.tabs.get(ownTab).catch(()=>null))?.windowId:undefined)??(await chrome.windows.getCurrent()).id;
-  try{const saved=await store?.get(['sidepanelModel','sidepanelModelMemory']);const c=saved?.sidepanelModel;if(c==='follow')followDefault=true;else if(c&&typeof c==='object'&&typeof c.modelId==='string')selection=c;if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;}catch{}
-  await loadPrompts();connect();labels();await refresh();
+  const [[initialTab,saved]]=await Promise.all([globalThis.CindyPanelStart.ready,readingPosition.ready]);
+  windowId=initialTab?.windowId??(await chrome.windows.getCurrent()).id;
+  const initialModel=saved?.sidepanelModel;
+  preferredModel=initialModel==='follow'||initialModel&&typeof initialModel==='object'&&typeof initialModel.modelId==='string'?initialModel:null;
+  if(initialModel==='follow')followDefault=true;
+  else if(initialModel&&typeof initialModel==='object'&&typeof initialModel.modelId==='string')selection=initialModel;
+  if(saved?.sidepanelModelMemory&&typeof saved.sidepanelModelMemory==='object')memory=saved.sidepanelModelMemory;
+  if(typeof saved?.cindyUserBubble==='string')ownBubble=saved.cindyUserBubble;
+  customPrompts=(Array.isArray(saved?.cindyPrompts)?saved.cindyPrompts:[]).filter(p=>p&&typeof p.name==='string'&&typeof p.text==='string').slice(0,30);
+  const lang=saved?.cindyMenuLocale||chrome.i18n?.getUILanguage?.()||navigator.language;
+  locale=/^zh/i.test(lang)?'zh-CN':'en';
+  const started=connect(globalThis.CindyPanelStart);
+  const initialPage=globalThis.CindyPanelStart.moved?undefined:initialTab;
+  delete globalThis.CindyPanelStart;
+  labels();paintBubble();
+  const connected=checkConnection(started);
+  await refresh(false,initialPage,started&&!!initialPage);
   // Like the app's selection quote: once the mouse is let go on text picked in the chat, "Add to chat"
   // shows where it let go, above or below the text, never over the box. It goes with the selection,
   // and on any scroll or resize.
   const quoteBar=el('div','selection-quote'),addButton=el('button','selection-quote-add');addButton.type='button';quoteBar.hidden=true;quoteBar.append(addButton);document.body.append(quoteBar);
-  let picked=null;
   const quoteBounds=()=>({top:Math.max(8,$('messages').getBoundingClientRect().top),bottom:document.querySelector('footer').getBoundingClientRect().top});
   function readPicked(){
     const sel=document.getSelection(),list=$('messages');
@@ -1766,9 +2662,7 @@
   quoteBar.addEventListener('mousedown',event=>event.preventDefault());
   addButton.onclick=()=>{if(!picked)return;const text=Q.limitQuoteText(picked.text);document.getSelection()?.removeAllRanges();hidePicked();addQuote(text);};
   chrome.commands?.getAll?.().then(list=>{const keys=(Array.isArray(list)&&list.find(c=>c?.name==='toggle-cindy'||c?.name==='open-cindy')?.shortcut)||'';if(keys!==openShortcut){openShortcut=keys;if(!chat?.messages.length&&!chat?.pending)render();}}).catch(()=>{});
-  try{await configure();}catch(error){connectError=error?.message||'CINDY_DISCONNECTED';setStatus(U.error(error.message,locale),true);ready=true;controls();render();}
-  if(features.includes('webpage-chat-models-v1'))loadModels();
-  $('question').focus();
+  await connected;
   // Opened from the page panel's settings button: go straight to settings, in the right language.
   try{const r=await chrome.storage.session?.get('sidepanelView');if(r?.sidepanelView==='settings'){chrome.storage.session.remove('sidepanelView').catch(()=>{});showSettings();}}catch{}
 })();

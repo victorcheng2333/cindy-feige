@@ -9,10 +9,13 @@ function validateFiles(dir, manifest) {
   const worker = manifest.background.service_worker;
   const files = new Set([
     worker, manifest.side_panel.default_path, manifest.options_ui.page, 'pdf-reader.html',
+    'vendor/katex/katex.min.js', 'vendor/katex/katex.min.css', 'vendor/highlight.min.js', 'vendor/highlight.css', 'vendor/mermaid.min.js',
     ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon),
     ...manifest.content_scripts.flatMap(rule => [...rule.js, ...(rule.css ?? [])]),
   ]);
   const read = file => readFileSync(join(dir, file), 'utf8');
+  for(const [,file] of read('vendor/app-type.css').matchAll(/url\("\.\/fonts\/([a-z-]+\.woff2)"\)/g))files.add('vendor/fonts/'+file);
+  files.add('vendor/inter-LICENSE');files.add('vendor/jetbrains-mono-LICENSE');
   for (const [, args] of read(worker).matchAll(/\bimportScripts\(([^)]*)\)/g)) {
     for (const [, src] of args.matchAll(/['"]([^'"]+)['"]/g)) files.add(src);
   }

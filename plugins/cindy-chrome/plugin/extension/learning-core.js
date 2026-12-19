@@ -45,7 +45,7 @@
   function sameLanguage(a,b){const base=v=>typeof v==='string'&&!v.startsWith('custom:')?v.toLowerCase().split(/[-_]/)[0]:'';const x=base(a),y=base(b);return !!x&&x===y;}
   function languageName(value){return Object.hasOwn(languages,value)?languages[value]:validTarget(value)?value.slice(7):'';}
   const operations = new Set(['translate','explain','summary','conversation','save','list','remove','review','import','preferences','config','task','subtitles','subtitle-document','subtitle-cache-clear','models','model-favorite','translation-model','answer']);
-  const efforts=new Set(['none','minimal','low','medium','high','xhigh','max','ultra']);
+  const efforts=new Set(['none','minimal','low','medium','high','xhigh','max','ultra','persistent']);
   function string(value,max,required=false) {
     if (typeof value !== 'string' || value.length>max || (required && !value.trim())) throw Error('INVALID_INPUT');
     return value;
@@ -425,7 +425,78 @@
   }
   function uuid(){if(globalThis.crypto.randomUUID)return globalThis.crypto.randomUUID();const bytes=globalThis.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;return Array.from(bytes,(v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
   const chatPageKey=url=>{const s=String(url||''),i=s.indexOf('#');return i<0||!/^#([A-Za-z_%][\w\-.:%()~]*)?$/.test(s.slice(i))?s:s.slice(0,i);};
-  const api={chatPageKey,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
+  async function answerMarker(text){
+    const bytes=new TextEncoder().encode(text.trim());
+    const digest=await crypto.subtle.digest('SHA-256',bytes);
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  }
+  function chatModelRoute(raw){
+    if(!raw||raw.agentDeviceId!==undefined||raw.modelGroup)return null;
+    try{
+      const route=validate({op:'translation-model',route:raw}).route;
+      if(/[\p{Cc}\p{Cf}]/u.test(route.model+route.providerId))return null;
+      if(route.providerId.startsWith('remote~')&&!/^remote~[A-Za-z0-9_.:-]{1,128}~.+$/.test(route.providerId))return null;
+      return route;
+    }catch{return null;}
+  }
+  function chatQuota(raw){
+    if(!['available','stale','unlimited'].includes(raw?.status))return null;
+    const time=value=>Number.isSafeInteger(value)&&value>0&&value<8640000000000000?value:null;
+    const windows=[];
+    for(const item of (Array.isArray(raw.windows)?raw.windows:[]).slice(0,12)){
+      const percent=item?.remainingPercent??(Number.isFinite(item?.usedPercent)?100-item.usedPercent:null);
+      const minutes=item?.windowMinutes;
+      if(!Number.isFinite(percent)||percent<0||percent>100||!Number.isSafeInteger(minutes)||minutes<=0||minutes>525600)continue;
+      windows.push({remainingPercent:percent,windowMinutes:minutes,resetsAt:time(item.resetsAt),scoped:item.scoped===true||item.kind==='scoped'});
+    }
+    windows.sort((a,b)=>Number(a.scoped)-Number(b.scoped)||a.windowMinutes-b.windowMinutes);
+    const source=raw.balance||(Array.isArray(raw.balances)?raw.balances[0]:null);
+    const unit=source?.unit||source?.currency;
+    const balance=Number.isFinite(source?.remaining)&&source.remaining>=0&&typeof unit==='string'&&/^[\w$¥€£]{1,15}$/.test(unit)?
+      {remaining:source.remaining,unit,resetsAt:time(source.resetsAt)}:null;
+    if(!windows.length&&!balance&&raw.status!=='unlimited')return null;
+    return {status:raw.status,windows:windows.slice(0,4),balance,updatedAt:time(raw.updatedAt)};
+  }
+  function recordedCosts(raw){
+    if(!raw||!Array.isArray(raw.actual)||!Array.isArray(raw.estimated))return null;
+    const money=m=>m&&Number.isFinite(m.amount)&&m.amount>0&&['CNY','USD'].includes(m.currency)?
+      {amount:m.amount,currency:m.currency,approximate:m.approximate===true}:null;
+    const group=values=>{
+      if(values.length>2)return null;
+      const items=values.map(money);
+      return items.every(Boolean)&&new Set(items.map(m=>m.currency)).size===items.length?items:null;
+    };
+    const actual=group(raw.actual),estimated=group(raw.estimated);
+    if(!actual||!estimated)return null;
+    const items=[...actual,...estimated],total=money(raw.total);
+    const combined=items.length&&items.every(m=>m.currency===items[0].currency);
+    if(combined){
+      const sum=items.reduce((n,m)=>n+m.amount,0);
+      if(!total||total.currency!==items[0].currency||!Number.isFinite(sum)||Math.abs(sum-total.amount)>1e-6)return null;
+    }else if(raw.total!=null)return null;
+    return {actual,estimated,total};
+  }
+  function chatUsage(raw){
+    if(raw?.scope!=='session-total')return null;
+    const used=Number.isSafeInteger(raw.contextTokens)&&raw.contextTokens>0;
+    const capacity=Number.isSafeInteger(raw.contextWindow)&&raw.contextWindow>0;
+    const tokens=Number.isSafeInteger(raw.tokens)&&raw.tokens>=0?raw.tokens:null;
+    const costUSD=Number.isFinite(raw.costUSD)&&raw.costUSD>=0?raw.costUSD:null;
+    const costs=recordedCosts(raw.recordedCosts);
+    if(tokens===null&&costUSD===null&&!(used&&capacity)&&!costs)return null;
+    return {scope:'session-total',tokens,costUSD,
+      costBasis:['actual','reference','mixed'].includes(raw.costBasis)?raw.costBasis:'unknown',
+      approximate:raw.approximate===true,
+      ...(costs?{recordedCosts:costs}:{}),
+      ...(used&&capacity?{contextTokens:raw.contextTokens,contextWindow:raw.contextWindow}:{})};
+  }
+  function workLeadSize(items){
+    const first=items.findIndex(item=>item.type!=='text');
+    if(first<=0||items[first].type==='more')return 0;
+    for(let i=first+1;i<items.length;i++)if(items[i].type==='text')return 0;
+    return first;
+  }
+  const api={chatPageKey,answerMarker,chatModelRoute,chatUsage,chatQuota,workLeadSize,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
   if(typeof module==='object'&&module.exports)module.exports=api;
   root.CindyLearning=api;
 })(globalThis);

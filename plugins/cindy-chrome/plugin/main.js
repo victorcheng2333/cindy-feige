@@ -164,18 +164,6 @@ function decodeRoute(route) {
   if (cut <= 0 || cut === rest.length-1) throw Error('INVALID_INPUT');
   return {...route,agentDeviceId:rest.slice(0,cut),providerId:rest.slice(cut+1)};
 }
-const withTimeout=(promise,ms,fallback)=>Promise.race([promise,new Promise(resolve=>setTimeout(()=>resolve(fallback),ms))]);
-async function remoteCatalogs(catalog) {
-  const locations=(Array.isArray(catalog?.locations) ? catalog.locations : [])
-    .filter(l=>l && typeof l.agentDeviceId === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(l.agentDeviceId)).slice(0,8);
-  const lists=await Promise.all(locations.map(loc=>withTimeout(
-    fetch('/agent-models?agent_device_id='+encodeURIComponent(loc.agentDeviceId))
-      .then(r=>r.ok ? r.json() : null)
-      .then(body=>(body?.models || []).map(m=>({m,loc})))
-      .catch(()=>[]),
-    6000,[])));
-  return lists.flat();
-}
 const VALID_AGENT_KINDS=['cc','codex','pi','acp','antigravity'];
 function validModelRoute(r) {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return false;
@@ -215,7 +203,7 @@ async function sidePanelTranslationModel(req) {
   const {agentDeviceId,modelGroup,...rest}=route;
   return {route:{...rest,providerId:agentDeviceId ? encodeRemoteProvider(agentDeviceId,route.providerId) : route.providerId},...(modelGroup ? {group:true} : {})};
 }
-async function sidePanelModels() {
+async function sidePanelModels(initialProvider,localOnly=false) {
   const caps=await cindy.tasks.capabilities?.().catch(()=>null);
   if(!caps?.operations?.includes('models')||!caps.operations.includes('setModel'))return {models:[],favorites:[],recents:[],preferences:'unsupported'};
   const [{models=[]}={},catalog,prefs]=await Promise.all([
@@ -233,14 +221,19 @@ async function sidePanelModels() {
     out.push({name:info.name||str(name,200)||route.model,provider:info.providerName||str(providerName,120)||'',visible:info.visible!==false,
       description:str(info.description,600),icon:str(info.icon,64),group:str(info.group,64),logoKind:str(info.logoKind,64),
       contextWindow:Number.isSafeInteger(info.contextWindow)?info.contextWindow:undefined,
-      efforts:Array.isArray(efforts)?efforts.filter(e=>typeof e==='string').slice(0,8):[],
+      efforts:Array.isArray(efforts)?efforts.filter(e=>typeof e==='string').slice(0,9):[],
       effortDisplayNames:info.effortDisplayNames&&typeof info.effortDisplayNames==='object'?info.effortDisplayNames:undefined,
       defaultEffort:route.effort||'',supportsFastMode:supportsFastMode===true||info.supportsFastMode===true,
       route:{agentKind:route.agentKind,providerId:route.providerId,model:route.model,effort:route.effort||'',fastMode:route.fastMode??false}});
     if(out.length>=200)break;
   }
+  let partial=false,moreUnavailable=false;
   if(caps.remoteRoutes===true){
-    for(const {m,loc} of await remoteCatalogs(catalog)){
+    const {readRemoteModels}=await import('/model-catalog.js');
+    const remote=await readRemoteModels(catalog,initialProvider,{localOnly});
+    partial=remote.partial;
+    moreUnavailable=remote.unavailable;
+    for(const {m,loc} of remote.rows){
       if(out.length>=320)break;
       const agentKind=MODEL_AGENT[m?.agent];
       if(!agentKind||typeof m.id!=='string'||typeof m.providerId!=='string')continue;
@@ -251,14 +244,14 @@ async function sidePanelModels() {
       out.push({name:str(m.name,200)||m.id,provider:(str(m.providerName,120)||m.providerId)+' · '+place,visible:m.visible!==false,
         description:str(m.description,600)?.slice(0,240),icon:str(m.icon,64),group:str(m.group,64),logoKind:str(m.logoKind,64),
         contextWindow:Number.isSafeInteger(m.contextWindow)?m.contextWindow:undefined,
-        efforts:Array.isArray(m.efforts)?m.efforts.filter(e=>typeof e==='string').slice(0,8):[],
+        efforts:Array.isArray(m.efforts)?m.efforts.filter(e=>typeof e==='string').slice(0,9):[],
         effortDisplayNames:m.effortDisplayNames&&typeof m.effortDisplayNames==='object'?m.effortDisplayNames:undefined,
         defaultEffort:typeof m.defaultEffort==='string'?m.defaultEffort:'',supportsFastMode:m.supportsFastMode===true,
         route:{agentKind,providerId,model:m.id,effort:typeof m.defaultEffort==='string'?m.defaultEffort:'',fastMode:false}});
     }
   }
   const local=item=>item&&seen.has(modelKey(item.agent,item.providerId,item.modelId));
-  return {models:out,preferences:prefs.state,
+  return {models:out,preferences:prefs.state,...(partial?{partial:true}:{}),...(moreUnavailable?{moreUnavailable:true}:{}),
     favorites:prefs.state==='ok'&&Array.isArray(prefs.favorites)?prefs.favorites.filter(local).slice(0,100):[],
     recents:prefs.state==='ok'&&Array.isArray(prefs.recents)?prefs.recents.filter(local).slice(0,20):[]};
 }
@@ -290,7 +283,7 @@ function bundledExtensionVersion(){
   return bundledExtension;
 }
 async function getLearningService() {
-  if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js')]).then(([,module,adapter])=>{
+  if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js'),import('/chat-usage.js')]).then(([,module,adapter,usage])=>{
     const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
       // An agent at work (searching, running commands) needs longer than a translation; this still ends
       // well inside the time Cindy keeps a side panel request open.
@@ -300,19 +293,26 @@ async function getLearningService() {
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{accountUsage:usage.createAccountUsage({call:cindy.host?.call?.bind(cindy.host)}),leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);
+    const access=usage.createModelAccess({call:cindy.host?.call?.bind(cindy.host)});
     return module.createLearningService({
     core:globalThis.CindyLearning,locale:()=>hostLocale,tasks:cindy.tasks,
     model,
     library:args=>cindy.send({type:'library-request',...args}),
-    models:sidePanelModels,
+    models:async (initialProvider,localOnly)=>{
+      const result=await sidePanelModels(initialProvider,localOnly);
+      access.update(result.models);
+      return result;
+    },
+    subscriptions:access.subscriptions,
     projects:sidePanelProjects,
     extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
+    chatSettings:(...args)=>chat.settings(...args),
     revealChat:args=>chat.reveal(args),syncChat:args=>chat.sync(args),stateChat:args=>chat.state(args),rescopeChat:args=>chat.rescope(args),
     answerChat:args=>chat.answer(args),mediaChat:args=>chat.media(args),callChat:args=>chat.call(args),
     warmChat:args=>chat.prewarm(args.route?{...args,route:decodeRoute(args.route)}:args),

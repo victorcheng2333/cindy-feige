@@ -35,6 +35,19 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
     'self.checkUpdate = async () => { await extensionUpdate.check(); return extensionUpdate.pending; };',
     'self.bindings = async () => { await chatService.load(); return chatService.updateTabs(); };',
   ].join('\n'));
+  const panelFile=join(extension,'sidepanel.html');
+  writeFileSync(panelFile,readFileSync(panelFile,'utf8').replace('</body>','<script defer src="opened.js"></script></body>'));
+  writeFileSync(join(extension,'opened.js'),`
+    const list=document.getElementById('messages');
+    const check=()=>{
+      const question=list.querySelector('.user-text'),answer=list.querySelector('.assistant .md');
+      if(!question||!answer)return;
+      observer.disconnect();
+      chrome.runtime.sendMessage({testPanelText:[question.textContent.trim(),answer.textContent.trim()]}).catch(()=>{});
+    };
+    const observer=new MutationObserver(check);
+    observer.observe(list,{childList:true,subtree:true});check();
+  `);
   writeFileSync(join(extension, 'control.html'), '<button>Show panel</button><script src="control.js"></script>');
   writeFileSync(join(extension, 'control.js'), [
     'const tabId = Number(location.hash.slice(1));',
@@ -61,7 +74,9 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
     const messages = [{ role: 'user', text: 'Saved question' }, { role: 'assistant', text: 'Saved answer' }];
     await chrome.storage.local.set({ cindyChats: [{ id, url: tab.url, messages }] });
     await chrome.storage.session.set({ cindyChatTabs: [[tab.id, id]] });
-    self.saved = new Promise(resolve => chrome.storage.onChanged.addListener(changes => { if (changes.cindyChats) resolve(); }));
+    self.openedChat = new Promise(resolve => chrome.runtime.onMessage.addListener(m => { if(m.testPanelText)resolve(m.testPanelText); }));
+    self.historyWrites = 0;
+    chrome.storage.onChanged.addListener(changes => { if (changes.cindyChats?.oldValue) self.historyWrites++; });
     return { url: chrome.runtime.getURL('control.html'), tabId: tab.id };
   });
   const control = await context.newPage();
@@ -70,7 +85,7 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
   await control.waitForFunction(() => document.title === 'Open');
   await source.bringToFront();
   await source.waitForFunction(() => !document.hidden);
-  await worker.evaluate(() => self.saved);
+  assert.deepEqual(await worker.evaluate(() => self.openedChat), ['Saved question', 'Saved answer']);
   const bindings = [[tabId, 'existing-chat', 'https://fixture.test/ask']];
   assert.deepEqual(await worker.evaluate(() => self.bindings()), bindings);
   const replacements = [];
@@ -83,6 +98,7 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
   assert.deepEqual(await check(31000), ['0.4.2', 0]);
   await control.bringToFront();
   assert.equal(await worker.evaluate(() => self.hidden), tabId);
+  assert.equal(await worker.evaluate(() => self.historyWrites),0);
   assert.deepEqual(await check(), ['0.4.2', 0]);
   const replacement = context.waitForEvent('serviceworker', { timeout: 8000 });
   await worker.evaluate(() => { self.elapsed += 31000; void self.checkUpdate(); });

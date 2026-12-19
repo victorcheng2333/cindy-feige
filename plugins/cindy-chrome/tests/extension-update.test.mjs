@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import '../plugin/extension/extension-update.js';
 import '../plugin/extension/learning-core.js';
+import '../plugin/extension/page-reader.js';
 import '../plugin/extension/chat-service.js';
 
 function setup({type='development',overrides={}}={}){
@@ -97,16 +98,14 @@ async function hiddenPanel(){
   const sender={url:s.chrome.runtime.getURL('sidepanel.html?tab=7')};
   s.contexts=[{contextType:'SIDE_PANEL',documentUrl:sender.url,tabId:-1}];
   s.chrome.tabs={get:async id=>{assert.equal(id,tab.id);return tab;}};
-  const messages=[];
+  const opened=Promise.withResolvers();
   let receive;
-  const saved=Promise.withResolvers(),write=s.chrome.storage.local.set;
-  s.chrome.storage.local.set=async data=>{await write(data);if(data.cindyChats)saved.resolve();};
   await service.load();
-  service.connect({name:'cindy-chat',sender,postMessage:m=>messages.push(m),onDisconnect:{addListener(){}},onMessage:{addListener:f=>{receive=f;}}});
+  service.connect({name:'cindy-chat',sender,postMessage:m=>{if(m.type==='chat')opened.resolve(m.chat);},onDisconnect:{addListener(){}},onMessage:{addListener:f=>{receive=f;}}});
   receive({type:'watch',tab});
-  await saved.promise;
-  await new Promise(resolve=>setImmediate(resolve));
-  const chat=service._chats.get(messages[0].chat.id);
+  const chat=service._chats.get((await opened.promise).id);
+  assert.equal(chat.tabId,tab.id);
+  assert.equal(s.storage.cindyChats,undefined);
   const signal=(tabId,version=s.disk.version)=>receive({type:'updateIdle',version,tabId});
   service.notifyUpdate(s.disk.version);
   return {s,tab,chat,signal};

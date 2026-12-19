@@ -1,0 +1,203 @@
+:root {
+    --app-font-ui-default: 'Inter Variable', Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Segoe UI', Roboto, sans-serif;
+    --app-font-code-default: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', monospace;
+    --app-code-font-size: 14px;
+    --app-ui-font-size: 14px;
+}
+:root {
+  --sp-surface: #F2F2ED;
+  --sp-elevated: #FDFDF8;
+  --sp-border: rgba(0, 0, 0, 0.08);
+  --sp-border-focus: rgba(107, 107, 103, 0.30);
+  --sp-text: rgba(0, 0, 0, 0.88);
+  --sp-body: rgba(0, 0, 0, 0.88);
+  --sp-secondary: rgba(0, 0, 0, 0.56);
+  --sp-tertiary: rgba(0, 0, 0, 0.44);
+  --sp-secondary-mid: rgba(0, 0, 0, 0.70);
+  --sp-placeholder: rgba(0, 0, 0, 0.32);
+  --sp-hover: rgba(0, 0, 0, 0.05);
+  --sp-chip: rgba(0, 0, 0, 0.05);
+  --sp-pill: #FFFFFA;
+  --sp-pill-icon: rgba(0, 0, 0, 0.88);
+  --sp-send: #3C3F43;
+  --sp-send-icon: #FCFCFC;
+  --sp-send-hover: #2E3237;
+  --sp-code-icon: rgba(0, 0, 0, 0.70);
+  --sp-tooltip-bg: #3C3F43;
+  --sp-scroll-hover: rgba(0, 0, 0, 0.10);
+  --sp-rail: rgba(0, 0, 0, 0.08);
+  --sp-user-surface: #FDFDF8;
+  --sp-composer-bg: #FDFDF8;
+  --sp-composer-text: rgba(0, 0, 0, 0.88);
+  --sp-bubble-roles: #1f1f1f #4d4d4d #8f8f8f;
+}
+@media (prefers-color-scheme: dark) {
+:root {
+  --sp-surface: #181818;
+  --sp-elevated: #1F1F1F;
+  --sp-border: rgba(255, 255, 255, 0.10);
+  --sp-border-focus: rgba(193, 193, 193, 0.30);
+  --sp-text: rgba(255, 255, 255, 0.82);
+  --sp-body: rgba(255, 255, 255, 0.82);
+  --sp-secondary: rgba(255, 255, 255, 0.55);
+  --sp-tertiary: rgba(255, 255, 255, 0.40);
+  --sp-secondary-mid: rgba(255, 255, 255, 0.66);
+  --sp-placeholder: rgba(255, 255, 255, 0.30);
+  --sp-hover: rgba(255, 255, 255, 0.06);
+  --sp-chip: rgba(255, 255, 255, 0.06);
+  --sp-pill: #272727;
+  --sp-pill-icon: rgba(255, 255, 255, 0.82);
+  --sp-send: #EEEEEE;
+  --sp-send-icon: #151515;
+  --sp-send-hover: #E2E2E2;
+  --sp-code-icon: rgba(255, 255, 255, 0.66);
+  --sp-tooltip-bg: #181818;
+  --sp-scroll-hover: rgba(255, 255, 255, 0.13);
+  --sp-rail: rgba(255, 255, 255, 0.10);
+  --sp-user-surface: #1F1F1F;
+  --sp-composer-bg: #1F1F1F;
+  --sp-composer-text: rgba(255, 255, 255, 0.82);
+  --sp-bubble-roles: #d6d6d6 #b1b1b1 #767676;
+}
+}
+@font-face {
+  font-family: 'PingFang SC';
+  src: local('PingFangSC-Regular');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'PingFang SC';
+  src: local('PingFangSC-Medium');
+  font-weight: 500;
+}
+@font-face {
+  font-family: 'PingFang SC';
+  src: local('PingFangSC-Semibold');
+  font-weight: 600;
+}
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-cyrillic-ext-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-cyrillic-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-greek-ext-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+1F00-1FFF;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-greek-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-vietnamese-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-latin-ext-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/inter-latin-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-cyrillic-ext-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0460-052F,U+1C80-1C8A,U+20B4,U+2DE0-2DFF,U+A640-A69F,U+FE2E-FE2F;
+}
+
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-cyrillic-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116;
+}
+
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-greek-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF;
+}
+
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-vietnamese-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
+}
+
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
+
+@font-face {
+  font-family: 'JetBrains Mono Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./fonts/jetbrains-mono-latin-wght-normal.woff2") format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
