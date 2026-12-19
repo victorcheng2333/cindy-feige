@@ -39,9 +39,10 @@ export function moveSessionProjectFromHost(
   sessionId: string,
   workingDir: string | null,
   assertAuthority: () => void,
+  beforeMutation?: () => Promise<void>,
 ) {
   assertAuthority();
-  return moveSessionProject(isSessionRunning, sessionId, sessionId, workingDir, assertAuthority);
+  return moveSessionProject(isSessionRunning, sessionId, sessionId, workingDir, assertAuthority, beforeMutation);
 }
 
 export async function assertSessionMovable(

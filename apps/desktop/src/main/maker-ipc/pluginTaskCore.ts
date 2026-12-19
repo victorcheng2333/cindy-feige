@@ -8,11 +8,19 @@ import {
   modelPriceQuoteCandidates,
   resolveCatalogModelReferencePrice,
 } from '../../shared/modelPriceQuote.js';
-import type { ModelPricingCatalog } from '../../shared/regionalMoney.js';
+import {
+  normalizeRegionalMoney,
+  sessionSpendAmounts,
+  sumMoneyByCurrency,
+  type ModelPricingCatalog,
+  type RegionalMoney,
+} from '../../shared/regionalMoney.js';
+import { sessionAmounts, sessionUsageMoneyFromAmounts } from '../../shared/sessionUsageMoney.js';
 import { usdToCnyRate } from '../../shared/usdCnyRate.js';
 import type { CurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { dailySessionUsage, messages, orcaWorkerCreationReservations, sessions } from '../localDb/schema.js';
 import { getActiveCatalog } from '../maker-host/active-catalog.js';
+import { createSessionTurnEstimator } from '../usage/sessionEstimatedValue.js';
 import type { workerCapacitySnapshot } from './orcaWorkerCreationService.js';
 import { PluginTaskError } from './pluginTaskError.js';
 
@@ -83,6 +91,7 @@ interface PluginTaskTeamDeps<Workspace extends WorkspaceView> extends PluginTask
   getSession(sessionId: string): {
     isTurnRunning(): boolean;
     getTurnControlSnapshot(): { pendingInteractionCount: number };
+    getUsageSnapshot?(): { contextTokens: number; contextWindow: number };
   } | null | undefined;
   readCapacity(occupiedSlots: number): ReturnType<typeof workerCapacitySnapshot>;
   readGatewayPricing?: () => Promise<ModelPricingCatalog | null | undefined> | ModelPricingCatalog | null | undefined;
@@ -91,6 +100,7 @@ interface PluginTaskTeamDeps<Workspace extends WorkspaceView> extends PluginTask
 
 export interface PluginSessionMessageRow {
   sessionId: string;
+  clientId?: string | null;
   role: string;
   createdAt: number;
   agentMeta: string | null;
@@ -549,6 +559,7 @@ export function summarizePluginSessionMessages(
     usdToCny?: number;
     gatewayPricing?: ModelPricingCatalog | null;
     sessionContext?: SessionContextWindowRow | null;
+    onVisibleAssistant?: (meta: Record<string, unknown>, createdAt: number) => void;
   } = {},
 ): PluginSessionMessageUsageSummary {
   const registry = options.registry !== undefined ? options.registry : getActiveCatalog().modelRegistry;
@@ -570,6 +581,10 @@ export function summarizePluginSessionMessages(
   for (const row of rows) {
     if (row.rewindAt != null || (row.role !== 'user' && row.role !== 'assistant')) continue;
     const meta = parseMetaObject(row.agentMeta);
+    if (options.onVisibleAssistant && row.role === 'assistant' && row.clientId &&
+      (options.sessionContext?.clearedAt == null || row.createdAt > options.sessionContext.clearedAt)) {
+      options.onVisibleAssistant(meta, row.createdAt);
+    }
     const detailsRaw = meta.turnUsageDetails;
     const details = detailsRaw && typeof detailsRaw === 'object' && !Array.isArray(detailsRaw)
       ? (detailsRaw as Record<string, unknown>)
@@ -728,6 +743,7 @@ async function readPluginSessionMessageRows(
   const rows = await db
     .select({
       sessionId: messages.sessionId,
+      clientId: messages.clientId,
       role: messages.role,
       createdAt: messages.createdAt,
       agentMeta: messages.agentMeta,
@@ -774,6 +790,24 @@ export function resolvePluginSessionTokenUsage(
   const best = Math.max(recorded, daily, fromMessages);
   if (best > 0) return best;
   return typeof sessionTotalTokens === 'number' && Number.isFinite(sessionTotalTokens) ? sessionTotalTokens : null;
+}
+
+function recordedSessionCosts(
+  row: (SessionCostRow & Pick<typeof sessions.$inferSelect, 'totalCostUsd' | 'totalCostUsdIsApproximate'>) | undefined,
+  estimates: RegionalMoney[],
+) {
+  const tagged = normalizeRegionalMoney({
+    amount: row?.totalCostAmount, currency: row?.totalCostCurrency, kind: 'actual-cost', approximate: !!row?.totalCostIsApproximate,
+  });
+  const spend = sessionSpendAmounts(nonNegativeFinite(row?.totalCostUsd), tagged, !!row?.totalCostUsdIsApproximate);
+  const actual = sessionAmounts(spend.totalMoney, spend.totalCostUsd, spend.totalCostUsdIsApproximate);
+  const result = sessionUsageMoneyFromAmounts(actual, sumMoneyByCurrency(estimates));
+  const amount = ({ amount, currency, approximate }: RegionalMoney) => ({ amount, currency, approximate });
+  return {
+    actual: result.actualAmounts.map(amount),
+    estimated: result.estimatedAmounts.map(amount),
+    total: result.totalMoney ? amount(result.totalMoney) : null,
+  };
 }
 
 export async function getPluginTaskTeam<Workspace extends WorkspaceView>(
@@ -861,6 +895,8 @@ export async function getPluginTaskTeam<Workspace extends WorkspaceView>(
   await deps.getTask(pluginId, taskId);
   const [leadRow] = await db.select({
     totalTokenUsage: sessions.totalTokenUsage,
+    totalCostUsd: sessions.totalCostUsd,
+    totalCostUsdIsApproximate: sessions.totalCostUsdIsApproximate,
     totalCostCurrency: sessions.totalCostCurrency,
     totalCostAmount: sessions.totalCostAmount,
     totalCostIsApproximate: sessions.totalCostIsApproximate,
@@ -875,10 +911,13 @@ export async function getPluginTaskTeam<Workspace extends WorkspaceView>(
     forkedAtMessageId: sessions.forkedAtMessageId,
     pendingModelChoice: sessions.pendingModelChoice,
   }).from(sessions).where(eq(sessions.id, taskId)).limit(1);
+  const estimateTurn = createSessionTurnEstimator();
+  const estimates: RegionalMoney[] = [];
   const leadSummary = summarizePluginSessionMessages(
     messageRowsBySession.get(taskId) ?? [],
     {
       gatewayPricing,
+      onVisibleAssistant: (meta, createdAt) => estimates.push(...estimateTurn(meta, createdAt)),
       sessionContext: leadRow
         ? {
             ...leadRow,
@@ -902,18 +941,30 @@ export async function getPluginTaskTeam<Workspace extends WorkspaceView>(
   assertAccountCurrent();
   await deps.getTask(pluginId, taskId);
   const live = deps.getSession(taskId);
+  const sample = live?.getUsageSnapshot?.();
+  const reported = sample && Number.isSafeInteger(sample.contextTokens) && sample.contextTokens > 0 &&
+    Number.isSafeInteger(sample.contextWindow) && sample.contextWindow > 0 ? sample : null;
+  const contextTokens = reported?.contextTokens ?? leadRow?.contextTokens;
+  const contextWindow = reported?.contextWindow ?? (leadRow?.contextWindowRuntime || leadRow?.contextWindow);
+  const context = !leadRow?.pendingModelChoice &&
+    typeof contextTokens === 'number' && Number.isSafeInteger(contextTokens) && contextTokens > 0 &&
+    typeof contextWindow === 'number' && Number.isSafeInteger(contextWindow) && contextWindow > 0
+    ? { contextTokens, contextWindow }
+    : {};
   return {
     ...team,
     ...('worker_count' in team ? { worker_count: activeWorkerCount } : {}),
     capacity: { ...deps.readCapacity(activeWorkerCount + reservations.length), advisory: true },
     coordinatorUsage: {
       scope: 'session-total',
+      ...context,
       tokens: resolvePluginSessionTokenUsage(
         leadRow?.totalTokenUsage,
         dailyTokensBySession.get(taskId),
         leadSummary.tokens,
       ),
       costUSD: leadCost.costUSD,
+      recordedCosts: recordedSessionCosts(leadRow, estimates),
       approximate: leadCost.approximate,
       costBasis: leadCost.costBasis,
     },

@@ -3225,3 +3225,49 @@ it('carries quoted plugin messages to dispatch, binds the flag to the request ke
   await f.service.send('p', { ...plain, requestKey: 'plain' });
   expect(vi.mocked(f.deps.dispatch).mock.calls.at(-1)).toHaveLength(6);
 });
+
+it('moves an owned browser chat and changes permissions without replacing its task or route', async () => {
+  const f = fixture();
+  const { taskId } = await f.service.create('p', { requestKey: 'browser-chat-v3:example:1', title: 'Chat' });
+  const row = f.tasks.get(taskId)!;
+  Object.assign(row, { workspaceKind: 'dialogue', permissionMode: 'auto' });
+  const initial = structuredClone(row.resolvedConfig);
+  f.deps.resolveImProjectPermission = async (_, name) => ({
+    workingDir: name === 'chat' ? undefined : name, permissionMode: 'auto', assertCurrent: () => {},
+    matches: t => name === 'chat' ? t.workspaceKind === 'dialogue' : t.workspaceKind === 'project' && t.workingDir === name,
+  });
+  f.deps.moveChat = async (id, directory, guard, check) => {
+    expect(id).toBe(taskId);
+    await check();
+    guard();
+    Object.assign(row, { workspaceKind: directory ? 'project' : 'dialogue', workingDir: directory ?? undefined });
+    row.revision++;
+    return { ok: true };
+  };
+  f.deps.changeChatPermission = async (id, mode, check) => {
+    expect(id).toBe(taskId);
+    await check();
+    row.permissionMode = mode;
+    row.revision++;
+  };
+  const change = (imProject: string, permissionMode?: 'auto' | 'bypassPermissions', permissionGrant?: string) =>
+    f.service.configureChat('p', { type: 'tasks-request', kind: 'configureChat', taskId, expectedRevision: row.revision, imProject, permissionMode, permissionGrant });
+  f.deps.isBusy = () => true;
+  await expect(change('/a')).rejects.toMatchObject({ code: 'TASK_BUSY' });
+  f.deps.isBusy = () => false;
+  await expect(change('/a')).resolves.toMatchObject({ taskId, workingDir: '/a' });
+  await expect(change('/b')).resolves.toMatchObject({ taskId, workingDir: '/b' });
+  await expect(change('/b', 'bypassPermissions')).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED' });
+  const grant = await f.service.recordImPermissionGrant('p', '/b', 'bypassPermissions');
+  await expect(change('/b', 'bypassPermissions', grant)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+  f.deps.readPermissionMode = () => 'bypassPermissions';
+  await expect(change('/b', 'bypassPermissions', grant)).resolves.toMatchObject({ taskId, permissionMode: 'bypassPermissions' });
+  await expect(change('/a', undefined, grant)).rejects.toMatchObject({ code: 'CONFIRMATION_REQUIRED' });
+  expect(row.workingDir).toBe('/b');
+  await expect(change('/b', 'auto')).resolves.toMatchObject({ permissionMode: 'auto' });
+  await expect(change('chat')).resolves.toMatchObject({ taskId, workspaceKind: 'dialogue', resolvedConfig: initial });
+  expect(JSON.parse(f.rows.get(taskId)!.payload).imProject).toBe('chat');
+  expect(f.deps.createSession).toHaveBeenCalledOnce();
+  await expect(f.service.configureChat('other', { type: 'tasks-request', kind: 'configureChat', taskId, expectedRevision: row.revision, imProject: '/a' })).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+  await expect(f.service.configureChat('p', { type: 'tasks-request', kind: 'configureChat', taskId, expectedRevision: 1, imProject: '/a' })).rejects.toMatchObject({ code: 'STALE_REVISION' });
+});

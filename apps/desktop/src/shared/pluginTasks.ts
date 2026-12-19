@@ -173,6 +173,7 @@ export type PluginTaskRequest = (
       permissionMode: PluginTaskPermissionMode;
       conversation: { label: string; kind: 'group' | 'direct' };
     }
+  | { type: 'tasks-request'; kind: 'configureChat'; taskId: string; expectedRevision: number; imProject: string; permissionMode?: 'auto' | 'bypassPermissions'; permissionGrant?: string }
   | { type: 'tasks-request'; kind: 'followImProject'; taskId: string; expectedRevision: number; imProject: string; imOverride?: PluginImProjectOverride }
   | { type: 'tasks-request'; kind: 'setModel'; taskId: string; expectedRevision: number; route: PluginTaskRoute | 'plugin-default' }
   | {

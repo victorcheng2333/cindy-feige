@@ -63,9 +63,8 @@ import {
   isSyntheticTriggerText,
   mergeDismissedIntoErrorContent,
 } from '../../../shared/interruptedTurn.js';
-import { createAntigravityValueEstimator, estimateHistoricalAntigravityMessage } from '../../usage/antigravitySubscriptionValue.js';
+import { createSessionTurnEstimator } from '../../usage/sessionEstimatedValue.js';
 import { buildTurnUsageDetails } from '../../../shared/turnUsageDetails.js';
-import { turnEstimateAmounts } from '../../../shared/turnEstimateAmounts.js';
 import { readSessionCostDetails } from '../../usage/sessionCostDetails.js';
 import { readRunningTurnCostRows } from '../../usage/runningTurnCostDetails.js';
 import {
@@ -1235,7 +1234,7 @@ export function extractEstimatedSessionValueEntries(
   rows: Array<{ clientId: string; agentMeta: string | null; createdAt?: number }>,
 ): EstimatedSessionValueEntry[] {
   const entries: EstimatedSessionValueEntry[] = [];
-  const estimateAntigravity = createAntigravityValueEstimator();
+  const estimateTurn = createSessionTurnEstimator();
   for (const row of rows) {
     if (!row.clientId || !row.agentMeta) continue;
     let meta: AgentMeta | null = null;
@@ -1248,21 +1247,8 @@ export function extractEstimatedSessionValueEntries(
       continue;
     }
     if (!meta) continue;
-    const [money, ...additionalEstimates] = turnEstimateAmounts(meta);
-    if (!money) {
-      const usage = estimateHistoricalAntigravityMessage(meta, row.createdAt, estimateAntigravity);
-      const estimate = addCompatibleRegionalMoney(
-        (usage?.perModelCost ?? []).filter(item => item.money.kind === 'value-estimate').map(item => item.money),
-      );
-      if (estimate?.amount) {
-        entries.push({
-          clientId: row.clientId,
-          money: estimate,
-          ...(estimate.currency === 'USD' ? { costUsd: estimate.amount } : {}),
-        });
-      }
-      continue;
-    }
+    const [money, ...additionalEstimates] = estimateTurn(meta, row.createdAt);
+    if (!money) continue;
     entries.push({
       clientId: row.clientId,
       money,

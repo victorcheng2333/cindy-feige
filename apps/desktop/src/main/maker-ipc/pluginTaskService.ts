@@ -8,7 +8,8 @@ import {
 import type { UpdatePluginPageTask } from '@cindy/plugin-protocol';
 import { normalizeWorkingDirForComparison } from '../../shared/workingDir.js';
 import { GHOST_ERRAND_PERMISSION_MODES, type GhostErrandPermissionMode } from '../../shared/ghost.js';
-import type { PluginPageTaskView, PluginImProjectOverride, PluginTaskMessageRelay, PluginTaskPermissionMode, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
+import { configurePluginChat } from './pluginChatSettings.js';
+import type { PluginPageTaskView, PluginTaskRequest, PluginImProjectOverride, PluginTaskMessageRelay, PluginTaskPermissionMode, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
 import { isPluginTaskPermissionMode, isPluginTeamPlanWithinBudget, PLUGIN_TASK_FOLLOW_UP_MS, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS, PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS } from '../../shared/pluginTasks.js';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
 import { stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
@@ -164,6 +165,8 @@ export interface PluginTaskServiceDeps {
   resolveRoute(pluginId: string, route?: PluginTaskRoute, callId?: string, purpose?: 'switch'): Promise<PluginTaskRoute>;
   readModelGroupId?(taskId: string): string | undefined;
   isModelGroupAutoSwitchEnabled?(groupId: string): Promise<boolean> | boolean;
+  moveChat?(id: string, directory: string | null, guard: () => void, check: () => Promise<void>): Promise<{ ok: boolean }>;
+  changeChatPermission?(id: string, mode: 'auto' | 'bypassPermissions', check: () => Promise<void>): Promise<void>;
   resolveImProjectPermission?(pluginId: string, project: string): Promise<Omit<PluginTaskProject, 'route'>>;
   resolveImProject?(pluginId: string, project: string, selectedRoute?: PluginTaskRoute): Promise<PluginTaskProject>;
   assertImProjectDispatch?(pluginId: string, project: string, task: PluginTaskView, granted?: GhostErrandPermissionMode): void;
@@ -783,6 +786,28 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       return {ok:true};
     }),
     assertDispatch,
+    configureChat: (pluginId: string, request: Extract<PluginTaskRequest, { kind: 'configureChat' }>) =>
+      completeOperation(() => lifecycle(pluginId, async () => {
+        const { taskId } = request;
+        updatingImProjects.add(taskId);
+        try {
+          return await configurePluginChat({
+            deps, pluginId, request, allowed: isPluginTaskPermissionAllowed,
+            read: () => exclusive(() => ownTask(pluginId, taskId)),
+            readGrant: grant => readImPermissionGrant(pluginId, request.imProject, grant),
+            record: (grant, target = request.imProject) => exclusive(async () => {
+              await ownTask(pluginId, taskId);
+              const row = await deps.store.get(taskId);
+              if (!row || !ownsTaskReceipt(row, pluginId)) return fail('TASK_NOT_FOUND', 'Task not found');
+              deps.assertAuthorized(pluginId);
+              const { imProjectTransition, imPermissionGrant, ...rest } = JSON.parse(row.payload);
+              await save(row, { ...rest, imProject: target, ...(grant ? { imPermissionGrant: grant } : {}) });
+            }),
+          });
+        } finally {
+          updatingImProjects.delete(taskId);
+        }
+      })),
     followImProject: (pluginId: string, request: { taskId: string; expectedRevision: number; imProject: string; imOverride?: PluginImProjectOverride }) => completeOperation(() => lifecycle(pluginId, async () => {
       const effective: { route?: PluginTaskRoute; permissionMode?: GhostErrandPermissionMode } = {};
       const matchesRoute = (task: PluginTaskView) => !!effective.route && (['agentKind', 'providerId', 'model', 'effort', 'fastMode', 'agentDeviceId'] as const)

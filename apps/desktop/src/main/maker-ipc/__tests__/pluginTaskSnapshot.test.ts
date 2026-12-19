@@ -700,6 +700,86 @@ it.each(['pending', 'empty', 'incomplete', 'error'])('restores Lead input before
   else expect((await result).leadWorking).toBe(state === 'pending');
 });
 
+it('reads context from one live snapshot without using lifetime tokens or exposing model details', async () => {
+  const query = { from: () => query, where: () => query, limit: async () => [{ contextWindow: 99999, contextTokens: 721, totalTokenUsage: 1700000 }], groupBy: async () => [] };
+  const epoch = { client: { drizzle: { select: () => query } } } as unknown as CurrentDbClientSnapshot;
+  const result = await getPluginTaskTeam('plugin', 'task', {
+    getCurrentDbClientSnapshot: () => epoch,
+    getTask: async (_pluginId, taskId) => ({ taskId }),
+    readWorkspace: async () => ({ ok: true as const, workers: [] }),
+    readWorkerCompletion: async () => { throw Error('No workers'); },
+    getSession: () => ({
+      isTurnRunning: () => false,
+      getTurnControlSnapshot: () => ({ pendingInteractionCount: 0 }),
+      getUsageSnapshot: () => ({ contextTokens: 12500, contextWindow: 50000, requestUsage: { models: [] } }),
+    }),
+    readCapacity: occupiedSlots => ({ hardLimit: 4, occupiedSlots, remainingSlots: 4 - occupiedSlots }),
+    inputQueue: {
+      ensureQueueRestored: async () => undefined,
+      isQueueRestored: () => true,
+      getQueueControlSnapshot: () => ({ pendingQueue: [] }),
+    },
+  });
+  expect(result.coordinatorUsage).toMatchObject({ tokens: 1700000, contextTokens: 12500, contextWindow: 50000 });
+  expect(result.coordinatorUsage).not.toHaveProperty('requestUsage');
+});
+
+it.each([
+  { currency: 'USD', amount: 1.24, legacy: 0, estimate: 0, total: 1.24 },
+  { currency: 'USD', amount: 1.24, legacy: 0.16, estimate: 0.6, total: 2 },
+  { currency: 'CNY', amount: 3, legacy: 0.5, estimate: 1, total: null },
+  { currency: 'CNY', amount: 0, legacy: 0, estimate: 0, total: null },
+  { currency: 'CNY', amount: 0, legacy: 0, estimate: 0.002, total: 0.002 },
+])('keeps the App amount separate from catalog prices for an unbilled turn %j', async ({ currency, amount, legacy, estimate, total }) => {
+  const session = {
+    totalTokenUsage: 2_213_220, totalCostCurrency: currency, totalCostAmount: amount, totalCostIsApproximate: false,
+    totalCostUsd: legacy, totalCostUsdIsApproximate: false, clearedAt: 1000,
+  };
+  const row = (clientId: string, createdAt: number, meta: object) => ({
+    clientId, sessionId: 'lead', role: 'assistant', createdAt, agentMeta: JSON.stringify(meta),
+  });
+  const estimateRow = (value: number) => ({ turnCost: { amount: value, currency: 'USD', approximate: true, kind: 'value-estimate' } });
+  const items = [
+    row('prior', 1000, estimateRow(99)),
+    { ...row('rewound', 1010, estimateRow(77)), rewindAt: 1030 },
+    { ...row('user', 1010, estimateRow(55)), role: 'user' },
+    row('unbilled', Date.parse('2026-11-21T00:00:00Z'), {
+      turnUsageDetails: {
+        model: 'gemini-4-neon', inputTokens: 100_000, outputTokens: 50_000,
+        cacheReadTokens: 1_000_000, cacheCreateTokens: 0, totalTokens: 1_150_000,
+      },
+    }),
+    ...(estimate ? [row('subscription', 1050, estimateRow(estimate))] : []),
+  ];
+  const daily = { from: () => daily, where: () => daily, groupBy: async () => [] };
+  const messages = { from: () => messages, where: async () => items };
+  const lead = { from: () => lead, where: () => lead, limit: async () => [session] };
+  const select = vi.fn().mockReturnValueOnce(daily).mockReturnValueOnce(messages).mockReturnValueOnce(lead);
+  const snapshot = { client: { drizzle: { select } } } as unknown as CurrentDbClientSnapshot;
+  const { coordinatorUsage } = await getPluginTaskTeam('plugin', 'lead', {
+    getCurrentDbClientSnapshot: () => snapshot,
+    getTask: async (_pluginId, taskId) => ({ taskId }),
+    readWorkspace: async () => ({ ok: true, workers: [] }),
+    readWorkerCompletion: async () => { throw Error('No workers'); },
+    getSession: () => undefined,
+    readCapacity: occupiedSlots => ({ hardLimit: 4, occupiedSlots, remainingSlots: 4 - occupiedSlots }),
+    inputQueue: {
+      ensureQueueRestored: async () => undefined,
+      isQueueRestored: () => true,
+      getQueueControlSnapshot: () => ({ pendingQueue: [] }),
+    },
+  });
+  expect(select).toHaveBeenCalledTimes(3);
+  expect(coordinatorUsage.costUSD).toBeCloseTo(99 + 1.2 + estimate, 6);
+  const costs = coordinatorUsage.recordedCosts;
+  expect(costs.actual).toEqual(amount ? [
+    { amount: amount + (currency === 'USD' ? legacy : 0), currency, approximate: false },
+    ...(currency === 'CNY' && legacy > 0 ? [{ amount: legacy, currency: 'USD', approximate: false }] : []),
+  ] : []);
+  expect(costs.estimated).toEqual(estimate ? [{ amount: estimate, currency: 'USD', approximate: true }] : []);
+  expect(costs.total).toEqual(total == null ? null : { amount: total, currency: 'USD', approximate: !!estimate });
+});
+
 it('getTeam batches daily_session_usage and message costs for lifetime totals after clearing context', async () => {
   const msgQuery = { from: () => msgQuery, where: () => msgQuery, orderBy: () => msgQuery, limit: async () => [{ at: 1000 }] };
   const leadQuery = { from: () => leadQuery, where: () => leadQuery, limit: async () => [{ totalTokenUsage: 0, totalCostCurrency: null, totalCostAmount: 0, totalCostIsApproximate: false, clearedAt: 1600 }] };
@@ -777,8 +857,11 @@ it('getTeam batches daily_session_usage and message costs for lifetime totals af
   expect(groupBy).toHaveBeenCalledOnce();
   expect(usageMsgRows).toHaveBeenCalledOnce();
   expect(result.coordinatorUsage.tokens).toBe(2653171);
+  expect(result.coordinatorUsage).not.toHaveProperty('contextTokens');
+  expect(result.coordinatorUsage).not.toHaveProperty('contextWindow');
   expect(result.coordinatorUsage.costUSD).toBeCloseTo(0.042, 6);
   expect(result.coordinatorUsage.costBasis).toBe('reference');
+  expect(result.coordinatorUsage.recordedCosts).toEqual({ actual: [], estimated: [], total: null });
   expect(result.workers[0].usage.tokens).toBe(11126624);
   expect(result.workers[0].usage.costUSD).toBeCloseTo(1.2, 6);
   expect(result.workers[0].usage.approximate).toBe(true);
@@ -898,6 +981,7 @@ it('getTeam ties single-turn banded worker fallback to session route and custom 
       getQueueControlSnapshot: () => ({ pendingQueue: [] }),
     },
   });
+  expect(result.coordinatorUsage).toMatchObject({ contextTokens: 38_926, contextWindow: 258_400 });
   expect(result.workers[0].usage).toMatchObject({ costUSD: 0.68176, approximate: true, costBasis: 'reference', reason: null });
   expect(result.workers[1].usage).toMatchObject({ costUSD: null, costBasis: 'unknown' });
   expect(result.workers[2].usage).toMatchObject({ costUSD: null, costBasis: 'unknown' });

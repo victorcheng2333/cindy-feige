@@ -24,6 +24,7 @@ export const PLUGIN_TASK_OPERATIONS = [
   'imProjectConfig',
   'confirmImPermission',
   'followImProject',
+  'configureChat',
   'reportStatus',
   'listBindings',
   'setPairingCandidates',
@@ -93,6 +94,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     imProjects: [],
     imProjectConfig: ['imProject'],
     confirmImPermission: ['imProject', 'permissionMode', 'conversation'],
+    configureChat: ['taskId', 'expectedRevision', 'imProject', 'permissionMode', 'permissionGrant'],
     followImProject: ['taskId', 'expectedRevision', 'imProject', 'imOverride'],
     reportStatus: ['botId', 'status', 'detail'],
     listBindings: [],
@@ -154,7 +156,11 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (value.imProject !== undefined && (!text(value.imProject, 4096) || (value.imProject as string).includes('\0'))) return false;
   if (kind === 'create' && value.imProject !== undefined &&
     ['route', 'permissionMode', 'callId', 'isolatedWorkspace'].some(key => value[key] !== undefined)) return false;
-  if (kind === 'followImProject' && (!requires('taskId') || !text(value.imProject, 4096) ||
+  if (kind === 'configureChat' && (
+    (value.permissionMode !== undefined && value.permissionMode !== 'auto' && value.permissionMode !== 'bypassPermissions') ||
+    (value.permissionGrant !== undefined && (typeof value.permissionGrant !== 'string' || !/^[A-Za-z0-9-]{1,128}$/.test(value.permissionGrant)))
+  )) return false;
+  if ((kind === 'followImProject' || kind === 'configureChat') && (!requires('taskId') || !text(value.imProject, 4096) ||
     !Number.isSafeInteger(value.expectedRevision) || (value.expectedRevision as number) < 0)) return false;
   if ((kind === 'imProjectConfig' || kind === 'confirmImPermission') && !text(value.imProject, 4096)) return false;
   if (value.imOverride !== undefined || value.routeOverride !== undefined) {
@@ -289,7 +295,7 @@ export async function handlePluginTaskRequest(
     try { await deps.ensureAuthorized(); } catch { }
   }
   if (!permitted()) return error('PERMISSION_DENIED', 'Plugin task capability is unavailable');
-  const needsTargets = value.kind === 'imProjects' || value.kind === 'followImProject' ||
+  const needsTargets = value.kind === 'configureChat' || value.kind === 'imProjects' || value.kind === 'followImProject' ||
     value.kind === 'imProjectConfig' || value.kind === 'confirmImPermission' ||
     (value.kind === 'create' && value.imProject !== undefined);
   if (needsTargets && !hasPluginTargetApproval(deps.getGhost(pluginId)) &&

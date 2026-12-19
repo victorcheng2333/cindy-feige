@@ -184,6 +184,7 @@ import { readPluginImProjectCatalog, currentPluginImProjectWorkspaces } from '..
 import { resolveSharedImProjectConfig, sharedImProjectFingerprint } from '../hook-control/session-runner.desktop.js';
 import { getSharedProjectPref } from '../hook-control/sharedProjectPrefs.js';
 import { HOOK_CHAT_WORKSPACE_ALIAS } from '../../shared/hookControlIpc.js';
+import { moveSessionProjectFromHost } from '../mcp-integrations/moveSession.js';
 import { pluginTaskMatchesImProject } from './pluginTaskService.js';
 import type { GhostErrandPermissionMode } from '../../shared/ghost.js';
 import { resolvePluginWorkerDirectory } from './pluginWorkerDirectory.js';
@@ -19134,6 +19135,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         return undefined;
       },
+      moveChat: (id, directory, guard, check) => moveSessionProjectFromHost(isSessionInTurn, id, directory, guard, check),
+      changeChatPermission: async (id, mode, check) => { await commitSessionPermissionMode(id, mode, false, check); },
       resolveImProjectPermission: async (pluginId, project) => {
         const { alias, target } = await resolveImProjectTarget(pluginId, project);
         target.assertCurrent();
@@ -19500,7 +19503,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         const revisionConfig = { agentKind: resolvedConfig.agentKind, providerId: resolvedConfig.providerId,
           model: resolvedConfig.model, effort: resolvedConfig.effort, fastMode: resolvedConfig.fastMode,
           ...(resolvedConfig.agentDeviceId ? { agentDeviceId: resolvedConfig.agentDeviceId } : {}) };
-        const revision = Number.parseInt(pluginTaskConfigHash('sha256').update(JSON.stringify([revisionConfig, row.permissionMode, row.planModeEnabled, row.workingDir, row.status, row.orcaRole])).digest('hex').slice(0, 12), 16);
+        const revision = Number.parseInt(pluginTaskConfigHash('sha256').update(JSON.stringify([revisionConfig, row.permissionMode, row.planModeEnabled, row.workingDir, row.workspaceKind, row.projectDir, row.status, row.orcaRole])).digest('hex').slice(0, 12), 16);
         return { taskId, title: row.title, status: row.status, revision, resolvedConfig, workingDir: row.workingDir ?? undefined,
           workspaceKind: row.workspaceKind === 'dialogue' ? 'dialogue' : 'project',
           permissionMode: row.permissionMode, planModeEnabled: !!row.planModeEnabled, hidden: row.hiddenAt != null,
@@ -20053,6 +20056,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           return { granted: true, grant };
         } finally { pluginPermissionRequests.delete(pluginId); }
       }
+      case 'configureChat': return service.configureChat(pluginId, request);
       case 'followImProject': return service.followImProject(pluginId, request);
       case 'setModel': return service.setModel(pluginId, request);
       case 'create': return service.create(pluginId, request);

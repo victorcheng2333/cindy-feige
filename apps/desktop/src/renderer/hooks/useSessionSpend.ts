@@ -1,18 +1,8 @@
 import { useEffect, useState } from 'react';
 import { isDataOwnerPushCurrent } from '@/contexts/dataOwnerGeneration';
 import { getSessionFor } from '@/lib/makerTransport';
-import {
-  legacyUsdMoney,
-  normalizeRegionalMoney,
-  type RegionalMoney,
-} from '../../shared/regionalMoney';
-
-function sessionAmounts(totalMoney: unknown, totalCostUsd: number | null | undefined, usdApproximate = false): RegionalMoney[] {
-  const current = normalizeRegionalMoney(totalMoney);
-  const usd = typeof totalCostUsd === 'number' && totalCostUsd > 0 ? { ...legacyUsdMoney(totalCostUsd), approximate: usdApproximate } : null;
-  if (!current?.amount) return usd ? [usd] : [];
-  return current.currency === 'CNY' && usd ? [current, usd] : [current];
-}
+import type { RegionalMoney } from '../../shared/regionalMoney';
+import { sessionAmounts } from '../../shared/sessionUsageMoney';
 
 export function useSessionSpend(
   sessionId: string | undefined,

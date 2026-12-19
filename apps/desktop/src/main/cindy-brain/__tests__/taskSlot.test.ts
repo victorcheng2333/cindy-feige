@@ -82,6 +82,7 @@ describe('plugin task pipe', () => {
         conversation: { label: 'Group', kind: 'group' } },
       { type: 'tasks-request', kind: 'followImProject', taskId: 'owned', expectedRevision: 1, imProject: 'chat',
         imOverride: { permissionMode: 'ask', permissionGrant: 'grant-1' } },
+      { type: 'tasks-request', kind: 'configureChat', taskId: 'owned', expectedRevision: 1, imProject: '/project' },
     ];
     for (const request of requests) {
       const { type: _type, kind, ...args } = request;
@@ -90,7 +91,9 @@ describe('plugin task pipe', () => {
       current = approved;
       await expect(page.api.tasks[kind]!(args)).resolves.toEqual({ accepted: true });
     }
-    expect(handler).toHaveBeenCalledTimes(6);
+    expect(handler).toHaveBeenCalledTimes(7);
+    for (const bad of [{ expectedRevision: -1 }, { imProject: '' }, { permissionMode: 'plan' }, { permissionGrant: '../grant' }, { route: {} }])
+      expect(validPluginTaskRequest({ ...requests[6], ...bad })).toBe(false);
     for (const imOverride of [{ permissionMode: 'plan' }, { workingDir: '/elsewhere' }, { permissionGrant: '../grant' },
       { route: { ...requests[0], model: 'x' } }])
       expect(validPluginTaskRequest({ ...requests[5], imOverride })).toBe(false);

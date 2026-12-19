@@ -11,6 +11,13 @@ import {createOrcaTeamService, type OrcaTeamServiceDeps} from '../orcaTeamServic
 import {PluginTaskError} from '../pluginTaskService.js';
 import {getPluginTaskTeam} from '../pluginTaskCore.js';
 import type {CurrentDbClientSnapshot} from '../../localDb/client/current.js';
+function completionSource(source: string) {
+  const start = source.indexOf('  const readPluginWorkerCompletion =');
+  const end = source.indexOf('\n  };', start);
+  if (start < 0 || end < 0) throw Error('Missing worker completion reader');
+  return source.slice(start, end + 5);
+}
+
 const final = {status:'idle',working:false,queued:0,paused:false,startedAt:100,endedAt:200,anchor:{role:'assistant',createdAt:190,agentMeta:'{"turnCompleted":true}'},taskInput:{createdAt:90,content:JSON.stringify('Evaluate this answer')}};
 describe('released Worker completion',()=>{
  it('recovers a released final turn from host metadata',()=>expect(pluginWorkerCompletedAt(final)).toBe(200));
@@ -25,6 +32,7 @@ it.each(['none', 'ready', 'auto-only', 'ready-auto', 'real', 'real-auto', 'ready
   const sessions = sqliteTable('sessions', {id:text('id'),activeTurnStartedAt:integer('active_turn_started_at'),lastTurnEndedAt:integer('last_turn_ended_at'),clearedAt:integer('cleared_at')});
   const messages = sqliteTable('messages', {sessionId:text('session_id'),role:text('role'),createdAt:integer('created_at'),agentMeta:text('agent_meta'),rewindAt:integer('rewind_at'),content:text('content'),agentKind:text('agent_kind')});
   sqlite.exec("CREATE TABLE daily_session_usage(session_id TEXT, tokens INTEGER); INSERT INTO daily_session_usage VALUES ('worker', 20), ('worker', 30), ('lead', 60), ('other', 500);");
+  sqlite.exec('ALTER TABLE sessions ADD total_cost_usd REAL DEFAULT 0; ALTER TABLE sessions ADD total_cost_usd_is_approximate INTEGER DEFAULT 0; ALTER TABLE messages ADD client_id TEXT;');
   sqlite.exec('ALTER TABLE sessions ADD total_token_usage INTEGER DEFAULT 0; ALTER TABLE sessions ADD total_cost_currency TEXT; ALTER TABLE sessions ADD total_cost_amount INTEGER DEFAULT 0; ALTER TABLE sessions ADD total_cost_is_approximate INTEGER DEFAULT 0; ALTER TABLE sessions ADD context_window INTEGER DEFAULT 0; ALTER TABLE sessions ADD context_window_runtime INTEGER; ALTER TABLE sessions ADD context_tokens INTEGER DEFAULT 0; ALTER TABLE sessions ADD model TEXT; ALTER TABLE sessions ADD provider_id TEXT; ALTER TABLE sessions ADD agent_kind TEXT; ALTER TABLE sessions ADD parent_session_id TEXT; ALTER TABLE sessions ADD forked_at_message_id TEXT; ALTER TABLE sessions ADD pending_model_choice TEXT;');
   sqlite.prepare('INSERT INTO sessions (id, active_turn_started_at, last_turn_ended_at, cleared_at) VALUES (?, 100, 200, ?)').run('worker', scenario === 'cleared' ? 95 : null);
   sqlite.prepare('INSERT INTO sessions (id) VALUES (?)').run('lead');
@@ -40,8 +48,7 @@ it.each(['none', 'ready', 'auto-only', 'ready-auto', 'real', 'real-auto', 'ready
   insert.run('worker','assistant',190,'{"turnCompleted":true}',null,'"Ready or done"');
   const epoch = {client:{drizzle:drizzle(sqlite)}};
   const source = readFileSync(new URL('../register.ts',import.meta.url),'utf8');
-  const start = source.indexOf('  const readPluginWorkerCompletion =');
-  const code = source.slice(start, source.indexOf('  const handlePluginTask =',start));
+  const code = completionSource(source);
   const deps = {sessions,messages,and,desc,eq,inArray,isNull,sql,pluginWorkerCompletedAt,pluginWorkerFailedAt,getCurrentDbClientSnapshot:()=>epoch,createOrcaDiagnosticsDeps:()=>({getWorkerFlowStatus:async()=>({isWorking:false,queuedCount:0,queuePaused:false})})};
   const read = new Function(...Object.keys(deps),ts.transpileModule(`${code}\nreturn readPluginWorkerCompletion;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(...Object.values(deps));
   const result = await read(epoch,'worker',status);
@@ -99,8 +106,7 @@ it.each(['assistant', 'user'])('uses insertion order for same-millisecond latest
   insert.run('rewound', 'worker', 'user', '{}', 195);
   const epoch = {client:{drizzle:drizzle(sqlite)}};
   const source = readFileSync(new URL('../register.ts',import.meta.url),'utf8');
-  const start = source.indexOf('  const readPluginWorkerCompletion =');
-  const code = source.slice(start, source.indexOf('  const handlePluginTask =',start));
+  const code = completionSource(source);
   const deps = {sessions,messages,and,desc,eq,inArray,isNull,sql,pluginWorkerCompletedAt,pluginWorkerFailedAt,getCurrentDbClientSnapshot:()=>epoch,createOrcaDiagnosticsDeps:()=>({getWorkerFlowStatus:async()=>({isWorking:false,queuedCount:0,queuePaused:false})})};
   const read = new Function(...Object.keys(deps),ts.transpileModule(`${code}\nreturn readPluginWorkerCompletion;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(...Object.values(deps));
   expect((await read(epoch,'worker','idle')).completedAt).toBe(latest === 'assistant' ? 200 : null);
@@ -227,7 +233,7 @@ it.each([
 ])('evaluates $scenario through readPluginWorkerCompletion, getPluginTaskTeam, and releaseWorker', async ({scenario, workerStatus, sessionStatus, expected}) => {
  const sqlite = new Database(':memory:');
  try {
-  sqlite.exec('CREATE TABLE sessions(id TEXT, status TEXT, active_turn_started_at INTEGER, last_turn_ended_at INTEGER, cleared_at INTEGER, total_token_usage INTEGER DEFAULT 0, total_cost_currency TEXT, total_cost_amount INTEGER DEFAULT 0, total_cost_is_approximate INTEGER DEFAULT 0, context_window INTEGER DEFAULT 0, context_window_runtime INTEGER, context_tokens INTEGER DEFAULT 0, model TEXT, provider_id TEXT, agent_kind TEXT, parent_session_id TEXT, forked_at_message_id TEXT, pending_model_choice TEXT); CREATE TABLE messages(id TEXT PRIMARY KEY, session_id TEXT, role TEXT, created_at INTEGER, agent_meta TEXT, rewind_at INTEGER, content TEXT, agent_kind TEXT); CREATE TABLE daily_session_usage(session_id TEXT, tokens INTEGER);');
+  sqlite.exec('CREATE TABLE sessions(id TEXT, status TEXT, active_turn_started_at INTEGER, last_turn_ended_at INTEGER, cleared_at INTEGER, total_cost_usd REAL DEFAULT 0, total_cost_usd_is_approximate INTEGER DEFAULT 0, total_token_usage INTEGER DEFAULT 0, total_cost_currency TEXT, total_cost_amount INTEGER DEFAULT 0, total_cost_is_approximate INTEGER DEFAULT 0, context_window INTEGER DEFAULT 0, context_window_runtime INTEGER, context_tokens INTEGER DEFAULT 0, model TEXT, provider_id TEXT, agent_kind TEXT, parent_session_id TEXT, forked_at_message_id TEXT, pending_model_choice TEXT); CREATE TABLE messages(id TEXT PRIMARY KEY, client_id TEXT, session_id TEXT, role TEXT, created_at INTEGER, agent_meta TEXT, rewind_at INTEGER, content TEXT, agent_kind TEXT); CREATE TABLE daily_session_usage(session_id TEXT, tokens INTEGER);');
   const sessions = sqliteTable('sessions', {id:text('id'),status:text('status'),activeTurnStartedAt:integer('active_turn_started_at'),lastTurnEndedAt:integer('last_turn_ended_at'),clearedAt:integer('cleared_at'),totalTokenUsage:integer('total_token_usage'),totalCostCurrency:text('total_cost_currency'),totalCostAmount:integer('total_cost_amount'),totalCostIsApproximate:integer('total_cost_is_approximate'),contextWindow:integer('context_window'),contextWindowRuntime:integer('context_window_runtime'),contextTokens:integer('context_tokens'),model:text('model'),providerId:text('provider_id'),agentKind:text('agent_kind'),parentSessionId:text('parent_session_id'),forkedAtMessageId:text('forked_at_message_id'),pendingModelChoice:text('pending_model_choice')});
   const messages = sqliteTable('messages', {id:text('id'),sessionId:text('session_id'),role:text('role'),createdAt:integer('created_at'),agentMeta:text('agent_meta'),rewindAt:integer('rewind_at'),content:text('content'),agentKind:text('agent_kind')});
   const startedAt = scenario === 'earlier-error-later-unverified-turn' ? 310 : scenario.startsWith('stale-error-later-turn') ? 300 : 100;
@@ -254,8 +260,7 @@ it.each([
   }
   const epoch = {client:{drizzle:drizzle(sqlite)}};
   const source = readFileSync(new URL('../register.ts',import.meta.url),'utf8');
-  const start = source.indexOf('  const readPluginWorkerCompletion =');
-  const code = source.slice(start, source.indexOf('  const handlePluginTask =',start));
+  const code = completionSource(source);
   const deps = {sessions,messages,and,desc,eq,inArray,isNull,sql,pluginWorkerCompletedAt,pluginWorkerFailedAt,getCurrentDbClientSnapshot:()=>epoch,createOrcaDiagnosticsDeps:()=>({getWorkerFlowStatus:async()=>({isWorking:false,queuedCount:0,queuePaused:false})})};
   const read = new Function(...Object.keys(deps),ts.transpileModule(`${code}\nreturn readPluginWorkerCompletion;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(...Object.values(deps));
   const outcome = await read(epoch, 'worker', workerStatus);
@@ -358,8 +363,7 @@ it.each(['no-error-row', 'earlier-error-later-turn', 'synthetic-plus-one'] as co
   const db = drizzle(sqlite);
   const epoch = {client:{drizzle:db}};
   const source = readFileSync(new URL('../register.ts',import.meta.url),'utf8');
-  const readStart = source.indexOf('  const readPluginWorkerCompletion =');
-  const readCode = source.slice(readStart, source.indexOf('  const handlePluginTask =', readStart));
+  const readCode = completionSource(source);
   const readDeps = {sessions,messages,and,desc,eq,inArray,isNull,sql,pluginWorkerCompletedAt,pluginWorkerFailedAt,getCurrentDbClientSnapshot:()=>epoch,createOrcaDiagnosticsDeps:()=>({getWorkerFlowStatus:async()=>({isWorking:false,queuedCount:0,queuePaused:false})})};
   const readPluginWorkerCompletion = new Function(...Object.keys(readDeps),ts.transpileModule(`${readCode}\nreturn readPluginWorkerCompletion;`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(...Object.values(readDeps));
 

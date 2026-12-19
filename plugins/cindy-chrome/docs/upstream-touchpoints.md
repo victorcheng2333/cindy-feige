@@ -13,10 +13,11 @@
 | 文件 | 内容 |
 | --- | --- |
 | `plugins/cindy-chrome/**` | 插件、扩展、侧边栏，以及它们的测试 |
-| `packages/lizi-mcps/src/browser/sidebar-page-reads.ts` | 将同一份侧栏浏览器授权内的临时读取限制在三页，按请求顺序释放等待者 |
+| `packages/lizi-mcps/src/browser/sidebar-page-reads.ts` | 同一份侧栏浏览器授权最多并发读三页。多页一起读完且仍有页面排队时，最后一页等下一页打开后再关，最多等 3 秒 |
 | `apps/desktop/src/main/mcp-integrations/browser-backend/user-browser-leases.ts` | 侧边栏对话借用用户当前标签页之后的规则：网站范围、越站拦截、禁用的读取方式、有实际后果的步骤怎么提示 |
 | `apps/desktop/src/main/browser-extension/side-panel-relay.ts` | 侧边栏进度（步骤、时间线、等用户回答）、扩展能力声明、等用户的时间不计入超时 |
 | `apps/desktop/src/main/browser-extension/tab-leases.ts` | 标签页借用记录，以及当前任务的权限模式 |
+| `apps/desktop/src/main/maker-ipc/pluginChatSettings.ts` | 侧栏更改项目或权限时校验原任务、项目授权、版本与执行状态 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskWorkPresentation.ts` | 在插件读取任务消息时复用 `@cindy/maker-shared` 生成与 App 一致的步骤文案、状态和思考标题（不透传命令行原文） |
 | `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传 |
@@ -73,7 +74,7 @@
 | `browser-extension/policy.ts` | `BROWSER_EXTENSION_GUARDED_ACTIONS`、`BROWSER_EXTENSION_PAGE_GUARD_CAPABILITY`、`browserExtensionSite`。仅为受保护的 `open` 接受可选的 `sourceTabId` 和 `temporaryRead`。前者只选窗口，后者标识临时读取 |
 | `mcp-integrations/browser.ts` | 额外建一个带租约的用户浏览器后端（`createLeasedUserBrowserBackend`、`isTabLeased`），清理时也要清它。用 `getSidebarReadScope` 提供当前授权给临时读取队列 |
 | `packages/browser-control-runtime/src/types.ts` | `BrowserControlRequest.temporaryRead` 仅用于传递内部临时读取标记，普通打开和保留页面不携带 |
-| `packages/lizi-mcps/src/types.ts`、`providers.ts`、`browser/tools.ts` | 通过绑定的会话获得侧栏读取范围，仅在有授权且无需保留新页时使用 `withSidebarReadSlot`。读取途中更换授权时停止向其他后端派发 |
+| `packages/lizi-mcps/src/types.ts`、`providers.ts`、`browser/tools.ts` | 通过绑定的会话获得侧栏读取范围，仅在有授权且无需保留新页时使用 `readSidebarPage`。读取途中更换授权时停止向其他后端派发 |
 | `cindy-brain/browserExtensionSlot.ts` | 插件操作 `leaseTab`（可以不带 `tabId`：没有网页的对话只借用户的浏览器）/ `releaseTab`；插件停用时释放租约 |
 | `maker-ipc/register.ts` | 插件任务操作 `setNotificationsMuted`；任务视图里的 `notificationsMuted`；写权限被拒时返回 `reason: 'declined'`；`createPluginTaskInteractions` 接线；`readMessages` 传入 `createLocalizedToolRowWording()` |
 | `maker-ipc/pluginTaskMessagesCore.ts` | `readPluginTaskMessages` 经 `presentPluginTaskMessages` 给消息附上可选 `work` 展示文案与状态 |
@@ -113,6 +114,12 @@
 | `maker-ipc/pluginTaskService.ts` | `prewarm`：在任务队列里只做归属、状态和空闲检查，出队列后才调用 `deps.prewarm`（不能在队列里等发送锁，否则会和 `setTeamPlan` 互锁） |
 | `maker-ipc/register.ts` | 插件任务依赖 `prewarm` 接到 `prewarmPluginTaskSession`；从数据库行构建创建参数后交给 `agentPrewarmer.request` |
 | `maker-ipc/agentPrewarm.ts`、`localDb/ipc/createUserSession.ts`、`renderer/features/cc-agent/provisionalDraftTask.ts` | 跨电脑预热的判断改为从 `shared/agentDevicePrewarm.js` 导入 `isAgentDevicePrewarmEligible` |
+| `maker-ipc/pluginTaskCore.ts` | 现有任务用量返回同任务的上下文计数与容量。优先使用成对的实时快照，其次是保存的快照。模型切换中不提供旧占比。底栏用 `recordedCosts` 读取已记录的费用，旧接口的美元估值保持原口径。 |
+| `shared/sessionUsageMoney.ts`、`main/usage/sessionEstimatedValue.ts` | 侧栏与 App 共用费用汇总和订阅估值逻辑。复用当前任务已有的消息查询，插件只收到分币种金额和估算标记。 |
+| `renderer/lib/statusBarCards.ts`、`renderer/lib/compactQuotaCountdown.ts` | Chrome 通过 `scripts/vendor-stream.ts` 复用底栏的悬停时序和额度倒计时。 |
+| `renderer/components/chat/autoFollowIntent.ts` | 侧栏引用桌面端的滚动方向判断、底部阈值和恢复跟随逻辑。上游修改后复测轻滚、内嵌滚动、长提问收起和新回复提示。 |
+| `renderer/styles/generated/tokens.css`、`renderer/styles/globals.css`、`renderer/themes/builtin/cindy-{light,dark}.ts` | Chrome 的资源生成脚本同步默认 UI 与代码字体栈、中文字重、随包字体和内置浅色与深色主题。 |
+| `renderer/components/chat/streamingReveal.ts` | 纯文本分段与节流逻辑放在同目录的 `streamingRevealBuffer.ts`，保留原有导出。Chrome 的 `scripts/vendor-stream.ts` 与 App 共用这段代码、分词淡入和阶段采样，更新后运行 `node scripts/build-vendor.mjs` |
 | `renderer/components/chat/SelectionQuoteButton.tsx` | 取位、取字和长度上限改为从 `./selectionQuoteText` 导入（`getFloatingAnchor`、`getFloatingPosition`、`readQuoteText`、`limitQuoteText`、`trimQuoteNewlines`），组件里不再有这几段函数。上游改了这几段时，把改动搬进 `selectionQuoteText.ts`，再跑 `node scripts/build-vendor.mjs` |
 
 ## 已知冲突（2026-12-09 试合并上游时发现）
@@ -137,3 +144,9 @@ node tests/engine.test.mjs
 node tests/sidepanel.test.mjs   # 会先核对 extension/vendor 是否和桌面端解析源码一致
 # 不一致时：node scripts/build-vendor.mjs
 ```
+
+### 侧栏沿用原任务
+
+- `shared/pluginTasks.ts`、`shared/ghostPageBridge.ts`、`main/cindy-brain/taskSlot.ts` 声明并校验 configureChat，要求任务及项目访问权限。
+- `main/maker-ipc/pluginTaskService.ts` 复用任务归属与项目授权回执，设置更新期间阻止派发。register.ts 转接原生权限变更和项目移动，并在配置版本中包含项目归属。
+- `main/mcp-integrations/moveSession.ts` 的宿主移动入口允许在写入前复核插件权限与任务版本。

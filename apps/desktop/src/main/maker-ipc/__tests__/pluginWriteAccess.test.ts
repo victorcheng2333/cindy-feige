@@ -616,7 +616,7 @@ it.each([false, true])('retirement fences a waiting desktop prompt (retry %s) an
   const f = fixture();
   if (retry) {
     f.confirmInWindow.mockResolvedValueOnce(false);
-    await expect(f.run()).resolves.toEqual({ granted: false });
+    await expect(f.run()).resolves.toEqual({ granted: false, reason: 'declined' });
   }
   let allow!: () => void;
   f.confirmInWindow.mockImplementationOnce(() => new Promise(resolve => { allow = () => resolve(true); }));
