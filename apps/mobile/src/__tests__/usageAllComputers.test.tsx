@@ -48,7 +48,12 @@ vi.mock('@/widgets/usageWidgetSync', () => ({
   refreshUsageWidgets: (...args: unknown[]) => storeMock.refresh(...args),
 }));
 
-const navState = vi.hoisted(() => ({ focused: true }));
+const navState = vi.hoisted(() => ({
+  focused: true,
+  params: {} as { deviceId?: string },
+  reset: vi.fn(),
+  getState: vi.fn(),
+}));
 const appStateMock = vi.hoisted(() => ({
   currentState: 'active' as 'active' | 'background' | 'inactive',
   listeners: new Set<(state: 'active' | 'background' | 'inactive') => void>(),
@@ -59,6 +64,8 @@ const appStateMock = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-router', () => ({
+  useNavigation: () => navState,
+  useLocalSearchParams: () => navState.params,
   useRouter: () => ({ back: vi.fn(), canGoBack: () => true, replace: vi.fn() }),
   useIsFocused: () => navState.focused,
   Stack: { Toolbar: Object.assign(({ children }: { children?: ReactNode }) => children, { Button: () => null }) },
@@ -93,7 +100,6 @@ vi.mock('@/platform/chrome/NativePullDownMenu', async () => {
     },
   };
 });
-vi.mock('@/utils/backGuard', () => ({ goBackGuarded: vi.fn() }));
 vi.mock('@/widgets/UsageWidgetGuide', () => ({ UsageWidgetGuide: () => null }));
 vi.mock('@/components/MobilePrimitives', () => ({
   MainWindowEmptyState: ({ title, copy, testID }: { title: string; copy: string; testID?: string }) => (
@@ -478,6 +484,9 @@ describe('UsageScreen scope switching', () => {
     auth.accountGeneration = 1;
     auth.user = { id: 'user-a', membershipKind: 'personal' };
     navState.focused = true;
+    navState.params = {};
+    navState.getState.mockReset();
+    navState.reset.mockReset();
     appStateMock.currentState = 'active';
     appStateMock.listeners.clear();
     storeMock.refresh.mockReset();
@@ -490,6 +499,21 @@ describe('UsageScreen scope switching', () => {
     act(() => root.unmount());
     container.remove();
     setMockStore(null);
+  });
+
+  it('shows the widget computer and keeps its route above home on cold launch', () => {
+    setMockStore(multipleComputers('mac'));
+    navState.params = { deviceId: 'pc' };
+    const route = { name: 'usage', params: navState.params };
+    navState.getState.mockReturnValue({ index: 0, routes: [route] });
+
+    act(() => { root.render(<UsageScreen />); });
+
+    expect(container.textContent).toContain('Claude PC');
+    expect(container.textContent).not.toContain('Claude Mac');
+    expect(navState.reset).toHaveBeenCalledWith(expect.objectContaining({
+      index: 1, routes: [{ name: 'index' }, route],
+    }));
   });
 
   it('opens the selected route, drills into model and account readings, and can return to the flat list', () => {

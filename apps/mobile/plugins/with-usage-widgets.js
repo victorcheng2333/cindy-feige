@@ -36,6 +36,7 @@ function extensionInfo(config) {
     CFBundleShortVersionString: '$(MARKETING_VERSION)',
     CFBundleVersion: '$(CURRENT_PROJECT_VERSION)',
     CindyAppGroupId: appGroupOf(config),
+    CindyURLScheme: Array.isArray(config.scheme) ? config.scheme[0] : config.scheme,
     UIAppFonts: FONTS,
     NSExtension: { NSExtensionPointIdentifier: 'com.apple.widgetkit-extension' },
   };
