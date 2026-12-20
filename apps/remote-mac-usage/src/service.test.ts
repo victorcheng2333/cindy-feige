@@ -321,4 +321,26 @@ describe('provider switches', () => {
     expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: 'openai', enabled: 'false' })).toThrow();
     expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: ' ', enabled: true })).toThrow();
   });
+  it('skips unselected computers, reuses healthy peer links, and reopens once on stale link error', async () => {
+    const h = harness();
+    h.store.loadView.mockResolvedValue({ ownerId: tokens.membership.id, deviceIds: ['a'], deviceOrder: [], disabledProviders: [] });
+    await h.service.restore();
+    await h.service.refresh();
+    expect(h.link.openLink).toHaveBeenCalledTimes(1);
+    expect(h.link.openLink).toHaveBeenCalledWith('a', expect.anything(), 15000);
+    expect(h.service.snapshot().devices[1].checkedAt).toBeNull();
+
+    await h.service.refresh();
+    expect(h.link.openLink).toHaveBeenCalledTimes(1);
+
+    h.link.invoke.mockResolvedValueOnce({ ok: false, error: { code: 'LINK_NOT_OPEN', message: 'closed' } } as never);
+    await h.service.refresh();
+    expect(h.link.closeLink).toHaveBeenCalledWith('a', 'user');
+    expect(h.link.openLink).toHaveBeenCalledTimes(2);
+    expect(h.service.snapshot().devices[0].error).toBeNull();
+
+    await h.service.command({ kind: 'select-devices', deviceIds: ['a', 'b'] });
+    await vi.waitFor(() => expect(h.service.snapshot().devices[1].checkedAt).not.toBeNull());
+    h.service.dispose();
+  });
 });

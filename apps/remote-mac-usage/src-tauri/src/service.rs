@@ -7,18 +7,20 @@ use crate::model::{
     subscription_providers, Account, Command, LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot,
 };
 use crate::storage::{AuthTokenPair, SavedView, SessionStore};
+use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{watch, Mutex, Semaphore};
 
 const DEFAULT_ACCOUNT_USAGE_SCOPE: &str = "default-subscription-account";
 const SUBSCRIPTION_ACCOUNTS_CHANNEL: &str = "maker:subscription-accounts";
 const ANTIGRAVITY_PROVIDER_ID: &str = "antigravity";
 const TOKEN_FRESH_MS: f64 = 5.0 * 60.0 * 1000.0;
+const MAX_CONCURRENT_DEVICES: usize = 6;
 
 pub type LinkFactory = Box<dyn Fn(TokenProvider) -> Arc<dyn DeviceLinkSession> + Send + Sync>;
 pub type PublishFn = Box<dyn Fn(Snapshot) + Send + Sync>;
@@ -316,11 +318,33 @@ impl UsageService {
         };
         self.check_epoch(epoch).await?;
 
-        let raw_devices = self
-            .deps
-            .auth
-            .list_devices(&self.deps.device_link_base_url, &token)
-            .await?;
+        let preconnect = {
+            let guard = self.inner.lock().await;
+            guard.link.is_some()
+                || guard
+                    .snapshot
+                    .devices
+                    .iter()
+                    .any(|d| d.online && d.remote_control_enabled)
+        };
+        let (raw_devices_res, preconnected_link) = if preconnect {
+            let (raw_res, link_res) = tokio::join!(
+                self.deps
+                    .auth
+                    .list_devices(&self.deps.device_link_base_url, &token),
+                self.connect_link(epoch)
+            );
+            (raw_res, Some(link_res))
+        } else {
+            (
+                self.deps
+                    .auth
+                    .list_devices(&self.deps.device_link_base_url, &token)
+                    .await,
+                None,
+            )
+        };
+        let raw_devices = raw_devices_res?;
         let parsed = parse_devices(&raw_devices, &self.deps.device_id)?;
 
         let targets: Vec<String> = {
@@ -350,11 +374,21 @@ impl UsageService {
                     d
                 })
                 .collect();
+            let selected: HashSet<&str> = guard
+                .snapshot
+                .selected_device_ids
+                .iter()
+                .map(String::as_str)
+                .collect();
             let targets = guard
                 .snapshot
                 .devices
                 .iter()
-                .filter(|d| d.online && d.remote_control_enabled)
+                .filter(|d| {
+                    d.online
+                        && d.remote_control_enabled
+                        && (selected.is_empty() || selected.contains(d.device_id.as_str()))
+                })
                 .map(|d| d.device_id.clone())
                 .collect();
             let snap = guard.snapshot.clone();
@@ -364,21 +398,25 @@ impl UsageService {
         };
 
         if !targets.is_empty() {
-            let link = self.connect_link(epoch).await?;
-            for chunk in targets.chunks(3) {
-                self.check_epoch(epoch).await?;
-                let mut handles = Vec::with_capacity(chunk.len());
-                for device_id in chunk {
-                    let svc = self.clone();
-                    let link = link.clone();
-                    let device_id = device_id.clone();
-                    handles.push(tokio::spawn(async move {
-                        svc.read_single_device_quota(epoch, link, &device_id).await;
-                    }));
-                }
-                for h in handles {
-                    let _ = h.await;
-                }
+            let link = match preconnected_link {
+                Some(res) => res?,
+                None => self.connect_link(epoch).await?,
+            };
+            let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_DEVICES));
+            let mut handles = Vec::with_capacity(targets.len());
+            for device_id in targets {
+                let svc = self.clone();
+                let link = link.clone();
+                let sem = semaphore.clone();
+                handles.push(tokio::spawn(async move {
+                    let Ok(_permit) = sem.acquire_owned().await else {
+                        return;
+                    };
+                    svc.read_single_device_quota(epoch, link, &device_id).await;
+                }));
+            }
+            for result in join_all(handles).await {
+                let _ = result;
             }
         }
 
@@ -407,17 +445,29 @@ impl UsageService {
             let disabled: HashSet<String> =
                 self.inner.lock().await.snapshot.disabled_providers.iter().cloned().collect();
             let agy_enabled = !disabled.contains(ANTIGRAVITY_PROVIDER_ID);
-            link.close_link(device_id, "user");
-            let accepted = link.open_link(device_id, Duration::from_secs(15)).await?;
-            self.check_epoch(epoch).await?;
-            if !accepted
-                .capabilities
-                .iter()
-                .any(|c| c == CAPABILITY_BACKGROUND_LINK_V1)
-            {
-                link.close_link(device_id, "user");
-                return Err("请更新这台电脑上的 Cindy，以支持后台读取".to_string());
-            }
+            let ensure_background_link = |force_reopen: bool| {
+                let svc = self.clone();
+                let link = link.clone();
+                let target = device_id.to_string();
+                async move {
+                    svc.check_epoch(epoch).await?;
+                    if force_reopen {
+                        link.close_link(&target, "user");
+                    }
+                    let accepted = link.open_link(&target, Duration::from_secs(15)).await?;
+                    svc.check_epoch(epoch).await?;
+                    if !accepted
+                        .capabilities
+                        .iter()
+                        .any(|c| c == CAPABILITY_BACKGROUND_LINK_V1)
+                    {
+                        link.close_link(&target, "user");
+                        return Err("请更新这台电脑上的 Cindy，以支持后台读取".to_string());
+                    }
+                    Ok(())
+                }
+            };
+            ensure_background_link(false).await?;
 
             let invoke_read = |channel: &'static str, args: Vec<Value>| {
                 let svc = self.clone();
@@ -449,9 +499,16 @@ impl UsageService {
                 }
             };
 
-            let raw_providers = invoke_read("maker:provider:list", Vec::new())
-                .await
-                .map_err(|e| e.message)?;
+            let raw_providers = match invoke_read("maker:provider:list", Vec::new()).await {
+                Ok(val) => val,
+                Err(err) if is_retryable_link_error(err.code.as_deref(), &err.message) => {
+                    ensure_background_link(true).await?;
+                    invoke_read("maker:provider:list", Vec::new())
+                        .await
+                        .map_err(|e| e.message)?
+                }
+                Err(err) => return Err(err.message),
+            };
             let providers = subscription_providers(&raw_providers)?;
             let entries: Vec<ProviderEntry> =
                 providers.iter().map(|p| ProviderEntry::of(&empty_account(p))).collect();
@@ -461,25 +518,32 @@ impl UsageService {
                 .collect();
 
             let agy = Map::from_iter([("id".to_string(), json!(ANTIGRAVITY_PROVIDER_ID))]);
-            let agy_members = if !agy_enabled {
-                None
-            } else {
-                match invoke_read(
+            let agy_base = empty_account(&agy);
+            let agy_task = async {
+                if !agy_enabled {
+                    return (None, None, None);
+                }
+                let agy_members = match invoke_read(
                     SUBSCRIPTION_ACCOUNTS_CHANNEL,
                     vec![json!({ "action": "read", "providerId": ANTIGRAVITY_PROVIDER_ID })],
-                ).await {
+                )
+                .await
+                {
                     Ok(pool) => parse_pool_members(&agy, &pool, now_ms()),
                     Err(_) => None,
+                };
+                let (agy_pool, agy_single) = split_pool(agy_members);
+                if agy_pool.is_some() {
+                    return (agy_pool, None, None);
                 }
-            };
-            let (agy_pool, agy_single) = split_pool(agy_members);
-            let antigravity_read = if agy_enabled && agy_pool.is_none() {
-                Some(invoke_read("maker:usage:antigravity-subscription", Vec::new()).await)
-            } else {
-                None
+                if let Some(ready_single) = ready_single_pool_account(&agy_base, agy_single.as_ref()) {
+                    return (Some(vec![ready_single]), None, None);
+                }
+                let legacy = invoke_read("maker:usage:antigravity-subscription", Vec::new()).await;
+                (None, agy_single, Some(legacy))
             };
 
-            let mut accounts = Vec::with_capacity(providers.len());
+            let mut accounts = Vec::with_capacity(providers.len() + 1);
             let mut tasks: Vec<Pin<Box<dyn Future<Output = Vec<Account>> + Send + '_>>> =
                 Vec::with_capacity(providers.len());
 
@@ -515,6 +579,12 @@ impl UsageService {
                         if let Some(members) = members {
                             return members;
                         }
+                        if let Some(mut ready_single) = ready_single_pool_account(&base, one.as_ref()) {
+                            if ready_single.identity.is_none() {
+                                ready_single.identity = provider_identity(&p);
+                            }
+                            return vec![ready_single];
+                        }
                         single = one;
                     }
                     let account = match fut.await {
@@ -535,8 +605,10 @@ impl UsageService {
                 }));
             }
 
-            for t in tasks {
-                accounts.extend(t.await);
+            let (provider_groups, (agy_pool, agy_single, antigravity_read)) =
+                tokio::join!(join_all(tasks), agy_task);
+            for group in provider_groups {
+                accounts.extend(group);
             }
             let mut agy_refresh_failed = false;
             if let Some(members) = agy_pool {
@@ -797,7 +869,7 @@ impl UsageService {
                 )
             };
             let save_res = self.deps.store.save_view(next_view.clone()).await;
-            let maybe_snap = {
+            let (maybe_snap, should_refresh) = {
                 let mut guard = self.inner.lock().await;
                 if guard.epoch == epoch {
                     match save_res {
@@ -819,21 +891,42 @@ impl UsageService {
                                 .collect();
                             guard.snapshot.device_order = next_view.device_order;
                             guard.snapshot.error = None;
-                            Some(guard.snapshot.clone())
+                            let needs_read = is_select && {
+                                let selected: HashSet<&str> = guard
+                                    .snapshot
+                                    .selected_device_ids
+                                    .iter()
+                                    .map(String::as_str)
+                                    .collect();
+                                guard.snapshot.devices.iter().any(|d| {
+                                    d.online
+                                        && d.remote_control_enabled
+                                        && d.checked_at.is_none()
+                                        && (selected.is_empty()
+                                            || selected.contains(d.device_id.as_str()))
+                                })
+                            };
+                            (Some(guard.snapshot.clone()), needs_read)
                         }
                         Err(_) => {
                             guard.snapshot.error =
                                 Some("无法保存电脑选择或顺序，请重试".to_string());
-                            Some(guard.snapshot.clone())
+                            (Some(guard.snapshot.clone()), false)
                         }
                     }
                 } else {
-                    None
+                    (None, false)
                 }
             };
             let _ = owner_id;
             if let Some(snap) = maybe_snap {
                 self.emit_snapshot(snap);
+            }
+            if should_refresh {
+                let svc = self.clone();
+                tokio::spawn(async move {
+                    svc.refresh().await;
+                });
             }
             return self.snapshot().await;
         }
@@ -1114,6 +1207,25 @@ impl UsageService {
         }
         self.snapshot().await
     }
+}
+
+fn is_retryable_link_error(code: Option<&str>, message: &str) -> bool {
+    if message == "操作已取消" {
+        return false;
+    }
+    matches!(code, None | Some("LINK_NOT_OPEN" | "NOT_LINKED" | "NOT_CONNECTED"))
+}
+
+fn ready_single_pool_account(base: &Account, member: Option<&Account>) -> Option<Account> {
+    let member = member?;
+    if member.failed || member.windows.is_empty() {
+        return None;
+    }
+    let mut account = member.clone();
+    account.id = base.id.clone();
+    account.provider_id = base.provider_id.clone();
+    account.name = base.name.clone();
+    Some(account)
 }
 
 fn split_pool(members: Option<Vec<Account>>) -> (Option<Vec<Account>>, Option<Account>) {

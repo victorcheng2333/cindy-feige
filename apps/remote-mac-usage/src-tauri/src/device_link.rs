@@ -154,6 +154,7 @@ struct PeerTransport {
     local_stream_id: String,
     next_seq: u64,
     reliable: bool,
+    opened: Option<LinkAccept>,
     remote_stream_id: Option<String>,
     last_delivered_seq: u64,
     ready: BTreeMap<u64, ReadyMessage>,
@@ -166,6 +167,7 @@ impl PeerTransport {
             local_stream_id: Uuid::new_v4().to_string(),
             next_seq: 1,
             reliable: false,
+            opened: None,
             remote_stream_id: None,
             last_delivered_seq: 0,
             ready: BTreeMap::new(),
@@ -177,6 +179,7 @@ impl PeerTransport {
         self.local_stream_id = Uuid::new_v4().to_string();
         self.next_seq = 1;
         self.reliable = false;
+        self.opened = None;
         self.remote_stream_id = None;
         self.last_delivered_seq = 0;
         self.ready.clear();
@@ -530,6 +533,10 @@ async fn run_actor(
                             reject_command(Some(other), "尚未连上远端中转");
                         }
                         ActorCommand::OpenLink { dst, reply } => {
+                            if let Some(accepted) = peers.get(&dst).and_then(|peer| peer.opened.clone()) {
+                                let _ = reply.send(Ok(accepted));
+                                continue;
+                            }
                             let peer = peers.entry(dst.clone()).or_insert_with(PeerTransport::new);
                             peer.reset_for_disconnect();
                             peer.reliable = true;
@@ -694,6 +701,9 @@ fn handle_inbound_envelope(
     if env.kind == "relay-error" {
         if let Some(id) = env.id.as_deref() {
             if let Some(p) = pending.remove(id) {
+                if let Some(peer) = peers.get_mut(&p.dst) {
+                    peer.opened = None;
+                }
                 let msg = env
                     .payload
                     .as_ref()
@@ -711,6 +721,16 @@ fn handle_inbound_envelope(
         if let Some(src) = env.src.as_deref() {
             if let Some(peer) = peers.get_mut(src) {
                 peer.reset_for_disconnect();
+            }
+            let closed_ids: Vec<String> = pending
+                .iter()
+                .filter(|(_, p)| p.dst == src)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in closed_ids {
+                if let Some(p) = pending.remove(&id) {
+                    let _ = p.tx.send(Err("远端连接已断开".to_string()));
+                }
             }
         }
         return acks;
@@ -878,6 +898,7 @@ fn deliver_logical_frame(
     if kind == "link-accept" {
         if let Ok(accepted) = serde_json::from_value::<LinkAccept>(payload.clone()) {
             let peer = peers.entry(src.to_string()).or_insert_with(PeerTransport::new);
+            peer.opened = Some(accepted.clone());
             peer.reliable = accepted
                 .capabilities
                 .iter()
@@ -979,5 +1000,68 @@ mod transport_tests {
         });
         handle_inbound_envelope(inbound("invoke-result", "quota", 2, json!({"connected":true})), &mut peers, &mut pending);
         assert_eq!(reply.try_recv().unwrap().unwrap()["connected"], true);
+    }
+
+    #[test]
+    fn link_close_fails_in_flight_requests_and_clears_opened_state() {
+        let mut peer = PeerTransport::new();
+        peer.opened = Some(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        });
+        let mut peers = HashMap::from([("host".to_string(), peer)]);
+        let (tx, mut reply) = oneshot::channel();
+        let mut pending = HashMap::from([("quota".to_string(), PendingReply {
+            dst: "host".to_string(),
+            expect_kind: "invoke-result",
+            tx,
+        })]);
+        handle_inbound_envelope(
+            WireEnvelope {
+                v: PROTOCOL_VERSION,
+                kind: "link-close".to_string(),
+                id: None,
+                src: Some("host".to_string()),
+                dst: Some("cat".to_string()),
+                payload: Some(json!({ "reason": "restart" })),
+            },
+            &mut peers,
+            &mut pending,
+        );
+        assert!(peers["host"].opened.is_none());
+        assert!(reply.try_recv().unwrap().is_err());
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn relay_error_clears_opened_state_for_reopen() {
+        let mut peer = PeerTransport::new();
+        peer.opened = Some(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        });
+        let mut peers = HashMap::from([("host".to_string(), peer)]);
+        let (tx, mut reply) = oneshot::channel();
+        let mut pending = HashMap::from([("req-1".to_string(), PendingReply {
+            dst: "host".to_string(),
+            expect_kind: "invoke-result",
+            tx,
+        })]);
+        handle_inbound_envelope(
+            WireEnvelope {
+                v: PROTOCOL_VERSION,
+                kind: "relay-error".to_string(),
+                id: Some("req-1".to_string()),
+                src: None,
+                dst: Some("cat".to_string()),
+                payload: Some(json!({ "message": "not linked" })),
+            },
+            &mut peers,
+            &mut pending,
+        );
+        assert!(peers["host"].opened.is_none());
+        assert!(reply.try_recv().unwrap().is_err());
     }
 }

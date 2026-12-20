@@ -360,3 +360,56 @@ it("does not allow a queued route write to survive logout", async () => {
   await remote.saveSession(tokens);
   expect(await remote.readLastDevice()).toBeNull();
 });
+
+it("reads providers and agy in parallel, reuses healthy peer links, and reopens once on stale link error", async () => {
+  const r = new Remote({} as CindyAuthClient);
+  const openLink = vi.fn(async () => {});
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let failListOnce = true;
+  const invoke = vi.fn(async (_device: string, request: { channel: string; args: unknown[] }) => {
+    if (request.channel === "maker:provider:list") {
+      if (failListOnce) {
+        failListOnce = false;
+        return { ok: false, error: { code: "LINK_NOT_OPEN", message: "stale" } };
+      }
+      return {
+        ok: true,
+        result: {
+          providers: [
+            { id: "anthropic", connected: true, auth: { method: "oauth", native: "claude" } },
+            { id: "openai", connected: true, auth: { method: "oauth", native: "codex" } },
+          ],
+        },
+      };
+    }
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    inFlight -= 1;
+    if (request.channel === "maker:usage:claude-subscription") {
+      return { ok: true, result: { providerId: "anthropic", fiveHour: { utilization: 10 } } };
+    }
+    if (request.channel === "maker:usage:codex-rate-limits") {
+      return { ok: true, result: { providerId: "openai", rateLimits: { primary: { usedPercent: 20, windowMinutes: 300 } } } };
+    }
+    return {
+      ok: true,
+      result: {
+        providerId: "antigravity",
+        connected: true,
+        status: "ready",
+        snapshot: { fetchedAtMs: 1793750400000, windows: [{ group: "Gemini Models", minutes: 300, remaining: 90 }] },
+      },
+    };
+  });
+  r.connect = vi.fn(async () => ({ openLink, invoke }) as any);
+
+  const first = await r.usage("mac");
+  expect(first).toHaveLength(3);
+  expect(maxInFlight).toBeGreaterThanOrEqual(2);
+  expect(openLink).toHaveBeenCalledTimes(2);
+
+  await r.usage("mac");
+  expect(openLink).toHaveBeenCalledTimes(2);
+});

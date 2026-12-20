@@ -629,9 +629,16 @@ fn main() {
                 ui: ui_state,
             });
             if let Some(svc_restore) = svc_to_restore {
-                tauri::async_runtime::block_on(async move {
+                let svc_warm = svc_restore.clone();
+                let signed_in = tauri::async_runtime::block_on(async move {
                     svc_restore.restore().await;
+                    svc_restore.snapshot().await.signed_in
                 });
+                if signed_in {
+                    tauri::async_runtime::spawn(async move {
+                        svc_warm.refresh().await;
+                    });
+                }
             }
             Ok(())
         })

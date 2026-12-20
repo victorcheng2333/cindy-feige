@@ -35,6 +35,7 @@ export class UsageService {
   private actionJob: Promise<void> | null = null;
   private logoutJob: Promise<void> | null = null;
   private link: Link | null = null;
+  private openedPeers = new Set<string>();
   private abort: AbortController | null = null;
   private pending: LoginOutcome | null = null;
   private codeSentTo: string | null = null;
@@ -65,7 +66,7 @@ export class UsageService {
     catch { this.state.error = '无法恢复登录。请解锁钥匙串后重新打开，或退出登录清除本机记录。'; }
     this.emit();
   }
-  dispose() { this.epoch++; this.abort?.abort(); this.link?.stop(); this.link = null; }
+  dispose() { this.epoch++; this.abort?.abort(); this.openedPeers.clear(); this.link?.stop(); this.link = null; }
   private async accessToken(): Promise<string | null> {
     if (!this.tokens || this.logoutJob) return null;
     if (Date.now() - this.freshAt < 5 * 60_000) return this.tokens.accessToken;
@@ -114,29 +115,46 @@ export class UsageService {
     this.state.busy = true; this.state.error = null; this.emit();
     try {
       const token = await this.accessToken(); this.check(epoch);
-      const response = await this.fetcher(endpoints.deviceLinkApiBaseUrl + '/api/device-link/devices', {
+      const preconnect = !!this.link || this.state.devices.some(d => d.online && d.remoteControlEnabled);
+      const devicesPromise = this.fetcher(endpoints.deviceLinkApiBaseUrl + '/api/device-link/devices', {
         headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000),
       });
+      const linkPromise = preconnect ? this.connect(epoch).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error })) : null;
+      const response = await devicesPromise;
       if (!response.ok) throw Error(response.status === 401 ? '登录验证失败，请重新登录' : '电脑列表读取失败，请检查网络');
       const devices = parseDevices(await response.json(), this.deps.deviceId); this.check(epoch);
       const old = new Map(this.state.devices.map(d => [d.deviceId, d]));
       this.state.devices = devices.map(d => ({ ...d, accounts: old.get(d.deviceId)?.accounts ?? [], providers: old.get(d.deviceId)?.providers ?? [], checkedAt: old.get(d.deviceId)?.checkedAt ?? null }));
       this.state.selectedDeviceIds = this.state.selectedDeviceIds.filter(id => devices.some(d => d.deviceId === id));
       this.emit();
-      const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled);
+      const selected = new Set(this.state.selectedDeviceIds);
+      const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled && (!selected.size || selected.has(d.deviceId)));
       if (targets.length) {
-        const link = await this.connect(epoch);
-        for (let offset = 0; offset < targets.length; offset += 3) {
-          this.check(epoch);
-          await Promise.all(targets.slice(offset, offset + 3).map(async device => {
+        const link = linkPromise ? await linkPromise.then(r => { if (!r.ok) throw r.error; return r.value; }) : await this.connect(epoch);
+        let cursor = 0;
+        const workerCount = Math.min(6, targets.length);
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (cursor < targets.length) {
+            const device = targets[cursor++]!;
+            this.check(epoch);
             try {
-              const accepted = await link.openLink(device.deviceId, { controllerName: viewerName(), protocolVersion: PROTOCOL_VERSION,
-                appVersion: manifest.version, capabilities: [DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1] }, 15000);
-              this.check(epoch);
-              if (!accepted.capabilities?.includes(DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1)) {
-                link.closeLink(device.deviceId, 'user');
-                throw Error('请更新这台电脑上的 Cindy，以支持后台读取');
-              }
+              const ensureOpen = async (forceReopen: boolean) => {
+                this.check(epoch);
+                if (forceReopen) {
+                  this.openedPeers.delete(device.deviceId);
+                  link.closeLink(device.deviceId, 'user');
+                }
+                if (!forceReopen && this.openedPeers.has(device.deviceId)) return;
+                const accepted = await link.openLink(device.deviceId, { controllerName: viewerName(), protocolVersion: PROTOCOL_VERSION,
+                  appVersion: manifest.version, capabilities: [DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1] }, 15000);
+                this.check(epoch);
+                if (!accepted.capabilities?.includes(DEVICE_LINK_CAPABILITY_BACKGROUND_LINK_V1)) {
+                  link.closeLink(device.deviceId, 'user');
+                  throw Error('请更新这台电脑上的 Cindy，以支持后台读取');
+                }
+                this.openedPeers.add(device.deviceId);
+              };
+              await ensureOpen(false);
               const read = async (channel: string, args: unknown[] = []) => {
                 this.check(epoch);
                 const result = await link.invoke(device.deviceId, { channel, args }, 15000); this.check(epoch);
@@ -144,7 +162,20 @@ export class UsageService {
                 return result.result;
               };
               const disabled = new Set(this.state.disabledProviders), agyEnabled = !disabled.has('antigravity');
-              const listed = subscriptionProviders(await read('maker:provider:list'));
+              let rawProviders: unknown;
+              try {
+                rawProviders = await read('maker:provider:list');
+              } catch (err) {
+                const code = (err as { code?: string })?.code;
+                if (err instanceof Error && err.message === '操作已取消') throw err;
+                if (!code || ['LINK_NOT_OPEN', 'NOT_LINKED', 'NOT_CONNECTED'].includes(code)) {
+                  await ensureOpen(true);
+                  rawProviders = await read('maker:provider:list');
+                } else {
+                  throw err;
+                }
+              }
+              const listed = subscriptionProviders(rawProviders);
               const entries: ProviderEntry[] = listed.map(p => { const a = emptyAccount(p); return { id: a.providerId, name: a.name, service: a.service }; });
               const providers = listed.filter(p => !disabled.has(emptyAccount(p).providerId));
               const antigravityRead = agyEnabled ? read('maker:usage:antigravity-subscription').catch(() => null) : Promise.resolve(null);
@@ -172,11 +203,12 @@ export class UsageService {
               device.checkedAt = Date.now(); device.error = null;
             } catch (e) {
               if (epoch !== this.epoch) return;
+              this.openedPeers.delete(device.deviceId);
               device.error = e instanceof Error && e.message === '请更新这台电脑上的 Cindy，以支持后台读取' ? e.message : '暂时读不到这台电脑的额度';
             }
             if (epoch === this.epoch) this.emit();
-          }));
-        }
+          }
+        }));
       }
       this.check(epoch); this.state.updatedAt = Date.now();
     } catch (e) { if (epoch === this.epoch) this.state.error = this.friendly(e, '刷新失败，请检查网络或远端连接'); }
@@ -259,6 +291,7 @@ export class UsageService {
     if (c.kind === 'select-devices' || c.kind === 'reorder-devices') {
       const ownerId = this.tokens?.membership.id, epoch = this.epoch;
       if (!ownerId) return this.snapshot();
+      let shouldRefresh = false;
       const job = this.viewJob.catch(() => {}).then(async () => {
         if (epoch !== this.epoch || !c.deviceIds.every(id => this.state.devices.some(d => d.deviceId === id))) return;
         const ids = [...new Set(c.deviceIds)];
@@ -271,11 +304,17 @@ export class UsageService {
             this.state.selectedDeviceIds = selected.filter(id => this.state.devices.some(d => d.deviceId === id));
             this.state.deviceOrder = deviceOrder;
             this.state.error = null; this.emit();
+            if (c.kind === 'select-devices') {
+              const active = new Set(this.state.selectedDeviceIds);
+              shouldRefresh = this.state.devices.some(d => d.online && d.remoteControlEnabled && d.checkedAt === null
+                && (!active.size || active.has(d.deviceId)));
+            }
           }
         } catch { if (epoch === this.epoch) { this.state.error = '无法保存电脑选择或顺序，请重试'; this.emit(); } }
       });
       this.viewJob = job;
       await job;
+      if (shouldRefresh) void this.refresh();
       return this.snapshot();
     }
     if (c.kind === 'set-provider-enabled') { await this.setProviderEnabled(c.providerId, c.enabled); return this.snapshot(); }

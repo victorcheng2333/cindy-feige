@@ -8,7 +8,7 @@
     "ios": {
       "bundleIdentifier": "com.chengfei.remoteiosusage",
       "supportsTablet": true,
-      "buildNumber": "15"
+      "buildNumber": "20"
     },
     "plugins": [
       "expo-secure-store",

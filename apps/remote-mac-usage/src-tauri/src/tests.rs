@@ -1111,3 +1111,180 @@ async fn single_account_cards_show_the_email_and_the_plan_name_cindy_shows() {
     assert_eq!(solo.identity.as_deref(), Some("solo@example.com"), "an independent account without a pool still shows its email");
     assert_eq!(solo.plan, "Max 20×");
 }
+
+struct ParallelAndReuseMockLink {
+    in_flight: std::sync::atomic::AtomicUsize,
+    max_in_flight: std::sync::atomic::AtomicUsize,
+    open_count: std::sync::atomic::AtomicUsize,
+    close_count: std::sync::atomic::AtomicUsize,
+    fail_list_once: AtomicBool,
+    calls: StdMutex<Vec<(String, String, Vec<Value>)>>,
+}
+
+#[async_trait]
+impl DeviceLinkSession for ParallelAndReuseMockLink {
+    async fn wait_until_online(&self, _timeout: Duration) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_link(&self, _dst: &str, _timeout: Duration) -> Result<LinkAccept, String> {
+        self.open_count.fetch_add(1, Ordering::SeqCst);
+        Ok(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        })
+    }
+    async fn invoke(
+        &self,
+        dst: &str,
+        channel: &str,
+        args: Vec<Value>,
+        _timeout: Duration,
+    ) -> Result<InvokeOutcome, String> {
+        self.calls.lock().unwrap().push((dst.to_string(), channel.to_string(), args.clone()));
+        if channel == "maker:provider:list" {
+            if self.fail_list_once.swap(false, Ordering::SeqCst) {
+                return Ok(InvokeOutcome::Err {
+                    code: "LINK_NOT_OPEN".to_string(),
+                    message: "stale link".to_string(),
+                });
+            }
+            return Ok(InvokeOutcome::Ok(json!({
+                "providers": [
+                    { "id": "anthropic", "name": "Claude", "connected": true, "auth": { "native": "claude", "method": "oauth" } },
+                    { "id": "openai", "name": "ChatGPT", "connected": true, "auth": { "native": "codex", "method": "oauth" } }
+                ]
+            })));
+        }
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        let provider = args.first().and_then(|v| v["providerId"].as_str()).unwrap_or_default();
+        match channel {
+            "maker:subscription-accounts" if provider == "anthropic" => Ok(InvokeOutcome::Ok(json!({
+                "providerId": "anthropic",
+                "configured": true,
+                "accounts": [{
+                    "id": "default",
+                    "identity": "single@example.com",
+                    "plan": "max",
+                    "planTier": "max_20x",
+                    "status": "ready",
+                    "usage": { "claude": { "fiveHour": { "utilization": 15, "resetsAt": 4_000_000_000_i64 } } }
+                }]
+            }))),
+            "maker:subscription-accounts" if provider == "openai" => Ok(InvokeOutcome::Ok(json!({
+                "providerId": "openai",
+                "configured": true,
+                "accounts": [{
+                    "id": "default",
+                    "identity": "gpt@example.com",
+                    "planType": "pro",
+                    "status": "ready",
+                    "usage": { "codex": { "planType": "pro", "buckets": {
+                        "codex": { "primary": { "usedPercent": 25, "windowMinutes": 300, "resetsAt": 4_000_000_000_i64 } }
+                    } } }
+                }]
+            }))),
+            "maker:subscription-accounts" if provider == "antigravity" => Ok(InvokeOutcome::Ok(json!({
+                "providerId": "antigravity",
+                "configured": true,
+                "accounts": [{
+                    "id": "default",
+                    "identity": "agy@example.com",
+                    "status": "ready",
+                    "usage": { "plugin": {
+                        "updatedAt": 1_793_750_400_000_i64,
+                        "windows": [{ "label": "Gemini Models · 5h", "remainingPercent": 88.0, "windowMinutes": 300 }]
+                    } }
+                }]
+            }))),
+            _ => Ok(InvokeOutcome::Err {
+                code: "UNEXPECTED_CALL".to_string(),
+                message: "should not fall back when single pool account already returned usage".to_string(),
+            }),
+        }
+    }
+    fn close_link(&self, _dst: &str, _reason: &str) {
+        self.close_count.fetch_add(1, Ordering::SeqCst);
+    }
+    fn stop(&self) {}
+}
+
+#[tokio::test]
+async fn refresh_filters_unselected_devices_runs_providers_in_parallel_reuses_single_pool_usage_and_retries_stale_link() {
+    let store = Arc::new(MockStore {
+        tokens: StdMutex::new(Some(fake_tokens("fake-member"))),
+        view: StdMutex::new(Some(SavedView {
+            owner_id: "fake-member".to_string(),
+            device_ids: vec!["a".to_string()],
+            device_order: Vec::new(),
+            disabled_providers: Vec::new(),
+        })),
+    });
+    let auth = Arc::new(MockAuth {
+        devices: StdMutex::new(json!({
+            "devices": [
+                { "deviceId": "a", "name": "Mac A", "online": true, "remoteControlEnabled": true, "platform": "darwin" },
+                { "deviceId": "b", "name": "Mac B", "online": true, "remoteControlEnabled": true, "platform": "darwin" }
+            ]
+        })),
+        offline_once: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+    });
+    let link = Arc::new(ParallelAndReuseMockLink {
+        in_flight: std::sync::atomic::AtomicUsize::new(0),
+        max_in_flight: std::sync::atomic::AtomicUsize::new(0),
+        open_count: std::sync::atomic::AtomicUsize::new(0),
+        close_count: std::sync::atomic::AtomicUsize::new(0),
+        fail_list_once: AtomicBool::new(true),
+        calls: StdMutex::new(Vec::new()),
+    });
+    let link_for_factory = link.clone();
+    let svc = UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store,
+        auth,
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(move |_| link_for_factory.clone())),
+    });
+
+    svc.restore().await;
+    svc.refresh().await;
+
+    let snap = svc.snapshot().await;
+    assert_eq!(snap.devices[0].accounts.len(), 3);
+    assert_eq!(snap.devices[0].accounts[0].id, "anthropic");
+    assert_eq!(snap.devices[0].accounts[0].name, "Claude");
+    assert_eq!(snap.devices[0].accounts[0].identity.as_deref(), Some("single@example.com"));
+    assert_eq!(snap.devices[0].accounts[0].plan, "Max 20×");
+    assert_eq!(snap.devices[0].accounts[0].windows[0].remaining, 85.0);
+    assert_eq!(snap.devices[0].accounts[1].windows[0].remaining, 75.0);
+    assert_eq!(snap.devices[0].accounts[2].id, "antigravity");
+    assert_eq!(snap.devices[0].accounts[2].windows[0].remaining, 88.0);
+    assert!(snap.devices[1].checked_at.is_none(), "unselected computer is skipped during refresh");
+    assert!(link.max_in_flight.load(Ordering::SeqCst) >= 2, "providers and Agy must execute concurrently");
+    assert_eq!(link.close_count.load(Ordering::SeqCst), 1, "reopens once only on stale LINK_NOT_OPEN");
+    assert_eq!(link.open_count.load(Ordering::SeqCst), 2);
+    let calls = link.calls.lock().unwrap().clone();
+    assert!(!calls.iter().any(|(dst, _, _)| dst == "b"));
+    assert!(!calls.iter().any(|(_, ch, _)| matches!(
+        ch.as_str(),
+        "maker:usage:claude-subscription" | "maker:usage:codex-rate-limits" | "maker:usage:antigravity-subscription"
+    )));
+
+    svc.refresh().await;
+    assert_eq!(link.close_count.load(Ordering::SeqCst), 1, "healthy refresh must not close the peer link");
+
+    svc.command(Command::SelectDevices { device_ids: vec!["a".to_string(), "b".to_string()] }).await;
+    for _ in 0..30 {
+        if svc.snapshot().await.devices[1].checked_at.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(svc.snapshot().await.devices[1].checked_at.is_some(), "selecting an unread computer triggers refresh");
+}
