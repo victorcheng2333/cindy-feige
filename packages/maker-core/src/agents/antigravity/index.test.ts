@@ -10,7 +10,7 @@ import { createConsoleLogger } from '../../interfaces/logger.js';
 import type { AgentEvent } from '../../types/events.js';
 import type { StartSessionOptions, AgentSessionHandle } from '../base-agent.js';
 import { AntigravityAgent, agyEndTurnCoversBackgroundWork, agySupportsNativeLazyMcp, probeAntigravityCatalog } from './index.js';
-import { agyClientInfo, buildAgySettingsJson, classifyAgyProcessExit, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, startAgyAcpProcess, sweepOrphanedAgyProcesses } from './acp-process.js';
+import { agyClientInfo, buildAgySettingsJson, classifyAgyProcessExit, classifyAgyWarmupLogText, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, startAgyAcpProcess, sweepOrphanedAgyProcesses } from './acp-process.js';
 import { initializeAcpConnection } from '../agy-acp/session.js';
 import {
   AGY_INVALID_THINKING_SIGNATURE_REASON,
@@ -1466,5 +1466,22 @@ describe('Agy prewarmed session adoption', () => {
     } finally {
       await rm(warmDir, { recursive: true, force: true });
     }
+  });
+
+  it('rejects warm slots whose upstream catalog bootstrap failed with EOF until a later fetch succeeds', () => {
+    expect(classifyAgyWarmupLogText(
+      'W1220 19:56:02.622 cache.go:272] Cache(availableModels): Singleflight refresh failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels": EOF\n'
+      + 'E1220 19:56:02.926 errorreport.go:271] Failed to poll FetchAvailableModels: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels": EOF\n',
+    )).toEqual({ healthy: false, reason: 'agy-warm-upstream-incomplete' });
+
+    expect(classifyAgyWarmupLogText(
+      'W1220 20:06:17.595 cache.go:272] Cache(loadCodeAssistResponse): Singleflight refresh failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": EOF\n'
+      + 'I1220 20:07:15.504 http_helpers.go:844] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0xc2ab674a14f3efb2\n',
+    )).toEqual({ healthy: true });
+
+    expect(classifyAgyWarmupLogText(
+      'I1220 20:10:34.571 server_oauth.go:400] OAuth: authenticated successfully as user@example.com\n'
+      + 'I1220 20:10:36.200 http_helpers.go:844] URL: https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels Trace: 0x1234\n',
+    )).toEqual({ healthy: true });
   });
 });

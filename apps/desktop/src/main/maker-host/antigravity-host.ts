@@ -13,6 +13,7 @@ import {
   agySupportsNativeLazyMcp,
   antigravityEnv,
   initializeAcpConnection,
+  inspectAgyWarmupLog,
   isAntigravityOrchestratorModel,
   markAgyLogs,
   probeAntigravityCatalog,
@@ -342,6 +343,13 @@ function ensureWarmPool(logger: AgentDeps['logger']): AntigravityWarmPool {
             { cwd: slotDir },
             { timeoutMs: WARM_POOL_HANDSHAKE_TIMEOUT_MS, signal },
           );
+          const warmupCheck = await inspectAgyWarmupLog(slotDir, logCursor);
+          if (!warmupCheck.healthy) {
+            throw Object.assign(
+              new Error(`Agy warm slot upstream bootstrap incomplete (${warmupCheck.reason ?? 'unknown'}).`),
+              ...(warmupCheck.reason ? [{ reason: warmupCheck.reason }] : []),
+            );
+          }
           if (signal.aborted || ownerGeneration !== getActiveAppSession().generation || endpoint.stopped()) {
             throw new Error('Agy warm slot was invalidated during startup.');
           }

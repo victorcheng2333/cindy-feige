@@ -9,7 +9,7 @@ export const AGY_WARM_REBUILD_DEBOUNCE_MS = 1_000;
 export const AGY_WARM_WAKE_PROBE_DELAY_MS = 2_500;
 export const AGY_WARM_CLAIM_WARMING_BUDGET_MS = 5_000;
 export const AGY_WARM_MEMORY_PRESSURE_RETRY_MS = 60_000;
-export const AGY_WARM_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000] as const;
+export const AGY_WARM_RETRY_BACKOFF_MS = [3_000, 10_000, 30_000, 60_000, 120_000] as const;
 
 export interface AgyWarmFingerprintInput {
   ownerGeneration: number;

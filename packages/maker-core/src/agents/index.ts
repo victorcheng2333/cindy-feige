@@ -253,6 +253,8 @@ export {
 } from './antigravity/index.js';
 export {
   agyClientInfo,
+  classifyAgyWarmupLogText,
+  inspectAgyWarmupLog,
   markAgyLogs,
   seedAgyStateDir,
   startAgyAcpProcess,

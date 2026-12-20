@@ -220,6 +220,32 @@ const AGY_SIGNED_IN = /applyAuthResult:/;
 const AGY_REGION_BLOCKED = /User location is not supported/i;
 const AGY_GOOGLE_UNREACHABLE =
   /googleapis\.com\S*"?:? (?:unexpected EOF|EOF|dial tcp \S+: i\/o timeout|context deadline exceeded|proxyconnect|dial tcp \S+: connect: connection refused|tls: |x509: )|dial tcp: lookup \S*googleapis\.com/;
+const AGY_WARM_UPSTREAM_FAILED =
+  /Failed to poll FetchAvailableModels:|Cache\((?:availableModels|loadCodeAssistResponse)\): Singleflight refresh failed:/;
+const AGY_WARM_UPSTREAM_OK = /URL:\s+https:\/\/\S+v1internal:fetchAvailableModels\b[^\n]*\bTrace:/g;
+
+export function classifyAgyWarmupLogText(text: string): { healthy: boolean; reason?: string } {
+  if (!text) return { healthy: true };
+  if (AGY_REGION_BLOCKED.test(text)) return { healthy: false, reason: 'agy-region-blocked' };
+  if (AGY_NOT_SIGNED_IN.test(text) && !AGY_SIGNED_IN.test(text)) return { healthy: false, reason: 'agy-sign-in-not-loaded' };
+  let lastOkEnd = -1;
+  for (const match of text.matchAll(AGY_WARM_UPSTREAM_OK)) {
+    lastOkEnd = (match.index ?? 0) + match[0].length;
+  }
+  const tailAfterOk = lastOkEnd >= 0 ? text.slice(lastOkEnd) : text;
+  if (AGY_WARM_UPSTREAM_FAILED.test(tailAfterOk)) {
+    return { healthy: false, reason: 'agy-warm-upstream-incomplete' };
+  }
+  return { healthy: true };
+}
+
+export async function inspectAgyWarmupLog(
+  stateDir: string,
+  cursor: AgyLogCursor,
+): Promise<{ healthy: boolean; reason?: string }> {
+  const text = await readLogSlice(path.join(stateDir, FRONT_LOG), cursor.frontLogBytes);
+  return classifyAgyWarmupLogText(text);
+}
 
 export async function diagnoseAgyStartup(stateDir: string, cursor: AgyLogCursor): Promise<AgyStartupDiagnosis | undefined> {
   const names = await readdir(stateDir).catch(() => [] as string[]);
