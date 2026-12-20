@@ -341,6 +341,13 @@ export function agyAccountLaunchTarget(
   return { configDir: agyAccountDir(accountId) };
 }
 
+export function agyAccountCredentialKey(accountId: string): string {
+  if (accountId === 'default') return 'default';
+  const record = findAccount(accountId);
+  if (!record) return 'missing';
+  return JSON.stringify([record.addedAt, record.bindInstallation === true, record.storeFiles]);
+}
+
 export async function prepareAgyTaskAccount(
   stateDir: string,
   account: { configDir: string; defaultProfile?: boolean } | undefined,

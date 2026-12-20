@@ -63,6 +63,11 @@ import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigr
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
 import { getRipgrepBinaryPath } from './runtime-configs.js';
 import { subscribeSleepState } from '../sleepAware.js';
+import {
+  createHostMemorySampler,
+  evaluateMemoryPressure,
+  resolveIdleResidentReclaimPolicy,
+} from '../remote-agent/host/idleReclaimPolicy.js';
 import { BUILTIN_AGY_ENGINE_KEY, parseAccountEngineProviderId } from '../plugin-engine-accounts/ids.js';
 import { effectivePluginEnginePool } from '../plugin-engine-accounts/store.js';
 import { onPluginEngineAccountsChanged } from '../plugin-engine-accounts/runtime.js';
@@ -72,6 +77,7 @@ import {
   recordPersistedObservedContextWindows,
 } from './antigravity-observed-windows.js';
 import {
+  agyAccountCredentialKey,
   agyAccountLaunchTarget,
   agyPoolModelsFallback,
   configureAgyAccounts,
@@ -183,6 +189,23 @@ let warmPoolLifecycleSubscribed = false;
 const WARM_POOL_BOOT_DELAY_MS = 1_500;
 const WARM_POOL_HANDSHAKE_TIMEOUT_MS = 25_000;
 const WARM_POOL_PROBE_TIMEOUT_MS = 8_000;
+const WARM_POOL_MEMORY_READ_TIMEOUT_MS = 2_000;
+
+function createWarmPoolMemoryPressureCheck(): () => Promise<boolean> {
+  const policy = resolveIdleResidentReclaimPolicy();
+  const sampler = createHostMemorySampler(undefined, {
+    now: () => Date.now(),
+    sampleIntervalMs: policy.memorySampleIntervalMs,
+    maxAgeMs: policy.memorySampleMaxAgeMs,
+  });
+  let pressured = false;
+  return async () => {
+    const sample = await sampler.sampleFresh(Date.now(), WARM_POOL_MEMORY_READ_TIMEOUT_MS).catch(() => null);
+    if (!sample) return false;
+    pressured = evaluateMemoryPressure(sample, pressured, policy).active;
+    return pressured;
+  };
+}
 
 function readDesiredWarmAgyAccounts(): string[] {
   try {
@@ -226,6 +249,7 @@ async function resolveWarmAccountFingerprint(
     computeBinaryStatKey(bin),
     computeNativeConfigDigest(nativeHomeDir),
   ]);
+  const accountCredentialKey = agyAccountCredentialKey(accountId);
   return computeAgyWarmFingerprint({
     ownerGeneration,
     accountId,
@@ -233,14 +257,20 @@ async function resolveWarmAccountFingerprint(
     binaryStatKey,
     useG1Credits: readConfiguredUseG1Credits(),
     orchestratorExecutorModel: readConfiguredOrchestratorExecutor() ?? '',
-    nativeConfigDigest,
+    nativeConfigDigest: `${nativeConfigDigest}:${accountCredentialKey}`,
     env: agyEnv,
   });
 }
 
 function syncWarmPoolFromConfig(): void {
   if (!warmPool) return;
-  warmPool.syncDesiredAccounts(readDesiredWarmAgyAccounts());
+  const desired = readDesiredWarmAgyAccounts();
+  warmPool.syncDesiredAccounts(desired);
+  const scope = ownerScopedUserDataPath('antigravity');
+  const hydrated = ensureSnapshotHydrated(scope);
+  if ((desired.length > 0 || hydrated) && (!snapshot || snapshot.scope !== scope || Date.now() >= snapshot.expiresAt)) {
+    void readAntigravityConnection({ allowSideEffects: true }).catch(() => undefined);
+  }
 }
 
 export function invalidateAntigravityWarmPool(reason: string, options?: { rebuild?: boolean }): void {
@@ -266,6 +296,7 @@ function ensureWarmPool(logger: AgentDeps['logger']): AntigravityWarmPool {
     warmPool = new AntigravityWarmPool({
       maxSlots: AGY_WARM_DEFAULT_MAX_SLOTS,
       logger,
+      isMemoryPressured: createWarmPoolMemoryPressureCheck(),
       getOwnerGeneration: () => getActiveAppSession().generation,
       resolveAccountFingerprint: accountId => resolveWarmAccountFingerprint(accountId),
       spawnWarmSlot: async ({ accountId, slotId, ownerGeneration, signal }): Promise<AgyWarmProcessInstance> => {
@@ -788,20 +819,150 @@ export function scheduleAntigravityQuotaRefresh(): void {
   quotaRefreshTimer.unref?.();
 }
 
+const DISCOVERED_CATALOG_CACHE_VERSION = 1;
+
+interface PersistedDiscoveredCatalog {
+  version: number;
+  capabilities: Capabilities;
+  runtimeVerifiedContextModels: string[];
+  tierName?: string;
+  email?: string;
+}
+
+function discoveredCatalogCachePath(scope = ownerScopedUserDataPath('antigravity')): string {
+  return path.join(scope, 'discovered-catalog.json');
+}
+
+function readPersistedDiscoveredCatalog(scope: string): PersistedDiscoveredCatalog | null {
+  let raw: string | null = null;
+  try {
+    raw = readAtomicFileSync(discoveredCatalogCachePath(scope));
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedDiscoveredCatalog> | null;
+    if (
+      !parsed
+      || parsed.version !== DISCOVERED_CATALOG_CACHE_VERSION
+      || !parsed.capabilities
+      || !Array.isArray(parsed.capabilities.availableModels)
+      || parsed.capabilities.availableModels.length === 0
+    ) {
+      return null;
+    }
+    const verified = Array.isArray(parsed.runtimeVerifiedContextModels)
+      ? parsed.runtimeVerifiedContextModels.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    return {
+      version: DISCOVERED_CATALOG_CACHE_VERSION,
+      capabilities: parsed.capabilities,
+      runtimeVerifiedContextModels: verified,
+      ...(typeof parsed.tierName === 'string' && parsed.tierName ? { tierName: parsed.tierName } : {}),
+      ...(typeof parsed.email === 'string' && parsed.email ? { email: parsed.email } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistDiscoveredCatalog(
+  scope: string,
+  capabilities: Capabilities,
+  runtimeVerifiedContextModels: ReadonlySet<string> | undefined,
+  tierName: string | undefined,
+  email: string | undefined,
+): void {
+  if (!capabilities.availableModels.length) return;
+  const payload: PersistedDiscoveredCatalog = {
+    version: DISCOVERED_CATALOG_CACHE_VERSION,
+    capabilities,
+    runtimeVerifiedContextModels: [...(runtimeVerifiedContextModels ?? [])],
+    ...(tierName ? { tierName } : {}),
+    ...(email ? { email } : {}),
+  };
+  try {
+    atomicWriteFileSync(discoveredCatalogCachePath(scope), JSON.stringify(payload));
+  } catch { }
+}
+
+function clearPersistedDiscoveredCatalog(scope = ownerScopedUserDataPath('antigravity')): void {
+  try { rmSync(discoveredCatalogCachePath(scope), { force: true }); } catch { }
+}
+
+function ensureSnapshotHydrated(scope = ownerScopedUserDataPath('antigravity')): boolean {
+  if (snapshot?.scope === scope) return (snapshot.capabilities?.availableModels.length ?? 0) > 0;
+  const cached = readPersistedDiscoveredCatalog(scope);
+  if (!cached) return false;
+  snapshot = {
+    scope,
+    capabilities: cached.capabilities,
+    runtimeVerifiedContextModels: new Set(cached.runtimeVerifiedContextModels),
+    ...(cached.tierName ? { tierName: cached.tierName } : {}),
+    ...(cached.email ? { email: cached.email } : {}),
+    expiresAt: 0,
+    failure: null,
+  };
+  return true;
+}
+
+export function resetAntigravityDiscoveryCacheForTest(): void {
+  snapshot = undefined;
+  discovery = undefined;
+  discoveryFailures = undefined;
+}
+
+function recordDiscoveredAntigravityCapabilities(providerId: string, rawCapabilities: Capabilities): void {
+  if ((providerId !== 'antigravity' && !isAgyPoolAlias(providerId)) || !rawCapabilities.availableModels.length) return;
+  const scope = ownerScopedUserDataPath('antigravity');
+  const enriched = enrichAntigravityCapabilities(rawCapabilities);
+  const previous = snapshot?.scope === scope ? snapshot : undefined;
+  const now = Date.now();
+  const prevIds = previous?.capabilities?.availableModels.map(model => model.id).join('\n') ?? '';
+  const nextIds = enriched.capabilities.availableModels.map(model => model.id).join('\n');
+  snapshot = {
+    scope,
+    capabilities: enriched.capabilities,
+    runtimeVerifiedContextModels: enriched.runtimeVerifiedContextModels,
+    ...(previous?.tierName ? { tierName: previous.tierName } : {}),
+    ...(previous?.email ? { email: previous.email } : {}),
+    expiresAt: now + DISCOVERY_SUCCESS_TTL_MS,
+    failure: null,
+  };
+  discoveryFailures = undefined;
+  persistDiscoveredCatalog(
+    scope,
+    enriched.capabilities,
+    enriched.runtimeVerifiedContextModels,
+    previous?.tierName,
+    previous?.email,
+  );
+  if (prevIds !== nextIds || previous?.failure) {
+    activeCatalog.notifyLocalHarnessProviderChanged();
+  }
+}
+
 function currentModels() {
   return currentCapabilities()?.availableModels ?? [];
 }
 
 function currentCapabilities(): Capabilities | undefined {
-  return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.capabilities : undefined;
+  const scope = ownerScopedUserDataPath('antigravity');
+  ensureSnapshotHydrated(scope);
+  return snapshot?.scope === scope ? snapshot.capabilities : undefined;
 }
 
 function currentTierName(): string | undefined {
-  return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.tierName : undefined;
+  const scope = ownerScopedUserDataPath('antigravity');
+  ensureSnapshotHydrated(scope);
+  return snapshot?.scope === scope ? snapshot.tierName : undefined;
 }
 
 export function antigravityAccountEmail(): string | undefined {
-  return snapshot?.scope === ownerScopedUserDataPath('antigravity') ? snapshot.email : undefined;
+  const scope = ownerScopedUserDataPath('antigravity');
+  ensureSnapshotHydrated(scope);
+  return snapshot?.scope === scope ? snapshot.email : undefined;
 }
 
 export function antigravityTierName(): string | undefined {
@@ -910,6 +1071,7 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
   const bin = executable;
   if (!bin) return false;
   const scope = ownerScopedUserDataPath('antigravity');
+  ensureSnapshotHydrated(scope);
   if (!options.force && snapshot?.scope === scope && Date.now() < snapshot.expiresAt) return currentModels().length > 0;
   if (!options.allowSideEffects) return currentModels().length > 0;
   if (discovery?.scope === scope) {
@@ -947,7 +1109,13 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
     if (discovery?.token !== token || scope !== ownerScopedUserDataPath('antigravity')) return false;
     const now = Date.now();
     const failure = failureKind ? { kind: failureKind, at: new Date(now).toISOString() } : null;
-    const retainPrevious = !!(failure && failure.kind !== 'unauthorized' && discovery.retainOnFailure && snapshot?.scope === scope);
+    const hasPreviousModels = snapshot?.scope === scope && (snapshot.capabilities?.availableModels.length ?? 0) > 0;
+    const retainPrevious = !!(
+      failure
+      && failure.kind !== 'unauthorized'
+      && (discovery.retainOnFailure || hasPreviousModels)
+      && snapshot?.scope === scope
+    );
     const retainedCapabilities = retainPrevious ? snapshot?.capabilities : failure ? undefined : capabilities;
     const retainedVerified = retainPrevious ? snapshot?.runtimeVerifiedContextModels : failure ? undefined : runtimeVerifiedContextModels;
     const retainedTier = retainPrevious ? snapshot?.tierName : failure ? undefined : discoveredTier;
@@ -966,8 +1134,13 @@ export async function readAntigravityConnection(options: { allowSideEffects?: bo
       expiresAt: now + ttl,
       failure,
     };
+    if (!failure && capabilities?.availableModels.length) {
+      persistDiscoveredCatalog(scope, capabilities, runtimeVerifiedContextModels, discoveredTier, discoveredEmail);
+    } else if (failure?.kind === 'unauthorized') {
+      clearPersistedDiscoveredCatalog(scope);
+    }
     activeCatalog.notifyLocalHarnessProviderChanged();
-    return !failure && !!capabilities?.availableModels.length;
+    return (!failure && !!capabilities?.availableModels.length) || (retainPrevious && !!retainedCapabilities?.availableModels.length);
   })();
   discovery = { scope, token, retainOnFailure: options.force === true, promise };
   void promise.finally(() => { if (discovery?.promise === promise) discovery = undefined; });
@@ -1048,6 +1221,7 @@ const auth: AuthAdapter = {
     activeLogin?.abort();
     try {
       clearPersistedObservedContextWindows(observedContextWindowsCachePath());
+      clearPersistedDiscoveredCatalog();
       await changeAgyAccount('logout');
     }
     catch { throw new Error('Could not sign out of Agy.'); }
@@ -1146,6 +1320,7 @@ export function buildAntigravityAgent(
     ...(appVersion ? { clientVersion: appVersion } : {}),
     onTurnSettled: invalidateAntigravityQuota,
     observeContextWindow: observeAntigravityContextWindow,
+    onCapabilitiesDiscovered: recordDiscoveredAntigravityCapabilities,
     ...(turnChangeCapture ? { turnChangeCapture } : {}),
     auth,
     logger,
@@ -1174,35 +1349,62 @@ export function buildAntigravityAgent(
       account?.assertCurrent?.();
       const accountId = resolveAgyTaskAccountId(account);
 
+      const createMcpBridge = async () => {
+        const cliVersion = await readAntigravityCliVersion(executable);
+        return getPiExtraSpawnConfig(
+          providers,
+          logger,
+          agyMcpBridgeContext(opts, memory, { nativeLazyMcp: agySupportsNativeLazyMcp(cliVersion) }),
+        );
+      };
+      let sharedMcpBridgePromise: ReturnType<typeof createMcpBridge> | undefined = opts.deviceHosted
+        ? undefined
+        : createMcpBridge();
+      const takeMcpBridge = () => {
+        const pending = sharedMcpBridgePromise;
+        sharedMcpBridgePromise = undefined;
+        return pending ?? createMcpBridge();
+      };
+      const disposePendingBridge = async (pending: ReturnType<typeof createMcpBridge> | undefined) => {
+        if (!pending) return;
+        const resolved = await pending.catch(() => undefined);
+        resolved?.disposeSessionCtx?.();
+      };
+
       const prepareCold = async (warmReason: string): Promise<AgyPreparedBridge> => {
         const stateDir = antigravityStateDir(sessionId, opts.workingDir);
         const release = retainAntigravityTaskState(sessionId);
+        const bridgePromise = opts.deviceHosted ? undefined : takeMcpBridge();
         try {
-          await mkdir(stateDir, { mode: 0o700, recursive: true });
-          if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
-          account?.assertCurrent?.();
-          const accountEnv = await prepareAgyTaskAccount(stateDir, account);
-          if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
+          const [accountEnv, bridge] = await Promise.all([
+            (async () => {
+              await mkdir(stateDir, { mode: 0o700, recursive: true });
+              if (owner !== getActiveAppSession().generation) throw new Error('The Agy task owner changed during startup.');
+              account?.assertCurrent?.();
+              return prepareAgyTaskAccount(stateDir, account);
+            })(),
+            bridgePromise ?? Promise.resolve(undefined),
+          ]);
+          if (owner !== getActiveAppSession().generation) {
+            throw new Error('The Agy task owner changed during startup.');
+          }
           const env = accountEnv ? { env: accountEnv } : {};
           if (opts.deviceHosted) {
-            return { stateDir, dispose: release, servers: [], warmOutcome: { hit: false, reason: warmReason }, ...env };
-          }
-          const cliVersion = await readAntigravityCliVersion(executable);
-          const bridge = await getPiExtraSpawnConfig(
-            providers,
-            logger,
-            agyMcpBridgeContext(opts, memory, { nativeLazyMcp: agySupportsNativeLazyMcp(cliVersion) }),
-          );
-          if (owner !== getActiveAppSession().generation) {
-            bridge?.disposeSessionCtx?.();
-            throw new Error('The Antigravity task owner changed during ACP setup.');
+            return {
+              stateDir,
+              dispose: release,
+              servers: [],
+              warmOutcome: { hit: false, reason: warmReason },
+              onSessionStarted: () => pool.noteTaskSuccess(accountId),
+              ...env,
+            };
           }
           const transport = bridge?.mcpBridge;
-          pool.noteTaskSuccess(accountId);
           return {
             stateDir,
             ...env,
             warmOutcome: { hit: false, reason: warmReason },
+            onSessionStarted: () => pool.noteTaskSuccess(accountId),
             dispose() {
               try { bridge?.disposeSessionCtx?.(); }
               finally { release(); }
@@ -1213,6 +1415,7 @@ export function buildAntigravityAgent(
             })) : [],
           };
         } catch (error) {
+          await disposePendingBridge(bridgePromise);
           release();
           throw error;
         }
@@ -1226,16 +1429,20 @@ export function buildAntigravityAgent(
         return prepareCold(reason);
       }
 
-      const fingerprint = await resolveWarmAccountFingerprint(accountId);
-      if (!fingerprint) return prepareCold('no-fingerprint');
-
-      const [claimed, cliVersion] = await Promise.all([
-        pool.claim({ accountId, fingerprint, ownerGeneration: owner }),
-        readAntigravityCliVersion(executable),
-      ]);
+      let claimed: Awaited<ReturnType<typeof pool.claim>>;
+      try {
+        const fingerprint = await resolveWarmAccountFingerprint(accountId);
+        if (!fingerprint) return prepareCold('no-fingerprint');
+        claimed = await pool.claim({ accountId, fingerprint, ownerGeneration: owner });
+      } catch (error) {
+        await disposePendingBridge(sharedMcpBridgePromise);
+        sharedMcpBridgePromise = undefined;
+        throw error;
+      }
       if (!claimed.hit) return prepareCold(claimed.reason);
 
       const release = retainAntigravityTaskState(sessionId);
+      const bridgePromise = takeMcpBridge();
       try {
         if (owner !== getActiveAppSession().generation) {
           throw new Error('The Agy task owner changed during startup.');
@@ -1243,14 +1450,9 @@ export function buildAntigravityAgent(
         account?.assertCurrent?.();
         const [stateDir, bridge] = await Promise.all([
           bindAntigravityWarmStateDir(sessionId, opts.workingDir, claimed.slot.slotId),
-          getPiExtraSpawnConfig(
-            providers,
-            logger,
-            agyMcpBridgeContext(opts, memory, { nativeLazyMcp: agySupportsNativeLazyMcp(cliVersion) }),
-          ),
+          bridgePromise,
         ]);
         if (owner !== getActiveAppSession().generation) {
-          bridge?.disposeSessionCtx?.();
           throw new Error('The Antigravity task owner changed during ACP setup.');
         }
         const transport = bridge?.mcpBridge;
@@ -1263,6 +1465,10 @@ export function buildAntigravityAgent(
             logCursor: claimed.slot.logCursor,
           },
           warmOutcome: { hit: true, reason: claimed.reason },
+          onSessionStarted: () => pool.noteTaskSuccess(accountId),
+          discardPrewarmed: async () => {
+            await unbindAntigravityWarmStateDir(sessionId, opts.workingDir);
+          },
           fallbackColdPrepare: async () => {
             await unbindAntigravityWarmStateDir(sessionId, opts.workingDir);
             return prepareCold('fallback-after-warm-failure');
@@ -1277,6 +1483,7 @@ export function buildAntigravityAgent(
           })) : [],
         };
       } catch (error) {
+        await disposePendingBridge(bridgePromise);
         await claimed.slot.preinitialized.close().catch(() => {});
         await claimed.slot.endpoint.transport.close().catch(() => {});
         await unbindAntigravityWarmStateDir(sessionId, opts.workingDir).catch(() => {});

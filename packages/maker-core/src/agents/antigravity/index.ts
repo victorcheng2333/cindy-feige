@@ -117,6 +117,8 @@ export interface AgyPreparedBridge {
   prewarmed?: AgyPrewarmedSession;
   warmOutcome?: { hit: boolean; reason: string };
   fallbackColdPrepare?: () => Promise<AgyPreparedBridge>;
+  discardPrewarmed?: () => Promise<void>;
+  onSessionStarted?: () => void;
 }
 
 export interface AntigravityAgentDeps extends AgentDeps {
@@ -132,6 +134,7 @@ export interface AntigravityAgentDeps extends AgentDeps {
   openReadonlySqlite?: OpenReadonlySqlite;
   listSessionSkills?: (ctx: { workingDir?: string }) => Promise<readonly PluginEngineBriefingSkill[]>;
   observeContextWindow?: (providerId: string, modelId: string, size: number) => void;
+  onCapabilitiesDiscovered?: (providerId: string, capabilities: Capabilities) => void;
 }
 
 function antigravityPermissionModes(
@@ -336,6 +339,7 @@ export class AntigravityAgent extends BaseAgent {
     let warmup: McpWarmup | undefined;
     let endpoint: AgyAcpProcessHandle | undefined;
     let releaseStoppedResources: Promise<void> | undefined;
+    let sessionCommitted = false;
     let mode: PermissionMode = opts.permissionMode === 'plan' || opts.permissionMode === 'ask'
       ? 'default' : opts.permissionMode ?? 'auto';
     try {
@@ -728,7 +732,11 @@ export class AntigravityAgent extends BaseAgent {
       const configureBegin = performance.now();
       await session.waitForInitialUpdates(150);
       const capOptions = { includeCindyAuto: !hosted };
-      if (!antigravityCapabilities(session, capOptions).permissionModes.some(option => option.id === mode)) {
+      const negotiatedCap = antigravityCapabilities(session, capOptions);
+      if (!hosted && negotiatedCap.availableModels.length > 0 && this.agyDeps.onCapabilitiesDiscovered) {
+        try { this.agyDeps.onCapabilitiesDiscovered(sessionProviderId, negotiatedCap); } catch { }
+      }
+      if (!negotiatedCap.permissionModes.some(option => option.id === mode)) {
         mode = 'default';
       }
       const initialPermissionMode = mode;
@@ -753,6 +761,8 @@ export class AntigravityAgent extends BaseAgent {
       await session.setPermissionMode(wantsPlan ? 'plan' : mode);
       await setModel(opts.model, opts.effort);
       if (!resumeSessionId) await writeFile(marker, session.nativeId, { mode: 0o600 });
+      sessionCommitted = true;
+      activeBridge.onSessionStarted?.();
       const configureMs = Math.round(performance.now() - configureBegin);
       this.agyDeps.logger.info('antigravity: session startup timing', {
         warmHit,
@@ -842,9 +852,15 @@ export class AntigravityAgent extends BaseAgent {
           });
         }
         await releaseStoppedResources;
+        if (!sessionCommitted && bridge?.prewarmed) {
+          await bridge.discardPrewarmed?.().catch(() => {});
+        }
       } else {
         await warmup?.close();
         await remoteWorkspace?.cleanup();
+        if (!sessionCommitted && bridge?.prewarmed) {
+          await bridge.discardPrewarmed?.().catch(() => {});
+        }
         bridge?.dispose();
       }
       throw new AgentStartupStoppedError(error);

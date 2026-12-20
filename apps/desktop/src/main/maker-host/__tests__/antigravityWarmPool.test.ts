@@ -320,4 +320,29 @@ describe('AntigravityWarmPool', () => {
 
     await pool.dispose();
   });
+
+  it('defers warmup under memory pressure and automatically retries once pressure clears', async () => {
+    vi.useFakeTimers();
+    let pressured = true;
+    const spawnWarmSlot = vi.fn(async ({ slotId }: { slotId: string }) => createFakeWarmInstance(slotId).instance);
+    const pool = new AntigravityWarmPool({
+      memoryPressureRetryMs: 50,
+      isMemoryPressured: async () => pressured,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot,
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(spawnWarmSlot).not.toHaveBeenCalled();
+    expect(pool.snapshot()).toHaveLength(0);
+
+    pressured = false;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(1);
+    expect(pool.snapshot()[0]?.state).toBe('ready');
+
+    await pool.dispose();
+  });
 });

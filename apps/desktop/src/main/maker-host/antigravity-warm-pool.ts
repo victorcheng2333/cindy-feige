@@ -8,6 +8,7 @@ export const AGY_WARM_REPLENISH_DELAY_MS = 1_500;
 export const AGY_WARM_REBUILD_DEBOUNCE_MS = 1_000;
 export const AGY_WARM_WAKE_PROBE_DELAY_MS = 2_500;
 export const AGY_WARM_CLAIM_WARMING_BUDGET_MS = 5_000;
+export const AGY_WARM_MEMORY_PRESSURE_RETRY_MS = 60_000;
 export const AGY_WARM_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000] as const;
 
 export interface AgyWarmFingerprintInput {
@@ -63,10 +64,11 @@ export interface AgyWarmPoolDeps {
   rebuildDebounceMs?: number;
   wakeProbeDelayMs?: number;
   claimWarmingBudgetMs?: number;
+  memoryPressureRetryMs?: number;
   retryBackoffMs?: readonly number[];
   now?: () => number;
   logger?: AgyWarmPoolLogger;
-  isMemoryPressured?: () => boolean;
+  isMemoryPressured?: () => boolean | Promise<boolean>;
   getOwnerGeneration: () => number;
   resolveAccountFingerprint: (accountId: string) => Promise<string | null>;
   spawnWarmSlot: (input: {
@@ -132,6 +134,7 @@ export class AntigravityWarmPool {
   private readonly rebuildDebounceMs: number;
   private readonly wakeProbeDelayMs: number;
   private readonly claimWarmingBudgetMs: number;
+  private readonly memoryPressureRetryMs: number;
   private readonly retryBackoffMs: readonly number[];
   private readonly now: () => number;
   private readonly slots = new Map<string, SlotEntry>();
@@ -150,6 +153,7 @@ export class AntigravityWarmPool {
     this.rebuildDebounceMs = deps.rebuildDebounceMs ?? AGY_WARM_REBUILD_DEBOUNCE_MS;
     this.wakeProbeDelayMs = deps.wakeProbeDelayMs ?? AGY_WARM_WAKE_PROBE_DELAY_MS;
     this.claimWarmingBudgetMs = deps.claimWarmingBudgetMs ?? AGY_WARM_CLAIM_WARMING_BUDGET_MS;
+    this.memoryPressureRetryMs = deps.memoryPressureRetryMs ?? AGY_WARM_MEMORY_PRESSURE_RETRY_MS;
     this.retryBackoffMs = deps.retryBackoffMs ?? AGY_WARM_RETRY_BACKOFF_MS;
     this.now = deps.now ?? Date.now;
   }
@@ -398,8 +402,14 @@ export class AntigravityWarmPool {
     if (this.disposed) return;
     if (!this.desiredAccounts.includes(accountId)) return;
     if (this.slots.has(accountId)) return;
-    if (this.deps.isMemoryPressured?.()) {
-      this.deps.logger?.info?.('antigravity warm pool: skipping warmup under memory pressure', { accountId });
+    if (await Promise.resolve(this.deps.isMemoryPressured?.()).catch(() => false)) {
+      this.deps.logger?.info?.('antigravity warm pool: deferring warmup under memory pressure', {
+        accountId,
+        retryMs: this.memoryPressureRetryMs,
+      });
+      if (!this.disposed && this.desiredAccounts.includes(accountId) && !this.slots.has(accountId)) {
+        this.scheduleReplenish(accountId, this.memoryPressureRetryMs);
+      }
       return;
     }
 

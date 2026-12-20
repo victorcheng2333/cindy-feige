@@ -1304,6 +1304,8 @@ describe('Agy prewarmed session adoption', () => {
       });
       const logCursor = await markAgyLogs(dir);
       const spawnsBeforeStart = spawnMock.mock.calls.length;
+      const discardPrewarmed = vi.fn(async () => {});
+      const onSessionStarted = vi.fn();
 
       const agent = new AntigravityAgent({
         binaryPath: '/test/agy',
@@ -1321,6 +1323,8 @@ describe('Agy prewarmed session adoption', () => {
           dispose() {},
           prewarmed: { endpoint, preinitialized, logCursor },
           warmOutcome: { hit: true, reason: 'ready' },
+          discardPrewarmed,
+          onSessionStarted,
         }),
         getEnv: () => ({}),
         getDiscoveredCapabilities: () => undefined,
@@ -1329,6 +1333,8 @@ describe('Agy prewarmed session adoption', () => {
       const handle = await agent.startSession({ workingDir: dir, model: 'gemini-4-neon' });
       try {
         expect(spawnMock.mock.calls.length).toBe(spawnsBeforeStart);
+        expect(onSessionStarted).toHaveBeenCalledTimes(1);
+        expect(discardPrewarmed).not.toHaveBeenCalled();
         expect(child.requests.filter(request => request.method === 'initialize')).toHaveLength(1);
         expect(child.requests.filter(request => request.method === 'session/new')).toHaveLength(1);
         const events = await sendTurn(handle);
@@ -1404,6 +1410,61 @@ describe('Agy prewarmed session adoption', () => {
     } finally {
       await rm(warmDir, { recursive: true, force: true });
       await rm(coldDir, { recursive: true, force: true });
+    }
+  });
+
+  it('discards adopted warm slot and skips onSessionStarted when startup fails before commit', async () => {
+    const warmDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-prewarm-discard-'));
+    try {
+      const child = new AgyProcess('warm-discard');
+      const originalHandle = (child as unknown as { handleRequest: (request: Request) => void }).handleRequest.bind(child);
+      (child as unknown as { handleRequest: (request: Request) => void }).handleRequest = (request: Request) => {
+        if (request.method === 'session/new') {
+          (child as unknown as { write: (message: unknown) => void }).write({
+            id: request.id,
+            error: { code: -32000, message: 'session rejected' },
+          });
+          return;
+        }
+        originalHandle(request);
+      };
+      const endpoint = startAgyAcpProcess('/test/agy', warmDir, warmDir, {}, { processPerSession: false });
+      const preinitialized = await initializeAcpConnection({
+        transport: endpoint.transport,
+        clientInfo: agyClientInfo('1.0.0'),
+      });
+      const logCursor = await markAgyLogs(warmDir);
+      const discardPrewarmed = vi.fn(async () => {});
+      const onSessionStarted = vi.fn();
+
+      const agent = new AntigravityAgent({
+        binaryPath: '/test/agy',
+        logger: createConsoleLogger('agy-warm-discard-test'),
+        auth: {
+          getState: async () => ({ authenticated: true }),
+          triggerLogin: async () => ({ authenticated: true }),
+          logout: async () => {},
+          getAuthEnv: async () => ({}),
+        },
+        runtimeConfig: { systemPrompt: 'Fixture instructions' },
+        prepareAcp: async () => ({
+          stateDir: warmDir,
+          servers: [],
+          dispose() {},
+          prewarmed: { endpoint, preinitialized, logCursor },
+          warmOutcome: { hit: true, reason: 'ready' },
+          discardPrewarmed,
+          onSessionStarted,
+        }),
+        getEnv: () => ({}),
+        getDiscoveredCapabilities: () => undefined,
+      });
+
+      await expect(agent.startSession({ workingDir: warmDir, model: 'gemini-4-neon' })).rejects.toThrow();
+      expect(discardPrewarmed).toHaveBeenCalledTimes(1);
+      expect(onSessionStarted).not.toHaveBeenCalled();
+    } finally {
+      await rm(warmDir, { recursive: true, force: true });
     }
   });
 });

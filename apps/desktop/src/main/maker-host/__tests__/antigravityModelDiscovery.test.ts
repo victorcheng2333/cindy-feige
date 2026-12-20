@@ -25,6 +25,7 @@ vi.mock('node:fs', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:fs')>(),
   statSync: () => ({ isFile: () => true }),
   accessSync: () => {},
+  rmSync: (filePath: string) => { fixture.files.delete(filePath); },
 }));
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:fs/promises')>(),
@@ -36,6 +37,8 @@ vi.mock('../../appSessionState.js', () => ({
   isAppSessionBoundaryPending: () => false,
   ownerScopedUserDataPath: (...parts: string[]) => path.resolve('fixture', fixture.owner, ...parts),
   getActiveAppSession: () => ({ generation: fixture.owner }),
+  onAppSessionInvalidated: () => () => {},
+  onAppSessionCommitted: () => () => {},
 }));
 vi.mock('../../utils/atomicWriteFile.js', () => ({
   atomicWriteFileSync: (filePath: string, content: string) => { fixture.files.set(filePath, content); },
@@ -53,6 +56,7 @@ beforeEach(() => {
   fixture.stat.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
   fixture.files.clear();
   fixture.owner = 'a';
+  agy.resetAntigravityDiscoveryCacheForTest();
   agy.resetAntigravityCliUpdateCacheForTest();
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }));
   vi.stubEnv('CINDY_AGY_BIN', path.resolve('fixture', 'agy'));
@@ -339,4 +343,24 @@ it('retains runtime-observed Agy non-default model context windows across redisc
     { id: 'gemini-4-neon', contextWindow: 1_048_576, contextWindowVerified: true },
     { id: 'gemini-helium', contextWindow: 1_048_576, contextWindowVerified: true },
   ]);
+});
+
+it('hydrates the last confirmed Agy catalog immediately after restart, survives transient network errors, and clears on unauthorized', async () => {
+  fixture.probe.mockResolvedValueOnce(catalog);
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(true);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  agy.resetAntigravityDiscoveryCacheForTest();
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  fixture.probe.mockRejectedValueOnce(new Error('proxyconnect tcp: EOF'));
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true })).resolves.toBe(true);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  fixture.probe.mockRejectedValueOnce(Object.assign(new Error('fixture'), { name: 'AcpAuthRequiredError' }));
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(false);
+  expect(agy.antigravityProvider()?.models.antigravity).toEqual([]);
+
+  agy.resetAntigravityDiscoveryCacheForTest();
+  expect(agy.antigravityProvider()?.models.antigravity).toEqual([]);
 });
