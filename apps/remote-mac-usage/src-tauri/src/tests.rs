@@ -1288,3 +1288,70 @@ async fn refresh_filters_unselected_devices_runs_providers_in_parallel_reuses_si
     }
     assert!(svc.snapshot().await.devices[1].checked_at.is_some(), "selecting an unread computer triggers refresh");
 }
+
+#[test]
+fn custom_subscription_pool_without_native_auth_splits_each_account_and_skips_unused_default() {
+    use crate::model::{parse_pool_members, reads_subscription_pool, subscription_providers};
+    let listed = subscription_providers(&json!({
+        "providers": [
+            {
+                "id": "claude-68",
+                "name": "Claude-68",
+                "connected": true,
+                "subscriptionPool": "anthropic",
+                "subscriptionAccountPool": "anthropic",
+                "auth": { "method": "oauth" }
+            },
+            {
+                "id": "claude-68-alias",
+                "name": "Old Alias",
+                "connected": true,
+                "subscriptionPoolAlias": true,
+                "auth": { "method": "oauth", "native": "claude" }
+            }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(reads_subscription_pool(&listed[0]));
+    let members = parse_pool_members(
+        &listed[0],
+        &json!({
+            "providerId": "claude-68",
+            "kind": "anthropic",
+            "configured": true,
+            "accounts": [
+                { "id": "default", "status": "signed-out", "running": 0 },
+                {
+                    "id": "acct-1",
+                    "identity": "a@example.com",
+                    "accountKey": "k1",
+                    "plan": "max",
+                    "planTier": "max_20x",
+                    "status": "ready",
+                    "usage": { "claude": { "fiveHour": { "utilization": 25, "resetsAt": 4_000_000_000_i64 } } }
+                },
+                {
+                    "id": "acct-2",
+                    "identity": "b@example.com",
+                    "accountKey": "k2",
+                    "plan": "max",
+                    "planDisplayName": "Ultra",
+                    "status": "ready",
+                    "usage": { "claude": { "fiveHour": { "utilization": 60, "resetsAt": 4_000_000_000_i64 } } }
+                }
+            ]
+        }),
+        1_700_000_000_000.0,
+    )
+    .unwrap();
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0].id, "claude-68:acct-1");
+    assert_eq!(members[0].name, "Claude-68 · a@example.com");
+    assert_eq!(members[0].plan, "Max 20×");
+    assert_eq!(members[0].windows[0].remaining, 75.0);
+    assert_eq!(members[1].id, "claude-68:acct-2");
+    assert_eq!(members[1].name, "Claude-68 · b@example.com");
+    assert_eq!(members[1].plan, "Ultra");
+    assert_eq!(members[1].windows[0].remaining, 40.0);
+}

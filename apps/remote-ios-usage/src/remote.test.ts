@@ -188,7 +188,7 @@ it("reads ChatGPT generic quota instead of the most recent model-specific bucket
   const result = await r.usage("mac");
   expect(result[0]).toMatchObject({
     service: "ChatGPT",
-    plan: "pro",
+    plan: "Pro",
     failed: false,
   });
   expect(result[0].windows.map((w) => [w.minutes, w.left])).toEqual([
@@ -196,15 +196,17 @@ it("reads ChatGPT generic quota instead of the most recent model-specific bucket
     [10080, 100],
   ]);
   expect(result[1]).toMatchObject({ failed: true, windows: [] });
-  expect(
-    invoke.mock.calls
-      .filter((c) => c[1].channel !== "maker:provider:list")
-      .map((c) => c[1]),
-  ).toEqual([
-    { channel: "maker:usage:codex-rate-limits", args: ["openai", "default-subscription-account"] },
-    { channel: "maker:usage:codex-rate-limits", args: ["second"] },
-    { channel: "maker:usage:antigravity-subscription", args: [] },
-  ]);
+  const quotaCalls = invoke.mock.calls
+    .filter((c) => !["maker:provider:list", "maker:subscription-accounts"].includes(c[1].channel))
+    .map((c) => c[1]);
+  expect(quotaCalls).toHaveLength(3);
+  expect(quotaCalls).toEqual(
+    expect.arrayContaining([
+      { channel: "maker:usage:codex-rate-limits", args: ["openai", "default-subscription-account"] },
+      { channel: "maker:usage:codex-rate-limits", args: ["second"] },
+      { channel: "maker:usage:antigravity-subscription", args: [] },
+    ]),
+  );
 });
 
 it("groups Anthropic accounts before OpenAI while retaining order within each service", async () => {
@@ -412,4 +414,134 @@ it("reads providers and agy in parallel, reuses healthy peer links, and reopens 
 
   await r.usage("mac");
   expect(openLink).toHaveBeenCalledTimes(2);
+});
+
+it("splits custom subscription pools like claude-68 into separate account cards and hides aliases and unused defaults", async () => {
+  const { r, invoke } = make();
+  invoke.mockImplementation(async (_device: string, request: { channel: string; args: any[] }) => {
+    if (request.channel === "maker:provider:list") {
+      return {
+        ok: true,
+        result: {
+          providers: [
+            {
+              id: "claude-68",
+              name: "Claude-68",
+              connected: true,
+              subscriptionPool: "anthropic",
+              subscriptionAccountPool: "anthropic",
+              auth: { method: "oauth" },
+            },
+            {
+              id: "claude-68-merged",
+              name: "Claude-68 Legacy",
+              connected: true,
+              subscriptionPoolAlias: true,
+              auth: { method: "oauth", native: "claude" },
+            },
+          ],
+        },
+      };
+    }
+    if (request.channel === "maker:subscription-accounts") {
+      const providerId = request.args[0]?.providerId;
+      if (providerId === "claude-68") {
+        return {
+          ok: true,
+          result: {
+            providerId: "claude-68",
+            kind: "anthropic",
+            configured: true,
+            accounts: [
+              { id: "default", status: "signed-out", running: 0 },
+              {
+                id: "acct-1",
+                identity: "first@example.com",
+                accountKey: "k1",
+                plan: "max",
+                planTier: "max_20x",
+                status: "ready",
+                running: 0,
+                usage: {
+                  claude: {
+                    fiveHour: { utilization: 20, resetsAt: 4_000_000_000 },
+                    sevenDay: { utilization: 35, resetsAt: 4_000_100_000 },
+                  },
+                },
+              },
+              {
+                id: "acct-1-dup",
+                identity: "first-dup@example.com",
+                accountKey: "k1",
+                status: "ready",
+                running: 0,
+              },
+              {
+                id: "acct-2",
+                label: "二号机",
+                identity: "second@example.com",
+                accountKey: "k2",
+                plan: "max",
+                planDisplayName: "Ultra",
+                status: "ready",
+                running: 1,
+                usage: {
+                  claude: {
+                    fiveHour: { utilization: 70, resetsAt: 4_000_000_000 },
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      return {
+        ok: true,
+        result: {
+          providerId: "antigravity",
+          configured: true,
+          accounts: [
+            {
+              id: "g1",
+              identity: "g1@gmail.com",
+              status: "ready",
+              running: 0,
+              usage: {
+                plugin: {
+                  updatedAt: 1_793_750_400_000,
+                  windows: [{ label: "Gemini Models · 5h", remainingPercent: 80, windowMinutes: 300 }],
+                },
+              },
+            },
+            {
+              id: "g2",
+              identity: "g2@gmail.com",
+              status: "ready",
+              running: 0,
+              usage: {
+                plugin: {
+                  updatedAt: 1_793_750_400_000,
+                  windows: [{ label: "Gemini Models · 7d", remainingPercent: 50, windowMinutes: 10080 }],
+                },
+              },
+            },
+          ],
+        },
+      };
+    }
+    return { ok: false, error: { code: "UNEXPECTED", message: request.channel } };
+  });
+
+  const accounts = await r.usage("m3air");
+  expect(accounts.map((a) => ({ id: a.id, name: a.name, identity: a.identity, plan: a.plan, left: a.windows[0]?.left }))).toEqual([
+    { id: "claude-68:acct-1", name: "Claude-68 · first@example.com", identity: "first@example.com", plan: "Max 20×", left: 80 },
+    { id: "claude-68:acct-2", name: "Claude-68 · 二号机", identity: "second@example.com", plan: "Ultra", left: 30 },
+    { id: "antigravity:g1", name: "Agy · g1@gmail.com", identity: "g1@gmail.com", plan: "", left: 80 },
+    { id: "antigravity:g2", name: "Agy · g2@gmail.com", identity: "g2@gmail.com", plan: "", left: 50 },
+  ]);
+  expect(
+    invoke.mock.calls.some((c) =>
+      ["maker:usage:claude-subscription", "maker:usage:antigravity-subscription"].includes(c[1].channel),
+    ),
+  ).toBe(false);
 });

@@ -67,14 +67,17 @@ export function parseDevices(raw: unknown, selfId: string): Device[] {
 export function subscriptionProviders(raw: unknown): Record<string, unknown>[] {
   const providers = record(raw).providers;
   if (!Array.isArray(providers)) throw Error('电脑未返回账号列表');
-  return providers.map(record).filter(p => p.connected === true && !p.removed && !p.suspended &&
+  return providers.map(record).filter(p => p.connected === true && !p.removed && !p.suspended && !p.subscriptionPoolAlias &&
     typeof p.id === 'string' && record(p.auth).method === 'oauth' &&
     (!p.access || record(p.access).kind === 'subscription') &&
-    (['claude', 'codex'].includes(String(record(p.auth).native)) || ['anthropic', 'openai'].includes(String(p.id))));
+    (['claude', 'codex'].includes(String(record(p.auth).native)) ||
+      ['anthropic', 'openai'].includes(String(p.id)) ||
+      ['anthropic', 'openai'].includes(String(p.subscriptionAccountPool ?? p.subscriptionPool ?? ''))));
 }
 export function emptyAccount(p: Record<string, unknown>): Account {
   if (p.id === 'antigravity') return { id: 'antigravity', providerId: 'antigravity', name: 'Agy', service: 'Antigravity', plan: '', windows: [], updatedAt: null, failed: false };
-  const openai = record(p.auth).native === 'codex' || p.id === 'openai';
+  const poolKind = p.subscriptionAccountPool ?? p.subscriptionPool;
+  const openai = record(p.auth).native === 'codex' || p.id === 'openai' || poolKind === 'openai';
   return { id: String(p.id), providerId: String(p.id), name: text(p.name, openai ? 'ChatGPT' : 'Claude'), service: openai ? 'ChatGPT' : 'Claude',
     plan: '', windows: [], updatedAt: null, failed: false };
 }

@@ -734,6 +734,12 @@ function UsageApp() {
             </View>
           ) : current ? (
             <View style={{ gap: 14 }}>
+              {current.identity && !current.name.includes(current.identity)
+                ? txt(current.identity, { fontSize: 13, color: c.muted })
+                : null}
+              {current.service !== "Antigravity" && current.error
+                ? txt(current.error, { fontSize: 13, color: c.accent })
+                : null}
               <View
                 style={[
                   styles.card,
@@ -780,8 +786,13 @@ function UsageApp() {
                     { backgroundColor: c.card, borderColor: c.line },
                   ]}
                 >
-                  <View style={styles.nav}>
-                    {txt(a.name, { fontSize: 18, fontWeight: "500" })}
+                  <View style={[styles.nav, { alignItems: "flex-start" }]}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      {txt(a.name, { fontSize: 18, fontWeight: "500" })}
+                      {a.identity && !a.name.includes(a.identity)
+                        ? txt(a.identity, { fontSize: 12, color: c.muted })
+                        : null}
+                    </View>
                     {txt(`${a.service}${a.plan ? " · " + a.plan : ""}`, {
                       fontSize: 13,
                       color: c.muted,
@@ -794,11 +805,11 @@ function UsageApp() {
                   </View>}
                   {txt(
                     a.failed
-                      ? "暂未获取用量"
+                      ? a.error || "暂未获取用量"
                       : a.updated
                         ? `更新于 ${new Date(a.updated).toLocaleTimeString()}  ›`
                         : "更新时间未知  ›",
-                    { fontSize: 12, color: c.muted },
+                    { fontSize: 12, color: a.failed && a.error ? c.accent : c.muted },
                   )}
                 </Pressable>
               ))}

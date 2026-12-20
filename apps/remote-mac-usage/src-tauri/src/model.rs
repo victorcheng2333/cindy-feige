@@ -268,7 +268,14 @@ pub fn subscription_providers(raw: &Value) -> Result<Vec<Map<String, Value>>, St
             .and_then(|a| a.get("native"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let supported = matches!(native, "claude" | "codex") || matches!(id, "anthropic" | "openai");
+        let pool_kind = p
+            .get("subscriptionAccountPool")
+            .or_else(|| p.get("subscriptionPool"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let supported = matches!(native, "claude" | "codex")
+            || matches!(id, "anthropic" | "openai")
+            || matches!(pool_kind, "anthropic" | "openai");
         if connected && !removed && !suspended && !alias && is_oauth && access_ok && supported {
             out.push(p.clone());
         }
@@ -301,7 +308,11 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
             identity: None,
         };
     }
-    let openai = native == Some("codex") || id == "openai";
+    let pool_kind = p
+        .get("subscriptionAccountPool")
+        .or_else(|| p.get("subscriptionPool"))
+        .and_then(Value::as_str);
+    let openai = native == Some("codex") || id == "openai" || pool_kind == Some("openai");
     Account {
         provider_id: id.clone(),
         id,
@@ -627,6 +638,19 @@ pub fn parse_pool_members(p: &Map<String, Value>, pool: &Value, current_ms: f64)
         let Some(member) = item.as_object() else { continue };
         let Some(account_id) = member.get("id").and_then(Value::as_str)
             .filter(|id| !id.is_empty() && id.len() <= 200) else { continue };
+        let identity_empty = member
+            .get("identity")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+        if account_id == "default"
+            && member.get("status").and_then(Value::as_str) == Some("signed-out")
+            && member.get("running").and_then(Value::as_u64).unwrap_or(0) == 0
+            && identity_empty
+        {
+            continue;
+        }
         if !ids.insert(account_id) { continue; }
         if let Some(key) = member.get("accountKey").and_then(Value::as_str).filter(|key| !key.is_empty()) {
             if !keys.insert(key) { continue; }
