@@ -1,17 +1,21 @@
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
 import {
   CLAUDE_SUBSCRIPTION_ENTRYPOINT,
+  claudeHostedWarmFingerprintParts,
   claudeLongLivedTokenFile,
   claudeLongLivedTokenFileVersion,
+  claudeSubagentModelWithContextWindow,
   cleanProcessEnv,
   computeClaudeHostedWarmFingerprint,
   prepareManagedSkillPlugins,
   spawnClaudeHostedWarmSlot,
   type AgentDeps,
   type AgentRuntimeConfig,
+  type ClaudeHostedWarmFingerprintInput,
   type ClaudeHostedWarmPoolAdapter,
   type ClaudeHostedWarmSlotInstance,
 } from '@cindy/maker-core';
@@ -41,12 +45,17 @@ const WARM_POOL_BOOT_DELAY_MS = 2_000;
 const WARM_POOL_MEMORY_READ_TIMEOUT_MS = 2_000;
 const CLAUDE_WARM_MCP_TIMEOUT_MS = 120_000;
 const CLAUDE_WARM_SPARES_DIR = 'claude-warm-spares';
+const CLAUDE_WARM_MANAGED_PLUGINS_DIR = 'claude-warm-managed-plugins';
+const CLAUDE_WARM_MAX_PLUGIN_SNAPSHOTS = 4;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
 
 export interface DesktopClaudeWarmHostDeps {
   getBinaryPath: () => string | undefined;
   runtimeConfig: AgentRuntimeConfig;
   logger: AgentDeps['logger'];
   getManagedSkills?: AgentDeps['getManagedSkills'];
+  getNetworkEnv?: () => Promise<Record<string, string>>;
+  resolveSubagentContextWindow?: (model: string) => number | undefined;
   registerLocalAgentProcess?: AgentDeps['registerLocalAgentProcess'];
 }
 
@@ -55,6 +64,7 @@ let warmPoolBootTimer: ReturnType<typeof setTimeout> | undefined;
 let warmPoolLifecycleSubscribed = false;
 let orphanSweepScheduled = false;
 let activeDeps: DesktopClaudeWarmHostDeps | undefined;
+let activeHostedPluginsSignature: string | undefined;
 
 function createWarmPoolMemoryPressureCheck(): () => Promise<boolean> {
   const policy = resolveIdleResidentReclaimPolicy();
@@ -102,6 +112,7 @@ async function buildWarmHostedClaudeEnv(
   accountId: string,
   configDir: string,
   runtimeConfig: AgentRuntimeConfig,
+  deps?: Pick<DesktopClaudeWarmHostDeps, 'getNetworkEnv' | 'resolveSubagentContextWindow'>,
 ): Promise<Record<string, string>> {
   const env = cleanProcessEnv();
   const behaviorFlags = typeof runtimeConfig.behaviorFlags === 'function'
@@ -120,6 +131,9 @@ async function buildWarmHostedClaudeEnv(
     });
   }
   delete env.ANTHROPIC_BASE_URL;
+  if (deps?.getNetworkEnv) {
+    Object.assign(env, await deps.getNetworkEnv().catch(() => ({})));
+  }
   delete env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST;
   if (accountId !== 'default') {
     env.CLAUDE_CONFIG_DIR = configDir;
@@ -127,14 +141,132 @@ async function buildWarmHostedClaudeEnv(
   const subagentDefault = (runtimeConfig.subagentModelForRoute
     ? runtimeConfig.subagentModelForRoute('anthropic', 'oauth-bearer')
     : runtimeConfig.subagentModel)?.trim();
-  if (subagentDefault) env.CLAUDE_CODE_SUBAGENT_MODEL = subagentDefault;
+  if (subagentDefault) {
+    env.CLAUDE_CODE_SUBAGENT_MODEL = claudeSubagentModelWithContextWindow(
+      subagentDefault,
+      deps?.resolveSubagentContextWindow?.(subagentDefault),
+    );
+  }
   env.CLAUDE_CODE_ENTRYPOINT = CLAUDE_SUBSCRIPTION_ENTRYPOINT;
+  env.CLAUDE_CODE_DISABLE_CRON = '1';
+  if (env.DISABLE_ERROR_REPORTING === undefined) env.DISABLE_ERROR_REPORTING = '1';
+  if (env.OTEL_SDK_DISABLED === undefined) env.OTEL_SDK_DISABLED = 'true';
+  if (env.PYTHONUTF8 === undefined) env.PYTHONUTF8 = '1';
+  if (env.PYTHONIOENCODING === undefined) env.PYTHONIOENCODING = 'utf-8';
+  if (env.CLAUDE_ENABLE_STREAM_WATCHDOG === undefined) env.CLAUDE_ENABLE_STREAM_WATCHDOG = 'true';
+  if (env.CLAUDE_STREAM_IDLE_TIMEOUT_MS === undefined) env.CLAUDE_STREAM_IDLE_TIMEOUT_MS = '300000';
+  if (env.API_TIMEOUT_MS === undefined) env.API_TIMEOUT_MS = '900000';
   if (!env.MCP_TIMEOUT) env.MCP_TIMEOUT = String(CLAUDE_WARM_MCP_TIMEOUT_MS);
   return env;
 }
 
 function warmSparesRoot(): string {
   return ownerScopedUserDataPath(CLAUDE_WARM_SPARES_DIR);
+}
+
+function warmManagedPluginsRoot(): string {
+  return ownerScopedUserDataPath(CLAUDE_WARM_MANAGED_PLUGINS_DIR);
+}
+
+async function readCachedHostedManagedPlugins(): Promise<{ signature: string; roots: string[] } | null> {
+  let root: string;
+  try {
+    root = warmManagedPluginsRoot();
+  } catch {
+    return null;
+  }
+  let signature = activeHostedPluginsSignature;
+  if (!signature) {
+    try {
+      const raw = JSON.parse(await readFile(path.join(root, 'active-signature.json'), 'utf8')) as { signature?: unknown };
+      if (typeof raw?.signature === 'string' && SHA256_HEX.test(raw.signature)) {
+        signature = raw.signature;
+        activeHostedPluginsSignature = signature;
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (!signature || !SHA256_HEX.test(signature)) return null;
+  const snapshotDir = path.join(root, signature);
+  let entries: string[];
+  try {
+    entries = await readdir(snapshotDir);
+  } catch {
+    return null;
+  }
+  const roots: string[] = [];
+  for (const name of entries.sort()) {
+    if (name.startsWith('.')) continue;
+    const candidate = path.join(snapshotDir, name);
+    const info = await stat(candidate, { bigint: true }).catch(() => null);
+    if (info?.isDirectory()) roots.push(candidate);
+  }
+  return roots.length ? { signature, roots } : null;
+}
+
+export async function rememberHostedClaudeManagedPlugins(
+  signature: string,
+  pluginRoots: readonly string[],
+): Promise<void> {
+  if (!SHA256_HEX.test(signature) || !pluginRoots.length) return;
+  let root: string;
+  try {
+    root = warmManagedPluginsRoot();
+  } catch {
+    return;
+  }
+  const targetDir = path.join(root, signature);
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const existing = await stat(targetDir, { bigint: true }).catch(() => null);
+  if (!existing?.isDirectory()) {
+    const tmpDir = path.join(root, `.tmp-${signature}-${randomUUID()}`);
+    try {
+      await mkdir(tmpDir, { recursive: true, mode: 0o700 });
+      for (const sourceRoot of pluginRoots) {
+        const pluginName = path.basename(sourceRoot);
+        if (!pluginName || pluginName === '.' || pluginName === '..' || pluginName.startsWith('.')) continue;
+        await cp(sourceRoot, path.join(tmpDir, pluginName), { recursive: true, dereference: true });
+      }
+      await rename(tmpDir, targetDir).catch(async () => {
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+      });
+    } catch {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+      return;
+    }
+  }
+  let previous = activeHostedPluginsSignature;
+  if (!previous) {
+    try {
+      const raw = JSON.parse(await readFile(path.join(root, 'active-signature.json'), 'utf8')) as { signature?: unknown };
+      if (typeof raw?.signature === 'string' && SHA256_HEX.test(raw.signature)) previous = raw.signature;
+    } catch {
+      previous = undefined;
+    }
+  }
+  activeHostedPluginsSignature = signature;
+  await writeFile(
+    path.join(root, 'active-signature.json'),
+    JSON.stringify({ signature, updatedAt: Date.now() }),
+    { mode: 0o600 },
+  ).catch(() => undefined);
+  const entries = await readdir(root).catch(() => [] as string[]);
+  const snapshots: Array<{ name: string; mtimeMs: number }> = [];
+  for (const name of entries) {
+    if (!SHA256_HEX.test(name) || name === signature) continue;
+    const info = await stat(path.join(root, name), { bigint: true }).catch(() => null);
+    if (info?.isDirectory()) snapshots.push({ name, mtimeMs: Number(info.mtimeMs) });
+  }
+  if (snapshots.length >= CLAUDE_WARM_MAX_PLUGIN_SNAPSHOTS) {
+    snapshots.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    for (const stale of snapshots.slice(0, snapshots.length - (CLAUDE_WARM_MAX_PLUGIN_SNAPSHOTS - 1))) {
+      await rm(path.join(root, stale.name), { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+  if (previous !== signature) {
+    warmPool?.invalidateAll('managed-skills-signature-updated');
+  }
 }
 
 async function sweepOrphanedClaudeWarmDirs(activeSlotIds: ReadonlySet<string>): Promise<number> {
@@ -157,9 +289,14 @@ async function sweepOrphanedClaudeWarmDirs(activeSlotIds: ReadonlySet<string>): 
 async function loadWarmManagedSkills(
   deps: DesktopClaudeWarmHostDeps,
 ): Promise<{
+  cachedRoots?: string[];
   skills: Awaited<ReturnType<NonNullable<AgentDeps['getManagedSkills']>>>;
   signature: string;
 }> {
+  const cached = await readCachedHostedManagedPlugins();
+  if (cached) {
+    return { cachedRoots: cached.roots, skills: [], signature: cached.signature };
+  }
   if (!deps.getManagedSkills) return { skills: [], signature: '' };
   try {
     const skills = await deps.getManagedSkills();
@@ -175,7 +312,9 @@ async function loadWarmManagedSkills(
   }
 }
 
-async function resolveWarmAccountFingerprint(accountId: string): Promise<string | null> {
+async function resolveWarmAccountFingerprintInput(
+  accountId: string,
+): Promise<ClaudeHostedWarmFingerprintInput | null> {
   const deps = activeDeps;
   if (!deps) return null;
   let bin: string | undefined;
@@ -190,12 +329,12 @@ async function resolveWarmAccountFingerprint(accountId: string): Promise<string 
   const ownerGeneration = getActiveAppSession().generation;
   const [binaryStatKey, env, managed] = await Promise.all([
     computeBinaryStatKey(bin),
-    buildWarmHostedClaudeEnv(accountId, configDir, deps.runtimeConfig),
+    buildWarmHostedClaudeEnv(accountId, configDir, deps.runtimeConfig, deps),
     loadWarmManagedSkills(deps),
   ]);
   const tokenSource = process.platform === 'win32' ? 'settings' : 'descriptor';
   const oauthTokenVersion = claudeLongLivedTokenFileVersion(tokenSource, configDir) ?? null;
-  return computeClaudeHostedWarmFingerprint({
+  return {
     ownerGeneration,
     accountId,
     binaryPath: bin,
@@ -204,7 +343,17 @@ async function resolveWarmAccountFingerprint(accountId: string): Promise<string 
     oauthTokenVersion,
     managedSkillsSignature: managed.signature,
     env,
-  });
+  };
+}
+
+async function resolveWarmAccountFingerprint(accountId: string): Promise<string | null> {
+  const input = await resolveWarmAccountFingerprintInput(accountId);
+  return input ? computeClaudeHostedWarmFingerprint(input) : null;
+}
+
+async function resolveWarmAccountFingerprintParts(accountId: string): Promise<Record<string, string> | null> {
+  const input = await resolveWarmAccountFingerprintInput(accountId);
+  return input ? claudeHostedWarmFingerprintParts(input) : null;
 }
 
 function syncWarmPoolFromConfig(): void {
@@ -239,6 +388,7 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
       isMemoryPressured: createWarmPoolMemoryPressureCheck(),
       getOwnerGeneration: () => getActiveAppSession().generation,
       resolveAccountFingerprint: (accountId) => resolveWarmAccountFingerprint(accountId),
+      resolveAccountFingerprintParts: (accountId) => resolveWarmAccountFingerprintParts(accountId),
       spawnWarmSlot: async ({ accountId, slotId, ownerGeneration, signal }): Promise<ClaudeHostedWarmSlotInstance> => {
         const currentDeps = activeDeps ?? deps;
         const bin = currentDeps.getBinaryPath();
@@ -254,12 +404,14 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
           throw new Error('The Claude warm slot owner changed.');
         }
         const [env, managed] = await Promise.all([
-          buildWarmHostedClaudeEnv(accountId, configDir, currentDeps.runtimeConfig),
+          buildWarmHostedClaudeEnv(accountId, configDir, currentDeps.runtimeConfig, currentDeps),
           loadWarmManagedSkills(currentDeps),
         ]);
-        const preparedPlugins = managed.skills.length
-          ? await prepareManagedSkillPlugins(managed.skills)
-          : undefined;
+        const preparedPlugins = managed.cachedRoots?.length
+          ? { roots: managed.cachedRoots, dispose: async () => {} }
+          : managed.skills.length
+            ? await prepareManagedSkillPlugins(managed.skills)
+            : undefined;
         const parkingDir = path.join(warmSparesRoot(), slotId);
         await mkdir(parkingDir, { recursive: true, mode: 0o700 });
         signal.throwIfAborted();
@@ -303,6 +455,7 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
       if (state === 'awake') warmPool?.handleSystemResume();
     });
     onAppSessionInvalidated(() => {
+      activeHostedPluginsSignature = undefined;
       if (warmPoolBootTimer) {
         clearTimeout(warmPoolBootTimer);
         warmPoolBootTimer = undefined;
@@ -360,7 +513,7 @@ export function createDesktopClaudeHostedWarmPoolAdapter(
       const accountId = normalizeWarmClaudeAccountId(request.accountId);
       const ownerGeneration = getActiveAppSession().generation;
       const binaryStatKey = await computeBinaryStatKey(request.binaryPath);
-      const fingerprint = computeClaudeHostedWarmFingerprint({
+      const fingerprintInput: ClaudeHostedWarmFingerprintInput = {
         ownerGeneration,
         accountId,
         binaryPath: request.binaryPath,
@@ -369,10 +522,11 @@ export function createDesktopClaudeHostedWarmPoolAdapter(
         oauthTokenVersion: request.oauthTokenVersion,
         managedSkillsSignature: request.managedSkillsSignature ?? '',
         env: request.env,
-      });
+      };
       return pool.claim({
         accountId,
-        fingerprint,
+        fingerprint: computeClaudeHostedWarmFingerprint(fingerprintInput),
+        fingerprintParts: claudeHostedWarmFingerprintParts(fingerprintInput),
         ownerGeneration,
       });
     },

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type { ClaudeHostedWarmSlotInstance } from '@cindy/maker-core';
+import {
+  diffClaudeHostedWarmFingerprintParts,
+  type ClaudeHostedWarmSlotInstance,
+} from '@cindy/maker-core';
 
 export const CLAUDE_WARM_DEFAULT_MAX_SLOTS = 2;
 export const CLAUDE_WARM_MAX_SLOTS_CAP = 3;
@@ -31,6 +34,7 @@ export interface ClaudeHostedWarmPoolDeps {
   isMemoryPressured?: () => boolean | Promise<boolean>;
   getOwnerGeneration: () => number;
   resolveAccountFingerprint: (accountId: string) => Promise<string | null>;
+  resolveAccountFingerprintParts?: (accountId: string) => Promise<Record<string, string> | null>;
   spawnWarmSlot: (input: {
     accountId: string;
     slotId: string;
@@ -51,6 +55,7 @@ interface SlotEntry {
   readonly slotId: string;
   readonly ownerGeneration: number;
   readonly fingerprint: string;
+  readonly fingerprintParts?: Record<string, string>;
   readonly createdAt: number;
   state: SlotState;
   abortController: AbortController;
@@ -164,6 +169,7 @@ export class ClaudeHostedWarmPool {
   async claim(input: {
     accountId: string;
     fingerprint: string;
+    fingerprintParts?: Record<string, string>;
     ownerGeneration: number;
   }): Promise<ClaimClaudeWarmPoolResult> {
     if (this.disposed) return { hit: false, reason: 'disposed' };
@@ -175,6 +181,14 @@ export class ClaudeHostedWarmPool {
       };
     }
     if (entry.ownerGeneration !== input.ownerGeneration || entry.fingerprint !== input.fingerprint) {
+      const diffFields = entry.fingerprintParts && input.fingerprintParts
+        ? diffClaudeHostedWarmFingerprintParts(entry.fingerprintParts, input.fingerprintParts)
+        : undefined;
+      this.deps.logger?.info?.('claude hosted warm pool: fingerprint mismatch', {
+        accountId: input.accountId,
+        slotId: entry.slotId,
+        ...(diffFields ? { diffFields } : {}),
+      });
       void this.disposeEntry(entry, 'fingerprint-mismatch');
       if (this.desiredAccounts.includes(input.accountId)) {
         this.scheduleReplenish(input.accountId);
@@ -394,7 +408,10 @@ export class ClaudeHostedWarmPool {
     }
 
     const ownerGeneration = this.deps.getOwnerGeneration();
-    const fingerprint = await this.deps.resolveAccountFingerprint(accountId).catch(() => null);
+    const [fingerprint, fingerprintParts] = await Promise.all([
+      this.deps.resolveAccountFingerprint(accountId).catch(() => null),
+      this.deps.resolveAccountFingerprintParts?.(accountId).catch(() => null) ?? Promise.resolve(null),
+    ]);
     if (this.disposed || !this.desiredAccounts.includes(accountId) || !fingerprint) return;
     if (this.deps.getOwnerGeneration() !== ownerGeneration) return;
     if (this.slots.has(accountId)) return;
@@ -406,6 +423,7 @@ export class ClaudeHostedWarmPool {
       slotId,
       ownerGeneration,
       fingerprint,
+      ...(fingerprintParts ? { fingerprintParts } : {}),
       createdAt: this.now(),
       state: 'warming',
       abortController,

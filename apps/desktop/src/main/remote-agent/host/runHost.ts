@@ -234,6 +234,7 @@ export interface OwnerProviderRouteBinding {
 export interface RemoteAgentHostDeps {
   runtimeSelectionDeviceId?(): string | null | undefined;
   managedSkills?(): Promise<Array<{ command: string; dir: string }>>;
+  onHostedClaudeManagedSkills?(signature: string, pluginRoots: readonly string[]): Promise<void> | void;
   nativeHistory?(scope: string, command: unknown, workingDir: string, assertCurrent: () => void,
     checkpoint?: NativeHistoryCheckpointSnapshot, assertReleaseAllowed?: () => void,
     context?: NativeHistoryTransferContext): Promise<unknown>;
@@ -1948,6 +1949,9 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         if (digest) signatureEntries.push([skill.command, digest]);
       }
       const managedSkillsSignature = computeManagedSkillsSignature(signatureEntries);
+      if (kind === 'claude-code' && trust === 'owner' && managedSkillsSignature && pluginRoots.size > 0) {
+        await Promise.resolve(deps.onHostedClaudeManagedSkills?.(managedSkillsSignature, [...pluginRoots])).catch(() => undefined);
+      }
       controllerManagedSkills = {
         claudePluginRoots: [...pluginRoots],
         ...(hostedManagedSkillDirs?.length ? { hostedManagedSkillDirs } : {}),

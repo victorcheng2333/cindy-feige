@@ -3,8 +3,10 @@ import type {
 } from '@cindy/maker-core';
 import {
   claimClaudeHostedWarmSlot,
+  claudeHostedWarmFingerprintParts,
   computeClaudeHostedWarmFingerprint,
   createClaudeWarmSlotDelegate,
+  diffClaudeHostedWarmFingerprintParts,
   hasUnsupportedClaimHookSettings,
 } from '@cindy/maker-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -366,6 +368,31 @@ describe('ClaudeHostedWarmPool', () => {
     });
     expect(fp1).not.toBe(fp2);
     expect(fp1).not.toBe(fp3);
+
+    const partsA = claudeHostedWarmFingerprintParts({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/claude',
+      binaryStatKey: '1:2:3',
+      configDir: '/home/.claude',
+      oauthTokenVersion: 't1',
+      managedSkillsSignature: 'sig-a',
+      env: { HTTPS_PROXY: 'http://127.0.0.1:7897' },
+    });
+    const partsB = claudeHostedWarmFingerprintParts({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/claude',
+      binaryStatKey: '1:2:3',
+      configDir: '/home/.claude',
+      oauthTokenVersion: 't1',
+      managedSkillsSignature: 'sig-b',
+      env: { HTTPS_PROXY: '' },
+    });
+    expect(diffClaudeHostedWarmFingerprintParts(partsA, partsB)).toEqual([
+      'env.HTTPS_PROXY',
+      'managedSkillsSignature',
+    ]);
   });
 
   it('persists keepWarm only for anthropic accounts in subscription-accounts store normalization', () => {

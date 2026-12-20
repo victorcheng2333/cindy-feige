@@ -82,6 +82,38 @@ export interface ClaudeHostedWarmFingerprintInput {
   env: Record<string, string | undefined>;
 }
 
+export function claudeHostedWarmFingerprintParts(
+  input: ClaudeHostedWarmFingerprintInput,
+): Record<string, string> {
+  const parts: Record<string, string> = {
+    skeleton: String(CLAUDE_HOSTED_WARM_HOOK_SKELETON_VERSION),
+    profile: 'owner-hosted',
+    ownerGeneration: String(input.ownerGeneration),
+    accountId: input.accountId,
+    binaryPath: input.binaryPath,
+    binaryStatKey: input.binaryStatKey,
+    configDir: input.configDir,
+    oauthTokenVersion: input.oauthTokenVersion ?? '',
+    managedSkillsSignature: input.managedSkillsSignature ?? '',
+  };
+  for (const key of WARM_FINGERPRINT_ENV_KEYS) {
+    parts[`env.${key}`] = input.env[key] ?? '';
+  }
+  return parts;
+}
+
+export function diffClaudeHostedWarmFingerprintParts(
+  expected: Readonly<Record<string, string>>,
+  actual: Readonly<Record<string, string>>,
+): string[] {
+  const keys = new Set([...Object.keys(expected), ...Object.keys(actual)]);
+  const changed: string[] = [];
+  for (const key of keys) {
+    if ((expected[key] ?? '') !== (actual[key] ?? '')) changed.push(key);
+  }
+  return changed.sort();
+}
+
 export function computeClaudeHostedWarmFingerprint(input: ClaudeHostedWarmFingerprintInput): string {
   const envEntries = WARM_FINGERPRINT_ENV_KEYS.map((key) => [key, input.env[key] ?? '']);
   return createHash('sha256')

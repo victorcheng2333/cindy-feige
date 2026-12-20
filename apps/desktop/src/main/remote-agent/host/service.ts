@@ -71,6 +71,7 @@ import { getProviderShareUsageStore, installProviderShareUsageStore, type Provid
 import { currentProviderPartyUsageStore, flushProviderPartyUsage } from '../../usage/providerPartyUsageStore.js';
 import { onDeviceLinkSettingChanged, readDeviceLinkSettings } from '../../device-link/settings-store.desktop.js';
 import { readTurnUsageResetAt } from '../../goal-host/usageLimit.js';
+import { rememberHostedClaudeManagedPlugins } from '../../maker-host/claude-warm-host.js';
 import { getDesktopProviderService } from '../../maker-host/createDesktopProviderService.js';
 import { bindHostedSessionProvider, hasHostedSessionModelAccess } from '../../maker-host/session-provider-store.js';
 import { hostedProviderOffersModel } from '../../maker-host/guest-provider-route-store.js';
@@ -1048,6 +1049,8 @@ export function installRemoteAgentHost(options: {
         hostedStartOptions(input)),
     },
     ...(options.managedSkills ? { managedSkills: options.managedSkills } : {}),
+    onHostedClaudeManagedSkills: (signature, pluginRoots) =>
+      rememberHostedClaudeManagedPlugins(signature, pluginRoots),
     startHosted: (input) => startHostedAfterFastPolicy(input, bindLocalHostedGroupFastPolicy,
       () => options.getMaker().startHostedAgentSession(input.kind, {
         ...hostedStartOptions(input),

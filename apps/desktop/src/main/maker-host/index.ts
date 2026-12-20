@@ -1,4 +1,5 @@
 import { buildAntigravityAgent } from './antigravity-host.js';
+import { claudeCliNetworkEnv } from './claude-native-cli.desktop.js';
 import { createDesktopClaudeHostedWarmPoolAdapter } from './claude-warm-host.js';
 import { refreshManagedClaudeModels } from './claude-account-models.js';
 import { setClaudeAccountRetirement, retryClaudeAccountCleanups } from './claude-account-auth.js';
@@ -1389,11 +1390,21 @@ export function getMaker(): Maker {
     const claudeRuntimeConfig = Object.assign(buildDesktopClaudeRuntimeConfig(getClaudeEndpoint, resolveClaudeAgentEndpoint), {
       needsClaudeMidConversationSystemFallback,
     });
+    const claudeModelResolvers = createClaudeModelResolvers({
+      getCatalog: getDesktopSelectableCatalog,
+      resolveContextProviderId: resolveDesktopModelContextProviderId,
+    });
     const claudeHostedWarmPool = createDesktopClaudeHostedWarmPoolAdapter({
       getBinaryPath: () => requireBinary('claude-code'),
       runtimeConfig: claudeRuntimeConfig,
       logger: desktopMakerLogger,
       getManagedSkills: listCindyManagedSkills,
+      getNetworkEnv: claudeCliNetworkEnv,
+      resolveSubagentContextWindow: (model) => {
+        const verified = claudeModelResolvers.resolveVerifiedContextWindow('anthropic', model, Number.MAX_SAFE_INTEGER);
+        if (typeof verified === 'number' && Number.isFinite(verified) && verified > 0) return verified;
+        return claudeModelResolvers.resolveModelContextLimit('anthropic', model) ?? undefined;
+      },
       registerLocalAgentProcess: ({ pid, kind, role, sessionId }) =>
         registerAgentProcess(pid, kind, role, sessionId),
     });
@@ -1445,10 +1456,7 @@ export function getMaker(): Maker {
       capabilityAdditions: {
         availableModels: deriveAvailableModels(getDesktopSelectableCatalog(), 'claude-code'),
       },
-      ...createClaudeModelResolvers({
-        getCatalog: getDesktopSelectableCatalog,
-        resolveContextProviderId: resolveDesktopModelContextProviderId,
-      }),
+      ...claudeModelResolvers,
       claudeHooks: mergeClaudeHooks(
         {
           PreToolUse: [

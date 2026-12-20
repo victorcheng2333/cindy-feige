@@ -12,8 +12,10 @@ export {
   CLAUDE_HOSTED_WARM_DEFAULT_INIT_TIMEOUT_MS,
   CLAUDE_HOSTED_WARM_HOOK_SKELETON_VERSION,
   claimClaudeHostedWarmSlot,
+  claudeHostedWarmFingerprintParts,
   computeClaudeHostedWarmFingerprint,
   createClaudeWarmSlotDelegate,
+  diffClaudeHostedWarmFingerprintParts,
   hasUnsupportedClaimHookSettings,
   spawnClaudeHostedWarmSlot,
   type ClaimClaudeHostedWarmSlotOutcome,
@@ -35,9 +37,10 @@ export {
   prepareManagedSkillPlugins,
   type ManagedSkillPlugins,
 } from './claude-code/managed-skill-plugins.js';
-export type {
-  ClaudeSubagentModelAccessResult,
-  ClaudeSubagentModelAccessStatus,
+export {
+  claudeSubagentModelWithContextWindow,
+  type ClaudeSubagentModelAccessResult,
+  type ClaudeSubagentModelAccessStatus,
 } from './claude-code/subagent-model-access.js';
 export { codexThreadStartupRejection } from './codex/app-server/client.js';
 export { CodexAgent } from './codex/index.js';
