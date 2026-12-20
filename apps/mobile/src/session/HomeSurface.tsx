@@ -14,7 +14,11 @@ import { playHaptic } from '@/platform/haptics';
 import { TaskSnoozeSheet } from './TaskSnoozeSheet';
 import { TaskInboxClearedState, randomClearedMood } from './TaskInboxClearedState';
 import { taskSnoozeUntil } from '@cindy/maker-shared/live-task-priority';
-import { buildInboxHomeSections } from './homeSections';
+import {
+  MOBILE_INBOX_PENDING_PREVIEW_LIMIT,
+  buildInboxHomeSections,
+  sliceInboxPendingRows,
+} from './homeSections';
 import { startSessionOpen } from '@/debug/sessionOpen';
 import { taskListSessionTarget } from './sessionDrawerNavigation';
 import {
@@ -954,7 +958,8 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
   });
   const [headerHeight, setHeaderHeight] = useState<number | null>(null);
   const [headerFrosted, setHeaderFrosted] = useState(false);
-  const [inboxCollapsed, setInboxCollapsed] = useRetainedHomeState<ReadonlySet<string>>(viewSession, 'inboxCollapsed', () => new Set(['inbox-working', 'inbox-snoozed', 'inbox-archived']));
+  const [inboxCollapsed, setInboxCollapsed] = useRetainedHomeState<ReadonlySet<string>>(viewSession, 'inboxCollapsed', () => new Set(['inbox-snoozed', 'inbox-archived']));
+  const [inboxPendingExpanded, setInboxPendingExpanded] = useRetainedHomeState(viewSession, 'inboxPendingExpanded', false);
   const [inboxNow, setInboxNow] = useState(Date.now);
   const [groupDevice, setGroupDevice] = useRetainedHomeState(viewSession, 'groupDevice', true);
   const [pinnedView, setPinnedView] = useRetainedHomeState<HomePinnedView>(viewSession, 'pinnedView', 'list');
@@ -3248,7 +3253,16 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
       if (inboxSectionsRaw) {
         return [
           ...buildPinnedHomeSections(homeForTaskList.pinned, pinnedCollapsed, { pinnedSort, pinnedOrder }),
-          ...inboxSectionsRaw.map(section => inboxCollapsed.has(section.key) ? { ...section, data: [] } : section),
+          ...inboxSectionsRaw.map(section => {
+            if (inboxCollapsed.has(section.key)) return { ...section, data: [] };
+            if (section.key === 'inbox-inbox') {
+              return {
+                ...section,
+                data: sliceInboxPendingRows(section.data, inboxPendingExpanded, MOBILE_INBOX_PENDING_PREVIEW_LIMIT),
+              };
+            }
+            return section;
+          }),
         ];
       }
       return buildHomeSections(homeForTaskList, groupByProject, pinnedCollapsed, {
@@ -3269,7 +3283,7 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
         sortBy,
       });
     },
-    [inboxSectionsRaw, inboxCollapsed, displayedManualProjectOrder, displayedProjectOrder,
+    [inboxSectionsRaw, inboxCollapsed, inboxPendingExpanded, displayedManualProjectOrder, displayedProjectOrder,
       homeForTaskList, groupByDevice, pinnedSort, pinnedOrder, groupAutomation, groupIm, groupChrome, groupByProject, groupDialogue, pinnedCollapsed,
       sortPriorityContext, sortBy, t],
   );
@@ -4821,14 +4835,39 @@ function HomeScreenContent({ active = true, width, newSessionInSystemBar = false
           );
         }}
         renderSectionFooter={({ section }) => {
-          if (section.key === 'inbox-inbox' && !inboxCollapsed.has('inbox-inbox') && section.count === 0 && !initialHomeLoading) {
-            return inboxNarrowFiltered ? (
-              <View style={styles.inboxEmptyFilterRow} testID="home.inboxFilterEmpty">
-                <Text style={styles.inboxEmptyFilterText}>{t('devices.presentation.sessionList.context.noResults')}</Text>
-              </View>
-            ) : (
-              <TaskInboxClearedState key={inboxClearedMood} moodId={inboxClearedMood} entryPlayed={entryPlayed} />
-            );
+          if (section.key === 'inbox-inbox' && !inboxCollapsed.has('inbox-inbox')) {
+            if (section.count === 0 && !initialHomeLoading) {
+              return inboxNarrowFiltered ? (
+                <View style={styles.inboxEmptyFilterRow} testID="home.inboxFilterEmpty">
+                  <Text style={styles.inboxEmptyFilterText}>{t('devices.presentation.sessionList.context.noResults')}</Text>
+                </View>
+              ) : (
+                <TaskInboxClearedState key={inboxClearedMood} moodId={inboxClearedMood} entryPlayed={entryPlayed} />
+              );
+            }
+            const totalCount = section.count ?? section.data.length;
+            if (totalCount > MOBILE_INBOX_PENDING_PREVIEW_LIMIT) {
+              const remaining = totalCount - MOBILE_INBOX_PENDING_PREVIEW_LIMIT;
+              const toggleLabel = inboxPendingExpanded
+                ? t('devices.glance.showLess')
+                : `${t('devices.glance.showMore')} (${remaining})`;
+              return (
+                <HomeReadingRow
+                  testID="home.inbox-inbox.toggleMore"
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: inboxPendingExpanded }}
+                  accessibilityLabel={toggleLabel}
+                  onPress={() => {
+                    if (swipeRegistry.closeOpenRow()) return;
+                    animateListChange(() => setInboxPendingExpanded(previous => !previous));
+                  }}
+                  rowStyle={styles.projectRow}
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
+                  <Text style={styles.projectCount} numberOfLines={1}>{toggleLabel}</Text>
+                </HomeReadingRow>
+              );
+            }
           }
           return section.key === 'pinned' && sections.length > 1
             && !isBlockHomeRow(sections[1]?.data[0]) ? (

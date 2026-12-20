@@ -1,12 +1,14 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { i18n } from '@/i18n';
 import {
+  MOBILE_INBOX_PENDING_PREVIEW_LIMIT,
   buildGroupedHomeRows,
   buildHomeSections,
   buildInboxHomeSections,
   buildMixedHomeRows,
   movePinnedItem,
   reorderPinnedItemByDropIndex,
+  sliceInboxPendingRows,
   HOME_MAIN_SECTION_KEY,
   homeFolderRowsShareRenderData,
   homeRowsShareRenderData,
@@ -568,9 +570,9 @@ it('builds inbox sections and recomputes snooze expiry without losing collapsed 
   ] });
   const signals = { runningSessionIds: new Set(['run', 'wait']), waitingSessionIds: new Set(['wait']), unreadSessionIds: new Set<string>() };
   const sections = buildInboxHomeSections(home, new Set(['inbox-working']), signals, now);
-  expect(sections.map(s => s.key)).toEqual(['inbox-inbox', 'inbox-working', 'inbox-snoozed', 'inbox-archived']);
+  expect(sections.map(s => s.key)).toEqual(['inbox-working', 'inbox-inbox', 'inbox-snoozed', 'inbox-archived']);
   const combined = [...buildHomeSections(home, true, false), ...sections];
-  expect(combined.map(s => s.key)).toEqual(['pinned', 'main', 'inbox-inbox', 'inbox-working', 'inbox-snoozed', 'inbox-archived']);
+  expect(combined.map(s => s.key)).toEqual(['pinned', 'main', 'inbox-working', 'inbox-inbox', 'inbox-snoozed', 'inbox-archived']);
   expect(combined.find(s => s.key === 'pinned')?.data).toHaveLength(1);
   expect(sections.find(s => s.key === 'inbox-inbox')?.count).toBe(3);
   expect(sections.find(s => s.key === 'inbox-working')).toMatchObject({ count: 1, data: [] });
@@ -875,4 +877,12 @@ it('keeps silently completed tasks out of Pending after the offline sweep drops 
     .find(section => section.key === 'inbox-inbox')!.data
     .flatMap(item => item.kind === 'session' ? [item.item.session.id] : []);
   expect(ids.sort()).toEqual(['older-host', 'ordinary', 'silent-then-notify']);
+});
+
+it('limits Pending inbox rows to the first 5 by default until expanded', () => {
+  expect(MOBILE_INBOX_PENDING_PREVIEW_LIMIT).toBe(5);
+  const rows = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'];
+  expect(sliceInboxPendingRows(rows, false)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
+  expect(sliceInboxPendingRows(rows, true)).toEqual(rows);
+  expect(sliceInboxPendingRows(['p1', 'p2'], false)).toEqual(['p1', 'p2']);
 });

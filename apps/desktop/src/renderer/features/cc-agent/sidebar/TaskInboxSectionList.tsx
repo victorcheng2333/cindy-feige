@@ -8,7 +8,8 @@ import { cn } from '@/lib/utils';
 import { SectionCollapse } from './SectionCollapse';
 
 export const taskInboxSectionsClassName = 'flex flex-col gap-1.5';
-export const TASK_INBOX_SECTIONS = ['inbox', 'working', 'snoozed', 'archived'] as const;
+export const TASK_INBOX_SECTIONS = ['working', 'inbox', 'snoozed', 'archived'] as const;
+export const TASK_INBOX_PENDING_PREVIEW_LIMIT = 5;
 
 export function TaskInboxRowDetails({ session, section }: { session: Session; section: TaskInboxSection }) {
   const { t, i18n } = useTranslation();

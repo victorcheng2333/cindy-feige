@@ -20,12 +20,27 @@ function decodeQuota(value: unknown, providerId: string = AGY_PROVIDER_ID): Anti
   return windows.length ? { ...snapshot, windows } : null;
 }
 
-type QuotaRead = { snapshot: AntigravityQuotaSnapshot | null };
+function decodeIdentity(value: unknown, providerId: string = AGY_PROVIDER_ID): string | undefined {
+  const result = value as Partial<AntigravitySubscriptionUsageRead> | null | undefined;
+  if (result?.providerId !== providerId) return undefined;
+  const raw = typeof result.identity === 'string' ? result.identity.trim() : '';
+  return raw && raw.length <= 320 ? raw : undefined;
+}
+
+function decodeQuotaRead(value: unknown, providerId: string = AGY_PROVIDER_ID): QuotaRead {
+  const identity = decodeIdentity(value, providerId);
+  return {
+    snapshot: decodeQuota(value, providerId),
+    ...(identity ? { identity } : {}),
+  };
+}
+
+type QuotaRead = { snapshot: AntigravityQuotaSnapshot | null; identity?: string };
 const local = createSubscriptionUsageCache<QuotaRead>(() => ({
   read: async () => {
     try {
       const value = await window.electronAPI?.maker?.usage?.getAntigravitySubscription?.();
-      return { snapshot: decodeQuota(value) };
+      return decodeQuotaRead(value);
     } catch {
       return { snapshot: null };
     }
@@ -35,7 +50,7 @@ const local = createSubscriptionUsageCache<QuotaRead>(() => ({
     if (!onChanged) return () => {};
     return onChanged(value => {
       if ((value as Partial<AntigravitySubscriptionUsageRead> | null)?.providerId !== AGY_PROVIDER_ID) return;
-      listener({ snapshot: decodeQuota(value) });
+      listener(decodeQuotaRead(value));
     });
   },
 }));
@@ -48,7 +63,7 @@ function localAccountCache(providerId: string, sessionId?: string) {
       read: async () => {
         try {
           const value = await window.electronAPI?.maker?.usage?.getAntigravitySubscription?.(providerId, sessionId);
-          return { snapshot: decodeQuota(value, providerId) };
+          return decodeQuotaRead(value, providerId);
         } catch {
           return { snapshot: null };
         }
@@ -63,9 +78,10 @@ const remote = createRemoteDeviceUsageMirror<QuotaRead>({
   invokeArgs: [],
   pushChannel: null,
   defaultProviderId: AGY_PROVIDER_ID,
-  decodeRead: value => ({
-    snapshot: decodeQuota(value, (value as Partial<AntigravitySubscriptionUsageRead> | null)?.providerId ?? AGY_PROVIDER_ID),
-  }),
+  decodeRead: value => decodeQuotaRead(
+    value,
+    (value as Partial<AntigravitySubscriptionUsageRead> | null)?.providerId ?? AGY_PROVIDER_ID,
+  ),
   clearOnReadFailure: true,
 });
 
@@ -117,6 +133,7 @@ export function useAntigravitySubscriptionUsage(
   const read = deviceId ? remoteSnapshot : account || task ? localAccount : localAgy;
   return {
     snapshot: read?.snapshot ?? null,
+    identity: read?.identity ?? null,
     waiting: enabled && !read && (!deviceId || remoteState.refreshing),
   };
 }

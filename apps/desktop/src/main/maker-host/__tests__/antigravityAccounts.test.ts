@@ -436,4 +436,21 @@ describe('models, identity and usage', () => {
     expect(thirdEnabled.accounts.find(a => a.id === 'default')?.keepWarm).toBeUndefined();
     expect(thirdEnabled.accounts.find(a => a.id === thirdId)?.keepWarm).toBe(true);
   });
+
+  it('returns the bound account identity in readAgyTaskUsage for multi-account pools', async () => {
+    fixture.ownConnected = true;
+    fixture.ownEmail = 'own@example.com';
+    const secondId = await addAccount('second@example.com');
+    expect(accounts.agySourceIdentity('antigravity')).toBeUndefined();
+
+    const { writePluginEngineBindings } = await import('../../plugin-engine-accounts/store.js');
+    await writePluginEngineBindings(BUILTIN_AGY_ENGINE_KEY, ['task:sess-second'], secondId);
+    await writePluginEngineBindings(BUILTIN_AGY_ENGINE_KEY, ['task:sess-default'], 'default');
+
+    const secondUsage = await accounts.readAgyTaskUsage('antigravity', 'sess-second');
+    expect(secondUsage.identity).toBe('second@example.com');
+
+    const defaultUsage = await accounts.readAgyTaskUsage('antigravity', 'sess-default');
+    expect(defaultUsage.identity).toBe('own@example.com');
+  });
 });

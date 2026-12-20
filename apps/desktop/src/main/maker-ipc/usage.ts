@@ -3,7 +3,7 @@ import {
   readAntigravityQuota,
   subscribeAntigravityQuotaChanged,
 } from '../maker-host/antigravity-host.js';
-import { readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
+import { agySourceIdentity, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
 import { claudeCliLoginRevision } from '../maker-host/claude-native-cli-status.js';
 import { claudeAccountPrincipal } from '../maker-host/claude-account-auth.js';
 import { noteManagedClaudeRateLimit } from '../usage/claudeManagedAccountUsage.js';
@@ -566,11 +566,13 @@ export function registerMakerUsageIpc(maker: Maker): void {
       const snapshot = await readAntigravityQuota();
       if (isAppSessionBoundaryPending() || scope !== activeOwnerScopeKey()) throw new Error('PRECONDITION_FAILED: Account scope changed');
       const connected = antigravityQuotaAvailable();
+      const identity = agySourceIdentity('antigravity');
       return {
         providerId: 'antigravity',
         connected,
         status: connected && snapshot ? 'ready' : 'unavailable',
         snapshot: connected ? snapshot : null,
+        ...(identity ? { identity } : {}),
       };
     },
     assertTrustedSender: (event) => {

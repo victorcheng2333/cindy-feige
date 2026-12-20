@@ -691,6 +691,17 @@ function workingProjectSummary(rows: readonly HomeRow[]): string | undefined {
   return names.size ? [...names].join(' · ') : undefined;
 }
 
+export const MOBILE_INBOX_PENDING_PREVIEW_LIMIT = 5;
+
+export function sliceInboxPendingRows<T>(
+  rows: readonly T[],
+  expanded: boolean,
+  limit = MOBILE_INBOX_PENDING_PREVIEW_LIMIT,
+): T[] {
+  if (expanded || rows.length <= limit) return [...rows];
+  return rows.slice(0, limit);
+}
+
 export function buildInboxHomeSections(
   home: MobileHomePresentation,
   collapsed: ReadonlySet<string>,
@@ -704,7 +715,7 @@ export function buildInboxHomeSections(
     groupDialogue: false, groupCindyMake: false, sortBy: 'priority', priorityContext,
   });
   const sections: HomeSection[] = [];
-  const groups = new Map<string, HomeRow[]>(['inbox', 'working', 'snoozed', 'archived'].map(key => [key, []]));
+  const groups = new Map<string, HomeRow[]>(['working', 'inbox', 'snoozed', 'archived'].map(key => [key, []]));
   const items = original.flatMap(section => section.data)
     .flatMap(row => row.kind === 'session' ? [row.item] : []);
   const ctx = collectInboxHomePriorityContext(items, priorityContext.runningSessionIds, {

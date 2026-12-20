@@ -25,7 +25,14 @@ import { makerChatStore, type SessionStatusInfo } from '@/lib/makerChatStore';
 import { randomClearedMood, TaskInboxClearedState } from './TaskInboxClearedState';
 import { SessionEntryRows, type SessionEntryRowsProps } from './SessionEntryList';
 import { SessionAttentionUrgencyProvider } from '../contexts/SessionAttentionUrgencyContext';
-import { TASK_INBOX_SECTIONS, TaskInboxRowDetails, TaskInboxSectionList, taskInboxSectionsClassName, useTaskInboxSectionExpansion } from './TaskInboxSectionList';
+import {
+  TASK_INBOX_PENDING_PREVIEW_LIMIT,
+  TASK_INBOX_SECTIONS,
+  TaskInboxRowDetails,
+  TaskInboxSectionList,
+  taskInboxSectionsClassName,
+  useTaskInboxSectionExpansion,
+} from './TaskInboxSectionList';
 import { sessionRowKey } from './sessionRowKey';
 import { clearInboxWorkingRows, publishInboxWorkingRows } from './inboxWorkingRegistry';
 import { freezeInboxLayout, snapshotInboxLayout, type FrozenInboxLayout } from './taskInboxPlacement';
@@ -314,7 +321,9 @@ export function TaskInbox({
             items={items}
             itemKey={sessionRowKey}
             count={count}
-            collapsedByDefault={section !== 'inbox'}
+            collapsedByDefault={section !== 'working' && section !== 'inbox'}
+            previewLimit={section === 'inbox' ? TASK_INBOX_PENDING_PREVIEW_LIMIT : undefined}
+            lessLabel={section === 'inbox' ? t('bots.glance.showLess') : undefined}
             sessionVariant={rows.sessionVariant}
             expansion={expansion}
             empty={section !== 'inbox' ? null : contentFiltered ? (

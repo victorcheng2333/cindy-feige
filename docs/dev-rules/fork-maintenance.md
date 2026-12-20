@@ -89,6 +89,11 @@
 - **冷启动不弹额度不足通知**：菜单栏面板启动后 3 分钟内只记录额度状态、不发「额度不足」系统通知（刚启动时数据未就绪会被误判成
   「由够用变不足」）；之后真的变成不足时照常通知。改在 `apps/desktop/src/main/quota-overview/panelController.ts` 的
   `STARTUP_LOW_ALERT_QUIET_MS`。
+- **信箱模式「执行中」置顶且「待处理」默认只展示前 5 条**：桌面端与手机端信箱分组顺序统一为 `working → inbox → snoozed → archived`
+  （「执行中」与「待处理」默认展开），且两端「待处理」默认只展示前 5 条，其余收起可点击展开/收起。桌面端在
+  `apps/desktop/src/renderer/features/cc-agent/sidebar/TaskInboxSectionList.tsx`（`TASK_INBOX_SECTIONS` /
+  `TASK_INBOX_PENDING_PREVIEW_LIMIT`）与 `TaskInbox.tsx`，手机端在 `apps/mobile/src/session/homeSections.ts`
+  （`MOBILE_INBOX_PENDING_PREVIEW_LIMIT` / `sliceInboxPendingRows`）与 `HomeSurface.tsx`。
 
 ## 七、飞书里的任务链接
 

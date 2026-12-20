@@ -736,13 +736,25 @@ async function readAgyAccountPoolUsage(dir: string | undefined, force: boolean):
   return agyQuotaPoolUsage(snapshot, (models?.availableModels ?? []).map(model => model.id));
 }
 
+function resolveAgySourceAccountId(providerId: string, sessionId?: string): string | undefined {
+  const ids = sourceAccountIds(providerId);
+  const bound = sessionId ? readPluginEngineTaskAccount(BUILTIN_AGY_ENGINE_KEY, sessionId)?.accountId : undefined;
+  return bound && (bound === 'default' || findAccount(bound)) ? bound : ids[0];
+}
+
+function agyAccountIdentity(accountId: string | undefined): string | undefined {
+  if (!accountId) return undefined;
+  const stored = pool().accounts.find(account => account.id === accountId)?.lastConfirmedIdentity;
+  return accountId === 'default'
+    ? host?.ownEmail() ?? stored
+    : agyAccountEmail(accountId) ?? stored;
+}
+
 export async function readAgySourceQuota(
   providerId: string,
   options: { force?: boolean; sessionId?: string } = {},
 ): Promise<AntigravityQuotaSnapshot | null> {
-  const ids = sourceAccountIds(providerId);
-  const bound = options.sessionId ? readPluginEngineTaskAccount(BUILTIN_AGY_ENGINE_KEY, options.sessionId)?.accountId : undefined;
-  const id = bound && (bound === 'default' || findAccount(bound)) ? bound : ids[0];
+  const id = resolveAgySourceAccountId(providerId, options.sessionId);
   if (!id) return null;
   if (id === 'default') return host?.readOwnQuota(options.force === true).catch(() => null) ?? null;
   return readAgyAccountQuota(id, { force: options.force });
@@ -780,14 +792,30 @@ export function agyTaskAccount(sessionId: string, providerId: string | null | un
 }
 
 export async function readAgyTaskUsage(providerId: string, sessionId: string): Promise<AntigravitySubscriptionUsageRead> {
+  const accountId = resolveAgySourceAccountId(providerId, sessionId);
+  const identity = agyAccountIdentity(accountId);
   const snapshot = await readAgySourceQuota(providerId, { sessionId }).catch(() => null);
-  return { providerId, connected: !!snapshot, status: snapshot ? 'ready' : 'unavailable', snapshot };
+  return {
+    providerId,
+    connected: !!snapshot,
+    status: snapshot ? 'ready' : 'unavailable',
+    snapshot,
+    ...(identity ? { identity } : {}),
+  };
 }
 
 export async function readAgyAccountUsage(providerId: string): Promise<AntigravitySubscriptionUsageRead> {
-  const snapshot = isAgyAccountProviderId(providerId) ? await readAgySourceQuota(providerId) : null;
+  const valid = isAgyAccountProviderId(providerId);
+  const identity = valid ? agyAccountIdentity(resolveAgySourceAccountId(providerId)) : undefined;
+  const snapshot = valid ? await readAgySourceQuota(providerId) : null;
   const connected = !!snapshot;
-  return { providerId, connected, status: connected ? 'ready' : 'unavailable', snapshot: connected ? snapshot : null };
+  return {
+    providerId,
+    connected,
+    status: connected ? 'ready' : 'unavailable',
+    snapshot: connected ? snapshot : null,
+    ...(identity ? { identity } : {}),
+  };
 }
 
 let activeSignIn: AbortController | undefined;

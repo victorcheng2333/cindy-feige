@@ -2144,9 +2144,10 @@ export function TodaySpendChip({
   }
 
   if (showsAntigravityQuota) {
-    const agyIdentity = quotaProviders.find(
-      (provider) => provider.id === (providerId ?? 'antigravity'),
-    )?.subscriptionAccount?.identity?.trim();
+    const agyIdentity = antigravityQuota.identity?.trim()
+      || quotaProviders.find(
+        (provider) => provider.id === (providerId ?? 'antigravity'),
+      )?.subscriptionAccount?.identity?.trim();
     account = {
       ...buildAntigravityUsageCard(antigravityQuota.snapshot, t, antigravityQuota.waiting, modelId),
       ...(agyIdentity ? { identity: agyIdentity } : {}),
