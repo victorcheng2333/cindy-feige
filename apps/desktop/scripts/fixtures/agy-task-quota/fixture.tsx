@@ -28,7 +28,8 @@ void mountPage({
       } },
       deviceLink: {
         invoke: async (device: string, channel: string, args: unknown[]) => {
-          if (device !== 'task-computer' || channel !== 'maker:usage:antigravity-subscription' || args.length) {
+          const validArgs = args.length === 0 || (args.length === 2 && args[0] === 'antigravity' && args[1] === 'fixture');
+          if (device !== 'task-computer' || channel !== 'maker:usage:antigravity-subscription' || !validArgs) {
             throw new Error('Unexpected Agy quota route');
           }
           document.documentElement.dataset.remoteAgyReads = String(++remoteReads);

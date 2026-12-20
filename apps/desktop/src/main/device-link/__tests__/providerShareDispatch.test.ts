@@ -1199,4 +1199,92 @@ describe('sharedProviderView catalog coalescing and short-lived cache', () => {
     expect(closeLink).toHaveBeenCalledTimes(64);
     expect(closeLink).toHaveBeenCalledWith('ps:share-1:guest-0', 'shutdown', 'inbound');
   });
+
+  it('dispatches task-scoped antigravity quota and single-account identity for same-account controllers', async () => {
+    const customTap = createBroadcastTap({
+      activeOwnerScopeKey: () => 'account:owner-a:1',
+      getActiveDataOwnerPushStamp: () => ({ dataOwnerId: 'owner-a', ownerGeneration: 1 }),
+      isAppSessionBoundaryPending: () => false,
+    });
+    const snapshot = {
+      fetchedAtMs: 1_000,
+      windows: [{ group: 'Gemini Models', minutes: 300 as const, remaining: 96, resetsAtMs: 500_000 }],
+    };
+    const readAgyTaskUsage = vi.fn(async (providerId: string, _sessionId: string) => ({
+      providerId,
+      connected: true,
+      status: 'ready' as const,
+      identity: 'bigeifei@gmail.com',
+      snapshot,
+    }));
+    let defaultIdentity: string | undefined = 'dfg1821415702@gmail.com';
+    const dispatch = createInboundDispatch({
+      app: { getVersion: () => '0.0.0-test' } as never,
+      readDeviceLinkSettings: () => ({
+        remoteControlEnabled: true,
+        remoteDesktopEnabled: false,
+        keepAwake: false,
+        revokedControllers: [],
+        disabledControlDeviceIds: [],
+        lastKnownDeviceNames: {},
+      }),
+      noteControllerAccessAllowed: () => {},
+      noteControllerAccessDenied: () => {},
+      syncRemoteControlAccessGeneration: () => 0,
+      dispatchLocalInvoke: async () => { throw new Error('unexpected local invoke'); },
+      assertRemoteBotInvocationAllowed: async () => {},
+      projectRemoteSessionResult: async (_c, r) => r,
+      projectRemoteBotPush: async (_c, p) => p,
+      hasRemoteBotSessionLookup: () => false,
+      setRemoteBotSessionLookup: () => {},
+      captureSharedTaskPeer: () => null,
+      captureSharedTaskPush: () => null,
+      assertSharedTaskInvoke: () => {},
+      sharedTaskMetadataTopic: () => null,
+      sharedTaskAccessFailure: () => ({ ok: false, error: { code: 'ACCESS_REVOKED', message: 'denied' } }),
+      MAX_SHARED_TASK_TOPICS,
+      refreshSharedTaskPeer: async () => {},
+      releaseSharedTaskWatchesOnWorkdirChange: () => {},
+      admitSharedTaskFsWatchTopics: async () => ({ topics: [], verified: new Set<string>(), isFresh: () => true }),
+      setBroadcastTapListener: customTap.setBroadcastTapListener,
+      broadcastTap: { ...realBroadcastTap, ...customTap },
+      RECOVERY_CHECKPOINT_MARKER,
+      sanitizeBotAuthorizationMetaForRemote: (v) => v,
+      projectInteractionDismissedForRemote: (v) => v,
+      projectInteractionRequestForRemote: (v) => v,
+      remoteWorkingDirRejectionToIpcError: () => ({ code: 'PERMISSION_DENIED', message: 'rejected' }),
+      executeTaskTags: async () => ({ tags: [], sessions: [] }),
+      TASK_TAG_CHANNEL,
+      antigravityQuotaAvailable: () => true,
+      readAntigravityQuota: async () => snapshot,
+      readAgyTaskUsage,
+      agySourceIdentity: () => defaultIdentity,
+    });
+    const channel = 'maker:usage:antigravity-subscription';
+    await expect(dispatch.runInvoke('same-account-controller', { channel, args: ['antigravity', 'session-42'] }))
+      .resolves.toMatchObject({
+        ok: true,
+        result: { providerId: 'antigravity', connected: true, status: 'ready', identity: 'bigeifei@gmail.com', snapshot },
+      });
+    expect(readAgyTaskUsage).toHaveBeenCalledExactlyOnceWith('antigravity', 'session-42');
+
+    await expect(dispatch.runInvoke('same-account-controller', { channel, args: ['openai', 'session-42'] }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'IPC_ERROR', message: expect.stringContaining('[INVALID_PARAMS]') } });
+    await expect(dispatch.runInvoke('same-account-controller', { channel, args: ['antigravity', ''] }))
+      .resolves.toMatchObject({ ok: false, error: { code: 'IPC_ERROR', message: expect.stringContaining('[INVALID_PARAMS]') } });
+
+    await expect(dispatch.runInvoke('same-account-controller', { channel, args: [] }))
+      .resolves.toMatchObject({
+        ok: true,
+        result: { providerId: 'antigravity', connected: true, status: 'ready', identity: 'dfg1821415702@gmail.com', snapshot },
+      });
+    defaultIdentity = undefined;
+    const multiDefault = await dispatch.runInvoke('same-account-controller', { channel, args: [] });
+    expect(multiDefault.ok).toBe(true);
+    expect(multiDefault.ok && 'identity' in (multiDefault.result as Record<string, unknown>)).toBe(false);
+
+    await expect(dispatch.runInvoke(GUEST, { channel, args: ['antigravity', 'session-42'] }))
+      .resolves.toMatchObject({ ok: false });
+    expect(readAgyTaskUsage).toHaveBeenCalledTimes(1);
+  });
 });

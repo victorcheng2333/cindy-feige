@@ -3,8 +3,8 @@ import { captureTemplatePeer, templateCreateChannel } from '../maker-ipc/schedul
 import { MCP_APPS_INVOKE, MCP_APP_VIEW_PACKAGE_CAPABILITY, isMcpAppFileInvoke, isMcpAppPackageInvoke } from '@cindy/maker-shared/mcp-apps';
 import { viewPackageReplyGuard, viewPackagesEnabled } from '../mcp-apps/viewPackage.js';
 import { createHash } from 'node:crypto';
-import type { readAgyAccountUsage } from '../maker-host/antigravity-accounts.js';
-import { isAgyAccountProviderId } from '@cindy/maker-shared';
+import type { agySourceIdentity, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
+import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { isOrcaWorkerActivityPayload } from '../agent-island/sessionActivityRelay.js';
 import {
   JPUSH_REGISTRATION_CHANNEL, orcaWorkerModelSessionIds, readOrcaWorkerModelIdentity,
@@ -478,6 +478,8 @@ export interface InboundDispatchPorts {
   antigravityQuotaAvailable?: typeof antigravityQuotaAvailable;
   readAntigravityQuota?: typeof readAntigravityQuota;
   readAgyAccountUsage?: typeof readAgyAccountUsage;
+  readAgyTaskUsage?: typeof readAgyTaskUsage;
+  agySourceIdentity?: typeof agySourceIdentity;
   executeTaskTags: typeof executeTaskTags;
   TASK_TAG_CHANNEL: typeof TASK_TAG_CHANNEL;
   requestFilePeer?: typeof requestFilePeer;
@@ -590,6 +592,8 @@ export function createInboundDispatch(ports: InboundDispatchPorts) {
     antigravityQuotaAvailable = () => false,
     readAntigravityQuota = async () => null,
     readAgyAccountUsage = async (providerId: string) => ({ providerId, connected: false, status: 'unavailable' as const, snapshot: null }),
+    readAgyTaskUsage = async (providerId: string) => ({ providerId, connected: false, status: 'unavailable' as const, snapshot: null }),
+    agySourceIdentity = () => undefined,
     executeTaskTags,
     TASK_TAG_CHANNEL,
     requestFilePeer = unavailable('requestFilePeer'),
@@ -7645,16 +7649,25 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
   if (payload.channel === 'maker:usage:antigravity-subscription') {
     if (!isSameAccountController(src)) return { ok: false, error: { code: 'IPC_ERROR', message: '[FORBIDDEN] Same-account connection required' } };
     const args = payload.args ?? [];
+    if (args.length === 2) {
+      const [providerId, sessionId] = args;
+      if (!isBuiltinAgyProviderId(providerId) || typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 256) {
+        return { ok: false, error: { code: 'IPC_ERROR', message: '[INVALID_PARAMS] agy task quota takes an Agy source and a task' } };
+      }
+      return { ok: true, result: await readAgyTaskUsage(providerId, sessionId) };
+    }
     if (args.length > 1 || (args.length === 1 && !isAgyAccountProviderId(args[0]))) {
       return { ok: false, error: { code: 'IPC_ERROR', message: '[INVALID_PARAMS] agy quota takes an optional Agy account' } };
     }
     if (args.length === 1 && isAgyAccountProviderId(args[0])) return { ok: true, result: await readAgyAccountUsage(args[0]) };
     const snapshot = await readAntigravityQuota();
     const connected = antigravityQuotaAvailable();
+    const identity = agySourceIdentity('antigravity');
     return { ok: true, result: {
       providerId: 'antigravity', connected,
       status: connected && snapshot ? 'ready' : 'unavailable',
       snapshot: connected ? snapshot : null,
+      ...(identity ? { identity } : {}),
     } };
   }
   if (payload.channel === 'maker:usage:zhipu-coding-plan') {
