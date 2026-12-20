@@ -2408,8 +2408,8 @@ function logCuaMcpStderr(sessionId: string, stream: Stream): void {
   });
 }
 
-function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
-  const invocation = resolveDriverInvocation(['mcp']);
+function createCuaMcpConnection(sessionId: string, legacy: boolean) {
+  const invocation = resolveDriverInvocation(legacy ? ['mcp', '--legacy-mcp'] : ['mcp']);
   const transport = new StdioClientTransport({
     command: invocation.command,
     args: invocation.args,
@@ -2431,6 +2431,32 @@ function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
       jsonSchemaValidator,
     },
   );
+  return { client, transport };
+}
+
+async function loadCuaMcpTools(entry: CuaMcpSessionEntry): Promise<void> {
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  do {
+    const page = await entry.client.listTools(cursor ? { cursor } : undefined);
+    for (const tool of page.tools) {
+      entry.toolSchemas.set(tool.name, tool.inputSchema as ComputerDriverToolSchema);
+      if (tool.outputSchema && tool.execution?.taskSupport !== 'required') {
+        entry.outputValidators.set(
+          tool.name,
+          getSharedMcpJsonSchemaValidator().getValidator(tool.outputSchema),
+        );
+      }
+    }
+    cursor = page.nextCursor;
+    if (cursor && (seen.has(cursor) || seen.size >= 20))
+      throw new ComputerDriverError('Driver tools/list pagination did not terminate.');
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+}
+
+function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
+  const { client, transport } = createCuaMcpConnection(sessionId, false);
   const capabilities = cuaMcpSessionCursorCapabilities.get(sessionId);
   const entry: CuaMcpSessionEntry = {
     logicalSessionId: sessionId,
@@ -2445,34 +2471,32 @@ function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
     },
     ready: withTimeout(
       client.connect(transport).then(async () => {
-        let cursor: string | undefined;
-        const seen = new Set<string>();
-        do {
-          const page = await client.listTools(cursor ? { cursor } : undefined);
-          for (const tool of page.tools) {
-            entry.toolSchemas.set(tool.name, tool.inputSchema as ComputerDriverToolSchema);
-            if (tool.outputSchema && tool.execution?.taskSupport !== 'required') {
-              entry.outputValidators.set(
-                tool.name,
-                jsonSchemaValidator.getValidator(tool.outputSchema),
-              );
-            }
-          }
-          cursor = page.nextCursor;
-          if (cursor && (seen.has(cursor) || seen.size >= 20))
-            throw new ComputerDriverError('Driver tools/list pagination did not terminate.');
-          if (cursor) seen.add(cursor);
-        } while (cursor);
+        await loadCuaMcpTools(entry);
+        const tools = entry.toolSchemas;
+        if (tools.has('list_windows') || !tools.has('apps') || !tools.has('computer')) return;
+        if (cuaMcpSessions.get(sessionId) !== entry) return;
+        const onclose = client.onclose;
+        client.onclose = undefined;
+        await client.close();
+        if (cuaMcpSessions.get(sessionId) !== entry) return;
+        const legacy = createCuaMcpConnection(sessionId, true);
+        entry.client = legacy.client;
+        entry.transport = legacy.transport;
+        entry.client.onclose = onclose;
+        tools.clear();
+        entry.outputValidators.clear();
+        await entry.client.connect(entry.transport);
+        await loadCuaMcpTools(entry);
       }),
       MCP_STARTUP_TIMEOUT_MS,
       `cua-driver mcp session ${sessionId} startup`,
     ).catch(async (err) => {
       if (cuaMcpSessions.get(sessionId) === entry) cuaMcpSessions.delete(sessionId);
       try {
-        await client.close();
+        await entry.client.close();
       } catch {
         try {
-          await transport.close();
+          await entry.transport.close();
         } catch {
         }
       }

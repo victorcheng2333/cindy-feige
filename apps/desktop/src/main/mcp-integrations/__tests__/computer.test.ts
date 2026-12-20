@@ -3000,6 +3000,43 @@ describe('computer mcp integration', () => {
     expect(mcpCloseMock).not.toHaveBeenCalled();
   });
 
+  const packedTools = ['apps', 'computer', 'browser', 'recording'].map((name) => ({
+    name, inputSchema: { type: 'object' },
+  }));
+
+  it('shares a single legacy MCP reconnect for packed tools before dispatching concurrent calls', async () => {
+    mcpListToolsMock.mockResolvedValueOnce({ tools: packedTools });
+    mcpCallToolMock.mockResolvedValue({ structuredContent: { windows: [] } });
+    const list = () => callComputerDriverTool('list_windows', {}, { sessionId: 'packed' });
+
+    await Promise.all([list(), list()]);
+    await list();
+
+    expect(transportCtorMock.mock.calls.map(([options]) => options.args)).toEqual([
+      ['mcp'], ['mcp', '--legacy-mcp'],
+    ]);
+    expect(mcpCloseMock).toHaveBeenCalledTimes(1);
+    expect(mcpListToolsMock).toHaveBeenCalledTimes(2);
+    expect(mcpCallToolMock.mock.calls.map(([call]) => call.name)).toEqual(Array(3).fill('list_windows'));
+  });
+
+  it('keeps the default connection if a later page advertises list_windows', async () => {
+    mcpListToolsMock.mockResolvedValueOnce({ tools: packedTools, nextCursor: 'more' });
+    mcpCallToolMock.mockResolvedValue({ structuredContent: { windows: [] } });
+    await callComputerDriverTool('list_windows', {}, { sessionId: 'mixed' });
+    expect(mcpListToolsMock).toHaveBeenLastCalledWith({ cursor: 'more' });
+    expect(transportCtorMock).toHaveBeenCalledTimes(1);
+    expect(mcpCloseMock).not.toHaveBeenCalled();
+  });
+
+  it('fails locally without looping or dispatching when legacy MCP still exposes packed tools', async () => {
+    mcpListToolsMock.mockResolvedValue({ tools: packedTools });
+    await expect(callComputerDriverTool('list_windows', {}, { sessionId: 'packed-only' }))
+      .rejects.toMatchObject({ code: 'COMPUTER_DRIVER_INCOMPATIBLE' });
+    expect(transportCtorMock).toHaveBeenCalledTimes(2);
+    expect(mcpCallToolMock).not.toHaveBeenCalled();
+  });
+
   it('negotiates paginated tools once per connection and fails unsupported actions locally', async () => {
     mcpListToolsMock.mockReset();
     mcpListToolsMock.mockResolvedValueOnce({ tools: [], nextCursor: 'next' }).mockResolvedValueOnce({ tools: [
