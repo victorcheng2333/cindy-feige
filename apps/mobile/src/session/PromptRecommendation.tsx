@@ -1,14 +1,14 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { ArrowDownRight, Sparkles } from 'lucide-react-native';
-import { GlassView } from 'expo-glass-effect';
+import { ArrowDownRight } from 'lucide-react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Text } from '@/components/AppText';
 import { useReduceMotionEnabled } from '@/hooks/useReduceMotion';
 import { Gesture, GestureDetector } from '@/platform/gestureHandler';
-import { useLiquidGlassAvailable } from '@/session/useLiquidGlassAvailable';
+import type { ComposerDraftSource } from '@/session/composerDraftSource';
+import { composerDocumentQuotes } from '@/session/composerDocument';
 import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
 import { fontWeight, iconSize, iconStroke, lineHeight, motionDuration, motionEasing, radius, spacing, typeScale } from '@/theme/tokens';
 
@@ -20,9 +20,8 @@ export function PromptRecommendation({ prompt, onAccept, onDismiss, inline = fal
   onDismiss(): void;
 }) {
   const { t } = useTranslation();
-  const { colors, mode } = useTheme();
+  const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const glass = useLiquidGlassAvailable();
   const reduceMotion = useReduceMotionEnabled();
   const { width } = useWindowDimensions();
   const translation = useSharedValue(0);
@@ -62,7 +61,6 @@ export function PromptRecommendation({ prompt, onAccept, onDismiss, inline = fal
   const animatedStyle = useAnimatedStyle(() => ({ transform: [{ translateX: translation.value }] }));
   const suffix = inline && relatedNumber ? /\s+(?:PR|MR)\s*([#!]\d+)\s*$/i.exec(prompt) : null;
   const preview = suffix && suffix[1] === relatedNumber ? prompt.slice(0, suffix.index) || prompt : prompt;
-  const Icon = inline ? ArrowDownRight : Sparkles;
   const content = (
     <Pressable
       accessibilityRole="button"
@@ -71,47 +69,103 @@ export function PromptRecommendation({ prompt, onAccept, onDismiss, inline = fal
       onAccessibilityAction={({ nativeEvent }) => { if (nativeEvent.actionName === 'dismiss') onDismiss(); }}
       onAccessibilityEscape={onDismiss}
       onPress={() => { if (!dismissing.value) onAccept(); }}
-      style={({ pressed }) => [styles.action, inline && styles.inlineAction, pressed && styles.pressed]}
+      hitSlop={inline ? undefined : spacing.xs}
+      style={({ pressed }) => [inline ? styles.inlineAction : styles.streamChip, pressed && styles.pressed]}
       testID="session.promptRecommendationAction"
     >
-      <Icon color={colors.textSecondary} size={iconSize.md} strokeWidth={iconStroke.regular} />
-      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.text, inline && styles.preview]}>{preview}</Text>
+      <ArrowDownRight color={colors.textSecondary} size={inline ? iconSize.md : iconSize.sm} strokeWidth={iconStroke.regular} />
+      <Text numberOfLines={1} ellipsizeMode="tail" style={inline ? styles.inlineText : styles.streamText}>{preview}</Text>
     </Pressable>
   );
+  if (inline) {
+    return (
+      <GestureDetector gesture={gesture}>
+        <Animated.View style={[styles.inline, animatedStyle]} testID="session.promptRecommendation">
+          {content}
+        </Animated.View>
+      </GestureDetector>
+    );
+  }
   return (
-    <GestureDetector gesture={gesture}>
-      <Animated.View style={[inline ? styles.inline : styles.root, animatedStyle]} testID="session.promptRecommendation">
-        {inline ? content : glass ? (
-          <GlassView colorScheme={mode} glassEffectStyle="regular" isInteractive={false} style={styles.glass}>
-            {content}
-          </GlassView>
-        ) : <View style={styles.fallback}>{content}</View>}
-      </Animated.View>
-    </GestureDetector>
+    <View style={styles.streamTrack}>
+      <GestureDetector gesture={gesture}>
+        <Animated.View style={[styles.streamChipWrap, animatedStyle]} testID="session.promptRecommendation">
+          {content}
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+}
+
+export function MessageTailPromptRecommendation({ prompt, source, leadingInset = 0, onAccept, onDismiss }: {
+  prompt: string | null;
+  source: ComposerDraftSource;
+  leadingInset?: number;
+  onAccept(prompt: string): void;
+  onDismiss(): void;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  const hasComposerContent = useSyncExternalStore(source.subscribe, () => {
+    const snapshot = source.getSnapshot();
+    return snapshot.draft.length > 0 || composerDocumentQuotes(snapshot.document).length > 0;
+  });
+  if (!prompt || hasComposerContent) return null;
+  return (
+    <View
+      style={[styles.tailHost, leadingInset > 0 && { paddingLeft: leadingInset }]}
+      testID="session.messageTailPromptRecommendation"
+    >
+      <PromptRecommendation
+        key={prompt}
+        prompt={prompt}
+        onAccept={() => onAccept(prompt)}
+        onDismiss={onDismiss}
+      />
+    </View>
   );
 }
 
 const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   inline: { flex: 1, minWidth: 0, overflow: 'hidden' },
-  inlineAction: { paddingStart: spacing.sm, paddingEnd: 0, paddingVertical: 0, gap: spacing.xs },
-  preview: { fontSize: typeScale.footnote, lineHeight: lineHeight.caption, fontWeight: fontWeight.medium },
-  root: { marginHorizontal: spacing.sm, marginBottom: spacing.sm },
-  glass: { borderRadius: radius.pill, overflow: 'hidden' },
-  fallback: {
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceElevated,
-    borderColor: colors.borderTranslucent,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
-  action: {
+  inlineAction: {
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
+    gap: spacing.xs,
+    paddingStart: spacing.sm,
+    paddingEnd: 0,
+    paddingVertical: 0,
+  },
+  inlineText: {
+    flex: 1,
+    minWidth: 0,
+    color: colors.textPrimary,
+    fontSize: typeScale.footnote,
+    lineHeight: lineHeight.caption,
+    fontWeight: fontWeight.medium,
+  },
+  tailHost: { marginTop: spacing.sm, width: '100%' },
+  streamTrack: { width: '100%', overflow: 'hidden', alignItems: 'flex-start' },
+  streamChipWrap: { maxWidth: '100%' },
+  streamChip: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceChip,
   },
   pressed: { opacity: 0.72 },
-  text: { flex: 1, minWidth: 0, color: colors.textPrimary, fontSize: typeScale.bodySmall, lineHeight: lineHeight.bodySmall },
+  streamText: {
+    flexShrink: 1,
+    minWidth: 0,
+    color: colors.textSecondary,
+    fontSize: typeScale.footnote,
+    lineHeight: lineHeight.caption,
+    fontWeight: fontWeight.medium,
+  },
 });

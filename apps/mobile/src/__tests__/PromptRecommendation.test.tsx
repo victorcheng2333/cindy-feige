@@ -2,7 +2,9 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PromptRecommendation } from '@/session/PromptRecommendation';
+import { MessageTailPromptRecommendation, PromptRecommendation } from '@/session/PromptRecommendation';
+import { createComposerDraftSource } from '@/session/composerDraftSource';
+import type { ComposerDocument } from '@/session/composerDocument';
 
 const mocks = vi.hoisted(() => ({
   handlers: {} as Record<string, (...args: any[]) => void>,
@@ -16,8 +18,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('react-native', async () => {
   const { createElement } = await import('react');
   return {
-    Pressable: (props: any) => { mocks.button = props; return createElement('button', { onClick: props.onPress }, props.children); },
-    View: (props: any) => createElement('div', {}, props.children),
+    Pressable: (props: any) => { mocks.button = props; return createElement('button', { onClick: props.onPress, 'data-testid': props.testID }, props.children); },
+    View: (props: any) => createElement('div', { 'data-testid': props.testID }, props.children),
     StyleSheet: { create: (value: any) => value, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width: 390 }),
   };
@@ -27,25 +29,19 @@ vi.mock('@/components/AppText', async () => {
   return { Text: (props: any) => createElement('span', {}, props.children) };
 });
 vi.mock('lucide-react-native', () => ({
-  Sparkles: () => createElement('i', { 'data-icon': 'sparkles' }),
   ArrowDownRight: () => createElement('i', { 'data-icon': 'arrow-down-right' }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('expo-glass-effect', async () => {
-  const { createElement } = await import('react');
-  return { GlassView: (props: any) => createElement('div', {}, props.children) };
-});
-vi.mock('@/session/useLiquidGlassAvailable', () => ({ useLiquidGlassAvailable: () => true }));
 vi.mock('@/hooks/useReduceMotion', () => ({ useReduceMotionEnabled: () => mocks.reduceMotion }));
 vi.mock('@/theme', () => ({
-  useTheme: () => ({ mode: 'light', colors: {} }),
-  useThemedStyles: (make: any) => make({}),
+  useTheme: () => ({ mode: 'light', colors: { surfaceChip: '#EAEAE6', textPrimary: '#1E1E1C', textSecondary: '#4D4D4A' } }),
+  useThemedStyles: (make: any) => make({ surfaceChip: '#EAEAE6', textPrimary: '#1E1E1C', textSecondary: '#4D4D4A' }),
 }));
 vi.mock('react-native-worklets', () => ({ scheduleOnRN: (fn: () => void) => fn() }));
 vi.mock('react-native-reanimated', async () => {
   const { createElement, useRef } = await import('react');
   return {
-    default: { View: (props: any) => createElement('div', {}, props.children) },
+    default: { View: (props: any) => createElement('div', { 'data-testid': props.testID }, props.children) },
     Easing: { bezier: () => undefined },
     cancelAnimation: vi.fn(() => {
       const pending = mocks.pendingAnimation;
@@ -112,9 +108,9 @@ it.each([
   expect(onAccept).toHaveBeenCalledOnce();
 });
 
-it('tap accepts without dismissing, with a separate accessible dismiss action', async () => {
+it('renders a soft stream-tail chip with arrow-down-right and keeps tap accept separate from dismiss', async () => {
   await render();
-  expect(container.querySelector('button [data-icon="sparkles"]')).not.toBeNull();
+  expect(container.querySelector('button [data-icon="arrow-down-right"]')).not.toBeNull();
   await act(async () => container.querySelector('button')!.click());
   expect(onAccept).toHaveBeenCalledOnce(); expect(onDismiss).not.toHaveBeenCalled();
   mocks.button.onAccessibilityAction({ nativeEvent: { actionName: 'dismiss' } });
@@ -150,4 +146,42 @@ it.each([true, null])('does not animate dismissal when reduced motion is %s', as
   mocks.reduceMotion = preference; await render(); swipe(120, 0);
   expect(onDismiss).toHaveBeenCalledOnce();
   expect(mocks.timings.at(-1)?.duration).toBe(0);
+});
+
+it('hides the message-tail suggestion when composer draft or quote is present and restores once cleared', async () => {
+  const doc = (text: string): ComposerDocument => ({ version: 1, nodes: text ? [{ type: 'text', text }] : [] });
+  const source = createComposerDraftSource(doc(''));
+  const acceptPrompt = vi.fn();
+  const flushFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await act(async () => root.render(createElement(MessageTailPromptRecommendation, {
+    prompt: '帮我对比这几个方案',
+    source,
+    leadingInset: 38,
+    onAccept: acceptPrompt,
+    onDismiss,
+  })));
+  expect(container.querySelector('[data-testid="session.messageTailPromptRecommendation"]')).not.toBeNull();
+  await act(async () => container.querySelector('button')!.click());
+  expect(acceptPrompt).toHaveBeenCalledWith('帮我对比这几个方案');
+
+  await act(async () => {
+    source.setDocument(doc('草稿内容'));
+    await flushFrame();
+  });
+  expect(container.querySelector('[data-testid="session.messageTailPromptRecommendation"]')).toBeNull();
+
+  await act(async () => {
+    source.setDocument(doc(''));
+    await flushFrame();
+  });
+  expect(container.querySelector('[data-testid="session.messageTailPromptRecommendation"]')).not.toBeNull();
+
+  await act(async () => {
+    source.setDocument({
+      version: 1,
+      nodes: [{ type: 'quote', quote: { text: 'quoted' } }],
+    });
+    await flushFrame();
+  });
+  expect(container.querySelector('[data-testid="session.messageTailPromptRecommendation"]')).toBeNull();
 });

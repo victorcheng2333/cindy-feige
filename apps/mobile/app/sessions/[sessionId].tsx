@@ -196,7 +196,7 @@ import { ScreenBackButton } from '@/components/MobilePrimitives';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { usePromptRecommendation } from '@/session/usePromptRecommendation';
-import { PromptRecommendation } from '@/session/PromptRecommendation';
+import { MessageTailPromptRecommendation, PromptRecommendation } from '@/session/PromptRecommendation';
 import { usePromptRecommendationVisibility } from '@/session/usePromptRecommendationVisibility';
 import { useGuardedBack } from '@/utils/useGuardedBack';
 import { useSessionSendNavigation } from '@/session/useSessionSendNavigation';
@@ -312,6 +312,7 @@ import {
   normalizeAskQuestions,
 } from '@cindy/maker-shared/interaction';
 import {
+  COMPANION_AVATAR_INSET,
   COMPANION_AVATAR_SIZE,
   findLastUserMessageClientId,
   type CompanionQuoteOptions,
@@ -3798,6 +3799,12 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
     setComposerDraft(next);
     prewarmAgentOnTyping();
   }, [prewarmAgentOnTyping, setComposerDraft]);
+  const acceptMessageTailPromptRecommendation = useCallback((prompt: string) => {
+    const snapshot = composerDraftSource.getSnapshot();
+    if (snapshot.draft.length > 0 || composerDocumentQuotes(snapshot.document).length > 0) return;
+    setTypedComposerDraft(prompt);
+    composerInputRef.current?.focus();
+  }, [composerDraftSource, setTypedComposerDraft]);
   const handleHoldToTalkActiveChange = useCallback((active: boolean) => {
     holdToTalkActiveRef.current = active;
     if (!active) resumeHomeMoveIfIdle();
@@ -13713,6 +13720,27 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
   const prDeviceId = deviceId && !isSharedTaskPeer(deviceId) && !sessionManagedByHost && currentSession?.orcaRole !== 'worker'
     ? deviceId : undefined;
   const prEnabled = creationScreenFocused && currentSession?.id === sessionId;
+  const tailPromptRecommendation = !splitComposer
+    && !shareSelectionActive
+    && !companionInlineInteraction
+    && !tailBannerState
+    && !sessionResourceCards.blocked
+    && sessionOperationLayout.composerSlot === 'editable'
+    && canUseComposer
+    && !canStopComposer
+    && !sending
+    && !messageEditSubmitting
+    && !queueBusy
+    && visiblePendingQueue.length === 0
+    && !pendingCompanionReplyQuote
+    && !voiceStartPending
+    && !isMobileVoiceBusyState(voiceState)
+    && !modelSheetOpen
+    && !permissionSheetOpen
+    && attachments.length === 0
+    && pendingUploads.length === 0
+    && pastePlaceholderCount === 0
+    ? promptRecommendation : null;
   return (
     <ConversationTaskDrawerGesture options={drawerGestureOptions}>
     <View style={styles.safeArea} testID="session.screen">
@@ -14828,6 +14856,15 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                           projection={inputProjection}
                           readOnlyReason={queueAvailabilityReason}
                         />
+                        {tailPromptRecommendation ? (
+                          <MessageTailPromptRecommendation
+                            prompt={tailPromptRecommendation}
+                            source={composerDraftSource}
+                            leadingInset={companionChat ? COMPANION_AVATAR_INSET : 0}
+                            onAccept={acceptMessageTailPromptRecommendation}
+                            onDismiss={dismissPromptRecommendation}
+                          />
+                        ) : null}
                       </>
                           }
                     scrollResetKey={sessionId}
@@ -15502,7 +15539,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                     prRefreshKey={currentSession?.updatedAt}
                     canShowVoiceCallButton={canShowVoiceCallButton}
                     dictationBlockedByVoiceCall={isVoiceCallForThisSession || isVoiceCallActiveElsewhere}
-                promptRecommendation={promptRecommendation}
+                promptRecommendation={splitComposer ? promptRecommendation : null}
                 onDismissPromptRecommendation={dismissPromptRecommendation}
                 key={activeComposerDraftScopeKey}
                 source={composerDraftSource}
@@ -16717,10 +16754,10 @@ function SessionComposerInput({
     composerShowVoiceCallButton, composerSendDisabled: composerSendDisabled || holdToTalk.pendingSend != null, voiceIsListening, voiceIsProcessing,
     voiceProcessingIndicator, voiceIsBusy, voiceRecordingTimer, composerVoicePlacement,
   });
-  const suggestion = visibleRecommendation ? (
+  const suggestion = split && visibleRecommendation ? (
     <PromptRecommendation
       key={`${sessionId}:${visibleRecommendation}`}
-      inline={split}
+      inline
       relatedNumber={showPr && prSummary && 'number' in prSummary.headline ? prSummary.headline.number : undefined}
       prompt={visibleRecommendation}
       onAccept={acceptRecommendation}
@@ -16729,9 +16766,6 @@ function SessionComposerInput({
   ) : null;
   return (
     <>
-      {!split && suggestion ? (
-        <View style={{ paddingHorizontal: composerTouchLayout.composerPaddingHorizontal }}>{suggestion}</View>
-      ) : null}
       {holdToTalk.pendingSend != null && <VoiceSendPreview text={holdToTalk.pendingSend} />}
       <View onLayout={onInputTopLayout} pointerEvents="none" testID="session.composerInputTop" />
               <Reanimated.View

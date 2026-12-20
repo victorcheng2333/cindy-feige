@@ -680,6 +680,7 @@ export interface MobileMessageEditDraft extends MobileMessageDraft {
 
 export const COMPANION_AVATAR_SIZE = 28;
 const COMPANION_AVATAR_GAP = 10;
+export const COMPANION_AVATAR_INSET = COMPANION_AVATAR_SIZE + COMPANION_AVATAR_GAP;
 
 export interface CompanionQuoteOptions {
   names: { owner: string; companion: string };
@@ -10759,7 +10760,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   companionAvatarPlaceholder: { width: COMPANION_AVATAR_SIZE },
   companionAvatarContent: { flex: 1, minWidth: 0 },
   companionProcessContent: { paddingTop: 2 },
-  companionAvatarInset: { paddingLeft: COMPANION_AVATAR_SIZE + COMPANION_AVATAR_GAP },
+  companionAvatarInset: { paddingLeft: COMPANION_AVATAR_INSET },
   companionLetterExpanded: {
     alignSelf: 'stretch',
     borderLeftColor: colors.border,

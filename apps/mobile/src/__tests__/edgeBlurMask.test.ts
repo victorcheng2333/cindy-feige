@@ -68,7 +68,7 @@ describe('edge blur mask', () => {
 describe('composer edge backdrop placement', () => {
   const source = readTextLf('app/sessions/[sessionId].tsx');
 
-  it('measures the input start inside the composer, after any recommendation card', () => {
+  it('measures the input start inside the composer and renders non-split suggestions in the message tail', () => {
     const composer = source.slice(source.indexOf('function SessionComposerInput('));
     const recommendation = composer.indexOf('<PromptRecommendation');
     const marker = composer.indexOf('testID="session.composerInputTop"');
@@ -76,6 +76,8 @@ describe('composer edge backdrop placement', () => {
     expect(recommendation).toBeGreaterThan(-1);
     expect(marker).toBeGreaterThan(recommendation);
     expect(input).toBeGreaterThan(marker);
+    expect(composer.slice(0, marker)).not.toContain('{!split && suggestion');
+    expect(source).toContain('<MessageTailPromptRecommendation');
     expect(source.match(/testID="session\.composerInputTop"/g)).toHaveLength(1);
   });
 
