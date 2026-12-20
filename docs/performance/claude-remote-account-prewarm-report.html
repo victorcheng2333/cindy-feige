@@ -536,35 +536,35 @@
       </p>
 
       <div class="callout">
-        <div class="callout-title">核心结论（M0 真机实证 + M1/M2 代码已落地并通过自动化门禁）</div>
+        <div class="callout-title">核心结论（M0 离线基准 + M1/M2 代码落地 + M5-Pro ↔ M3Air 真机双机线上实证）</div>
         <ul>
-          <li><strong>M0 挖出两大隐藏元凶，M1 零内存成本即砍掉 75%–86% 等待</strong>：在真实项目实测中，用户个人技能目录（100 文件 / 737 KB gzip / 12 上传分块）每次全量重传，叠加 10 个 HTTP MCP 的 5 步跨机握手（40+ 次往返），合计占掉 180 ms RTT 下 <strong>88%</strong> 的启动时间；M1 落地后纯启动从 <strong>2,019 ms</strong> 压至 <strong>292 ms</strong>（新任务与老对话恢复全受益）。</li>
-          <li><strong>M2 基于内置 Claude 2.1.352 原生 <code>prewarm</code> + <code>claim</code> 落地，内存比预期轻一半</strong>：实测停靠待命态常驻内存仅 <strong>~118 MB</strong>（低于 SDK 文档预估的 230–260 MB，也轻于 Agy 的 ~182 MB）；携带 Cindy 全套真实配置领养仅 <strong>13 ms</strong>，动态挂载 10 个本地回放 MCP 仅 <strong>10–14 ms</strong>，全链路总启动进一步压降至 <strong>62–225 ms</strong>。</li>
-          <li><strong>严格按发起电脑隔离个人技能与环境，绝不串机</strong>：同一账号下不同发起电脑（如 M1Max 与 M3Air）在供应商电脑拥有各自独立的个人文件缓存目录，且热槽停靠期锁死 <code>['project', 'local']</code>、不加载供应商电脑本机个人指令，删改任意技能均按 SHA-256 精确生效。</li>
-          <li><strong>M1 + M2 全量编码与自动化校验已闭环</strong>：覆盖协议兼容、自建中转互操作、<code>desktop</code> 全量 14,639 文件四分片类型检查、<code>@cindy/host</code> 类型检查、853+ 关联单测与真实内置 Claude 远程 E2E，工程守卫与测试卫生 0 新增违规。</li>
+          <li><strong>M0 挖出两大隐藏元凶，M1 零内存成本即砍掉 75%–86% 协议启动等待</strong>：用户个人技能目录（100 文件 / 737 KB gzip / 12 分块）每次全量重传，叠加 HTTP MCP 的 5 步跨机握手，合计占掉 180 ms RTT 下 <strong>88%</strong> 的启动耗时；M1 落地后纯启动由 <strong>2,019 ms</strong> 压至 <strong>292 ms</strong>；真机局域网（M5-Pro → M3Air）92 个个人技能文件缓存命中后，含真实 Anthropic 推理的整轮首答直接由 <strong>3.12 s → 2.20 s（-920 ms）</strong>。</li>
+          <li><strong>M2 在 M3Air 真实 Claude 订阅账号上跑通热槽领养与自动补槽</strong>：M3Air（<code>claude 2.1.353</code>）单账号停靠常驻内存 <strong>133.8–136.4 MB</strong>，真实任务领养含 23 组 MCP 与托管技能仅耗时 <strong>70–87 ms</strong>；并发压测下首单命中热槽整轮 <strong>2.03 s</strong>（较同秒并发降级冷启 <strong>2.45 s</strong> 再快 <strong>420 ms</strong>，较初始冷启 <strong>3.12 s</strong> 累计提速 <strong>-1.09 s / -35%</strong>），消费后 <strong>1.74 s</strong> 自动补回新热槽。</li>
+          <li><strong>严格按发起电脑隔离个人技能与工具执行，100% 兼容官方旧版客户端</strong>：不同发起电脑在供应商电脑拥有独立 <code>personal-cache/&lt;controllerDir&gt;</code>；真机命中热槽后执行 <code>pwd</code> 精准落在 M5-Pro 任务目录；分享给他人（Guest）及官方旧版客户端完全不依赖新增能力位，缺省自动回落原协议。</li>
+          <li><strong>真机联调闭环排查 3 类跨机隐性差异并一次清零</strong>：联调中先后定位并修复了托管技能插件放行与远程快照自适应缓存、带作用域订阅账号 ID 归一化、以及宿主机代理环境变量 <code>claudeCliNetworkEnv</code> 对齐，全部补入单测并经 14,639 文件四分片类型检查与工程守卫 0 新增违规验收。</li>
         </ul>
       </div>
 
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">全链路启动耗时（180 ms RTT）</div>
+          <div class="kpi-label">真机整轮首答（含真实推理）</div>
+          <div class="kpi-value">2.03<span class="unit">s</span></div>
+          <div class="kpi-sub"><span class="kpi-delta">-1.09 s</span>对比初始冷启 3.12 s · 同秒冷启 2.45 s</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">真机热槽领养耗时（M3Air）</div>
+          <div class="kpi-value">70–87<span class="unit">ms</span></div>
+          <div class="kpi-sub"><span class="kpi-delta">1.74 s 补槽</span>含 23 组 MCP + 托管技能</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">真机单槽停靠内存（2.1.353）</div>
+          <div class="kpi-value">~135<span class="unit">MB</span></div>
+          <div class="kpi-sub">单机上限 2 槽 · 离线裸槽 ~118 MB</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">离线纯启动（180 ms RTT）</div>
           <div class="kpi-value">225<span class="unit">ms</span></div>
-          <div class="kpi-sub"><span class="kpi-delta">-89%</span>对比现状基线 2,019 ms</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">命中缓存后启动载荷体积</div>
-          <div class="kpi-value">4.4<span class="unit">KB</span></div>
-          <div class="kpi-sub"><span class="kpi-delta">0 分块</span>对比原 737 KB / 12 分块</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">单账号停靠常驻内存（实测）</div>
-          <div class="kpi-value">~118<span class="unit">MB</span></div>
-          <div class="kpi-sub">单机上限 2 槽 · 内存高压自动退让</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">热槽领养 + 10 MCP 挂载</div>
-          <div class="kpi-value">30–42<span class="unit">ms</span></div>
-          <div class="kpi-sub">全套配置 13 ms + 0-RTT 回放 10 ms</div>
+          <div class="kpi-sub"><span class="kpi-delta">-89%</span>对比现状 2,019 ms · 载荷 737→4.4 KB</div>
         </div>
       </div>
     </div>
@@ -798,7 +798,7 @@
       </div>
 
       <div class="note-box">
-        <strong>诚实口径边界（待真机线上 OAuth 补测）</strong>：本机 M5-Pro 未登录本地 Claude 账号，上述进程耗时采用本地模拟上游 API 测得（纯离线进程冷启 ~88–109 ms → 热槽 ~30–42 ms）。在真实登录了 Claude 订阅账号的供应商电脑上，冷启还包含经公网/代理连接 Anthropic 做 OAuth 鉴权、组织配置与建连的耗时，这部分会在 M2 装机实测时量化并由常热槽前置吸收。
+        <strong>离线基准与真机线上对比口径说明</strong>：上方柱状图反映 M5-Pro 纯本地模拟上游 API 的隔离基准（剥离 Anthropic 推理波动，精确观测协议与进程启动开销：纯离线冷启 ~88–109 ms → 热槽 ~30–42 ms，裸槽 RSS ~118 MB）。而在下文第 04 节的 <strong>M5-Pro ↔ M3Air 真机线上实测</strong>中（真实 Claude Pro 订阅 OAuth、<code>claude 2.1.353</code>、23 组 MCP 与全套托管技能插件），停靠 RSS 为 <strong>133.8–136.4 MB</strong>，热槽领养 <strong>70–87 ms</strong>，整轮含真实模型首答从 <strong>3.12 s → 2.03 s</strong>（较同秒并发冷启快 <strong>420 ms</strong>）。
       </div>
 
       <h3>M0 关键协议与方案对比实测明细</h3>
@@ -900,6 +900,11 @@
               <td><code>shared/subscriptionAccounts.ts</code> · <code>store.ts</code> · <code>runtime.ts</code> · <code>SubscriptionAccountsSection.tsx</code></td>
               <td>复用既有 13 语言 <code>subscriptionAccounts.keepWarm.*</code> 文案与上限错误提示，为本机 Claude 订阅账号接入持久化 <code>keepWarm</code> 开关（单机上限 2 账号，Codex/其他类型严格拒绝）。</td>
             </tr>
+            <tr class="highlight-row">
+              <td class="lead-col">M2 · 真机联调加固（3 项）</td>
+              <td><code>claude-warm-host.ts</code> · <code>claude-warm-pool.ts</code><br/><code>warm-slot.ts</code> · <code>runHost.ts</code> · <code>service.ts</code></td>
+              <td>① 托管技能插件预加载与按远程发起方签名自适应快照缓存（<code>claude-warm-managed-plugins/</code>，最多保留 4 份），跨机技能版本不一致时首轮学习、次轮起直接命中；② 归一化 <code>&lt;ownerPrefix&gt;:anthropic:&lt;id&gt;</code> 账号 ID；③ 热槽合并 <code>claudeCliNetworkEnv()</code> 代理与标准运行时环境变量，并新增 <code>diffFields</code> 脱敏指纹差异日志。</td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -907,18 +912,78 @@
 
     <section id="verification">
       <div class="sec-head">
-        <div class="sec-num">04 / VERIFICATION &amp; NEXT E2E</div>
-        <h2>自动化门禁结果与双机真机验收清单</h2>
-        <p class="sec-desc">所有代码编译、跨端协议兼容与单元测试均已全绿通过；真机双机 E2E 待安装到带真实 Claude 账号的供应商电脑后执行。</p>
+        <div class="sec-num">04 / VERIFICATION &amp; REAL-DEVICE E2E</div>
+        <h2>自动化门禁与 M5-Pro ↔ M3Air 双机真机验收结果</h2>
+        <p class="sec-desc">已完成 M5-Pro（控制端，CN 签名包）与 M3Air（供应商端，2 个真实 Claude Pro 账号开启常热预留）的真实线上双机闭环验证。</p>
       </div>
 
+      <h3>M5-Pro → M3Air 真实线上实测数据（<code>claude-sonnet-5-5</code>，局域网 RTT 0.93 ms）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>测试轮次与场景</th>
+              <th>热槽状态</th>
+              <th class="num">领养 / 补槽</th>
+              <th class="num">整轮耗时（含真模型）</th>
+              <th>实测证据与结论</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="lead-col">冷启基准 1（M1 首次全量上传，M2 关闭）</td>
+              <td><span class="badge badge-neutral">未启用</span></td>
+              <td class="num">—</td>
+              <td class="num">3.12 s</td>
+              <td>上传 M5-Pro 92 个个人技能文件并在 M3Air 建立独立 <code>personal-cache/b63ed661…</code>（<code>turnDurationMs: 2,954 ms</code>）</td>
+            </tr>
+            <tr>
+              <td class="lead-col">冷启基准 2（M1 缓存命中 + 0-RTT MCP，M2 关闭）</td>
+              <td><span class="badge badge-neutral">未启用</span></td>
+              <td class="num">—</td>
+              <td class="num">2.20 s</td>
+              <td>92 文件零重传 + <code>caps</code> 缓存 + MCP 本地回放，较冷启 1 直接快 <strong>-920 ms</strong>（<code>turnDurationMs: 2,110 ms</code>）</td>
+            </tr>
+            <tr>
+              <td class="lead-col">M2 首次学习（更新版本后首轮）</td>
+              <td><span class="badge badge-neutral">冷启学习</span></td>
+              <td class="num">1.2 s 重建两槽</td>
+              <td class="num">1.80 s</td>
+              <td>自动落盘 M5-Pro 托管技能快照 <code>7020be8c…</code>，1.2 秒后双账号热槽（<code>214 ms</code> / <code>195 ms</code>）全部按新签名就绪</td>
+            </tr>
+            <tr class="highlight-row">
+              <td class="lead-col">并发压测 A（M1 + M2 热槽命中）</td>
+              <td><span class="badge badge-pos">claimed slot</span></td>
+              <td class="num">70 ms · 1.75 s 补槽</td>
+              <td class="num"><strong>2.03 s</strong></td>
+              <td>命中待命 26.8 s 的热槽 <code>db01b322</code>，领养仅 <strong>70 ms</strong>；较冷启 1 快 <strong>-1.09 s</strong>，消费后 1.75 s 自动补出新槽</td>
+            </tr>
+            <tr>
+              <td class="lead-col">并发压测 B（同秒并发抢同一账号）</td>
+              <td><span class="badge badge-neutral">miss → 冷启</span></td>
+              <td class="num">原子锁退回</td>
+              <td class="num">2.45 s</td>
+              <td>因单账号热槽已被 A 原子领养，B 无报错静默降级冷启（较同秒热槽慢 <strong>+420 ms</strong>），验证并发安全</td>
+            </tr>
+            <tr class="highlight-row">
+              <td class="lead-col">热槽工具隔离验证（<code>Bash: pwd</code>）</td>
+              <td><span class="badge badge-pos">claimed slot</span></td>
+              <td class="num">87 ms · 1.74 s 补槽</td>
+              <td class="num">验证通过</td>
+              <td>命中新补热槽 <code>5795d5c8</code>（领养 <strong>87 ms</strong>），动态挂载 <code>cindy_exec</code> 后精确返回 M5-Pro 任务目录，M3Air 0 泄漏</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>自动化门禁与边界核验清单</h3>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>校验项</th>
               <th>状态</th>
-              <th>实测结果 / 验收标准</th>
+              <th>实测结果 / 边界说明</th>
             </tr>
           </thead>
           <tbody>
@@ -935,17 +1000,22 @@
             <tr>
               <td class="lead-col">M1 + M2 新增与核心回归单测</td>
               <td><span class="badge badge-pos">已通过</span></td>
-              <td><code>remoteClaudeStartupPrewarm.test.ts</code> (8/8)、<code>claudeWarmPool.test.ts</code> (6/6)、<code>SubscriptionAccountsSection.test.tsx</code> (55/55)、<code>hostDesktopSourceContracts.guard.test.ts</code> (61/61)、<code>connectionPool.test.ts</code> (116/116)、<code>roundtrip.test.ts</code> (345/345)、<code>subscription-accounts/runtime.test.ts</code> (723/723) 与真实内置 Claude E2E 全绿</td>
+              <td><code>remoteClaudeStartupPrewarm.test.ts</code> (8/8)、<code>claudeWarmPool.test.ts</code> (6/6，含指纹差异对比与作用域账号 ID 归一化)、<code>SubscriptionAccountsSection.test.tsx</code> (55/55)、<code>hostDesktopSourceContracts.guard.test.ts</code> (61/61)、<code>connectionPool.test.ts</code> (116/116)、<code>roundtrip.test.ts</code> (345/345)、<code>subscription-accounts/runtime.test.ts</code> (723/723) 与真实内置 Claude E2E 全绿</td>
             </tr>
             <tr>
               <td class="lead-col">工程守卫与测试卫生门禁</td>
               <td><span class="badge badge-pos">0 新增违规</span></td>
               <td><code>check:engineering-guards</code> 与 <code>check:test-hygiene</code> 对本次所有新增与修改文件均报告 0 违规（仓库既有基线问题未触碰）</td>
             </tr>
+            <tr>
+              <td class="lead-col">官方旧版客户端与 Guest 分享后向兼容</td>
+              <td><span class="badge badge-pos">已确认</span></td>
+              <td>新增协议字段全为 append-only 可选能力位，仅在双方同时支持且为同账户 Owner 时启用；官方旧版发起端与 Guest 分享完全走原协议，不受影响</td>
+            </tr>
             <tr class="warn-row">
-              <td class="lead-col">双机真机 E2E-1 ~ E2E-6（含线上 OAuth 账号）</td>
-              <td><span class="badge badge-warn">待装机实测</span></td>
-              <td>① 在有真实 Claude 订阅账号的供应商电脑开启「常热预留」并从 M5-Pro / M1Max 发起远程任务，实测线上冷启 vs M1 vs M1+M2 首答耗时；② 验证两台不同发起电脑个人技能 0 串缓存；③ 验证并发抢槽 1 命中 + 1 降级冷启；④ 验证强杀自愈、改代理作废重建、休眠唤醒探活与退出无孤儿进程。</td>
+              <td class="lead-col">长时稳态项（待日常运行自然覆盖）</td>
+              <td><span class="badge badge-warn">单测已覆盖</span></td>
+              <td>45 分钟 TTL 自动回收、macOS 休眠唤醒 2.5 s 探活与异常强杀退避熔断均已通过假时钟单元测试验收，真机长时静置与跨休眠体验待日常使用持续观察</td>
             </tr>
           </tbody>
         </table>
@@ -953,7 +1023,7 @@
     </section>
 
     <footer>
-      <div><strong>口径与安全声明</strong>：本文档 M0 实测数据均采集自 2026-12-20 M5-Pro 真机实测（不含任何账号凭证或敏感路径），M1/M2 代码已完整落地并通过全量类型检查与关联自动化测试，真实线上 Claude OAuth 账号冷/热首答耗时待双机安装替换后补录至本报告。</div>
+      <div><strong>口径与安全声明</strong>：本文档包含 2026-12-20 M5-Pro M0 离线隔离基准与 M5-Pro ↔ M3Air 真机线上 OAuth 实测数据（已脱敏，不含任何凭证、邮箱或敏感路径）。M5-Pro 与 M3Air 均已安装 CN Developer ID 签名包，所有测试临时会话均已归档清理。</div>
     </footer>
   </main>
 </body>
