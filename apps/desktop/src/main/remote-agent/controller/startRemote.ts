@@ -67,7 +67,8 @@ import {
   startupMcpFailureFields,
   unreadyStartupMcpServers,
 } from '../execMcpHandshake';
-import { MCP_PREWARM_PATH, prewarmedHandshakes, prewarmStartupMcp } from '../mcpStartupPrewarm';
+import { MCP_PREWARM_PATH, prewarmedHandshakes, prewarmStartupMcp, type McpPrewarm } from '../mcpStartupPrewarm';
+import { isPersonalCacheMissError, sha256Hex } from '../host/personalFileCache';
 import { CINDY_EXEC_MCP_SERVER, PROTOCOL_VERSIONS as EXEC_MCP_PROTOCOL_VERSIONS } from '../executor/ccMcp';
 import { remoteAgentStartupTiming } from '../startupTiming';
 import { RelaySwitchTrace, relaySwitchReason, type RelaySwitchLog } from '../relaySwitchLogging';
@@ -1361,39 +1362,73 @@ async function prepareAndStartRemoteAgentSession(
     reconnect: boolean,
     timing: ReturnType<typeof remoteAgentStartupTiming>,
     caps: RemoteAgentCaps,
-  ): Promise<RemoteAgentOpenPayload> {
-    const imageDeliveryEpoch = await timing.measure('image-epoch', async () =>
-      deps.readImageDeliveryEpoch?.(opts.sessionId!),
-    );
-    requireOpen();
+    usePersonalCache = true,
+  ): Promise<{ payload: RemoteAgentOpenPayload; uploadedPersonalDigests: string[] }> {
     const startOptions = openOptions(reconnect);
     const group = deps.readProviderGroupBinding?.(opts.sessionId!);
-    const reservePercent = await readModelGroupReserveForDispatch(
-      opts.sessionId!,
-      group?.providerId ?? startOptions.providerId ?? '',
-      startOptions.model,
-      group ? group.groupDeviceId ?? undefined : deps.runtimeSelectionDeviceId,
-    );
+    const prewarmClaudeMcp = async (): Promise<McpPrewarm | undefined> => {
+      if (kind !== 'claude-code' || hostToolsOnly || caps.claudeMcpPrewarm !== true) return undefined;
+      const servers = [
+        CINDY_EXEC_MCP_SERVER,
+        ...[...mcp.servers].filter(([, target]) => target.localBridge).map(([name]) => name),
+      ];
+      if (!servers.length) return undefined;
+      const prewarmSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+      const prewarm = await prewarmStartupMcp({
+        servers,
+        route: async (request, routeSignal) => {
+          const reply = await router({
+            method: request.method, path: request.path, headers: request.headers,
+            ...(request.body ? { body: request.body.toString('base64') } : {}),
+          }, routeSignal);
+          return reply.type === 'http'
+            ? { status: reply.status, headers: reply.headers, ...(reply.body ? { body: Buffer.from(reply.body, 'base64') } : {}) }
+            : { status: 502, headers: [] };
+        },
+        clientName: 'cindy-remote-agent',
+        anyClientExcept: ANTIGRAVITY_MCP_CLIENT_NAME,
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        supportedVersions: (server) => server === CINDY_EXEC_MCP_SERVER ? EXEC_MCP_PROTOCOL_VERSIONS : SUPPORTED_PROTOCOL_VERSIONS,
+        signal: prewarmSignal,
+      }).catch(() => ({} as McpPrewarm));
+      return Object.keys(prewarm).length ? prewarm : undefined;
+    };
+    const [
+      imageDeliveryEpoch,
+      reservePercent,
+      projectFiles,
+      ancestorFiles,
+      ancestorMarkers,
+      gitRepo,
+      claudeMcpPrewarm,
+    ] = await Promise.all([
+      timing.measure('image-epoch', async () => deps.readImageDeliveryEpoch?.(opts.sessionId!)),
+      readModelGroupReserveForDispatch(
+        opts.sessionId!,
+        group?.providerId ?? startOptions.providerId ?? '',
+        startOptions.model,
+        group ? group.groupDeviceId ?? undefined : deps.runtimeSelectionDeviceId,
+      ),
+      timing
+        .measure('project-files', () => hostToolsOnly ? Promise.resolve([]) : deps.collectProjectFiles(opts.workingDir))
+        .catch(() => []),
+      timing
+        .measure(
+          'ancestor-files',
+          () => (!hostToolsOnly && deps.collectAncestorFiles?.(opts.workingDir) || Promise.resolve([])),
+        )
+        .catch(() => []),
+      timing
+        .measure(
+          'ancestor-markers',
+          () => (!hostToolsOnly && deps.collectAncestorMarkers?.(opts.workingDir) || Promise.resolve(undefined)),
+        )
+        .catch(() => undefined),
+      timing.measure('git-probe', () => deps.isGitRepo(opts.workingDir)).catch(() => false),
+      timing.measure('mcp-prewarm', prewarmClaudeMcp),
+    ]);
+    requireOpen();
     if (reservePercent !== undefined) startOptions.subscriptionReservePercent = reservePercent;
-    requireOpen();
-    const projectFiles = await timing
-      .measure('project-files', () => hostToolsOnly ? Promise.resolve([]) : deps.collectProjectFiles(opts.workingDir))
-      .catch(() => []);
-    requireOpen();
-    const ancestorFiles = await timing
-      .measure(
-        'ancestor-files',
-        () => (!hostToolsOnly && deps.collectAncestorFiles?.(opts.workingDir) || Promise.resolve([])),
-      )
-      .catch(() => []);
-    requireOpen();
-    const ancestorMarkers = await timing
-      .measure(
-        'ancestor-markers',
-        () => (!hostToolsOnly && deps.collectAncestorMarkers?.(opts.workingDir) || Promise.resolve(undefined)),
-      )
-      .catch(() => undefined);
-    requireOpen();
     const collectedPersonal = await timing
       .measure(
         'personal-config',
@@ -1403,47 +1438,70 @@ async function prepareAndStartRemoteAgentSession(
       .catch(() => null);
     requireOpen();
     personalRoots = collectedPersonal?.roots ?? [];
-    const personal = collectedPersonal?.personal ?? { files: [] };
+    const rawPersonal = collectedPersonal?.personal ?? { files: [] };
     const importFiles =
       !hostToolsOnly && kind === 'claude-code' && deps.collectImports
         ? await timing
             .measure('instruction-imports', () =>
-              deps.collectImports!({ workingDir: opts.workingDir, projectFiles, ancestorFiles, personal }),
+              deps.collectImports!({ workingDir: opts.workingDir, projectFiles, ancestorFiles, personal: rawPersonal }),
             )
             .catch(() => [])
         : [];
     requireOpen();
-    const gitRepo = await timing.measure('git-probe', () => deps.isGitRepo(opts.workingDir)).catch(() => false);
-    requireOpen();
+    let personal: RemoteAgentWirePersonal = rawPersonal;
+    const uploadedPersonalDigests: string[] = [];
+    if (usePersonalCache && caps.personalFileCache && rawPersonal.files.length > 0) {
+      const remoteDigests = new Set(caps.personalFileCache.digests);
+      const remainingFiles: RemoteAgentWireFile[] = [];
+      const cachedFiles: Array<{ path: string; sha256: string }> = [];
+      for (const file of rawPersonal.files) {
+        const digest = sha256Hex(Buffer.from(file.data, 'base64'));
+        if (remoteDigests.has(digest)) {
+          cachedFiles.push({ path: file.path, sha256: digest });
+        } else {
+          remainingFiles.push(file);
+          uploadedPersonalDigests.push(digest);
+        }
+      }
+      personal = {
+        ...rawPersonal,
+        files: remainingFiles,
+        ...(cachedFiles.length ? { cachedFiles } : {}),
+      };
+    }
     return {
-      sessionId: opts.sessionId!,
-      acceptsImageDeliveryReceipts: true,
-      ...(caps.nativeHistoryBackup && deps.nativeHistoryBackup && kind === 'pi'
-        ? { acceptsNativeHistoryBackup: true } : {}),
-      ...(attachments ? { acceptsAttachmentPreservation: true } : {}),
-      ...(imageDeliveryEpoch !== undefined ? { imageDeliveryEpoch } : {}),
-      virtualWorkspace: true,
-      ...(!reconnect && opts.requireRemoteRuntimeSelection ? { requireRuntimeSelection: true } : {}),
-      options: encodeStartOptions(startOptions, kind),
-      workspace: {
-        workingDir: opts.workingDir,
-        ...openedDirs,
-        platform: process.platform,
-        shell: shellName(),
-        osVersion: `${os.type()} ${os.release()}`,
-        homeDir: os.homedir(),
-        isGitRepo: gitRepo,
+      uploadedPersonalDigests,
+      payload: {
+        sessionId: opts.sessionId!,
+        acceptsImageDeliveryReceipts: true,
+        ...(caps.nativeHistoryBackup && deps.nativeHistoryBackup && kind === 'pi'
+          ? { acceptsNativeHistoryBackup: true } : {}),
+        ...(attachments ? { acceptsAttachmentPreservation: true } : {}),
+        ...(imageDeliveryEpoch !== undefined ? { imageDeliveryEpoch } : {}),
+        virtualWorkspace: true,
+        ...(!reconnect && opts.requireRemoteRuntimeSelection ? { requireRuntimeSelection: true } : {}),
+        options: encodeStartOptions(startOptions, kind),
+        workspace: {
+          workingDir: opts.workingDir,
+          ...openedDirs,
+          platform: process.platform,
+          shell: shellName(),
+          osVersion: `${os.type()} ${os.release()}`,
+          homeDir: os.homedir(),
+          isGitRepo: gitRepo,
+        },
+        projectFiles,
+        ancestorFiles,
+        ...(ancestorMarkers ? { ancestorMarkers } : {}),
+        ...(importFiles.length ? { importFiles } : {}),
+        personal,
+        mcpServers: [...mcp.servers.keys()],
+        ...(claudeMcpPrewarm ? { mcpPrewarm: claudeMcpPrewarm } : {}),
+        ...(deps.groupAssigned ? { groupAssigned: true } : {}),
+        ...(deps.groupSwitch ? { acceptsGroupSwitch: true } : {}),
+        ...(!reconnect && deps.groupSwitch?.token ? { groupSwitchToken: deps.groupSwitch.token } : {}),
+        ...(!reconnect && deps.groupSwitch?.requireToken ? { requireGroupSwitchToken: true as const } : {}),
       },
-      projectFiles,
-      ancestorFiles,
-      ...(ancestorMarkers ? { ancestorMarkers } : {}),
-      ...(importFiles.length ? { importFiles } : {}),
-      personal,
-      mcpServers: [...mcp.servers.keys()],
-      ...(deps.groupAssigned ? { groupAssigned: true } : {}),
-      ...(deps.groupSwitch ? { acceptsGroupSwitch: true } : {}),
-      ...(!reconnect && deps.groupSwitch?.token ? { groupSwitchToken: deps.groupSwitch.token } : {}),
-      ...(!reconnect && deps.groupSwitch?.requireToken ? { requireGroupSwitchToken: true as const } : {}),
     };
   }
 
@@ -1462,7 +1520,8 @@ async function prepareAndStartRemoteAgentSession(
     let status: 'ok' | 'failed' = 'failed';
     let openDispatched = false;
     try {
-      const caps = await timing.measure('capability-handshake', () =>
+      const cachedCaps = !reconnect && !assertQuotaReopenOffer ? deps.pool?.readCachedCaps() ?? null : null;
+      const caps = cachedCaps ?? await timing.measure('capability-handshake', () =>
         withTransientRemoteRetry(() => {
           if (linkState === 'closed') {
             throw new Error('[REMOTE_AGENT_EXPIRED] The task has ended on this computer.');
@@ -1472,29 +1531,38 @@ async function prepareAndStartRemoteAgentSession(
             : deps.invoke);
         }),
       );
+      if (!cachedCaps) deps.pool?.noteCaps(caps);
       requireOpen();
       if (pluginEngine && deps.groupAssigned && caps.pluginEngineGroupAssigned !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the execution computer before using its plugin engine in a computer group.');
       }
       if (caps.virtualWorkspace !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_UNSUPPORTED] The other computer does not support the virtual workspace required to protect local paths.');
       }
       if (!reconnect && opts.requireRemoteRuntimeSelection && caps.runtimeSelectionReceipt !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the execution computer before changing this task’s runtime settings.');
       }
       if (pluginEngine && caps.pluginEngines !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the computer that has this plugin engine to use it from another computer.');
       }
       if (pluginEngine && isolatedBotProfile(opts.botRuntimeProfile) && caps.pluginEngineHostedSkills && !caps.pluginEngineSkillPolicy) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the execution computer to run this isolated teammate with a plugin engine.');
       }
       if (applicationClient && caps.localApplication !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] Update Cindy on the computer providing this supplier to use it from an external application.');
       }
       if (pluginEngine && applicationClient && caps.pluginEngineLocalApplication !== true) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_UNSUPPORTED] This computer does not offer plugin engines to external applications.');
       }
       if (!reconnect && deps.groupSwitch?.requireToken && !caps.directGuestStandby) {
+        deps.pool?.invalidateCaps();
         throw new Error('[REMOTE_AGENT_PEER_TOO_OLD] The owner does not support confirmed standby task handoff.');
       }
       deps.pool?.noteMaxRuns(caps.maxRuns);
@@ -1509,20 +1577,37 @@ async function prepareAndStartRemoteAgentSession(
         return id;
       };
       const firstRun = reserveRun();
-      const payload = await buildPayload(reconnect, timing, caps);
+      let built = await buildPayload(reconnect, timing, caps, true);
       requireOpen();
       let retriedRunLimit = false;
       let retriedMcpUnready = false;
+      let retriedPersonalCache = false;
       let runId = firstRun;
       for (;;) {
         try {
           openDispatched = true;
           const client = await timing.measure('remote-open', () =>
-            openRun(payload, reconnect, onOpened, reporting, runId),
+            openRun(built.payload, reconnect, onOpened, reporting, runId),
           );
+          if (built.uploadedPersonalDigests.length) {
+            deps.pool?.notePersonalCacheDigests(built.uploadedPersonalDigests);
+          }
           status = 'ok';
           return client;
         } catch (error) {
+          if (!retriedPersonalCache && linkState !== 'closed' && isPersonalCacheMissError(error)) {
+            retriedPersonalCache = true;
+            deps.pool?.invalidateCaps();
+            requireOpen();
+            deps.log?.info('remote agent: personal file cache miss on execution computer; resending full personal files', {
+              kind,
+              reconnect,
+            });
+            built = await buildPayload(reconnect, timing, caps, false);
+            requireOpen();
+            runId = reserveRun();
+            continue;
+          }
           if (pluginEngine && !retriedMcpUnready && linkState !== 'closed' && isRemoteExecMcpUnreadyError(error)) {
             retriedMcpUnready = true;
             requireOpen();
@@ -1535,7 +1620,10 @@ async function prepareAndStartRemoteAgentSession(
             continue;
           }
           if (pluginEngine && isRemoteExecMcpUnreadyError(error)) throw normalizedStartupMcpError(error);
-          if (retriedRunLimit || !deps.pool || linkState === 'closed' || !isRemoteRunLimitError(error) || !await deps.pool.releaseForRetry(member)) throw error;
+          if (retriedRunLimit || !deps.pool || linkState === 'closed' || !isRemoteRunLimitError(error) || !await deps.pool.releaseForRetry(member)) {
+            deps.pool?.invalidateCaps();
+            throw error;
+          }
           retriedRunLimit = true;
           requireOpen();
           runId = reserveRun();

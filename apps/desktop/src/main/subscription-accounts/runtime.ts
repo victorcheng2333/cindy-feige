@@ -55,14 +55,15 @@ import {
   parseClaudeSdkRateLimitInfo,
 } from '../../shared/claudeSubscriptionUsage.js';
 import { subscriptionBrandName } from '../../shared/subscriptionProviderName.js';
-import type {
-  SubscriptionAccountCommand,
-  SubscriptionAccountConfig,
-  SubscriptionAccountUsage,
-  SubscriptionProvider,
-  SubscriptionPoolView,
-  SubscriptionSessionAccountView,
-  SubscriptionPoolScheduling,
+import {
+  CLAUDE_MAX_WARM_ACCOUNTS,
+  type SubscriptionAccountCommand,
+  type SubscriptionAccountConfig,
+  type SubscriptionAccountUsage,
+  type SubscriptionProvider,
+  type SubscriptionPoolView,
+  type SubscriptionSessionAccountView,
+  type SubscriptionPoolScheduling,
 } from '../../shared/subscriptionAccounts.js';
 import {
   DEFAULT_SUBSCRIPTION_ACCOUNT,
@@ -3320,6 +3321,7 @@ async function readSubscriptionPoolView(
                   ? ('limited' as const)
                   : ('ready' as const),
         running: state.running.get(keyOf(provider, account.id))?.size ?? 0,
+        ...(provider === 'anthropic' && account.keepWarm === true ? { keepWarm: true } : {}),
         ...(!disconnectedFor(pool, provider, account.id) && info.auth.authenticated ? accountUsage(info.usage) : {}),
         ...(!preview && !disconnectedFor(pool, provider, account.id) && info.auth.authenticated && info.usage
           ? (() => {
@@ -3346,6 +3348,7 @@ async function readSubscriptionPoolView(
     return { ...representative, ...concurrencyLimitPatch(Number.isFinite(limit) ? limit : null),
       paused: group.every(account => account.paused), weight: group[0].weight,
       running: group.reduce((sum, account) => sum + account.running, 0),
+      ...(group.some(account => account.keepWarm === true) ? { keepWarm: true } : {}),
     };
   });
   const apiAccounts = provider === 'openai' && !previewDefault ? apiKeyPoolMembers(ref.providerId).map(member => {
@@ -4485,6 +4488,17 @@ export async function runSubscriptionAccountCommand(
   }
   let resultProviderId = owned;
   if (command.action === 'configure') {
+    if (command.keepWarm !== undefined && provider !== 'anthropic') {
+      throw new Error('Invalid warm setting');
+    }
+    if (command.keepWarm === true && provider === 'anthropic') {
+      const existingWarm = (readPool('anthropic')?.accounts ?? []).filter(
+        (account) => account.keepWarm === true && !managed.has(account.id),
+      ).length;
+      if (existingWarm >= CLAUDE_MAX_WARM_ACCOUNTS) {
+        throw new Error('Too many warm accounts');
+      }
+    }
     if (command.strategy && owned !== provider) await writeProviderStrategy(owned, command.strategy);
     if (command.label !== undefined && managed.size > 0)
       await writeSubscriptionAccountName(provider, [...managed], command.label);
@@ -4497,6 +4511,9 @@ export async function runSubscriptionAccountCommand(
           : {
               ...a,
               ...(command.paused !== undefined ? { paused: command.paused } : {}),
+              ...(provider === 'anthropic' && command.keepWarm !== undefined
+                ? (command.keepWarm ? { keepWarm: true } : { keepWarm: undefined })
+                : {}),
               ...(command.limit !== undefined ? concurrencyLimitPatch(command.limit) : {}),
               ...(command.weight !== undefined ? { weight: command.weight } : {}),
             },

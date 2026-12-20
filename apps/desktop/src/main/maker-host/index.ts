@@ -1,4 +1,5 @@
 import { buildAntigravityAgent } from './antigravity-host.js';
+import { createDesktopClaudeHostedWarmPoolAdapter } from './claude-warm-host.js';
 import { refreshManagedClaudeModels } from './claude-account-models.js';
 import { setClaudeAccountRetirement, retryClaudeAccountCleanups } from './claude-account-auth.js';
 import { listCustomProviders } from './custom-provider-store.js';
@@ -1385,8 +1386,19 @@ export function getMaker(): Maker {
       scanCustomizations: scanLocalCustomizations,
       readDisabledSkillPaths: readRuntimeDisabledSkillPaths,
     });
+    const claudeRuntimeConfig = Object.assign(buildDesktopClaudeRuntimeConfig(getClaudeEndpoint, resolveClaudeAgentEndpoint), {
+      needsClaudeMidConversationSystemFallback,
+    });
+    const claudeHostedWarmPool = createDesktopClaudeHostedWarmPoolAdapter({
+      getBinaryPath: () => requireBinary('claude-code'),
+      runtimeConfig: claudeRuntimeConfig,
+      logger: desktopMakerLogger,
+      registerLocalAgentProcess: ({ pid, kind, role, sessionId }) =>
+        registerAgentProcess(pid, kind, role, sessionId),
+    });
     const claudeAgent = new ClaudeCodeAgent({
       resolveLocalMcpDuplicateChoices,
+      claudeHostedWarmPool,
       toolLifecycleControl: ghostToolLifecycleControl,
       nativeRecoveryObserver: ghostNativeRecoveryObserver,
       resolveSessionEnvironment: resolveCompanionRuntimeEnvironment,
@@ -1394,9 +1406,7 @@ export function getMaker(): Maker {
       getManagedSkills: listCindyManagedSkills,
       scanLocalCustomizations,
       auth: desktopClaudeAuthAdapter,
-      runtimeConfig: Object.assign(buildDesktopClaudeRuntimeConfig(getClaudeEndpoint, resolveClaudeAgentEndpoint), {
-        needsClaudeMidConversationSystemFallback,
-      }),
+      runtimeConfig: claudeRuntimeConfig,
       get binaryPath() { return requireBinary('claude-code'); },
       logger: desktopMakerLogger,
       turnChangeCapture: {

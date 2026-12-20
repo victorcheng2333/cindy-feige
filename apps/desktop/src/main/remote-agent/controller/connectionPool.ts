@@ -1,7 +1,10 @@
+import { REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS, type RemoteAgentCaps } from '@cindy/device-link';
+
 export const REMOTE_AGENT_POOL_WATERMARK_RATIO = 0.8;
 export const REMOTE_AGENT_POOL_CHECK_MS = 60_000;
 export const REMOTE_AGENT_POOL_CLOSE_RETRY_MS = 2_000;
 export const REMOTE_AGENT_POOL_CLOSE_HOLD_MS = 3 * 60_000 + 30_000;
+export const REMOTE_AGENT_POOL_CAPS_TTL_MS = 45_000;
 
 export interface PooledRemoteConnection {
   occupiesSlot(): boolean;
@@ -23,6 +26,7 @@ export interface RemoteConnectionPoolOptions {
   checkMs?: number;
   closeRetryMs?: number;
   closeHoldMs?: number;
+  capsTtlMs?: number;
   log?: { info(message: string, meta?: Record<string, unknown>): void; warn(message: string, meta?: Record<string, unknown>): void };
 }
 
@@ -31,12 +35,47 @@ export class RemoteConnectionPool {
   private readonly held = new Map<PooledRemoteConnection, { end: () => void; retryClose: () => Promise<unknown> }>();
   private maxRuns: number | null = null;
   private idleReclaimMinutes = 0;
+  private cachedCaps: { value: RemoteAgentCaps; expiresAt: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
 
   constructor(private readonly options: RemoteConnectionPoolOptions) {
     this.now = options.now ?? Date.now;
+  }
+
+  readCachedCaps(): RemoteAgentCaps | null {
+    if (!this.cachedCaps) return null;
+    if (this.now() >= this.cachedCaps.expiresAt) {
+      this.cachedCaps = null;
+      return null;
+    }
+    return this.cachedCaps.value;
+  }
+
+  noteCaps(caps: RemoteAgentCaps): void {
+    const ttlMs = this.options.capsTtlMs ?? REMOTE_AGENT_POOL_CAPS_TTL_MS;
+    if (ttlMs <= 0) return;
+    this.cachedCaps = { value: caps, expiresAt: this.now() + ttlMs };
+  }
+
+  notePersonalCacheDigests(digests: readonly string[]): void {
+    if (!this.cachedCaps || !digests.length || !this.cachedCaps.value.personalFileCache) return;
+    const merged = [...new Set([...this.cachedCaps.value.personalFileCache.digests, ...digests])];
+    const bounded = merged.length > REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS
+      ? merged.slice(merged.length - REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS)
+      : merged;
+    this.cachedCaps = {
+      ...this.cachedCaps,
+      value: {
+        ...this.cachedCaps.value,
+        personalFileCache: { digests: bounded },
+      },
+    };
+  }
+
+  invalidateCaps(): void {
+    this.cachedCaps = null;
   }
 
   add(member: PooledRemoteConnection): () => void {

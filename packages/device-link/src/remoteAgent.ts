@@ -275,9 +275,12 @@ export interface RemoteAgentCaps {
   reshareBatch?: boolean;
   idleReclaimMinutes?: number;
   managedSkills?: { digests: Record<string, string> };
+  claudeMcpPrewarm?: true;
+  personalFileCache?: { digests: string[] };
 }
 
 export const REMOTE_AGENT_MAX_MANAGED_SKILLS = 512;
+export const REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS = 1024;
 const MANAGED_SKILL_COMMAND = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
@@ -291,6 +294,22 @@ function parseManagedSkillCaps(value: unknown): { managedSkills?: { digests: Rec
     }
   }
   return { managedSkills: { digests: out } };
+}
+
+function parsePersonalFileCacheCaps(value: unknown): { personalFileCache?: { digests: string[] } } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const digests = (value as Record<string, unknown>).digests;
+  if (!Array.isArray(digests)) return {};
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of digests) {
+    if (out.length >= REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS) break;
+    if (typeof item === 'string' && SHA256_HEX.test(item) && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return { personalFileCache: { digests: out } };
 }
 
 export interface RemoteAgentReadResult {
@@ -918,7 +937,9 @@ export function parseRemoteAgentCaps(value: unknown): RemoteAgentCaps {
       ? { idleReclaimMinutes: v.idleReclaimMinutes as number } : {}),
     ...(v.subscriptionFastPolicy === true ? { subscriptionFastPolicy: true as const } : {}),
     ...(v.subscriptionFastPolicyCache === true ? { subscriptionFastPolicyCache: true as const } : {}),
+    ...(v.claudeMcpPrewarm === true ? { claudeMcpPrewarm: true as const } : {}),
     ...parseManagedSkillCaps(v.managedSkills),
+    ...parsePersonalFileCacheCaps(v.personalFileCache),
   };
   if (caps.version < 1 || caps.maxRuns < 1 || caps.uploadChunkBytes < 1) invalid();
   return caps;

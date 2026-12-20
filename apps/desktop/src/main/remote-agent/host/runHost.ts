@@ -136,6 +136,7 @@ import {
   unreadyStartupMcpServers,
 } from '../execMcpHandshake';
 import { createMcpPrewarmReplay, decodeMcpPrewarm, MCP_PREWARM_PATH, MCP_PREWARM_TIMEOUT_MS } from '../mcpStartupPrewarm';
+import { HostPersonalFileCache, PERSONAL_FILE_CACHE_DIR, REMOTE_AGENT_PERSONAL_CACHE_MISS_CODE } from './personalFileCache';
 import { createRunTunnel, type RunTunnel, type TunnelHttpRequest, type TunnelHttpResponse } from './tunnel';
 import { createProviderToolResultsInterceptor } from './providerToolResults';
 import {
@@ -732,6 +733,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
   const archiveEpoch = deps.archiveStartupId ?? archiveProcessEpoch;
   const archiveGenerationLimit = deps.archiveGenerationLimit ?? 4096;
   const now = deps.now ?? Date.now;
+  const personalFileCache = new HostPersonalFileCache(deps.runsRoot);
   function boundProvider(run: Run): string | null {
     return (run.hostSessionId ? deps.readHostedSessionProvider?.(run.hostSessionId) : null)
       ?? run.ownerRoute?.currentProvider() ?? run.providerId ?? null;
@@ -1847,10 +1849,44 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     if (personal.memory) {
       await writeNew(path.join(sessionRoot, 'CLAUDE.md'), instructionBytes(Buffer.from(projectText(personal.memory), 'utf8'), sessionRoot));
     }
-    for (const file of [...personal.files, ...(personal.managedFiles ?? [])]) {
+    const controllerCacheKey = controllerDir(controller);
+    const cachedPersonalFiles = personal.cachedFiles ?? [];
+    if (cachedPersonalFiles.length && trust !== 'owner') {
+      fail('REMOTE_AGENT_INVALID', 'Cached personal files are only supported for same-account tasks.');
+    }
+    const resolvedCachedPersonal: Array<{ path: string; data: Buffer }> = [];
+    if (cachedPersonalFiles.length) {
+      const reads = await Promise.all(cachedPersonalFiles.map(async (entry) => ({
+        path: entry.path,
+        data: await personalFileCache.read(controllerCacheKey, entry.sha256),
+      })));
+      for (const item of reads) {
+        if (!item.data) {
+          fail(REMOTE_AGENT_PERSONAL_CACHE_MISS_CODE, 'Cached personal file is unavailable on this computer.');
+        }
+        resolvedCachedPersonal.push({ path: item.path, data: item.data });
+      }
+    }
+    const newlyUploadedPersonalBuffers: Buffer[] = [];
+    for (const file of personal.files) {
+      const target = path.join(shadowDir, ...file.path.split('/'));
+      if (!inside(target, shadowDir)) continue;
+      const rawBytes = Buffer.from(file.data, 'base64');
+      if (trust === 'owner') newlyUploadedPersonalBuffers.push(rawBytes);
+      await writeNew(target, markdownBytes(projectBytes(rawBytes), target));
+    }
+    for (const file of resolvedCachedPersonal) {
+      const target = path.join(shadowDir, ...file.path.split('/'));
+      if (!inside(target, shadowDir)) continue;
+      await writeNew(target, markdownBytes(projectBytes(file.data), target));
+    }
+    for (const file of personal.managedFiles ?? []) {
       const target = path.join(shadowDir, ...file.path.split('/'));
       if (!inside(target, shadowDir)) continue;
       await writeNew(target, markdownBytes(projectBytes(Buffer.from(file.data, 'base64')), target));
+    }
+    if (trust === 'owner' && newlyUploadedPersonalBuffers.length) {
+      await personalFileCache.putMany(controllerCacheKey, newlyUploadedPersonalBuffers).catch(() => undefined);
     }
     const reused = personal.managedSkills?.filter((skill) => skill.reuse) ?? [];
     if (reused.length) {
@@ -2250,6 +2286,12 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       if (run.kind === REMOTE_AGENT_PLUGIN_ENGINE_KIND && !applicationMcp) {
         mcpReplay = await timing.measure('mcp-prewarm', () => prewarmRunMcp(run));
         if (run.closing) return;
+      } else if (run.kind === 'claude-code' && !applicationMcp && run.trust === 'owner'
+        && payload.mcpPrewarm && Object.keys(payload.mcpPrewarm).length > 0) {
+        mcpReplay = createMcpPrewarmReplay(payload.mcpPrewarm, {
+          mode: 'per-server-once',
+          ...(deps.now ? { now: deps.now } : {}),
+        });
       }
       const localApplicationStorage = payload.options.localApplication
         ? path.join(guestHomeFor(guestScopeOf(run.controller, run.relayKey)),
@@ -4112,7 +4154,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
         ...[...attachmentIds].map((id) => path.join(deps.runsRoot, 'attachments', prefix, id)));
     }
     const targets = [
-      ...[...controllers].flatMap((controller) => ['workspaces', 'attachments'].map((dir) => path.join(deps.runsRoot, dir, controllerDir(controller)))),
+      ...[...controllers].flatMap((controller) => ['workspaces', 'attachments', PERSONAL_FILE_CACHE_DIR].map((dir) => path.join(deps.runsRoot, dir, controllerDir(controller)))),
       ...directPaths,
       ...[...scopes].map((scope) => guestHomeFor(scope)),
     ];
@@ -4936,7 +4978,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       }
       case 'caps': {
         const guest = trustOf(controller) === 'guest';
-        const managedSkillDigests = await ownManagedSkillDigests(guest);
+        const [managedSkillDigests, personalCacheDigests] = await Promise.all([
+          ownManagedSkillDigests(guest),
+          guest ? Promise.resolve<string[] | null>(null) : personalFileCache.listDigests(controllerDir(controller)),
+        ]);
         const limits = deps.readLimits?.() ?? DEFAULT_REMOTE_AGENT_LIMITS;
         const caps: RemoteAgentCaps = {
           ...(companyExecutionReporting()?.available() && { companyTokenReporting: true as const }),
@@ -4972,7 +5017,9 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           ...(deps.providerAccess && deps.bindGuestProviderRoute ? { relayModelAccess: true } : {}),
           ...(guest && deps.reshare && (deps.reshare.canUse?.(controller) ?? true) ? { reshareConsent: true } : {}),
           ...(guest && deps.reshare && (deps.reshare.canUse?.(controller) ?? true) ? { reshareBatch: true } : {}),
+          ...(!guest && deps.isAgentAvailable('claude-code') ? { claudeMcpPrewarm: true as const } : {}),
           managedSkills: { digests: managedSkillDigests },
+          ...(personalCacheDigests !== null ? { personalFileCache: { digests: personalCacheDigests } } : {}),
         };
         return caps;
       }

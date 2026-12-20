@@ -948,4 +948,40 @@ describe('SubscriptionAccountsSection for plugin engines', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /subscriptionAccounts\.keepWarm\.enable/ }));
     await waitFor(() => expect(error).toHaveBeenCalledWith('subscriptionAccounts.keepWarm.tooMany'));
   });
+
+  it('toggles keepWarm for local Claude subscription accounts and shows the Warm tag', async () => {
+    let current: SubscriptionPoolView = {
+      providerId: 'anthropic',
+      kind: 'anthropic',
+      configured: true,
+      strategy: 'order',
+      accounts: [
+        { id: 'default', paused: false, limit: 4, weight: 1, directory: '/tmp/claude-default', status: 'ready', running: 0, identity: 'claude-one@example.test' },
+      ],
+    };
+    const command = vi.fn(async (request: { action: string; accountId?: string; keepWarm?: boolean }) => {
+      if (request.action === 'configure' && request.keepWarm !== undefined && request.accountId) {
+        current = {
+          ...current,
+          accounts: current.accounts.map((account) =>
+            account.id === request.accountId ? { ...account, keepWarm: request.keepWarm } : account),
+        };
+      }
+      return current;
+    });
+    (window.electronAPI.subscriptionAccounts as { command: unknown }).command = command;
+
+    render(<SubscriptionAccountsSection providerId="anthropic" />);
+    const rows = () => screen.getAllByTestId('subscription-account');
+    await screen.findAllByTestId('subscription-account');
+    expect(within(rows()[0]!).queryByText('subscriptionAccounts.keepWarm.tag')).toBeNull();
+
+    fireEvent.pointerDown(within(rows()[0]!).getByRole('button', { name: 'providerGroup.member.moreAria' }),
+      { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /subscriptionAccounts\.keepWarm\.enable/ }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith({
+      action: 'configure', providerId: 'anthropic', accountId: 'default', keepWarm: true,
+    }));
+    await waitFor(() => expect(within(rows()[0]!).getByText('subscriptionAccounts.keepWarm.tag')).toBeTruthy());
+  });
 });

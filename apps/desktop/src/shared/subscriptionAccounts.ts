@@ -6,6 +6,7 @@ import type { OpenAiGroupAccount } from './openAiAccountGroup.js';
 
 export const SUBSCRIPTION_ACCOUNTS_CHANNEL = 'maker:subscription-accounts';
 export const AGY_MAX_WARM_ACCOUNTS = 2;
+export const CLAUDE_MAX_WARM_ACCOUNTS = 2;
 export const pluginLoginErrorKeys = new Map([
   ['timeout', 'subscriptionAccounts.pluginLoginTimeout'],
   ['login_in_progress', 'subscriptionAccounts.pluginLoginBusy'],
@@ -90,6 +91,7 @@ export interface SubscriptionAccountConfig {
   reloginIdentity?: string;
   longLivedToken?: SubscriptionLongLivedTokenRecord;
   paused: boolean;
+  keepWarm?: boolean;
   limit: number;
   limitSet?: true;
   weight: number;

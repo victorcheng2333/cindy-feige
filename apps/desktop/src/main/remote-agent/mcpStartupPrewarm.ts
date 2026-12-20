@@ -126,14 +126,10 @@ function stringList(value: unknown, max: number): string[] | null {
     : null;
 }
 
-export function decodeMcpPrewarm(body: Buffer | undefined): McpPrewarm {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body?.toString('utf8') ?? '');
-  } catch {
-    return {};
-  }
-  const servers = isRecord(parsed) && isRecord(parsed.servers) ? parsed.servers : {};
+export const MCP_PREWARM_PER_SERVER_TTL_MS = 90_000;
+
+export function decodeMcpPrewarmServers(raw: unknown): McpPrewarm {
+  const servers = isRecord(raw) ? raw : {};
   const out: McpPrewarm = {};
   for (const [name, value] of Object.entries(servers).slice(0, MAX_SERVERS)) {
     if (!SERVER_NAME.test(name) || !isRecord(value)) continue;
@@ -153,6 +149,16 @@ export function decodeMcpPrewarm(body: Buffer | undefined): McpPrewarm {
     };
   }
   return out;
+}
+
+export function decodeMcpPrewarm(body: Buffer | undefined): McpPrewarm {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body?.toString('utf8') ?? '');
+  } catch {
+    return {};
+  }
+  return decodeMcpPrewarmServers(isRecord(parsed) ? parsed.servers : undefined);
 }
 
 function decodeDiscover(value: unknown): { discover?: PrewarmedMcpServer['discover'] } {
@@ -178,16 +184,42 @@ function reply(request: HttpRequest, message: Record<string, unknown>, sessionId
   return { status: 200, headers, body: Buffer.from(sse ? `event: message\ndata: ${text}\n\n` : text) };
 }
 
-export function createMcpPrewarmReplay(prewarm: McpPrewarm) {
+export interface McpPrewarmReplayOptions {
+  mode?: 'startup-flag' | 'per-server-once';
+  ttlMs?: number;
+  now?: () => number;
+}
+
+export function createMcpPrewarmReplay(prewarm: McpPrewarm, options: McpPrewarmReplayOptions = {}) {
+  const mode = options.mode ?? 'startup-flag';
+  const now = options.now ?? Date.now;
+  const expiresAt = mode === 'per-server-once' ? now() + (options.ttlMs ?? MCP_PREWARM_PER_SERVER_TTL_MS) : Infinity;
+  const consumed = new Map<string, { discover: boolean; initialize: boolean; initialized: boolean; done: boolean }>();
+  const stateFor = (name: string) => {
+    let state = consumed.get(name);
+    if (!state) {
+      state = { discover: false, initialize: false, initialized: false, done: false };
+      consumed.set(name, state);
+    }
+    return state;
+  };
   return (request: HttpRequest, startup: boolean): HttpResponse | null => {
     const match = /^\/mcp\/([^/?#]+)$/.exec(request.path.split('?')[0]);
-    const entry = match ? prewarm[match[1]] : undefined;
-    if (!entry) return null;
+    const serverName = match?.[1];
+    const entry = serverName ? prewarm[serverName] : undefined;
+    if (!entry || !serverName) return null;
     const session = header(request.headers, 'mcp-session-id');
     const sameSession = entry.sessionId ? session === entry.sessionId : session === undefined;
     const method = request.method.toUpperCase();
-    if (method === 'DELETE') return entry.sessionId && session === entry.sessionId ? { status: 200, headers: [] } : null;
-    if (!startup) return null;
+    if (method === 'DELETE') {
+      if (mode === 'per-server-once') stateFor(serverName).done = true;
+      return entry.sessionId && session === entry.sessionId ? { status: 200, headers: [] } : null;
+    }
+    if (mode === 'startup-flag') {
+      if (!startup) return null;
+    } else {
+      if (now() >= expiresAt || stateFor(serverName).done) return null;
+    }
     if (method === 'GET') return sameSession ? { status: 405, headers: [['allow', 'POST, DELETE']] } : null;
     if (method !== 'POST' || !request.body || request.body.length > 64 * 1024) return null;
     let message: unknown;
@@ -197,14 +229,28 @@ export function createMcpPrewarmReplay(prewarm: McpPrewarm) {
       return null;
     }
     if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return null;
+    const serverState = mode === 'per-server-once' ? stateFor(serverName) : null;
+    if (serverState && message.method === 'tools/call') {
+      serverState.done = true;
+      return null;
+    }
     const id = message.id;
     if (message.method === 'notifications/initialized' && id === undefined) {
-      return sameSession ? { status: 202, headers: [] } : null;
+      if (!sameSession) return null;
+      if (serverState) {
+        if (serverState.initialized) return null;
+        serverState.initialized = true;
+      }
+      return { status: 202, headers: [] };
     }
     if (typeof id !== 'string' && typeof id !== 'number') return null;
     const params = isRecord(message.params) ? message.params : {};
     if (message.method === 'server/discover') {
       if (!entry.discover || session !== undefined) return null;
+      if (serverState) {
+        if (serverState.discover) return null;
+        serverState.discover = true;
+      }
       if (entry.discover.rpcError) return reply(request, { jsonrpc: '2.0', id, error: entry.discover.rpcError });
       return {
         status: entry.discover.status,
@@ -218,6 +264,10 @@ export function createMcpPrewarmReplay(prewarm: McpPrewarm) {
       if (typeof name !== 'string') return null;
       const clientMatches = entry.anyClientExcept ? name !== entry.anyClientExcept : name === entry.clientName;
       if (!clientMatches) return null;
+      if (serverState) {
+        if (serverState.initialize) return null;
+        serverState.initialize = true;
+      }
       const requested = params.protocolVersion;
       const protocolVersion = typeof requested === 'string' && entry.supportedVersions.includes(requested)
         ? requested
@@ -226,6 +276,7 @@ export function createMcpPrewarmReplay(prewarm: McpPrewarm) {
     }
     if (message.method === 'tools/list') {
       if (!sameSession || !entry.tools || params.cursor !== undefined) return null;
+      if (serverState) serverState.done = true;
       return reply(request, { jsonrpc: '2.0', id, result: entry.tools });
     }
     return null;

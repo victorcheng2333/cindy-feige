@@ -56,6 +56,7 @@ import { QUOTA_TEXT_COLOR_CLASSES, quotaSeverity } from '../status/QuotaBar';
 import { extractAccountQuotaState } from '@cindy/maker-shared/quota-pool-math';
 import {
   AGY_MAX_WARM_ACCOUNTS,
+  CLAUDE_MAX_WARM_ACCOUNTS,
   BUILTIN_AGY_ENGINE_KEY,
   accountEngineKeyOf,
   isAccountEngineProviderIdShape,
@@ -360,9 +361,10 @@ export function SubscriptionAccountsSection({
     } catch (error) {
       const key = subscriptionAccountErrorKey(error);
       if (key) {
+        const maxWarm = engineKey === BUILTIN_AGY_ENGINE_KEY ? AGY_MAX_WARM_ACCOUNTS : CLAUDE_MAX_WARM_ACCOUNTS;
         toast.error(
           key === 'subscriptionAccounts.keepWarm.tooMany'
-            ? t(key, { max: AGY_MAX_WARM_ACCOUNTS })
+            ? t(key, { max: maxWarm })
             : t(key),
         );
       }
@@ -763,7 +765,7 @@ export function SubscriptionAccountsSection({
                               </AccountTag>
                             )}
                             {token && <AccountTag>{t('subscriptionAccounts.longLivedToken.tag')}</AccountTag>}
-                            {engineKey === BUILTIN_AGY_ENGINE_KEY && account.keepWarm && (
+                            {(engineKey === BUILTIN_AGY_ENGINE_KEY || (!plugin && kind === 'anthropic')) && account.keepWarm && (
                               <AccountTag>{t('subscriptionAccounts.keepWarm.tag')}</AccountTag>
                             )}
                           </div>
@@ -969,7 +971,7 @@ export function SubscriptionAccountsSection({
                                 {t('subscriptionAccounts.longLivedToken.remove')}
                               </DropdownMenuItem>
                             )}
-                            {engineKey === BUILTIN_AGY_ENGINE_KEY && (
+                            {(engineKey === BUILTIN_AGY_ENGINE_KEY || (!plugin && kind === 'anthropic')) && (
                               <DropdownMenuItem
                                 disabled={busy}
                                 onSelect={() =>
@@ -987,7 +989,9 @@ export function SubscriptionAccountsSection({
                                     {t(account.keepWarm ? 'subscriptionAccounts.keepWarm.disable' : 'subscriptionAccounts.keepWarm.enable')}
                                   </div>
                                   <p className="mt-1 max-w-64 whitespace-normal text-12 font-normal text-[var(--text-secondary)]">
-                                    {t('subscriptionAccounts.keepWarm.hint', { max: AGY_MAX_WARM_ACCOUNTS })}
+                                    {t('subscriptionAccounts.keepWarm.hint', {
+                                      max: engineKey === BUILTIN_AGY_ENGINE_KEY ? AGY_MAX_WARM_ACCOUNTS : CLAUDE_MAX_WARM_ACCOUNTS,
+                                    })}
                                   </p>
                                 </div>
                               </DropdownMenuItem>

@@ -1018,6 +1018,8 @@ export interface AgentDeps {
     providerId?: string | null;
     model: string;
   }) => Promise<RemoteClaudeRoute | null>;
+
+  claudeHostedWarmPool?: import('./claude-code/warm-slot.js').ClaudeHostedWarmPoolAdapter;
 }
 
 export interface RemoteClaudeRoute {

@@ -8,6 +8,29 @@ export {
   setClaudeRateLimitInfoListener,
   type ClaudeRuntimeEventContext,
 } from './claude-code/index.js';
+export {
+  CLAUDE_HOSTED_WARM_DEFAULT_INIT_TIMEOUT_MS,
+  CLAUDE_HOSTED_WARM_HOOK_SKELETON_VERSION,
+  claimClaudeHostedWarmSlot,
+  computeClaudeHostedWarmFingerprint,
+  createClaudeWarmSlotDelegate,
+  hasUnsupportedClaimHookSettings,
+  spawnClaudeHostedWarmSlot,
+  type ClaimClaudeHostedWarmSlotOutcome,
+  type ClaimClaudeHostedWarmSlotParams,
+  type ClaudeHostedWarmFingerprintInput,
+  type ClaudeHostedWarmPoolAdapter,
+  type ClaudeHostedWarmPoolClaimRequest,
+  type ClaudeHostedWarmPoolClaimResult,
+  type ClaudeHostedWarmPoolMissResult,
+  type ClaudeHostedWarmSlotInstance,
+  type ClaudeWarmDelegateBinding,
+  type SpawnClaudeHostedWarmSlotInput,
+} from './claude-code/warm-slot.js';
+export {
+  claudeLongLivedTokenFile,
+  claudeLongLivedTokenFileVersion,
+} from './claude-code/cli-login-status.js';
 export type {
   ClaudeSubagentModelAccessResult,
   ClaudeSubagentModelAccessStatus,

@@ -32,6 +32,7 @@ import { GITHUB_READ_ONLY_QUERIES, resolveProjectQueryToolInput, SNAPSHOT_QUERY_
 import { discoverSubagentDefinitions } from './subagent-definitions.js';
 import { ClaudeProcessExitBarrier, spawnObservedClaudeProcess } from './local-process-spawn.js';
 import { ClaudeProcessExitDiagnostics } from './process-exit-diagnostics.js';
+import { claimClaudeHostedWarmSlot } from './warm-slot.js';
 import { claudeLongLivedTokenFile, claudeLongLivedTokenFileVersion } from './cli-login-status.js';
 import { claudeMcpServerToolsReport, type ClaudeMcpServerStatusEntry } from './mcp-server-tools.js';
 import { callClaudeToolCatalog } from './native-tool-catalog.js';
@@ -4243,25 +4244,152 @@ export class ClaudeCodeAgent extends BaseAgent {
         },
       });
       let query: Query;
+      let claimedWarmSessionId: string | undefined;
       try {
         companionEnvironment?.assertCurrent?.();
         assertNativeRuntimeCurrent();
         if (managedPlugins && querySignal.aborted) throw new Error('Claude session closed before skill plugins were loaded');
         activeQueryModelEnvGeneration = applyModelOutputEnv();
-        await prepareFlagSettings();
-        companionEnvironment?.assertCurrent?.();
-        const queryArgs = createLocalQueryArgs();
-        if (newSdkSessionId) sdkSessionId = newSdkSessionId;
-        onRuntimeStartAttempted();
-        query = sdkQuery(queryArgs);
+        const warmPool = this.deps.claudeHostedWarmPool;
+        const canTryHostedWarm = !!warmPool
+          && !!hosted && !hosted.guest
+          && !opts.remoteHostId && !reviewMode && !hardReadOnly
+          && !isolatedBotProfile(opts.botRuntimeProfile) && !opts[LOCAL_AGENT_CLIENT]
+          && !resumeSdkSid && !finalFork && !finalResumeAt
+          && botOwnSkillPluginRoots.length === 0
+          && nativeCliAuth && !!binaryPath
+          && process.env.XDT_CC_DEBUG_NET !== '1';
+        let warmQuery: Query | undefined;
+        if (canTryHostedWarm) {
+          const warmAccountId = nativeSubscriptionAccount?.id ?? 'default';
+          const warmConfigDir = env.CLAUDE_CONFIG_DIR?.trim() || nativeConfigDir || path.join(os.homedir(), '.claude');
+          const effectiveEnv = appliedMidConversationSystemFallback
+            ? { ...env, [modelCapabilitiesKey]: appliedMidConversationSystemFallback }
+            : env;
+          const tokenSource = process.platform === 'win32' ? 'settings' : 'descriptor';
+          const tokenVersion = claudeLongLivedTokenFileVersion(tokenSource, warmConfigDir) ?? null;
+          const warmClaimStart = Date.now();
+          const poolClaim = await warmPool.claim({
+            accountId: warmAccountId,
+            configDir: warmConfigDir,
+            binaryPath,
+            env: effectiveEnv,
+            oauthTokenVersion: tokenVersion,
+          }).catch((error) => ({
+            hit: false as const,
+            reason: error instanceof Error ? error.message : String(error),
+          }));
+          if (poolClaim.hit) {
+            companionEnvironment?.assertCurrent?.();
+            assertNativeRuntimeCurrent();
+            const appendParts = {
+              answerDeliveryPrompt: this.deps.runtimeConfig.answerDeliveryPrompt,
+              makerMemoryRules,
+              ghostRosterPrompt,
+              hostSystemPrompt,
+              makerMemoryIndex,
+              botProfilePrompt: opts.botProfilePrompt,
+              botProfileContextPrompt: opts.botProfileContextPrompt,
+              botUserProfilePrompt: opts.botUserProfilePrompt,
+              userPrompt: opts.userPrompt,
+              deviceHostedNote: deviceHostedClaudeNote(hosted, opts.workingDir),
+            };
+            const appendText = buildClaudeSystemPromptAppend(appendParts);
+            const claimSettings: Settings = {
+              ...buildSettings(),
+              ...(currentSdkEffort && currentSdkEffort !== 'max' ? { effortLevel: currentSdkEffort } : {}),
+            };
+            const outcome = await claimClaudeHostedWarmSlot(poolClaim.slot, {
+              cwd: opts.workingDir,
+              ...(sdkAdditionalDirectories.length > 0 ? { additionalDirectories: sdkAdditionalDirectories } : {}),
+              model: currentSdkModel,
+              permissionMode: sdkStartPermissionMode,
+              settings: claimSettings,
+              ...(appendText ? { appendSystemPrompt: appendText } : {}),
+              env: effectiveEnv,
+              ...(mcpServers ? { mcpServers } : {}),
+              prompt: requestedHostSkips.length ? selectedInput() : inputQueue,
+              binding: {
+                canUseTool: sdkCanUseTool,
+                hooks: localClaudeHooks,
+                onStderr: vo.onStderrLine as ((line: string) => void) | undefined,
+                onExit: (observation) => {
+                  exitDiagnostics.noteExit(turnState.generation, observation);
+                  const { pid, exitCode, signal, abortRequested } = observation;
+                  const details = {
+                    pid,
+                    exitCode,
+                    signal,
+                    abortRequested,
+                    sessionId: opts.sessionId ?? null,
+                  };
+                  if (signal !== null && !abortRequested) {
+                    log.warn('Claude Code SDK process exited after an unrequested signal', details);
+                  } else {
+                    log.info('Claude Code SDK process exited', details);
+                  }
+                },
+              },
+            });
+            if (outcome.claimed) {
+              if (currentSdkEffort === 'max') {
+                await applyClaudeEffortFlagSettings(
+                  outcome.query,
+                  'max',
+                  getSdkMaxEffortFallbackForModel(mutableModel, mutableProviderId),
+                ).catch((error) => {
+                  log.warn('claude-code: applying max effort on claimed warm slot failed', {
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                });
+              }
+              warmQuery = outcome.query;
+              claimedWarmSessionId = outcome.sessionId;
+              sdkSessionId = outcome.sessionId;
+              localQueryTokenRef.version = poolClaim.slot.oauthTokenVersion;
+              recordHostedClaudeConfigDir(warmConfigDir);
+              onRuntimeStartAttempted();
+              warmPool.noteSessionCommitted?.(warmAccountId);
+              log.info('claude-code: hosted warm slot claimed', {
+                accountId: warmAccountId,
+                slotId: poolClaim.slot.slotId,
+                claimReason: poolClaim.reason,
+                claimMs: Date.now() - warmClaimStart,
+                ...(outcome.parkedMs !== undefined ? { parkedMs: outcome.parkedMs } : {}),
+                ...(outcome.optionWarning ? { optionWarning: outcome.optionWarning } : {}),
+              });
+            } else {
+              log.info('claude-code: hosted warm slot fallback to cold start', {
+                accountId: warmAccountId,
+                reason: outcome.reason,
+              });
+            }
+          }
+        }
+        if (warmQuery) {
+          query = warmQuery;
+        } else {
+          await prepareFlagSettings();
+          companionEnvironment?.assertCurrent?.();
+          const queryArgs = createLocalQueryArgs();
+          if (newSdkSessionId) sdkSessionId = newSdkSessionId;
+          onRuntimeStartAttempted();
+          query = sdkQuery(queryArgs);
+          if (canTryHostedWarm) {
+            warmPool.noteSessionCommitted?.(nativeSubscriptionAccount?.id ?? 'default');
+          }
+        }
       } catch (error) {
-        if (sdkSessionId === newSdkSessionId) sdkSessionId = previousSdkSessionId;
+        if (sdkSessionId === newSdkSessionId || sdkSessionId === claimedWarmSessionId) {
+          sdkSessionId = previousSdkSessionId;
+        }
         querySignal.removeEventListener('abort', releaseManagedPlugins);
         if (managedPlugins) await managedPlugins.dispose();
         if (flagSettingsFile) await flagSettingsFile.dispose();
         flagSettingsFile = null;
         throw error;
       }
+      const effectiveNewSessionId = claimedWarmSessionId ?? newSdkSessionId;
       if (closed) {
         const closeQueryAfterHandleClose = query.close.bind(query);
         query.close = () => {
@@ -4269,10 +4397,10 @@ export class ClaudeCodeAgent extends BaseAgent {
           finally { releaseFlagSettingsFile(); }
         };
       }
-      if (newSdkSessionId && finalFork && resumeSdkSid) {
+      if (effectiveNewSessionId && finalFork && resumeSdkSid) {
         unacceptedForks.add(query);
-      } else if (newSdkSessionId) {
-        durableSdkSessionId = newSdkSessionId;
+      } else if (effectiveNewSessionId) {
+        durableSdkSessionId = effectiveNewSessionId;
       }
       if (managedPlugins) {
         const closeQuery = query.close.bind(query);
@@ -4302,9 +4430,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           return applyFlagSettings(opts.fastModePolicy?.isAllowed() === false ? { ...settings, fastMode: false } : settings);
         };
       }
-      if (newSdkSessionId && localQueryStarted && !unacceptedForks.has(query)) {
-        publishedSdkSessionId = newSdkSessionId;
-        eventQueue.push({ type: 'session_id', data: newSdkSessionId, source: 'claude-code' });
+      if (effectiveNewSessionId && localQueryStarted && !unacceptedForks.has(query)) {
+        publishedSdkSessionId = effectiveNewSessionId;
+        eventQueue.push({ type: 'session_id', data: effectiveNewSessionId, source: 'claude-code' });
       }
       localQueryStarted = true;
       try {

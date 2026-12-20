@@ -741,6 +741,7 @@ export function createHostAgentGraph(options: HostAgentGraphOptions) {
     getRemoteAgentFileOps: undefined,
     remoteCcQueryFactory: undefined,
     resolveRemoteClaudeRoute: undefined,
+    claudeHostedWarmPool: undefined,
     resolveSessionEnvironment: undefined,
     scanLocalCustomizations: undefined,
   })) : null;

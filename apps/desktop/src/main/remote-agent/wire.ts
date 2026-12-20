@@ -30,6 +30,7 @@ import {
 } from '../im/shared/channelToolPolicy';
 import { sanitizeModelGroupReservePercent } from '../../shared/modelGroups.js';
 import { normalizeContextWindowBudget } from '../../shared/sessionContextWindowBudget';
+import { decodeMcpPrewarmServers, type McpPrewarm } from './mcpStartupPrewarm';
 
 export const REMOTE_AGENT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const MAX_PROJECT_FILES = 512;
@@ -136,9 +137,15 @@ export interface RemoteAgentWireImportFile {
   data: string;
 }
 
+export interface RemoteAgentWireCachedFile {
+  path: string;
+  sha256: string;
+}
+
 export interface RemoteAgentWirePersonal {
   memory?: string;
   files: RemoteAgentWireFile[];
+  cachedFiles?: RemoteAgentWireCachedFile[];
   permissions?: { allow?: string[]; deny?: string[]; ask?: string[] };
   instructions?: string;
   managedSkills?: RemoteAgentWireManagedSkill[];
@@ -224,6 +231,7 @@ export interface RemoteAgentOpenPayload {
   importFiles?: RemoteAgentWireImportFile[];
   personal: RemoteAgentWirePersonal;
   mcpServers: string[];
+  mcpPrewarm?: McpPrewarm;
 }
 
 export const ANCESTOR_INSTRUCTION_FILES = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.override.md'] as const;
@@ -374,6 +382,13 @@ export function decodeOpenPayload(value: unknown): RemoteAgentOpenPayload {
       ? [{ up: item.up, name: item.name, data: item.data }]
       : [];
   });
+  const mcpServers = (stringArray(value.mcpServers, 128) ?? []).filter((name) => /^[a-z0-9_-]{1,64}$/i.test(name));
+  const allowedPrewarm = new Set(['cindy_exec', ...mcpServers]);
+  const decodedPrewarm = value.mcpPrewarm !== undefined ? decodeMcpPrewarmServers(value.mcpPrewarm) : {};
+  const mcpPrewarm: McpPrewarm = {};
+  for (const [name, entry] of Object.entries(decodedPrewarm)) {
+    if (allowedPrewarm.has(name)) mcpPrewarm[name] = entry;
+  }
   return {
     sessionId,
     ...(value.requireRuntimeSelection === true ? { requireRuntimeSelection: true } : {}),
@@ -401,7 +416,8 @@ export function decodeOpenPayload(value: unknown): RemoteAgentOpenPayload {
     ...decodeAncestorMarkers(value.ancestorMarkers),
     ...decodeImportFiles(value.importFiles),
     personal: decodePersonal(value.personal),
-    mcpServers: (stringArray(value.mcpServers, 128) ?? []).filter((name) => /^[a-z0-9_-]{1,64}$/i.test(name)),
+    mcpServers,
+    ...(Object.keys(mcpPrewarm).length ? { mcpPrewarm } : {}),
   };
 }
 
@@ -448,7 +464,8 @@ function decodeImportFiles(value: unknown): { importFiles?: RemoteAgentWireImpor
 function decodePersonal(value: unknown): RemoteAgentWirePersonal {
   if (!isRecord(value)) return { files: [] };
   const files = Array.isArray(value.files) ? value.files : [];
-  if (files.length > MAX_PROJECT_FILES) throw new Error('REMOTE_AGENT_INVALID');
+  const rawCached = Array.isArray(value.cachedFiles) ? value.cachedFiles : [];
+  if (files.length + rawCached.length > MAX_PROJECT_FILES) throw new Error('REMOTE_AGENT_INVALID');
   const personal: RemoteAgentWirePersonal = {
     files: files.flatMap((item): RemoteAgentWireFile[] => {
       if (!isRecord(item) || typeof item.path !== 'string' || typeof item.data !== 'string') return [];
@@ -458,6 +475,17 @@ function decodePersonal(value: unknown): RemoteAgentWirePersonal {
         : [];
     }),
   };
+  if (rawCached.length) {
+    const cachedFiles = rawCached.flatMap((item): RemoteAgentWireCachedFile[] => {
+      if (!isRecord(item) || typeof item.path !== 'string' || typeof item.sha256 !== 'string') return [];
+      if (!/^[0-9a-f]{64}$/.test(item.sha256)) return [];
+      const filePath = item.path;
+      return isSafeProjectFilePath(filePath) && PERSONAL_PREFIXES.some((prefix) => filePath.startsWith(prefix))
+        ? [{ path: filePath, sha256: item.sha256 }]
+        : [];
+    });
+    if (cachedFiles.length) personal.cachedFiles = cachedFiles;
+  }
   const memory = optString(value.memory);
   if (memory) personal.memory = memory;
   const instructions = optString(value.instructions);

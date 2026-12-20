@@ -124,6 +124,13 @@ describe('subscription Fast policy wire compatibility', () => {
     expect(parseRemoteAgentCaps(caps).linkedShareExecutor).toBeUndefined();
     expect(parseRemoteAgentCaps({ ...caps, linkedShareExecutor: true }).linkedShareExecutor).toBe(true);
     expect(parseRemoteAgentCaps({ ...caps, linkedShareExecutor: 'true' }).linkedShareExecutor).toBeUndefined();
+    expect(parseRemoteAgentCaps(caps).claudeMcpPrewarm).toBeUndefined();
+    expect(parseRemoteAgentCaps({ ...caps, claudeMcpPrewarm: true }).claudeMcpPrewarm).toBe(true);
+    expect(parseRemoteAgentCaps({ ...caps, claudeMcpPrewarm: 'true' }).claudeMcpPrewarm).toBeUndefined();
+    const digest = 'b'.repeat(64);
+    expect(parseRemoteAgentCaps(caps).personalFileCache).toBeUndefined();
+    expect(parseRemoteAgentCaps({ ...caps, personalFileCache: { digests: [digest, digest, 'bad'] } }).personalFileCache)
+      .toEqual({ digests: [digest] });
     expect(parseRemoteAgentRequest({ op: 'allocate', agentKind: 'codex', model: 'gpt-5', sessionId: runId, linkedShareExecutor: true }))
       .toEqual({ op: 'allocate', agentKind: 'codex', model: 'gpt-5', sessionId: runId, linkedShareExecutor: true });
     expect(parseRemoteAgentRequest({ op: 'allocate', agentKind: 'codex', model: 'gpt-5', sessionId: runId, linkedShareExecutor: 'true' }))
