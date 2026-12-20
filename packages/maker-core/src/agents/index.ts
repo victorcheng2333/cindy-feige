@@ -31,6 +31,10 @@ export {
   claudeLongLivedTokenFile,
   claudeLongLivedTokenFileVersion,
 } from './claude-code/cli-login-status.js';
+export {
+  prepareManagedSkillPlugins,
+  type ManagedSkillPlugins,
+} from './claude-code/managed-skill-plugins.js';
 export type {
   ClaudeSubagentModelAccessResult,
   ClaudeSubagentModelAccessStatus,

@@ -78,6 +78,7 @@ export interface ClaudeHostedWarmFingerprintInput {
   binaryStatKey: string;
   configDir: string;
   oauthTokenVersion: string | null;
+  managedSkillsSignature?: string;
   env: Record<string, string | undefined>;
 }
 
@@ -93,6 +94,7 @@ export function computeClaudeHostedWarmFingerprint(input: ClaudeHostedWarmFinger
       input.binaryStatKey,
       input.configDir,
       input.oauthTokenVersion ?? '',
+      input.managedSkillsSignature ?? '',
       ['project', 'local'],
       [...DEVICE_HOSTED_DISALLOWED_CLAUDE_TOOLS],
       envEntries,
@@ -211,6 +213,7 @@ export interface ClaudeHostedWarmSlotInstance {
   isAlive(): boolean;
   bindDelegate(binding: ClaudeWarmDelegateBinding): void;
   unbindDelegate(): void;
+  cleanResources(): Promise<void>;
   closeAndClean(): Promise<void>;
 }
 
@@ -220,9 +223,11 @@ export interface SpawnClaudeHostedWarmSlotInput {
   parkingDir: string;
   binaryPath: string;
   env: Record<string, string | undefined>;
+  plugins?: string[];
   oauthTokenFile?: string;
   initializeTimeoutMs?: number;
   registerProcess?: (pid: number) => void | (() => void);
+  onDispose?: () => Promise<void>;
   signal?: AbortSignal;
 }
 
@@ -244,6 +249,7 @@ export async function spawnClaudeHostedWarmSlot(
 
   const cleanParkingDir = async () => {
     await fsp.rm(input.parkingDir, { recursive: true, force: true }).catch(() => undefined);
+    await input.onDispose?.().catch(() => undefined);
   };
 
   let spare: SpareProcess;
@@ -252,6 +258,9 @@ export async function spawnClaudeHostedWarmSlot(
       options: {
         abortController,
         cwd: input.parkingDir,
+        ...(input.plugins?.length
+          ? { plugins: input.plugins.map((pluginPath) => ({ type: 'local' as const, path: pluginPath })) }
+          : {}),
         permissionMode: 'default',
         allowDangerouslySkipPermissions: true,
         pathToClaudeCodeExecutable: input.binaryPath,
@@ -307,6 +316,7 @@ export async function spawnClaudeHostedWarmSlot(
     isAlive: () => !exited && !cleaned,
     bindDelegate: (binding) => delegate.bind(binding),
     unbindDelegate: () => delegate.unbind(),
+    cleanResources: cleanParkingDir,
     async closeAndClean() {
       if (cleaned) return;
       cleaned = true;
@@ -445,7 +455,7 @@ export async function claimClaudeHostedWarmSlot(
       return originalClose();
     } finally {
       slot.unbindDelegate();
-      void fsp.rm(path.resolve(slot.parkingDir), { recursive: true, force: true }).catch(() => undefined);
+      void slot.cleanResources().catch(() => undefined);
     }
   };
 
@@ -465,6 +475,7 @@ export interface ClaudeHostedWarmPoolClaimRequest {
   binaryPath: string;
   env: Record<string, string | undefined>;
   oauthTokenVersion: string | null;
+  managedSkillsSignature?: string;
 }
 
 export interface ClaudeHostedWarmPoolClaimResult {

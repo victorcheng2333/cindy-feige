@@ -73,3 +73,14 @@ export async function managedSkillDigest(dir: string, files?: readonly ManagedSk
   cache.set(key, { signature, digest });
   return digest;
 }
+
+export function computeManagedSkillsSignature(
+  entries: ReadonlyArray<readonly [command: string, digest: string]>,
+): string {
+  if (!entries.length) return '';
+  const sorted = [...entries]
+    .filter(([command, digest]) => Boolean(command) && Boolean(digest))
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  if (!sorted.length) return '';
+  return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+}

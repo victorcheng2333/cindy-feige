@@ -8,6 +8,7 @@ import {
   claudeLongLivedTokenFileVersion,
   cleanProcessEnv,
   computeClaudeHostedWarmFingerprint,
+  prepareManagedSkillPlugins,
   spawnClaudeHostedWarmSlot,
   type AgentDeps,
   type AgentRuntimeConfig,
@@ -26,6 +27,7 @@ import {
   evaluateMemoryPressure,
   resolveIdleResidentReclaimPolicy,
 } from '../remote-agent/host/idleReclaimPolicy.js';
+import { computeManagedSkillsSignature, managedSkillDigest } from '../remote-agent/managedSkillDigest.js';
 import { readNativeAccount } from '../subscription-accounts/nativeCli.js';
 import { onSubscriptionAccountsChanged } from '../subscription-accounts/runtime.js';
 import { accountDirectory, readPool } from '../subscription-accounts/store.js';
@@ -44,6 +46,7 @@ export interface DesktopClaudeWarmHostDeps {
   getBinaryPath: () => string | undefined;
   runtimeConfig: AgentRuntimeConfig;
   logger: AgentDeps['logger'];
+  getManagedSkills?: AgentDeps['getManagedSkills'];
   registerLocalAgentProcess?: AgentDeps['registerLocalAgentProcess'];
 }
 
@@ -151,6 +154,27 @@ async function sweepOrphanedClaudeWarmDirs(activeSlotIds: ReadonlySet<string>): 
   return removed;
 }
 
+async function loadWarmManagedSkills(
+  deps: DesktopClaudeWarmHostDeps,
+): Promise<{
+  skills: Awaited<ReturnType<NonNullable<AgentDeps['getManagedSkills']>>>;
+  signature: string;
+}> {
+  if (!deps.getManagedSkills) return { skills: [], signature: '' };
+  try {
+    const skills = await deps.getManagedSkills();
+    const entries: Array<[string, string]> = [];
+    for (const skill of skills) {
+      if (!skill.path || !skill.claudeCommandName) continue;
+      const digest = await managedSkillDigest(path.dirname(skill.path));
+      if (digest) entries.push([skill.claudeCommandName, digest]);
+    }
+    return { skills, signature: computeManagedSkillsSignature(entries) };
+  } catch {
+    return { skills: [], signature: '' };
+  }
+}
+
 async function resolveWarmAccountFingerprint(accountId: string): Promise<string | null> {
   const deps = activeDeps;
   if (!deps) return null;
@@ -164,9 +188,10 @@ async function resolveWarmAccountFingerprint(accountId: string): Promise<string 
   const configDir = resolveAccountConfigDir(accountId);
   if (!configDir) return null;
   const ownerGeneration = getActiveAppSession().generation;
-  const [binaryStatKey, env] = await Promise.all([
+  const [binaryStatKey, env, managed] = await Promise.all([
     computeBinaryStatKey(bin),
     buildWarmHostedClaudeEnv(accountId, configDir, deps.runtimeConfig),
+    loadWarmManagedSkills(deps),
   ]);
   const tokenSource = process.platform === 'win32' ? 'settings' : 'descriptor';
   const oauthTokenVersion = claudeLongLivedTokenFileVersion(tokenSource, configDir) ?? null;
@@ -177,6 +202,7 @@ async function resolveWarmAccountFingerprint(accountId: string): Promise<string 
     binaryStatKey,
     configDir,
     oauthTokenVersion,
+    managedSkillsSignature: managed.signature,
     env,
   });
 }
@@ -227,26 +253,39 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
         if (ownerGeneration !== getActiveAppSession().generation) {
           throw new Error('The Claude warm slot owner changed.');
         }
-        const env = await buildWarmHostedClaudeEnv(accountId, configDir, currentDeps.runtimeConfig);
+        const [env, managed] = await Promise.all([
+          buildWarmHostedClaudeEnv(accountId, configDir, currentDeps.runtimeConfig),
+          loadWarmManagedSkills(currentDeps),
+        ]);
+        const preparedPlugins = managed.skills.length
+          ? await prepareManagedSkillPlugins(managed.skills)
+          : undefined;
         const parkingDir = path.join(warmSparesRoot(), slotId);
         await mkdir(parkingDir, { recursive: true, mode: 0o700 });
         signal.throwIfAborted();
-        return spawnClaudeHostedWarmSlot({
-          slotId,
-          accountId,
-          parkingDir,
-          binaryPath: bin,
-          env,
-          oauthTokenFile: claudeLongLivedTokenFile(configDir),
-          registerProcess: (pid) =>
-            currentDeps.registerLocalAgentProcess?.({
-              pid,
-              kind: 'claude',
-              role: 'control-plane-service',
-              sessionId: null,
-            }),
-          signal,
-        });
+        try {
+          return await spawnClaudeHostedWarmSlot({
+            slotId,
+            accountId,
+            parkingDir,
+            binaryPath: bin,
+            env,
+            ...(preparedPlugins?.roots.length ? { plugins: preparedPlugins.roots } : {}),
+            oauthTokenFile: claudeLongLivedTokenFile(configDir),
+            registerProcess: (pid) =>
+              currentDeps.registerLocalAgentProcess?.({
+                pid,
+                kind: 'claude',
+                role: 'control-plane-service',
+                sessionId: null,
+              }),
+            ...(preparedPlugins ? { onDispose: () => preparedPlugins.dispose() } : {}),
+            signal,
+          });
+        } catch (error) {
+          await preparedPlugins?.dispose().catch(() => undefined);
+          throw error;
+        }
       },
     });
   }
@@ -320,6 +359,7 @@ export function createDesktopClaudeHostedWarmPoolAdapter(
         binaryStatKey,
         configDir: request.configDir,
         oauthTokenVersion: request.oauthTokenVersion,
+        managedSkillsSignature: request.managedSkillsSignature ?? '',
         env: request.env,
       });
       return pool.claim({

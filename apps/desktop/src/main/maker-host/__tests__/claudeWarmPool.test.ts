@@ -96,6 +96,7 @@ function makeFakeSlot(
       isAlive: () => alive && !closed,
       bindDelegate: (next) => { binding = next; },
       unbindDelegate: () => { binding = null; },
+      async cleanResources() {},
       async closeAndClean() {
         closed = true;
         fake.closed = true;
@@ -352,7 +353,18 @@ describe('ClaudeHostedWarmPool', () => {
       oauthTokenVersion: 't2',
       env: { HTTPS_PROXY: 'http://127.0.0.1:7897' },
     });
+    const fp3 = computeClaudeHostedWarmFingerprint({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/claude',
+      binaryStatKey: '1:2:3',
+      configDir: '/home/.claude',
+      oauthTokenVersion: 't1',
+      managedSkillsSignature: 'sig-v1',
+      env: { HTTPS_PROXY: 'http://127.0.0.1:7897' },
+    });
     expect(fp1).not.toBe(fp2);
+    expect(fp1).not.toBe(fp3);
   });
 
   it('persists keepWarm only for anthropic accounts in subscription-accounts store normalization', () => {

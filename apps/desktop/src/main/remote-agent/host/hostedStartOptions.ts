@@ -99,6 +99,9 @@ export function hostedStartOptions(input: Omit<HostedStartInput, 'kind'>): Start
               ...(input.controllerManagedSkills.hostedManagedSkillDirs
                 ? { hostedManagedSkillDirs: [...input.controllerManagedSkills.hostedManagedSkillDirs] }
                 : {}),
+              ...(input.controllerManagedSkills.managedSkillsSignature
+                ? { managedSkillsSignature: input.controllerManagedSkills.managedSkillsSignature }
+                : {}),
             },
           }
         : {}),

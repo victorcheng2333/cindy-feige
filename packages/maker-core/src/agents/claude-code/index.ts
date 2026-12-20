@@ -4251,12 +4251,15 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (managedPlugins && querySignal.aborted) throw new Error('Claude session closed before skill plugins were loaded');
         activeQueryModelEnvGeneration = applyModelOutputEnv();
         const warmPool = this.deps.claudeHostedWarmPool;
+        const extraNonControllerPlugins = (managedPlugins?.roots.length ?? 0) > 0
+          || (opts.botRuntimeProfile?.skillPolicy.ownSkillPluginRoots?.length ?? 0) > 0
+          || (!opts.remoteHostId && (opts.hostSkills?.length ?? 0) > 0);
         const canTryHostedWarm = !!warmPool
           && !!hosted && !hosted.guest
           && !opts.remoteHostId && !reviewMode && !hardReadOnly
           && !isolatedBotProfile(opts.botRuntimeProfile) && !opts[LOCAL_AGENT_CLIENT]
           && !resumeSdkSid && !finalFork && !finalResumeAt
-          && botOwnSkillPluginRoots.length === 0
+          && !extraNonControllerPlugins
           && nativeCliAuth && !!binaryPath
           && process.env.XDT_CC_DEBUG_NET !== '1';
         let warmQuery: Query | undefined;
@@ -4275,10 +4278,17 @@ export class ClaudeCodeAgent extends BaseAgent {
             binaryPath,
             env: effectiveEnv,
             oauthTokenVersion: tokenVersion,
+            managedSkillsSignature: controllerManagedSkills?.managedSkillsSignature ?? '',
           }).catch((error) => ({
             hit: false as const,
             reason: error instanceof Error ? error.message : String(error),
           }));
+          if (!poolClaim.hit) {
+            log.info('claude-code: hosted warm slot miss', {
+              accountId: warmAccountId,
+              reason: poolClaim.reason,
+            });
+          }
           if (poolClaim.hit) {
             companionEnvironment?.assertCurrent?.();
             assertNativeRuntimeCurrent();

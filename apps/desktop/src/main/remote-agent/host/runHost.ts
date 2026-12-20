@@ -98,7 +98,7 @@ import { decideProviderGroupFailure, describeProviderGroupFailure, providerGroup
 import { poolFailuresAfterOutput } from '../../subscription-accounts/session.js';
 import { isAccountUsageLimitError } from '../../maker-ipc/usageLimitAutoResume';
 import { projectPathText } from '../executor/workspace';
-import { listManagedSkillFiles, managedSkillDigest } from '../managedSkillDigest';
+import { computeManagedSkillsSignature, listManagedSkillFiles, managedSkillDigest } from '../managedSkillDigest';
 import {
   MAX_ANCESTOR_LEVELS,
   PROJECT_INSTRUCTION_FILES,
@@ -211,7 +211,7 @@ export interface HostedStartInput {
   guest?: boolean;
   guestHome?: string;
   guestProvider?: { providerId: string; modelIds: string[]; routeToken: string };
-  controllerManagedSkills?: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[] };
+  controllerManagedSkills?: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[]; managedSkillsSignature?: string };
   onClaudeConfigDir?: (configDir: string) => void;
 }
 
@@ -1740,7 +1740,7 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
     hostSessionId: string,
     trust: RemoteAgentControllerTrust,
     kind: RemoteAgentEngineKind,
-  ): Promise<{ shadowDir: string; mirrorRoot: string; shortcutLayout: ExecServerShortcutLayout; sessionRoot: string; extraDirs: string[]; writableDirs: string[]; projectText(text: string): string; controllerManagedSkills?: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[] } }> {
+  ): Promise<{ shadowDir: string; mirrorRoot: string; shortcutLayout: ExecServerShortcutLayout; sessionRoot: string; extraDirs: string[]; writableDirs: string[]; projectText(text: string): string; controllerManagedSkills?: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[]; managedSkillsSignature?: string } }> {
     const sessionRoot = shadowSessionRoot(controller, hostSessionId);
     const instructionBytes = (data: Buffer, fileDir: string): Buffer => (
       trust === 'guest'
@@ -1918,9 +1918,10 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
       if (!allowed) continue;
       await writeNew(target, markdownBytes(projectBytes(Buffer.from(file.data, 'base64')), target));
     }
-    let controllerManagedSkills: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[] } | undefined;
+    let controllerManagedSkills: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[]; managedSkillsSignature?: string } | undefined;
     if (personal.managedSkills) {
       const pluginRoots = new Set<string>();
+      const signatureEntries: Array<[string, string]> = [];
       const hostedManagedSkillDirs = kind === 'acp'
         ? personal.managedSkills.map((skill) => skill.dir).filter(Boolean)
         : undefined;
@@ -1941,11 +1942,16 @@ export function createRemoteAgentHost(deps: RemoteAgentHostDeps) {
           await fsp.mkdir(path.join(root, 'skills'), { recursive: true });
           pluginRoots.add(root);
         }
-        await fsp.rename(from, path.join(shadowDir, ...layout.dir.split('/')));
+        const destination = path.join(shadowDir, ...layout.dir.split('/'));
+        await fsp.rename(from, destination);
+        const digest = skill.digest ?? (await managedSkillDigest(destination));
+        if (digest) signatureEntries.push([skill.command, digest]);
       }
+      const managedSkillsSignature = computeManagedSkillsSignature(signatureEntries);
       controllerManagedSkills = {
         claudePluginRoots: [...pluginRoots],
         ...(hostedManagedSkillDirs?.length ? { hostedManagedSkillDirs } : {}),
+        ...(managedSkillsSignature ? { managedSkillsSignature } : {}),
       };
     }
     if (personal.permissions) await mergeLocalPermissions(path.join(shadowDir, '.claude', 'settings.local.json'), Object.fromEntries(Object.entries(personal.permissions).map(([key, rules]) => [key, rules?.map(projectText)])));

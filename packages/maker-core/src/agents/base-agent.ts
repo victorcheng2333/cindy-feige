@@ -1231,7 +1231,11 @@ export interface DeviceHostedSession {
   guest?: boolean;
   guestHome?: string;
   guestProvider?: DeviceHostedGuestProvider;
-  controllerManagedSkills?: { claudePluginRoots: string[]; hostedManagedSkillDirs?: string[] };
+  controllerManagedSkills?: {
+    claudePluginRoots: string[];
+    hostedManagedSkillDirs?: string[];
+    managedSkillsSignature?: string;
+  };
   linkActivity?: () => DeviceHostedLinkActivity;
   onClaudeConfigDir?: (configDir: string) => void;
 }

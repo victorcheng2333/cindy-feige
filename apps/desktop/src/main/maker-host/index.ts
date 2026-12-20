@@ -1393,6 +1393,7 @@ export function getMaker(): Maker {
       getBinaryPath: () => requireBinary('claude-code'),
       runtimeConfig: claudeRuntimeConfig,
       logger: desktopMakerLogger,
+      getManagedSkills: listCindyManagedSkills,
       registerLocalAgentProcess: ({ pid, kind, role, sessionId }) =>
         registerAgentProcess(pid, kind, role, sessionId),
     });
