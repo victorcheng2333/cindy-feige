@@ -424,6 +424,22 @@
     return {...entry,interval:days,due:now+(days?days*86400000:600000),reviews:(entry.reviews||0)+1,updated:now};
   }
   function uuid(){if(globalThis.crypto.randomUUID)return globalThis.crypto.randomUUID();const bytes=globalThis.crypto.getRandomValues(new Uint8Array(16));bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;return Array.from(bytes,(v,i)=>([4,6,8,10].includes(i)?'-':'')+v.toString(16).padStart(2,'0')).join('');}
+  function chatSourceTitle(page){
+    if(!/^https?:\/\//i.test(page?.url||'')||globalThis.MyBrowserNetwork?.chatPageIssue(page.url)||typeof page.title!=='string')return '';
+    const clean=page.title.replace(/[\p{Cf}\u3164\uFFA0]/gu,'').replace(/(?:https?:\/\/|www\.)\S+/gi,' ').replace(/[\p{Cc}\s]+/gu,' ').trim();
+    if(/^(?:untitled|home|首页|无标题|未命名|新建标签页|新对话|new chat|new tab)$/i.test(clean))return '';
+    return clean.slice(0,80).replace(/[\uD800-\uDBFF]$/,'').trimEnd();
+  }
+  function chatPreview(first){
+    const text=first?.text||'';
+    const question=(globalThis.CindyQuotes?.promptPreviewLine(text,true)??text).replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
+    const topic=chatSourceTitle(first?.page);
+    const words=Array.from(question);
+    if(!topic||question.toLowerCase().includes(topic.toLowerCase()))return words.slice(0,40).join('').trimEnd();
+    const room=Math.max(18,37-Array.from(topic).length);
+    const action=words.length>room?words.slice(0,room-1).join('').trimEnd()+'…':question;
+    return Array.from([action,topic].filter(Boolean).join(' · ')).slice(0,40).join('').trimEnd();
+  }
   const chatPageKey=url=>{const s=String(url||''),i=s.indexOf('#');return i<0||!/^#([A-Za-z_%][\w\-.:%()~]*)?$/.test(s.slice(i))?s:s.slice(0,i);};
   function chatReadingIntent(value){
     if(typeof value!=='string'||value.length>280)return '';
@@ -517,7 +533,7 @@
     for(let i=first+1;i<items.length;i++)if(items[i].type==='text')return 0;
     return first;
   }
-  const api={chatPageKey,chatReadingIntent,chatCanRecap,answerMarker,chatModelRoute,chatUsage,chatQuota,workLeadSize,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
+  const api={chatSourceTitle,chatPreview,chatPageKey,chatReadingIntent,chatCanRecap,answerMarker,chatModelRoute,chatUsage,chatQuota,workLeadSize,imageMaxChars,maxImages,validImage,pickCaptionTrack,captionsMatchLanguage,textMatchesTarget,youtubeCaptionTrack,youtubeTranslationLanguage,backgroundSubtitleChunk,sameLanguage,learningTiming,progressTextMax,learningRequestTimeout,uuid,languages,commonLanguages,validTarget,languageName,validate,parseSubtitles,exportSubtitles,schedule,source,joinWords,youtubeSubtitles,subtitleWords,subtitleChunks,subtitleSegments,splitSubtitleChunk,cleanSubtitleText,subtitleTurns,alignSubtitleTurn,subtitleDocument,subtitleBuffer,pendingSubtitleChunks,subtitlePreparation};
   if(typeof module==='object'&&module.exports)module.exports=api;
   root.CindyLearning=api;
 })(globalThis);

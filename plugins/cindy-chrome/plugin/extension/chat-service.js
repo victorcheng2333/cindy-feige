@@ -438,7 +438,7 @@
     const allowances=new Map();
     function history(){
       return [...chats.values()].filter(kept).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
-        .map(c=>({id:c.id,title:c.title||c.site||c.url,chatTitle:c.chatTitle,site:c.site,updated:c.updated,count:c.messages.length,preview:str(c.messages.find(m=>m.role==='user')?.text||c.title||c.site,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
+        .map(c=>({id:c.id,title:c.title||c.site||c.url,chatTitle:c.chatTitle,site:c.site,updated:c.updated,count:c.messages.length,preview:globalThis.CindyLearning.chatPreview(c.messages.find(m=>m.role==='user'))||str(c.title||c.site,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
     }
     function historyChanged(){
       let items;

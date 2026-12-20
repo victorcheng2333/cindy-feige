@@ -1507,7 +1507,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const topBar=d().querySelector('header.bar');
     check('the toolbar reserves its text for the conversation, including when a page is attached',
       !$('conversation-title').hidden&&$('conversation-title').textContent===d().title&&
-      !topBar.querySelector('.bar-context,img')&&!topBar.textContent.includes(tabs[1].title),topBar.innerText);
+      !topBar.querySelector('.bar-context,img')&&d().title==='总结这个网页 · Page A',topBar.innerText);
     const contextTrigger=d().querySelector('.session-context');
     contextTrigger.click();
     check('the context details identify the attached page while the answer is running',

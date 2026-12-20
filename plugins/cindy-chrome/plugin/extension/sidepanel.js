@@ -2156,10 +2156,10 @@
     view.querySelector('.history-search').hidden=false;
     if(historyScope==='site'&&site)items=items.filter(item=>(item.site||'').toLowerCase()===site.toLowerCase());
     const q=historyQuery.trim().toLowerCase();
-    // A chat is named by what was asked in it: the question the search found, or else the first one.
     const askedIn=item=>(Array.isArray(item.asked)&&item.asked.length?item.asked:[item.preview]).filter(v=>typeof v==='string'&&v);
-    const named=item=>(q&&askedIn(item).find(v=>v.toLowerCase().includes(q)))||item.chatTitle||item.preview||askedIn(item)[0]||item.title;
-    if(q)items=items.filter(item=>[item.title,item.chatTitle,item.site,...askedIn(item)].some(v=>typeof v==='string'&&v.toLowerCase().includes(q)));
+    const matches=value=>typeof value==='string'&&value.toLowerCase().includes(q);
+    const named=item=>(q&&[item.chatTitle,item.preview,...askedIn(item)].find(matches))||item.chatTitle||item.preview||askedIn(item)[0]||item.title;
+    if(q)items=items.filter(item=>[item.title,item.chatTitle,item.preview,item.site,...askedIn(item)].some(matches));
     if(!items.length){body.append(el('p','history-empty',!q&&historyScope==='site'?copy.historyNoSiteMatch.replace('{{site}}',site):copy.noChatMatch));return;}
     const list=el('div','history-list');
     const startOfToday=new Date().setHours(0,0,0,0),dayOf=at=>at>=startOfToday?copy.today:at>=startOfToday-864e5?copy.yesterday:copy.earlier;

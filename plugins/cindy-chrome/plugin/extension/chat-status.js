@@ -261,8 +261,7 @@
       stats.hidden=!started;title.hidden=!started||!visible;
       if(!started){clearTimeout(pulse);state=null;document.title=t.newChat;title.textContent='';return;}
       const first=chat.messages.find(m=>m.role==='user');
-      const firstWords=globalThis.CindyQuotes.promptPreviewLine(first?.text||'',true).replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
-      const subject=chat.chatTitle||Array.from(firstWords).slice(0,40).join('')||chat.title||t.newChat;
+      const subject=chat.chatTitle||globalThis.CindyLearning.chatPreview(first)||chat.title||t.newChat;
       if(title.textContent!==subject){title.textContent=subject;title.title=subject;document.title=subject;}
       const total=chat.messages.filter(m=>m.role==='user').length;
       const info=chat.usage;

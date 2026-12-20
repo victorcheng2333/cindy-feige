@@ -15,6 +15,20 @@ describe('plugin task quotes', () => {
     expect(handler).toHaveBeenLastCalledWith('p', { ...send, quotesEncoded: true });
   });
 
+  it('only accepts a bounded source title on send and advertises support', async () => {
+    const handler = vi.fn(async () => ({ runId: 'r' }));
+    const deps = { getGhost: () => ghost, handler, isCurrent: () => true };
+    expect(await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'capabilities' }, deps))
+      .toMatchObject({ ok: true, data: { sourceTitle: true } });
+    const request = { ...send, sourceTitle: 'x'.repeat(80) };
+    await handlePluginTaskRequest('p', request, deps);
+    expect(handler).toHaveBeenCalledWith('p', request);
+    for (const sourceTitle of [' ', null, 3, {}, 'x'.repeat(81)]) {
+      expect(validPluginTaskRequest({ ...send, sourceTitle })).toBe(false);
+    }
+    expect(validPluginTaskRequest({ type: 'tasks-request', kind: 'create', requestKey: 'c', title: 't', sourceTitle: 'x' })).toBe(false);
+  });
+
   it('accepts only a true flag on tasks.send', () => {
     expect(validPluginTaskRequest({ ...send, quotesEncoded: true })).toBe(true);
     expect(validPluginTaskRequest(send)).toBe(true);

@@ -1179,6 +1179,23 @@ it('persists automatic naming intent and dispatches separate context without dup
     .rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
 });
 
+it('names a plugin task from its source and question before long quotes without changing dispatch', async () => {
+  const f = fixture();
+  const schedule = vi.fn();
+  f.deps.scheduleAutoTitle = schedule;
+  const task = await f.service.create('p', { requestKey: 'page', autoTitle: true });
+  const quote = 'excerpts '.repeat(50).trim();
+  const text = `> <!-- cindy-composer-quote -->\n> ${quote}\n\n总结一下`;
+  const request = { taskId: task.taskId, expectedRevision: task.revision, requestKey: 'send', text,
+    sourceTitle: '周末书店\n预算', context: 'Private page contents', quotesEncoded: true as const };
+  const run = await f.service.send('p', request);
+  expect(f.deps.dispatch).toHaveBeenCalledExactlyOnceWith('p', task.taskId, run.inputMessageId, text, [], request.context, undefined, [], undefined, { quotesEncoded: true });
+  expect(schedule).toHaveBeenCalledExactlyOnceWith('p', task.taskId, `> 周末书店 预算\n总结一下\n${quote}`, '总结一下 · 周末书店 预算');
+  expect(await f.service.send('p', request)).toEqual(run);
+  await expect(f.service.send('p', { ...request, sourceTitle: '其他页面' })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+  expect(schedule).toHaveBeenCalledOnce();
+});
+
 it('keeps relay-free send receipts replayable and binds a relay to its request key', async () => {
   const f = fixture(), task = await f.create();
   const request = { taskId: task.taskId, expectedRevision: task.revision, requestKey: 'send',

@@ -1201,6 +1201,52 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   console.log('40 ok a title watermark is left out');
 }
 
+{
+  const {createLearningService}=await import(P+'/learning-service.js');
+  const exercise=async supported=>{
+    const h=fakeHost({runMs:1}),st=mkStore(),sent=[];
+    const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),autoTitle:true,messageContext:true,messageQuotes:true,...(supported?{sourceTitle:true}:{})}),
+      send:async a=>{sent.push(a);return h.tasks.send(a);}};
+    const model=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
+    const service=createLearningService({model,core:globalThis.CindyLearning,library:async()=>({ok:true})});
+    const ask=async(id,title,page=true)=>{
+      const result=await service.handle(id,{op:'conversation',scenario:'webpage-chat',instruction:'总结一下',text:'正文',source:{url:'https://example.org/?private=1',title},context:JSON.stringify({v:2,page})});
+      assert.ok(result.ok,JSON.stringify(result));
+      return sent.at(-1);
+    };
+    const client='00000000-0000-4000-8000-000000000001';
+    const first=await ask(client,'\u2063周末书店\n  预算 https://example.org/?private=1');
+    if(supported)assert.equal(first.text,'总结一下');
+    else{
+      assert.equal(first.quotesEncoded,true);
+      assert.ok(globalThis.CindyQuotes.isPluginQuotedMessage(first.text));
+      const segments=globalThis.CindyQuotes.parseChatQuoteSegments(first.text);
+      assert.equal(globalThis.CindyQuotes.joinChatQuoteTextSegments(segments),'总结一下');
+      assert.match(segments[0].quote.text,/周末书店 预算$/);
+      assert.doesNotMatch(first.text,/private|正文/);
+    }
+    assert.equal(first.sourceTitle,supported?'周末书店 预算':undefined);
+    assert.match(first.context,/正文/);
+    const next=await ask(client,'新页面');
+    assert.equal(next.sourceTitle,undefined);
+    assert.equal(next.text,'总结一下');
+    const detached=await ask('00000000-0000-4000-8000-000000000002','未附加的页面',false);
+    assert.equal(detached.sourceTitle,undefined);
+    assert.equal(detached.text,'总结一下');
+    const quotes=Array.from({length:8},(_,i)=>'用户选段 '+i);
+    const full=await model({scope:'eight',purpose:'webpage-chat',source:{title:'书店',url:'https://example.org/'},page:'正文',question:'总结一下',prompt:'问题和引用',quotes});
+    assert.ok(full.ok);
+    assert.equal(sent.at(-1).text,globalThis.CindyQuotes.encodePluginQuotedMessage(quotes,'总结一下'));
+    assert.equal(sent.at(-1).sourceTitle,supported?'书店':undefined);
+  };
+  await exercise(true);
+  await exercise(false);
+  const source=title=>globalThis.CindyLearning.chatSourceTitle({url:'https://example.org/',title});
+  assert.equal(source('x'.repeat(79)+'😃'),'x'.repeat(79));
+  assert.equal(source('https://example.org/?private=1'),'');
+  console.log('page naming keeps the source separate from the first question');
+}
+
 // 41. the plugin says which extension version it ships, so a developer build can pick up an update
 {
   const {createLearningService}=await import(P+'/learning-service.js');

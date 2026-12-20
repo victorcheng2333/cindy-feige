@@ -506,13 +506,13 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   function fitted(snapshot){
     const size=()=>new TextEncoder().encode(JSON.stringify(snapshot)).length;
     for(const {pending:p} of Object.values(snapshot.entries))if(p?.runId||p?.recap){
-      delete p.text;delete p.context;
+      delete p.text;delete p.context;delete p.sourceTitle;
       if(!p.runId)p.textDropped=true;
     }
     if(size()<=STATE_BUDGET)return snapshot;
     const rank=key=>{const i=snapshot.recent.indexOf(key);return i<0?Infinity:i;};
     const oldest=Object.keys(snapshot.entries).sort((a,b)=>rank(b)-rank(a));
-    for(const key of oldest){const p=snapshot.entries[key].pending;if(p&&!p.runId&&p.text){delete p.text;delete p.context;p.textDropped=true;if(size()<=STATE_BUDGET)return snapshot;}}
+    for(const key of oldest){const p=snapshot.entries[key].pending;if(p&&!p.runId&&p.text){delete p.text;delete p.context;delete p.sourceTitle;p.textDropped=true;if(size()<=STATE_BUDGET)return snapshot;}}
     for(const key of oldest){
       const e=snapshot.entries[key];
       if(!pageChatKey(key)||e.pending||e.warm)continue;
@@ -895,7 +895,7 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     if(pending.image&&!pictures){delete entry.pending;await persist();fail('SCREENSHOT_LOST');}
     // Its text was too big to save, and the plugin restarted before Cindy took it.
     if(!nonempty(pending.text)){delete entry.pending;await persist();fail('QUESTION_LOST');}
-    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pending.quotesEncoded?{quotesEncoded:true}:{}),...(pictures?{attachments:pictures}:{})});}
+    try{run=await tasks.send({taskId:entry.taskId,requestKey:pending.key,expectedRevision:pending.revision,text:pending.text,...(pending.context?{context:pending.context}:{}),...(pending.quotesEncoded?{quotesEncoded:true}:{}),...(pending.sourceTitle?{sourceTitle:pending.sourceTitle}:{}),...(pictures?{attachments:pictures}:{})});}
     catch(e){if(['REVISION_CONFLICT','IDEMPOTENCY_CONFLICT','TASK_PERMISSION_EXCEEDED','PERMISSION_DENIED','PROJECT_MISMATCH','PROJECT_UNAVAILABLE'].includes(e.code)){pendingImages.delete(pending.key);delete entry.pending;await persist();}throw e;}
     pendingImages.delete(pending.key);
     ownedRun(entry,run);entry.pending={...pending,runId:run.runId};remember(entry,run,pending.text);await persist();return run;
@@ -1195,11 +1195,18 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
           const asContext=pageChat&&caps.messageContext===true&&typeof args.question==='string'&&args.question.trim();
           // The question's quotes, written the way the app writes them, where Cindy shows them as quotes too
           // (messageQuotes); an older Cindy gets the question as typed, its quotes only in the context.
-          const quoted=asContext&&caps.messageQuotes===true&&globalThis.CindyQuotes&&Array.isArray(args.quotes)&&args.quotes.length?globalThis.CindyQuotes.encodePluginQuotedMessage(args.quotes,args.question):'';
+          const topic=asContext&&caps.autoTitle===true&&!entry.turns&&!args.recapFor&&args.page
+            ?globalThis.CindyLearning.chatSourceTitle(args.source):'';
+          const sourceTitle=caps.sourceTitle===true?topic:'';
+          const quotes=Array.isArray(args.quotes)?args.quotes:[];
+          const withTopic=topic&&!sourceTitle&&quotes.length<8&&!quotes.includes(topic)
+            ?[(zh()?'网页标题：':'Page title: ')+topic,...quotes]:quotes;
+          const quoted=asContext&&caps.messageQuotes===true&&globalThis.CindyQuotes&&withTopic.length
+            ?globalThis.CindyQuotes.encodePluginQuotedMessage(withTopic,args.question):'';
           const pictures=pageChat&&caps.messageAttachments?picturesOf(args,Number.isInteger(caps.messageAttachments.maxCount)&&caps.messageAttachments.maxCount>0?caps.messageAttachments.maxCount:4):[];
           const key=crypto.randomUUID(),withImage=pictures.length>0;
           if(withImage)pendingImages.set(key,pictures);
-          entry.pending={key,...(recapContext?{recap:true}:{}),...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{}),
+          entry.pending={key,...(recapContext?{recap:true}:{}),...(withImage?{image:true}:{}),text:quoted||(asContext?args.question.trim():chosen.text),...(quoted?{quotesEncoded:true}:{}),...(asContext?{context:chosen.text}:{}),...(sourceTitle?{sourceTitle}:{}),revision:task.revision,identity,scope,url,...(rules?{rules:chosen.full?'full':'reminder'}:{}),
             ...(pageChat&&requestIdOf(args.requestId)?{requestId:args.requestId,chat:{routeKey,...(args.pageEvidence&&(!followUp||args.summaryOnly)?{pageEvidence:true}:{}),...(pageDigest?{page:pageDigest}:{}),...(leased?{lease:{...(lentTab?{tabId:lentTab}:{}),url:leases.get(entry.taskId)?.url||'',sites:leases.get(entry.taskId)?.sites||[]}}:{})}}:{})};
           entry.sends=(entry.sends||0)+1;delete entry.warm;
           await persist();

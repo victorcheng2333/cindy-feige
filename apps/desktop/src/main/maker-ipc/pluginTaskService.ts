@@ -12,7 +12,7 @@ import { configurePluginChat } from './pluginChatSettings.js';
 import type { PluginPageTaskView, PluginTaskRequest, PluginImProjectOverride, PluginTaskMessageRelay, PluginTaskPermissionMode, PluginTaskRoute, PluginTaskRun, PluginTaskView, PluginTeamPlan } from '../../shared/pluginTasks.js';
 import { isPluginTaskPermissionMode, isPluginTeamPlanWithinBudget, PLUGIN_TASK_FOLLOW_UP_MS, PLUGIN_TASK_RECEIPT_MAX_JSON_CHARS, PLUGIN_TASK_RUN_PREVIEW_MAX_CHARS } from '../../shared/pluginTasks.js';
 import { stripInternalWebCitations } from '@cindy/maker-shared/internal-citation';
-import { stripChatQuoteMarkerLines } from '@cindy/maker-shared/chat-quotes';
+import { pluginTitleInput } from './pluginTaskTitleCore.js';
 import { readMessageSourcePluginRelay } from '@cindy/maker-shared/message-source';
 import type { PluginMessageAttachment } from '../../shared/pluginAttachments.js';
 import { withParsedPluginMessageAttachments, type PluginMessageItem } from '../cindy-media/pluginMessageAttachmentsCore.js';
@@ -1088,7 +1088,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
       }),
     send: async (
       pluginId: string,
-      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; context?: string; attachments?: PluginMessageAttachment[]; contextAttachments?: PluginMessageAttachment[]; invocationId?: string; relay?: PluginTaskMessageRelay; followUps?: true; quotesEncoded?: true; lane?: PluginImTaskRoute },
+      request: { taskId: string; requestKey: string; expectedRevision: number; text: string; context?: string; attachments?: PluginMessageAttachment[]; contextAttachments?: PluginMessageAttachment[]; invocationId?: string; relay?: PluginTaskMessageRelay; followUps?: true; quotesEncoded?: true; sourceTitle?: string; lane?: PluginImTaskRoute },
     ): Promise<PluginTaskRun> => completeOperation(async () => {
       const captured = request.lane && await captureImAdmission(pluginId, request.lane, request.taskId);
       if (captured && !captured.admission.restricted && !isPairedPluginImSender(captured.lane, request.relay))
@@ -1111,6 +1111,7 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
         if (imAdmission) contentIdentity.push({ imAdmission });
         if (contextItems.length) contentIdentity.push({ contextAttachments: contextItems.map(({ hash, name }) => [hash, name]) });
         if (request.followUps === true) contentIdentity.push({ followUps: true });
+        if (request.sourceTitle) contentIdentity.push({ sourceTitle: request.sourceTitle });
         if (request.quotesEncoded === true) contentIdentity.push({ quotesEncoded: true });
         const fingerprint = hash(request.invocationId === undefined ? contentIdentity : [...contentIdentity, request.invocationId]);
         const previous = replay(
@@ -1218,9 +1219,10 @@ export function createPluginTaskService(deps: PluginTaskServiceDeps) {
             try { deps.acceptInvocation?.(pluginId, prepared.run.invocationId); } catch { }
           }
           if (prepared.autoTitle && request.text) {
-            const titleText = request.quotesEncoded === true ? stripChatQuoteMarkerLines(request.text) : request.text;
-            try { deps.scheduleAutoTitle?.(pluginId, prepared.run.taskId, titleText, titleText); }
-            catch { }
+            try {
+              const { seed, placeholder } = pluginTitleInput(request.text, request.quotesEncoded === true, request.sourceTitle);
+              deps.scheduleAutoTitle?.(pluginId, prepared.run.taskId, seed, placeholder);
+            } catch { }
           }
         }
       } catch {

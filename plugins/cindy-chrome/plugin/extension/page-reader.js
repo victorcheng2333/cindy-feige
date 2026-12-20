@@ -287,5 +287,12 @@ globalThis.CindyReadChatPage=function readChatPage(budget,brief=false,locale='en
   let res=summary||(primary?read(primary):{text:'',truncated:false});
   if(!summary&&res.text.length<200&&document.body&&primary!==document.body){const whole=read(document.body);if(whole.text.length>res.text.length)res=whole;}
   let unseen=0;for(const node of document.querySelectorAll('canvas,iframe,svg,embed,object')){if(unseen>=50)break;const box=node.getBoundingClientRect();if(box.width>=120&&box.height>=80&&!node.closest('[aria-hidden="true"],[hidden]'))unseen++;}
-  return {...res,source:{url:location.href,title:document.title.slice(0,500)},...(unseen?{unseen}:{}),...(document.contentType==='application/pdf'?{pdf:true}:{})};
+  let title=document.title.slice(0,500);
+  if(/^(?:untitled|home|首页|无标题|未命名|新建标签页|https?:\/\/\S+)?$/i.test(clean(title.replace(/\p{Cf}/gu,'')))){
+    for(const selector of ['meta[property="og:title"]','meta[name="description" i]','meta[property="og:description"]']){
+      const value=clean(document.querySelector(selector)?.content?.slice(0,500));
+      if(value){title=value;break;}
+    }
+  }
+  return {...res,source:{url:location.href,title},...(unseen?{unseen}:{}),...(document.contentType==='application/pdf'?{pdf:true}:{})};
 };
