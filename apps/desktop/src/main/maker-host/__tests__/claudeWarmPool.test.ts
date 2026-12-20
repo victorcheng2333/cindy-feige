@@ -14,6 +14,7 @@ import {
   CLAUDE_WARM_DEFAULT_MAX_SLOTS,
   ClaudeHostedWarmPool,
 } from '../claude-warm-pool.js';
+import { normalizeWarmClaudeAccountId } from '../claude-warm-host.js';
 
 interface FakeSlot {
   instance: ClaudeHostedWarmSlotInstance;
@@ -387,5 +388,9 @@ describe('ClaudeHostedWarmPool', () => {
     });
     expect(normalized.pools.anthropic?.accounts[0]?.keepWarm).toBe(true);
     expect(normalized.pools.openai?.accounts[0]?.keepWarm).toBeUndefined();
+    expect(normalizeWarmClaudeAccountId('7c34a2f2b486:anthropic:default')).toBe('default');
+    expect(normalizeWarmClaudeAccountId('7c34a2f2b486:anthropic:cindy-7c34a2f2b486-87ab4575-f821-461e-b508-23d1baade378'))
+      .toBe('cindy-7c34a2f2b486-87ab4575-f821-461e-b508-23d1baade378');
+    expect(normalizeWarmClaudeAccountId('default')).toBe('default');
   });
 });

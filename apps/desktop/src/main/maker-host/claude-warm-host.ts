@@ -344,17 +344,25 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
   return warmPool;
 }
 
+const SCOPED_CLAUDE_ACCOUNT_ID = /^[a-f0-9]{12}:anthropic:(.+)$/;
+
+export function normalizeWarmClaudeAccountId(rawAccountId: string): string {
+  const match = SCOPED_CLAUDE_ACCOUNT_ID.exec(rawAccountId);
+  return match ? match[1] : rawAccountId;
+}
+
 export function createDesktopClaudeHostedWarmPoolAdapter(
   deps: DesktopClaudeWarmHostDeps,
 ): ClaudeHostedWarmPoolAdapter {
   const pool = ensureWarmPool(deps);
   return {
     async claim(request) {
+      const accountId = normalizeWarmClaudeAccountId(request.accountId);
       const ownerGeneration = getActiveAppSession().generation;
       const binaryStatKey = await computeBinaryStatKey(request.binaryPath);
       const fingerprint = computeClaudeHostedWarmFingerprint({
         ownerGeneration,
-        accountId: request.accountId,
+        accountId,
         binaryPath: request.binaryPath,
         binaryStatKey,
         configDir: request.configDir,
@@ -363,13 +371,13 @@ export function createDesktopClaudeHostedWarmPoolAdapter(
         env: request.env,
       });
       return pool.claim({
-        accountId: request.accountId,
+        accountId,
         fingerprint,
         ownerGeneration,
       });
     },
     noteSessionCommitted(accountId) {
-      pool.noteSessionCommitted(accountId);
+      pool.noteSessionCommitted(normalizeWarmClaudeAccountId(accountId));
     },
   };
 }
