@@ -353,11 +353,20 @@ export function startAgyAcpProcess(
   cwd: string,
   stateDir: string,
   env: NodeJS.ProcessEnv,
-  options?: { agent?: string; readOnlyDirs?: readonly string[]; useG1Credits?: boolean },
+  options?: {
+    agent?: string;
+    readOnlyDirs?: readonly string[];
+    useG1Credits?: boolean;
+    processPerSession?: boolean;
+  },
 ) {
+  const processPerSession = options?.processPerSession !== false;
   const child = spawn(binary, [
     '--settings', buildAgySettingsJson({ readOnlyDirs: options?.readOnlyDirs, useG1Credits: options?.useG1Credits }),
-    'acp', '--process-per-session', '--disable-telemetry', `--gemini_dir=${stateDir}`,
+    'acp',
+    ...(processPerSession ? ['--process-per-session'] : []),
+    '--disable-telemetry',
+    `--gemini_dir=${stateDir}`,
     `--log-file=${path.join(stateDir, 'acp.log')}`,
     ...(options?.agent ? ['--agent', options.agent] : []),
   ], { cwd, env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, detached: true });
@@ -470,6 +479,8 @@ export function startAgyAcpProcess(
   });
   return { transport, whenStopped, stopped: () => stopped, hasForeignProcesses };
 }
+
+export type AgyAcpProcessHandle = ReturnType<typeof startAgyAcpProcess>;
 
 
 export function agyClientInfo(version?: string): { name: string; title: string; version: string } {

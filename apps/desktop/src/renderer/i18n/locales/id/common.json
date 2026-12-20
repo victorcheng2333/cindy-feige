@@ -28229,6 +28229,13 @@
       "provenance": "Diperkirakan secara lokal dari {{samples}} perubahan kuota (total {{delta}}%) memakai harga referensi API publik. Jumlah token aktual bergantung pada model dan rasio cache.",
       "provenanceCache": "Diperkirakan secara lokal dari {{samples}} perubahan kuota (total {{delta}}%, cache read {{cache}}%) memakai harga referensi API publik. Jumlah token aktual bergantung pada model dan rasio cache.",
       "warmingDetail": "Estimasi tampil setelah {{target}}% penggunaan kuota lokal kumulatif teramati di komputer ini."
+    },
+    "keepWarm": {
+      "tag": "Siaga",
+      "enable": "Tetap siaga agar mulai lebih cepat",
+      "disable": "Matikan mode siaga",
+      "hint": "Menjaga hingga {{max}} akun tetap siap di latar belakang agar tugas baru mulai lebih cepat.",
+      "tooMany": "Maksimal {{max}} akun Agy dapat tetap siaga bersamaan. Matikan salah satu akun terlebih dahulu."
     }
   },
   "sessionNotify": {

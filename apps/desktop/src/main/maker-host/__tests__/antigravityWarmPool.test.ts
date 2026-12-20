@@ -1,0 +1,323 @@
+import { mkdtemp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgyAcpProcessHandle, PreinitializedAcpConnection } from '@cindy/maker-core';
+import {
+  antigravityStateDir,
+  antigravityWarmSlotDir,
+  bindAntigravityWarmStateDir,
+  removeAntigravityTaskState,
+  retainAntigravityTaskState,
+  sweepOrphanedWarmStateDirs,
+  unbindAntigravityWarmStateDir,
+} from '../antigravity-state.js';
+import {
+  AntigravityWarmPool,
+  computeAgyWarmFingerprint,
+  type AgyWarmProcessInstance,
+} from '../antigravity-warm-pool.js';
+
+function createFakeWarmInstance(
+  slotId: string,
+  options?: {
+    probeResult?: boolean;
+    stopped?: boolean;
+  },
+) {
+  let isStopped = options?.stopped === true;
+  let resolveStopped!: () => void;
+  const whenStopped = new Promise<void>(resolve => {
+    resolveStopped = resolve;
+  });
+  const closeAndClean = vi.fn(async () => {
+    if (!isStopped) {
+      isStopped = true;
+      resolveStopped();
+    }
+  });
+  const probe = vi.fn(async () => !isStopped && (options?.probeResult ?? true));
+  const endpoint = {
+    transport: {
+      write: vi.fn(),
+      onLine: vi.fn(() => () => {}),
+      onClose: vi.fn(() => () => {}),
+      close: vi.fn(async () => {
+        if (!isStopped) {
+          isStopped = true;
+          resolveStopped();
+        }
+      }),
+    },
+    whenStopped,
+    stopped: () => isStopped,
+    hasForeignProcesses: vi.fn(async () => false),
+  } as unknown as AgyAcpProcessHandle;
+  const preinitialized = {
+    close: vi.fn(async () => {}),
+  } as unknown as PreinitializedAcpConnection;
+  const instance: AgyWarmProcessInstance = {
+    slotId,
+    stateDir: `/tmp/warm/${slotId}`,
+    endpoint,
+    preinitialized,
+    logCursor: { frontLogBytes: 0, workerLogs: new Set() },
+    probe,
+    closeAndClean,
+  };
+  return {
+    instance,
+    closeAndClean,
+    probe,
+    triggerExit() {
+      if (!isStopped) {
+        isStopped = true;
+        resolveStopped();
+      }
+    },
+  };
+}
+
+describe('antigravity warm state pointer files', () => {
+  const roots: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+  });
+
+  it('resolves warm pointer transparently and deletes both pointer and warm target on task removal', async () => {
+    const ownerRoot = await mkdtemp(path.join(os.tmpdir(), 'agy-warm-state-'));
+    roots.push(ownerRoot);
+    const slotId = '11111111-2222-3333-4444-555555555555';
+    const warmDir = antigravityWarmSlotDir(slotId, ownerRoot);
+    await mkdir(warmDir, { recursive: true });
+    await writeFile(path.join(warmDir, 'cindy-acp-session-id'), 'native-1');
+
+    const beforeBind = antigravityStateDir('sess-1', '/repo/a', ownerRoot);
+    expect(beforeBind).not.toBe(warmDir);
+
+    const bound = await bindAntigravityWarmStateDir('sess-1', '/repo/a', slotId, ownerRoot);
+    expect(bound).toBe(warmDir);
+    expect(antigravityStateDir('sess-1', '/repo/a', ownerRoot)).toBe(warmDir);
+
+    const release = retainAntigravityTaskState('sess-1', ownerRoot);
+    const removing = removeAntigravityTaskState('sess-1', null, ownerRoot);
+    await expect(stat(warmDir)).resolves.toBeDefined();
+    release();
+    await removing;
+
+    await expect(stat(warmDir)).rejects.toThrow();
+    expect(antigravityStateDir('sess-1', '/repo/a', ownerRoot)).toBe(beforeBind);
+  });
+
+  it('unbinds a warm pointer cleanly and sweeps only unreferenced orphaned warm directories', async () => {
+    const ownerRoot = await mkdtemp(path.join(os.tmpdir(), 'agy-warm-sweep-'));
+    roots.push(ownerRoot);
+    const referencedSlot = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const activeSlot = '12345678-1234-1234-1234-1234567890ab';
+    const orphanSlot = '99999999-8888-7777-6666-555555555555';
+    const unboundSlot = '77777777-6666-5555-4444-333333333333';
+
+    for (const id of [referencedSlot, activeSlot, orphanSlot, unboundSlot]) {
+      await mkdir(antigravityWarmSlotDir(id, ownerRoot), { recursive: true });
+    }
+    await bindAntigravityWarmStateDir('sess-keep', '/repo/k', referencedSlot, ownerRoot);
+    await bindAntigravityWarmStateDir('sess-unbind', '/repo/u', unboundSlot, ownerRoot);
+    await unbindAntigravityWarmStateDir('sess-unbind', '/repo/u', ownerRoot);
+
+    await expect(stat(antigravityWarmSlotDir(unboundSlot, ownerRoot))).rejects.toThrow();
+
+    const removed = await sweepOrphanedWarmStateDirs(new Set([activeSlot]), ownerRoot);
+    expect(removed).toBe(1);
+    await expect(stat(antigravityWarmSlotDir(referencedSlot, ownerRoot))).resolves.toBeDefined();
+    await expect(stat(antigravityWarmSlotDir(activeSlot, ownerRoot))).resolves.toBeDefined();
+    await expect(stat(antigravityWarmSlotDir(orphanSlot, ownerRoot))).rejects.toThrow();
+  });
+});
+
+describe('AntigravityWarmPool', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hands a ready slot to only one concurrent claimant and enforces maxSlots cap', async () => {
+    const spawned: ReturnType<typeof createFakeWarmInstance>[] = [];
+    const pool = new AntigravityWarmPool({
+      maxSlots: 2,
+      replenishDelayMs: 60_000,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async accountId => `fp:${accountId}`,
+      spawnWarmSlot: async ({ slotId }) => {
+        const fake = createFakeWarmInstance(slotId);
+        spawned.push(fake);
+        return fake.instance;
+      },
+    });
+
+    pool.syncDesiredAccounts(['default', 'acc-2', 'acc-3']);
+    await vi.waitFor(() => expect(pool.snapshot().filter(item => item.state === 'ready')).toHaveLength(2));
+    expect(pool.snapshot().map(item => item.accountId).sort()).toEqual(['acc-2', 'default']);
+
+    const [first, second] = await Promise.all([
+      pool.claim({ accountId: 'default', fingerprint: 'fp:default', ownerGeneration: 1 }),
+      pool.claim({ accountId: 'default', fingerprint: 'fp:default', ownerGeneration: 1 }),
+    ]);
+
+    expect([first.hit, second.hit].filter(Boolean)).toHaveLength(1);
+    const miss = first.hit ? second : first;
+    expect(miss).toEqual({ hit: false, reason: 'miss' });
+
+    await pool.dispose();
+  });
+
+  it('lets a claimant join an in-flight warmup and rejects mismatched fingerprints', async () => {
+    let releaseSpawn!: () => void;
+    const spawnGate = new Promise<void>(resolve => { releaseSpawn = resolve; });
+    const fakeRef: { current?: ReturnType<typeof createFakeWarmInstance> } = {};
+    const pool = new AntigravityWarmPool({
+      replenishDelayMs: 60_000,
+      claimWarmingBudgetMs: 2_000,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:v1',
+      spawnWarmSlot: async ({ slotId }) => {
+        await spawnGate;
+        const fake = createFakeWarmInstance(slotId);
+        fakeRef.current = fake;
+        return fake.instance;
+      },
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.waitFor(() => expect(pool.snapshot()).toHaveLength(1));
+    expect(pool.snapshot()[0]?.state).toBe('warming');
+
+    const pendingClaim = pool.claim({ accountId: 'default', fingerprint: 'fp:v1', ownerGeneration: 1 });
+    const mismatchClaim = await pool.claim({ accountId: 'default', fingerprint: 'fp:v2', ownerGeneration: 1 });
+    expect(mismatchClaim).toEqual({ hit: false, reason: 'fingerprint-mismatch' });
+
+    releaseSpawn();
+    const pendingResult = await pendingClaim;
+    expect(pendingResult.hit).toBe(false);
+    expect(fakeRef.current?.closeAndClean).toHaveBeenCalled();
+
+    await pool.dispose();
+  });
+
+  it('joins warming slot successfully when fingerprint stays valid', async () => {
+    let releaseSpawn!: () => void;
+    const spawnGate = new Promise<void>(resolve => { releaseSpawn = resolve; });
+    const pool = new AntigravityWarmPool({
+      replenishDelayMs: 60_000,
+      claimWarmingBudgetMs: 2_000,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:v1',
+      spawnWarmSlot: async ({ slotId }) => {
+        await spawnGate;
+        return createFakeWarmInstance(slotId).instance;
+      },
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.waitFor(() => expect(pool.snapshot()[0]?.state).toBe('warming'));
+
+    const joining = pool.claim({ accountId: 'default', fingerprint: 'fp:v1', ownerGeneration: 1 });
+    releaseSpawn();
+    const result = await joining;
+    expect(result.hit).toBe(true);
+    if (result.hit) {
+      expect(result.reason).toBe('warming-joined');
+    }
+    await pool.dispose();
+  });
+
+  it('halts immediately on terminal auth failure and resumes after task success', async () => {
+    vi.useFakeTimers();
+    let shouldFail = true;
+    const spawnWarmSlot = vi.fn(async ({ slotId }: { slotId: string }) => {
+      if (shouldFail) {
+        throw Object.assign(new Error('Authentication required'), { reason: 'acp-auth-required' });
+      }
+      return createFakeWarmInstance(slotId).instance;
+    });
+    const pool = new AntigravityWarmPool({
+      replenishDelayMs: 10,
+      retryBackoffMs: [10, 20, 30],
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot,
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(1);
+
+    shouldFail = false;
+    pool.noteTaskSuccess('default');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pool.snapshot()[0]?.state).toBe('ready');
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(2);
+    await pool.dispose();
+  });
+
+  it('replaces unhealthy slots after system resume and hashes env deterministically', async () => {
+    let generation = 0;
+    const instances: ReturnType<typeof createFakeWarmInstance>[] = [];
+    const pool = new AntigravityWarmPool({
+      wakeProbeDelayMs: 10,
+      rebuildDebounceMs: 10,
+      replenishDelayMs: 10,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot: async ({ slotId }) => {
+        generation += 1;
+        const fake = createFakeWarmInstance(slotId, { probeResult: generation > 1 });
+        instances.push(fake);
+        return fake.instance;
+      },
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.waitFor(() => expect(pool.snapshot()[0]?.state).toBe('ready'));
+    const firstSlotId = pool.snapshot()[0]!.slotId;
+
+    pool.handleSystemResume();
+    await vi.waitFor(() => expect(instances).toHaveLength(2));
+    await vi.waitFor(() => expect(pool.snapshot()[0]?.slotId).not.toBe(firstSlotId));
+    expect(instances[0]?.closeAndClean).toHaveBeenCalled();
+
+    const fpA = computeAgyWarmFingerprint({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/agy',
+      binaryStatKey: '1:2:3',
+      useG1Credits: false,
+      orchestratorExecutorModel: '',
+      nativeConfigDigest: 'abc',
+      env: { B: '2', A: '1' },
+    });
+    const fpB = computeAgyWarmFingerprint({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/agy',
+      binaryStatKey: '1:2:3',
+      useG1Credits: false,
+      orchestratorExecutorModel: '',
+      nativeConfigDigest: 'abc',
+      env: { A: '1', B: '2' },
+    });
+    const fpC = computeAgyWarmFingerprint({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/agy',
+      binaryStatKey: '1:2:3',
+      useG1Credits: true,
+      orchestratorExecutorModel: '',
+      nativeConfigDigest: 'abc',
+      env: { A: '1', B: '2' },
+    });
+    expect(fpA).toBe(fpB);
+    expect(fpA).not.toBe(fpC);
+
+    await pool.dispose();
+  });
+});

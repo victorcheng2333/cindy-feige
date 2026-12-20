@@ -28114,6 +28114,13 @@
       "provenance": "依據本機 {{samples}} 次配額變化（累計 {{delta}}%）按公開 API 參考價估算；實際 token 數隨模型與快取命中率浮動。",
       "provenanceCache": "依據本機 {{samples}} 次配額變化（累計 {{delta}}%，快取命中約 {{cache}}%）按公開 API 參考價估算；實際 token 數隨模型與快取命中率浮動。",
       "warmingDetail": "本機累計觀測到 {{target}}% 配額消耗後將自動顯示參考估算。"
+    },
+    "keepWarm": {
+      "tag": "常熱",
+      "enable": "保持常熱（加快新任務啟動）",
+      "disable": "關閉保持常熱",
+      "hint": "在背景保持最多 {{max}} 個帳號就緒，新建任務更快啟動。",
+      "tooMany": "最多同時保持 {{max}} 個 Agy 帳號常熱，請先關閉其他帳號的常熱。"
     }
   },
   "sessionNotify": {

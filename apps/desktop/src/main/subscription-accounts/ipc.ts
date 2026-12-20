@@ -50,6 +50,7 @@ const KNOWN_FAILURE_REASONS = new Set([
   'codex_provider_managed_auth', 'account_mismatch', 'account_identity_unknown', 'account_signed_in_elsewhere',
   'timeout', 'local_unavailable', 'not_signed_in', 'token_not_permitted', 'token_unsupported',
   'Account is in use', 'Account not found', 'Too many subscription accounts',
+  'Too many warm accounts',
   'Subscription accounts changed', 'Codex CLI unavailable',
 ]);
 

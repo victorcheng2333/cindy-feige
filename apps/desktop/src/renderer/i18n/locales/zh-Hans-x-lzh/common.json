@@ -28114,6 +28114,13 @@
       "provenance": "据本机 {{samples}} 次限额之变（累 {{delta}}%）依公开 API 参价推算；实得 token 数随模型与缓存命中而浮动。",
       "provenanceCache": "据本机 {{samples}} 次限额之变（累 {{delta}}%，缓存命中约 {{cache}}%）依公开 API 参价推算；实得 token 数随模型与缓存命中而浮动。",
       "warmingDetail": "本机累观 {{target}}% 限额耗用后，即自动呈其参估。"
+    },
+    "keepWarm": {
+      "tag": "常备",
+      "enable": "保持常备（速启新役）",
+      "disable": "停用常备",
+      "hint": "于后台常备至多 {{max}} 账号待命，以速启新役。",
+      "tooMany": "至多同备 {{max}} 个 Agy 账号，请先停其余常备。"
     }
   },
   "sessionNotify": {

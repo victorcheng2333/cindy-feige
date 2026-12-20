@@ -28117,6 +28117,13 @@
       "provenance": "基于本机 {{samples}} 次配额变化（累计 {{delta}}%）按公开 API 参考价估算；实际 token 数随模型与缓存命中率浮动。",
       "provenanceCache": "基于本机 {{samples}} 次配额变化（累计 {{delta}}%，缓存命中约 {{cache}}%）按公开 API 参考价估算；实际 token 数随模型与缓存命中率浮动。",
       "warmingDetail": "本机累计观测到 {{target}}% 配额消耗后将自动显示参考估算。"
+    },
+    "keepWarm": {
+      "tag": "常热",
+      "enable": "保持常热（加快新任务启动）",
+      "disable": "关闭保持常热",
+      "hint": "在后台保持最多 {{max}} 个账号就绪，新建任务更快启动。",
+      "tooMany": "最多同时保持 {{max}} 个 Agy 账号常热，请先关闭其他账号的常热。"
     }
   },
   "sessionNotify": {

@@ -3,6 +3,7 @@ import { cloudManagementProviderRegistry } from '../host-settings/managementCall
 import type { Maker } from '@cindy/maker-core';
 import { BrowserWindow } from 'electron';
 import {
+  invalidateAntigravityWarmPool,
   readAntigravityOrchestratorExecutorState,
   refreshAntigravityProxyRouting,
 } from '../maker-host/antigravity-host.js';
@@ -54,6 +55,7 @@ export function registerMakerAuthIpc(maker: Maker): void {
     if (isAppSessionBoundaryPending()) throwIpcError('PRECONDITION_FAILED', 'Wait for the account change to complete.');
   }
   async function recycleAgyRuntimes() {
+    invalidateAntigravityWarmPool('settings-changed', { rebuild: true });
     await Promise.all(maker.listActiveSessions()
       .filter(session => session.agentKind === 'antigravity')
       .map(session => session.closeAfterCurrentTurn().catch(() => {

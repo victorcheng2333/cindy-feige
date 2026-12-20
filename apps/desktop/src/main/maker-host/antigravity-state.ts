@@ -1,10 +1,19 @@
-import { createHash } from 'node:crypto';
-import { rm } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
 
 const log = createLogger('agy-task-state');
+
+const WARM_DIR_NAME = '_warm';
+const WARM_POINTER_FILE = 'cindy-warm-pointer.json';
+const WARM_SLOT_ID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+
+export function isValidAntigravityWarmSlotId(value: unknown): value is string {
+  return typeof value === 'string' && WARM_SLOT_ID_RE.test(value);
+}
 
 export function antigravityOwnerRoot(): string {
   return ownerScopedUserDataPath('antigravity');
@@ -15,8 +24,114 @@ function taskRoot(sessionId: string, ownerRoot = antigravityOwnerRoot()): string
   return path.join(ownerRoot, 'acp', key);
 }
 
-export function antigravityStateDir(sessionId: string, workingDir: string): string {
-  return path.join(taskRoot(sessionId), createHash('sha256').update(workingDir).digest('hex'));
+function defaultAntigravityStateDir(sessionId: string, workingDir: string, ownerRoot = antigravityOwnerRoot()): string {
+  return path.join(taskRoot(sessionId, ownerRoot), createHash('sha256').update(workingDir).digest('hex'));
+}
+
+export function antigravityWarmRoot(ownerRoot = antigravityOwnerRoot()): string {
+  return path.join(ownerRoot, 'acp', WARM_DIR_NAME);
+}
+
+export function antigravityWarmSlotDir(slotId: string, ownerRoot = antigravityOwnerRoot()): string {
+  if (!isValidAntigravityWarmSlotId(slotId)) {
+    throw new Error('Invalid Agy warm slot identifier.');
+  }
+  return path.join(antigravityWarmRoot(ownerRoot), slotId);
+}
+
+function readWarmPointerSlotId(defaultDir: string): string | undefined {
+  try {
+    const raw = readFileSync(path.join(defaultDir, WARM_POINTER_FILE), 'utf8');
+    const parsed = JSON.parse(raw) as { slotId?: unknown } | null;
+    return isValidAntigravityWarmSlotId(parsed?.slotId) ? parsed.slotId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function antigravityStateDir(
+  sessionId: string,
+  workingDir: string,
+  ownerRoot = antigravityOwnerRoot(),
+): string {
+  const defaultDir = defaultAntigravityStateDir(sessionId, workingDir, ownerRoot);
+  const slotId = readWarmPointerSlotId(defaultDir);
+  return slotId ? antigravityWarmSlotDir(slotId, ownerRoot) : defaultDir;
+}
+
+export async function bindAntigravityWarmStateDir(
+  sessionId: string,
+  workingDir: string,
+  slotId: string,
+  ownerRoot = antigravityOwnerRoot(),
+): Promise<string> {
+  const targetDir = antigravityWarmSlotDir(slotId, ownerRoot);
+  const defaultDir = defaultAntigravityStateDir(sessionId, workingDir, ownerRoot);
+  await mkdir(defaultDir, { recursive: true, mode: 0o700 });
+  const pointerPath = path.join(defaultDir, WARM_POINTER_FILE);
+  const tempPath = path.join(defaultDir, `.${WARM_POINTER_FILE}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(tempPath, `${JSON.stringify({ slotId })}\n`, { mode: 0o600 });
+    await rename(tempPath, pointerPath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+  return targetDir;
+}
+
+export async function unbindAntigravityWarmStateDir(
+  sessionId: string,
+  workingDir: string,
+  ownerRoot = antigravityOwnerRoot(),
+): Promise<void> {
+  const defaultDir = defaultAntigravityStateDir(sessionId, workingDir, ownerRoot);
+  const slotId = readWarmPointerSlotId(defaultDir);
+  await rm(path.join(defaultDir, WARM_POINTER_FILE), { force: true }).catch(() => {});
+  if (slotId) {
+    await rm(antigravityWarmSlotDir(slotId, ownerRoot), { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function collectWarmTargetsUnderTaskRoot(root: string, ownerRoot: string): Promise<string[]> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  const targets: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const slotId = readWarmPointerSlotId(path.join(root, entry.name));
+    if (slotId) targets.push(antigravityWarmSlotDir(slotId, ownerRoot));
+  }
+  return targets;
+}
+
+export async function sweepOrphanedWarmStateDirs(
+  activeSlotIds: ReadonlySet<string>,
+  ownerRoot = antigravityOwnerRoot(),
+): Promise<number> {
+  const acpRoot = path.join(ownerRoot, 'acp');
+  const warmRoot = antigravityWarmRoot(ownerRoot);
+  const warmEntries = await readdir(warmRoot, { withFileTypes: true }).catch(() => []);
+  if (warmEntries.length === 0) return 0;
+
+  const referenced = new Set<string>(activeSlotIds);
+  const taskDirs = await readdir(acpRoot, { withFileTypes: true }).catch(() => []);
+  for (const taskDir of taskDirs) {
+    if (!taskDir.isDirectory() || taskDir.name === WARM_DIR_NAME) continue;
+    const workDirs = await readdir(path.join(acpRoot, taskDir.name), { withFileTypes: true }).catch(() => []);
+    for (const workDir of workDirs) {
+      if (!workDir.isDirectory()) continue;
+      const slotId = readWarmPointerSlotId(path.join(acpRoot, taskDir.name, workDir.name));
+      if (slotId) referenced.add(slotId);
+    }
+  }
+
+  let removed = 0;
+  for (const entry of warmEntries) {
+    if (referenced.has(entry.name)) continue;
+    await rm(path.join(warmRoot, entry.name), { recursive: true, force: true }).catch(() => {});
+    removed += 1;
+  }
+  return removed;
 }
 
 interface TaskState {
@@ -25,6 +140,7 @@ interface TaskState {
   removing?: Promise<void>;
   removed?: { promise: Promise<void>; resolve: () => void };
   legacyRoot?: string;
+  ownerRoot: string;
 }
 
 const REMOVAL_WAIT_MS = 30_000;
@@ -33,14 +149,18 @@ const tasks = new Map<string, TaskState>();
 
 function removeWhenIdle(root: string, task: TaskState): Promise<void> | undefined {
   if (task.users > 0 || !task.removeRequested) return;
-  return task.removing ??= rm(root, { recursive: true, force: true })
-    .then(() => task.legacyRoot ? rm(task.legacyRoot, { recursive: true, force: true }) : undefined)
+  return task.removing ??= collectWarmTargetsUnderTaskRoot(root, task.ownerRoot)
+    .then(async (warmTargets) => {
+      await Promise.all(warmTargets.map(target => rm(target, { recursive: true, force: true }).catch(() => {})));
+      await rm(root, { recursive: true, force: true });
+      if (task.legacyRoot) await rm(task.legacyRoot, { recursive: true, force: true });
+    })
     .finally(() => { tasks.delete(root); task.removed?.resolve(); });
 }
 
-export function retainAntigravityTaskState(sessionId: string): () => void {
-  const root = taskRoot(sessionId);
-  const task = tasks.get(root) ?? { users: 0, removeRequested: false };
+export function retainAntigravityTaskState(sessionId: string, ownerRoot = antigravityOwnerRoot()): () => void {
+  const root = taskRoot(sessionId, ownerRoot);
+  const task = tasks.get(root) ?? { users: 0, removeRequested: false, ownerRoot };
   if (task.removeRequested) throw new Error('This Agy task is being removed.');
   task.users += 1;
   tasks.set(root, task);
@@ -61,7 +181,7 @@ export async function removeAntigravityTaskState(
   sessionId: string, legacyWorkingDir?: string | null, ownerRoot = antigravityOwnerRoot(),
 ): Promise<void> {
   const root = taskRoot(sessionId, ownerRoot);
-  const task: TaskState = tasks.get(root) ?? { users: 0, removeRequested: false };
+  const task: TaskState = tasks.get(root) ?? { users: 0, removeRequested: false, ownerRoot };
   if (legacyWorkingDir) {
     const key = createHash('sha256').update(JSON.stringify([sessionId, legacyWorkingDir])).digest('hex');
     task.legacyRoot = path.join(ownerRoot, 'sessions', key);

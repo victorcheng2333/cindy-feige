@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   UserRound,
+  Zap,
 } from 'lucide-react';
 import {
   createContext,
@@ -54,6 +55,7 @@ import { buildSubscriptionAccountUsageCard } from '../status/usageCardModel';
 import { QUOTA_TEXT_COLOR_CLASSES, quotaSeverity } from '../status/QuotaBar';
 import { extractAccountQuotaState } from '@cindy/maker-shared/quota-pool-math';
 import {
+  AGY_MAX_WARM_ACCOUNTS,
   BUILTIN_AGY_ENGINE_KEY,
   accountEngineKeyOf,
   isAccountEngineProviderIdShape,
@@ -357,7 +359,13 @@ export function SubscriptionAccountsSection({
       await refresh();
     } catch (error) {
       const key = subscriptionAccountErrorKey(error);
-      if (key) toast.error(t(key));
+      if (key) {
+        toast.error(
+          key === 'subscriptionAccounts.keepWarm.tooMany'
+            ? t(key, { max: AGY_MAX_WARM_ACCOUNTS })
+            : t(key),
+        );
+      }
       await refresh();
     } finally {
       inFlight.current = false;
@@ -755,6 +763,9 @@ export function SubscriptionAccountsSection({
                               </AccountTag>
                             )}
                             {token && <AccountTag>{t('subscriptionAccounts.longLivedToken.tag')}</AccountTag>}
+                            {engineKey === BUILTIN_AGY_ENGINE_KEY && account.keepWarm && (
+                              <AccountTag>{t('subscriptionAccounts.keepWarm.tag')}</AccountTag>
+                            )}
                           </div>
                           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 text-12 text-[var(--text-secondary)]">
                             {account.label && identity && identity !== name && (
@@ -956,6 +967,29 @@ export function SubscriptionAccountsSection({
                               <DropdownMenuItem disabled={busy} onSelect={() => changeToken('token-remove')}>
                                 <CircleSlash size={18} className="mr-2.5" />
                                 {t('subscriptionAccounts.longLivedToken.remove')}
+                              </DropdownMenuItem>
+                            )}
+                            {engineKey === BUILTIN_AGY_ENGINE_KEY && (
+                              <DropdownMenuItem
+                                disabled={busy}
+                                onSelect={() =>
+                                  void run({
+                                    action: 'configure',
+                                    providerId,
+                                    accountId: account.id,
+                                    keepWarm: !account.keepWarm,
+                                  })
+                                }
+                              >
+                                <Zap size={18} className="mr-2.5 shrink-0" />
+                                <div className="min-w-0">
+                                  <div>
+                                    {t(account.keepWarm ? 'subscriptionAccounts.keepWarm.disable' : 'subscriptionAccounts.keepWarm.enable')}
+                                  </div>
+                                  <p className="mt-1 max-w-64 whitespace-normal text-12 font-normal text-[var(--text-secondary)]">
+                                    {t('subscriptionAccounts.keepWarm.hint', { max: AGY_MAX_WARM_ACCOUNTS })}
+                                  </p>
+                                </div>
                               </DropdownMenuItem>
                             )}
                             <DropdownMenuItem

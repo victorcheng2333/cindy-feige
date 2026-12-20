@@ -162,6 +162,8 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
       throwIpcError('INVALID_PARAMS', 'Invalid account');
     if (value.paused !== undefined && typeof value.paused !== 'boolean')
       throwIpcError('INVALID_PARAMS', 'Invalid pause setting');
+    if (value.keepWarm !== undefined && typeof value.keepWarm !== 'boolean')
+      throwIpcError('INVALID_PARAMS', 'Invalid warm setting');
     for (const [key, max] of [
       ['limit', 16],
       ['weight', 100],
@@ -186,7 +188,7 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
     }
     if (
       accountId === undefined &&
-      (value.paused !== undefined || value.limit !== undefined || value.weight !== undefined || label !== undefined)
+      (value.paused !== undefined || value.keepWarm !== undefined || value.limit !== undefined || value.weight !== undefined || label !== undefined)
     )
       throwIpcError('INVALID_PARAMS', 'Account required');
     return {
@@ -195,6 +197,7 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
       accountId,
       ...(value.strategy !== undefined ? { strategy: knownRouteStrategy(value.strategy)! } : {}),
       paused: value.paused,
+      ...(value.keepWarm !== undefined ? { keepWarm: value.keepWarm } : {}),
       limit: value.limit,
       weight: value.weight,
       ...(label !== undefined ? { label } : {}),

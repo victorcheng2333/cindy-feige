@@ -67,6 +67,7 @@ import {
 } from '../../shared/providerGroup.js';
 import { DEFAULT_ROUTE_STRATEGY, type RouteStrategy } from '../../shared/routeStrategy.js';
 import {
+  AGY_MAX_WARM_ACCOUNTS,
   MAX_SUBSCRIPTION_ACCOUNTS,
   SUBSCRIPTION_ACCOUNTS_CHANNEL,
   isPluginEngineProviderIdShape,
@@ -80,6 +81,7 @@ import { PLUGIN_ENGINE_DEFAULT_MODEL } from '../../shared/pluginEngines.js';
 import { isOrganizationPluginNamespace, parsePluginStoragePart } from '../../shared/pluginIdentity.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import {
+  BUILTIN_AGY_ENGINE_KEY,
   newPluginEngineProviderSuffix,
   parseAccountEngineProviderId,
   pluginEngineProviderId,
@@ -1886,6 +1888,7 @@ function accountView(
       : signedInFor(snapshot, account) && snapshot?.status?.verification
         ? { authIssue: 'verification-required' as const, verificationUrl: snapshot.status.verification.url } : {}),
     running: state.running.get(key)?.size ?? 0,
+    ...(account.keepWarm === true ? { keepWarm: true } : {}),
     ...(usage ? { usage: { plugin: usage } } : {}),
     ...(includeCapacity && usage
       ? (() => {
@@ -2326,6 +2329,17 @@ export async function runPluginEngineAccountCommand(
     case 'configure': {
       const pool = effectivePluginEnginePool(ref.engineKey);
       if (command.accountId !== undefined) requireAccount(pool, ref, command.accountId);
+      if (command.keepWarm !== undefined && ref.engineKey !== BUILTIN_AGY_ENGINE_KEY) {
+        throw new Error('Keep-warm is only supported for local Agy accounts');
+      }
+      if (command.keepWarm === true && command.accountId !== undefined) {
+        const currentWarmCount = pool.accounts.filter(
+          entry => entry.keepWarm === true && entry.id !== command.accountId,
+        ).length;
+        if (currentWarmCount >= AGY_MAX_WARM_ACCOUNTS) {
+          throw new Error('Too many warm accounts');
+        }
+      }
       await withPool(ref, current => ({
         ...current,
         ...(command.strategy && ref.suffix === null ? { strategy: command.strategy } : {}),
@@ -2334,6 +2348,7 @@ export async function runPluginEngineAccountCommand(
         accounts: current.accounts.map(entry => entry.id !== command.accountId ? entry : {
           ...entry,
           ...(command.paused !== undefined ? { paused: command.paused } : {}),
+          ...(command.keepWarm === true ? { keepWarm: true } : command.keepWarm === false ? { keepWarm: undefined } : {}),
           ...(command.limit !== undefined ? concurrencyLimitPatch(command.limit) : {}),
           ...(command.weight !== undefined ? { weight: command.weight } : {}),
           ...(command.label !== undefined ? { label: command.label ?? undefined } : {}),

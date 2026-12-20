@@ -65,6 +65,7 @@ export interface AgyAccountsHost {
   invalidateOwnQuota(): void;
   signInOwn(signal: AbortSignal): Promise<boolean>;
   onChanged(): void;
+  onAccountInvalidated?(accountId: string, reason: string): void;
 }
 
 let host: AgyAccountsHost | undefined;
@@ -100,6 +101,7 @@ export function configureAgyAccounts(next: AgyAccountsHost): void {
         discoveryRuns.delete(id);
         quotas.delete(id);
         quotaRuns.delete(id);
+        host?.onAccountInvalidated?.(id, 'account-removed');
         await rm(dir, { recursive: true, force: true }).catch(() => {});
       }
       host?.onChanged();
@@ -321,6 +323,22 @@ function migrateEarlierAccounts(): Promise<void> {
     log.warn('agy accounts: moving earlier accounts into the pool failed', { error: error instanceof Error ? error.name : typeof error });
   });
   return promise;
+}
+
+export function resolveAgyTaskAccountId(
+  account: { configDir: string; defaultProfile?: boolean } | undefined,
+): string {
+  if (account && !account.defaultProfile && account.configDir) {
+    return accountIdOfDir(account.configDir) ?? 'default';
+  }
+  return 'default';
+}
+
+export function agyAccountLaunchTarget(
+  accountId: string,
+): { configDir: string; defaultProfile?: boolean } | undefined {
+  if (accountId === 'default') return undefined;
+  return { configDir: agyAccountDir(accountId) };
 }
 
 export async function prepareAgyTaskAccount(
@@ -868,6 +886,7 @@ async function loginAgyAccount(dir: string | undefined, methodId: string): Promi
     });
     discoveries.delete(accountId);
     quotas.delete(accountId);
+    host.onAccountInvalidated?.(accountId, 'account-login');
     host.onChanged();
     return { ok: true };
   } catch {

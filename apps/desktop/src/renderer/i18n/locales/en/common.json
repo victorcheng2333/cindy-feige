@@ -28274,6 +28274,13 @@
       "provenance": "Estimated locally from {{samples}} quota deltas ({{delta}}% total) using public API reference prices. Actual token count varies with model and cache mix.",
       "provenanceCache": "Estimated locally from {{samples}} quota deltas ({{delta}}% total, {{cache}}% cache reads) using public API reference prices. Actual token count varies with model and cache mix.",
       "warmingDetail": "Estimates appear once {{target}}% cumulative local quota usage is observed on this computer."
+    },
+    "keepWarm": {
+      "tag": "Warm",
+      "enable": "Keep warm for faster starts",
+      "disable": "Stop keeping warm",
+      "hint": "Keeps a ready process in the background (up to {{max}} accounts) so new chats start faster.",
+      "tooMany": "At most {{max}} Agy accounts can stay warm at once. Turn one off first."
     }
   },
   "sessionNotify": {

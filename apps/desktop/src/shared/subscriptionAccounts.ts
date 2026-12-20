@@ -5,6 +5,7 @@ import type { ClaudeSubscriptionUsageSnapshot } from './claudeSubscriptionUsage.
 import type { OpenAiGroupAccount } from './openAiAccountGroup.js';
 
 export const SUBSCRIPTION_ACCOUNTS_CHANNEL = 'maker:subscription-accounts';
+export const AGY_MAX_WARM_ACCOUNTS = 2;
 export const pluginLoginErrorKeys = new Map([
   ['timeout', 'subscriptionAccounts.pluginLoginTimeout'],
   ['login_in_progress', 'subscriptionAccounts.pluginLoginBusy'],
@@ -145,6 +146,7 @@ export interface SubscriptionAccountView extends Omit<SubscriptionAccountConfig,
   verificationUrl?: string;
   signedInIdentity?: string;
   running: number;
+  keepWarm?: boolean;
   usage?: SubscriptionAccountUsage;
   usageRefreshTimedOut?: true;
   capacity?: SubscriptionCapacityEstimate[];
@@ -194,6 +196,7 @@ export type SubscriptionAccountCommand =
       strategy?: RouteStrategy;
       accountId?: string;
       paused?: boolean;
+      keepWarm?: boolean;
       limit?: number | null;
       weight?: number;
       label?: string | null;

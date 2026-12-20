@@ -9,6 +9,7 @@ import { isPluginEngineAccountId, removePluginEngineAccountsOfPlugin } from './p
 export interface PluginEngineAccountConfig {
   id: string;
   paused: boolean;
+  keepWarm?: boolean;
   limit: number;
   limitSet?: true;
   weight: number;
@@ -59,6 +60,7 @@ function normalizeAccount(raw: unknown): PluginEngineAccountConfig | null {
   return {
     id: account.id,
     paused: account.paused === true,
+    ...(account.keepWarm === true ? { keepWarm: true as const } : {}),
     limit: Number.isInteger(account.limit) && account.limit! >= 1 && account.limit! <= 16 ? account.limit! : 4,
     ...(account.limitSet === true ? { limitSet: true as const } : {}),
     weight: Number.isInteger(account.weight) && account.weight! >= 1 && account.weight! <= 100 ? account.weight! : 1,

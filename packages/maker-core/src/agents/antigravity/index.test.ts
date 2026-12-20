@@ -10,7 +10,8 @@ import { createConsoleLogger } from '../../interfaces/logger.js';
 import type { AgentEvent } from '../../types/events.js';
 import type { StartSessionOptions, AgentSessionHandle } from '../base-agent.js';
 import { AntigravityAgent, agyEndTurnCoversBackgroundWork, agySupportsNativeLazyMcp, probeAntigravityCatalog } from './index.js';
-import { buildAgySettingsJson, classifyAgyProcessExit, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, sweepOrphanedAgyProcesses } from './acp-process.js';
+import { agyClientInfo, buildAgySettingsJson, classifyAgyProcessExit, diagnoseAgyStartup, findOrphanedAgyProcesses, markAgyLogs, parseAgyPsRows, runAntigravityAccountCommand, seedAgyStateDir, startAgyAcpProcess, sweepOrphanedAgyProcesses } from './acp-process.js';
+import { initializeAcpConnection } from '../agy-acp/session.js';
 import {
   AGY_INVALID_THINKING_SIGNATURE_REASON,
   readAntigravityBackgroundState,
@@ -1282,5 +1283,127 @@ describe('Agy accounts as model sources', () => {
       expect(await handle.requiresModelSwitchRebuild?.('gemini-4-neon', { providerId: 'antigravity-a1b2c3d4' })).toBe(true);
       await expect(start({ providerId: 'openai' })).rejects.toThrow(/own model source/);
     });
+  });
+});
+
+describe('Agy prewarmed session adoption', () => {
+  beforeEach(() => {
+    spawnMock.mockReset();
+  });
+
+  it('adopts a preinitialized single-process warm slot without re-running initialize', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-prewarm-adopt-'));
+    try {
+      const child = new AgyProcess('warm-adopted');
+      const endpoint = startAgyAcpProcess('/test/agy', dir, dir, {}, { processPerSession: false });
+      const spawnedArgs = spawnMock.mock.calls.at(-1)?.[1] ?? [];
+      expect(spawnedArgs).not.toContain('--process-per-session');
+      const preinitialized = await initializeAcpConnection({
+        transport: endpoint.transport,
+        clientInfo: agyClientInfo('1.0.0'),
+      });
+      const logCursor = await markAgyLogs(dir);
+      const spawnsBeforeStart = spawnMock.mock.calls.length;
+
+      const agent = new AntigravityAgent({
+        binaryPath: '/test/agy',
+        logger: createConsoleLogger('agy-warm-test'),
+        auth: {
+          getState: async () => ({ authenticated: true }),
+          triggerLogin: async () => ({ authenticated: true }),
+          logout: async () => {},
+          getAuthEnv: async () => ({}),
+        },
+        runtimeConfig: { systemPrompt: 'Fixture instructions' },
+        prepareAcp: async () => ({
+          stateDir: dir,
+          servers: [],
+          dispose() {},
+          prewarmed: { endpoint, preinitialized, logCursor },
+          warmOutcome: { hit: true, reason: 'ready' },
+        }),
+        getEnv: () => ({}),
+        getDiscoveredCapabilities: () => undefined,
+      });
+
+      const handle = await agent.startSession({ workingDir: dir, model: 'gemini-4-neon' });
+      try {
+        expect(spawnMock.mock.calls.length).toBe(spawnsBeforeStart);
+        expect(child.requests.filter(request => request.method === 'initialize')).toHaveLength(1);
+        expect(child.requests.filter(request => request.method === 'session/new')).toHaveLength(1);
+        const events = await sendTurn(handle);
+        expect(events.at(-1)).toMatchObject({ type: 'done' });
+        expect(events.some(event => event.type === 'text' && (event.data as { text?: string } | undefined)?.text === 'Ready')).toBe(true);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('transparently falls back to cold startup when an adopted warm slot closes during session/new', async () => {
+    const warmDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-prewarm-fail-'));
+    const coldDir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-cold-fallback-'));
+    try {
+      const brokenWarm = new AgyProcess('broken-warm');
+      const originalHandle = (brokenWarm as unknown as { handleRequest: (request: Request) => void }).handleRequest.bind(brokenWarm);
+      (brokenWarm as unknown as { handleRequest: (request: Request) => void }).handleRequest = (request: Request) => {
+        if (request.method === 'session/new') {
+          brokenWarm.emit('close', 1, null);
+          return;
+        }
+        originalHandle(request);
+      };
+      const warmEndpoint = startAgyAcpProcess('/test/agy', warmDir, warmDir, {}, { processPerSession: false });
+      const preinitialized = await initializeAcpConnection({
+        transport: warmEndpoint.transport,
+        clientInfo: agyClientInfo('1.0.0'),
+      });
+      const logCursor = await markAgyLogs(warmDir);
+
+      const coldChild = new AgyProcess('cold-recovered');
+      const fallbackColdPrepare = vi.fn(async () => ({
+        stateDir: coldDir,
+        servers: [],
+        dispose() {},
+      }));
+
+      const agent = new AntigravityAgent({
+        binaryPath: '/test/agy',
+        logger: createConsoleLogger('agy-warm-fallback-test'),
+        auth: {
+          getState: async () => ({ authenticated: true }),
+          triggerLogin: async () => ({ authenticated: true }),
+          logout: async () => {},
+          getAuthEnv: async () => ({}),
+        },
+        runtimeConfig: { systemPrompt: 'Fixture instructions' },
+        prepareAcp: async () => ({
+          stateDir: warmDir,
+          servers: [],
+          dispose() {},
+          prewarmed: { endpoint: warmEndpoint, preinitialized, logCursor },
+          warmOutcome: { hit: true, reason: 'ready' },
+          fallbackColdPrepare,
+        }),
+        getEnv: () => ({}),
+        getDiscoveredCapabilities: () => undefined,
+      });
+
+      const handle = await agent.startSession({ workingDir: coldDir, model: 'gemini-4-neon' });
+      try {
+        expect(fallbackColdPrepare).toHaveBeenCalledTimes(1);
+        expect(coldChild.requests.filter(request => request.method === 'session/new')).toHaveLength(1);
+        const events = await sendTurn(handle);
+        expect(events.at(-1)).toMatchObject({ type: 'done' });
+        expect(events.some(event => event.type === 'text' && (event.data as { text?: string } | undefined)?.text === 'Ready')).toBe(true);
+      } finally {
+        await handle.close();
+      }
+    } finally {
+      await rm(warmDir, { recursive: true, force: true });
+      await rm(coldDir, { recursive: true, force: true });
+    }
   });
 });

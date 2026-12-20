@@ -28605,6 +28605,13 @@
       "provenance": "Estimé localement d’après {{samples}} variations de quota ({{delta}}% au total) aux tarifs API publics. Le volume réel de tokens dépend des modèles et du cache.",
       "provenanceCache": "Estimé localement d’après {{samples}} variations de quota ({{delta}}% au total, {{cache}}% lus en cache) aux tarifs API publics. Le volume réel de tokens dépend des modèles et du cache.",
       "warmingDetail": "Les estimations apparaissent après {{target}}% de consommation de quota observée localement."
+    },
+    "keepWarm": {
+      "tag": "Préchauffé",
+      "enable": "Garder prêt pour un démarrage rapide",
+      "disable": "Désactiver le maintien prêt",
+      "hint": "Garde jusqu’à {{max}} comptes prêts en arrière-plan afin de lancer les nouvelles tâches plus vite.",
+      "tooMany": "Au maximum {{max}} comptes Agy peuvent rester prêts en même temps. Désactivez-en d’abord un autre."
     }
   },
   "sessionNotify": {

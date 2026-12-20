@@ -429,6 +429,7 @@ import {
   invalidatePiEnvironment,
   shutdownPiEnvironment,
 } from './mcp-integrations/piEnvironment.desktop.js';
+import { disposeAntigravityWarmPool } from './maker-host/antigravity-host.js';
 import { fetchRemoteMediaImageBytes, openRemoteMediaForSave } from './device-link/remoteMediaProtocol';
 import { saveMediaStream } from './mediaSaveStream';
 import * as imageCacheStore from './imageCacheStore.desktop';
@@ -12022,6 +12023,7 @@ onQuit(
   'post-async',
 );
 onQuit('pi-env', () => shutdownPiEnvironment(), 'post-async');
+onQuit('agy-warm-pool', () => disposeAntigravityWarmPool(), 'post-async');
 onQuit('codex-env', () => shutdownCodexEnvironment(), 'post-async');
 onQuit('codex-proxy', () => disposeCodexProxy(), 'post-async');
 onQuit('embedding-host', () => stopEmbeddingHost(), 'async');

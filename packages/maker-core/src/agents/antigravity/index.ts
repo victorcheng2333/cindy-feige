@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -38,10 +39,10 @@ import {
 import type { ReviewableAction } from '../shared/auto-review.js';
 import { deviceHostedGhostRoster } from '../shared/device-hosted.js';
 import { normalizeAcpToolForAutoReview } from '../agy-acp/auto-review-policy.js';
-import { openAcpSession, type AcpSession } from '../agy-acp/session.js';
+import { openAcpSession, type AcpSession, type PreinitializedAcpConnection } from '../agy-acp/session.js';
 import { AcpConnectionClosedError, AcpRequestTimeoutError } from '../agy-acp/connection.js';
 import { asRecord, type AcpAntigravityTier, type AcpMcpServer } from '../agy-acp/protocol.js';
-import { agyClientInfo, diagnoseAgyStartup, markAgyLogs, seedAgyStateDir, startAgyAcpProcess, type AgyLogCursor } from './acp-process.js';
+import { agyClientInfo, diagnoseAgyStartup, markAgyLogs, seedAgyStateDir, startAgyAcpProcess, type AgyAcpProcessHandle, type AgyLogCursor } from './acp-process.js';
 import { readAgyRunEmail } from './account-identity.js';
 import { ANTIGRAVITY_PROVIDER_ID, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { describeAntigravityCatalog, resolveAntigravityModel } from './models.js';
@@ -102,9 +103,25 @@ export function isAntigravityPermissionMode(mode: unknown): boolean {
   return mode === 'default' || mode === 'acceptEdits' || mode === 'auto' || mode === 'bypassPermissions';
 }
 
+export interface AgyPrewarmedSession {
+  readonly endpoint: AgyAcpProcessHandle;
+  readonly preinitialized: PreinitializedAcpConnection;
+  readonly logCursor: AgyLogCursor;
+}
+
+export interface AgyPreparedBridge {
+  stateDir: string;
+  servers: AcpMcpServer[];
+  dispose(): void;
+  env?: NodeJS.ProcessEnv;
+  prewarmed?: AgyPrewarmedSession;
+  warmOutcome?: { hit: boolean; reason: string };
+  fallbackColdPrepare?: () => Promise<AgyPreparedBridge>;
+}
+
 export interface AntigravityAgentDeps extends AgentDeps {
   prepareAcp(options: StartSessionOptions, memory: { enabled: boolean; scopeKey?: string }):
-    Promise<{ stateDir: string; servers: AcpMcpServer[]; dispose(): void; env?: NodeJS.ProcessEnv }>;
+    Promise<AgyPreparedBridge>;
   getEnv(): NodeJS.ProcessEnv;
   localSystemPrompt?: string;
   getDiscoveredCapabilities(): Capabilities | undefined;
@@ -313,10 +330,11 @@ export class AntigravityAgent extends BaseAgent {
   }
 
   async startSession(opts: StartSessionOptions): Promise<AgentSessionHandle> {
-    let bridge: Awaited<ReturnType<AntigravityAgentDeps['prepareAcp']>> | undefined;
+    const startAt = performance.now();
+    let bridge: AgyPreparedBridge | undefined;
     let remoteWorkspace: Awaited<ReturnType<typeof prepareAntigravityRemoteWorkspaceDir>> | undefined;
     let warmup: McpWarmup | undefined;
-    let endpoint: ReturnType<typeof startAgyAcpProcess> | undefined;
+    let endpoint: AgyAcpProcessHandle | undefined;
     let releaseStoppedResources: Promise<void> | undefined;
     let mode: PermissionMode = opts.permissionMode === 'plan' || opts.permissionMode === 'ask'
       ? 'default' : opts.permissionMode ?? 'auto';
@@ -354,15 +372,51 @@ export class AntigravityAgent extends BaseAgent {
       const scopeKey = memoryEnabled
         ? (hosted ? opts.makerMemoryScopeKey : opts.makerMemoryScopeKey ?? await resolveMemoryScopeKey(cwd))
         : undefined;
-      const memory = memoryEnabled && scopeKey && manager
-        ? await loadMemoryContext({
-            manager,
-            scopeKey,
-            snapshot: hosted ? (opts.makerMemoryIndexSnapshot ?? '') : opts.makerMemoryIndexSnapshot,
-            projectDirectory: opts.makerMemoryProjectDir,
-          })
-        : undefined;
       const isolatedBot = isolatedBotProfile(opts.botRuntimeProfile);
+
+      const hasProjectMemoryDir = Boolean(
+        opts.makerMemoryProjectDir
+        ?? (!hosted && scopeKey ? manager?.getProjectMemoryDirectory?.(scopeKey) : undefined),
+      );
+      const prepareBegin = performance.now();
+      const [memoryOutcome, bridgeOutcome, skillsOutcome] = await Promise.allSettled([
+        memoryEnabled && scopeKey && manager
+          ? loadMemoryContext({
+              manager,
+              scopeKey,
+              snapshot: hosted ? (opts.makerMemoryIndexSnapshot ?? '') : opts.makerMemoryIndexSnapshot,
+              projectDirectory: opts.makerMemoryProjectDir,
+            })
+          : Promise.resolve(undefined),
+        this.agyDeps.prepareAcp(opts, {
+          enabled: !hosted && memoryEnabled && !hasProjectMemoryDir,
+          scopeKey,
+        }),
+        !hosted && !opts.resumeSessionId && !isolatedBot
+          ? this.readSessionSkills(cwd, this.agyDeps.logger)
+          : Promise.resolve(undefined),
+      ]);
+      const prepareMs = Math.round(performance.now() - prepareBegin);
+      if (bridgeOutcome.status === 'fulfilled') bridge = bridgeOutcome.value;
+      if (memoryOutcome.status === 'rejected') {
+        if (bridge?.prewarmed) {
+          await bridge.prewarmed.preinitialized.close().catch(() => {});
+          await bridge.prewarmed.endpoint.transport.close().catch(() => {});
+        }
+        throw memoryOutcome.reason;
+      }
+      if (bridgeOutcome.status === 'rejected') throw bridgeOutcome.reason;
+      if (skillsOutcome.status === 'rejected') {
+        if (bridge?.prewarmed) {
+          await bridge.prewarmed.preinitialized.close().catch(() => {});
+          await bridge.prewarmed.endpoint.transport.close().catch(() => {});
+        }
+        throw skillsOutcome.reason;
+      }
+      const memory = memoryOutcome.value;
+      const prefetchedSkills = skillsOutcome.value;
+      bridge = bridgeOutcome.value;
+
       const hostedRoster = hosted && !isolatedBot ? deviceHostedGhostRoster(hosted, opts.ghostRosterSnapshot, () => '') : '';
       const systemPromptAppend = [
         opts.botProfilePrompt,
@@ -441,36 +495,6 @@ export class AntigravityAgent extends BaseAgent {
         }
       }
 
-      bridge = await this.agyDeps.prepareAcp(opts, { enabled: !hosted && memoryEnabled && !memory?.projectDirectory, scopeKey });
-      const taskBridge = bridge;
-      const { stateDir } = taskBridge;
-      const marker = path.join(stateDir, 'cindy-acp-session-id');
-      const saved = opts.resumeSessionId ? await readAcpIdentity(marker) : undefined;
-      const resumeSessionId = saved === opts.resumeSessionId ? saved : undefined;
-      const sessionSkills = !hosted && !resumeSessionId && !isolatedBot
-        ? await this.readSessionSkills(cwd, this.agyDeps.logger)
-        : [];
-      const skillBriefing = formatPluginEngineSkillList(sessionSkills);
-      const skillCommandNames = collectPluginEngineSkillNames(sessionSkills);
-      const expandSlashInvocation = hosted || isolatedBot || !this.agyDeps.listSessionSkills
-        ? undefined
-        : (text: string) => expandPluginEngineSkillInvocation(
-            text,
-            () => this.readSessionSkills(cwd, this.agyDeps.logger),
-            (message) => this.agyDeps.logger.warn('antigravity: Skill invocation left unexpanded', { message }),
-          );
-      const agySettings = this.agyDeps.getSettings?.();
-      const agyEnv = { ...this.agyDeps.getEnv(), ...(taskBridge.env ?? {}) };
-      const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
-      await seedAgyStateDir(stateDir, {
-        ...(nativeHomeDir ? { homeDir: nativeHomeDir } : {}),
-        ...(agySettings?.orchestratorExecutorModel ? { orchestratorExecutorOverride: agySettings.orchestratorExecutorModel } : {}),
-      });
-      if (hostedMcp) {
-        remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hostedMcp.serverNames);
-      }
-      const launchCwd = remoteWorkspace ? remoteWorkspace.dir : cwd;
-      const remoteGuard = hostedMcp ? createAntigravityRemoteWorkspaceGuard(hostedMcp.serverNames) : undefined;
       let readOnlySandboxDirs: string[] | undefined;
       if (!hosted && extraDirs.length > 0) {
         const canonicalizeDir = async (dir: string) => realpath(dir).catch(() => path.resolve(dir));
@@ -479,111 +503,229 @@ export class AntigravityAgent extends BaseAgent {
         const resolvedExtra = await Promise.all(extraDirs.map(canonicalizeDir));
         readOnlySandboxDirs = resolvedExtra.filter(dir => !writableRootSet.has(dir));
       }
+
+      const agySettings = this.agyDeps.getSettings?.();
       const useG1Credits = agySettings?.useG1Credits === true;
-      const logCursor = await markAgyLogs(stateDir);
-      endpoint = startAgyAcpProcess(
-        this.deps.binaryPath,
-        launchCwd,
-        stateDir,
-        agyEnv,
-        hosted ? { useG1Credits } : { readOnlyDirs: readOnlySandboxDirs, useG1Credits },
-      );
-      const subagentReader = createAntigravitySubagentRunsReader(stateDir);
-      const cleanupWorkspace = remoteWorkspace;
-      const liveWarmup = warmup;
-      releaseStoppedResources = endpoint.whenStopped.then(async () => {
-        subagentReader.clearCache();
-        await liveWarmup?.close();
-        await cleanupWorkspace?.cleanup();
-        taskBridge.dispose();
-      }).catch(() => {
-        this.agyDeps.logger.warn('Could not release the Agy MCP bridge');
-      });
-      const session = await openAcpSession({
-        agentKind: this.kind,
-        transport: endpoint.transport,
-        cwd: launchCwd,
-        clientInfo: agyClientInfo(this.agyDeps.clientVersion),
-        mcpServers: hostedMcp ? hostedMcp.servers : taskBridge.servers,
-        ...(liveWarmup ? {
-          resolveMcpServers: async (accepted) => {
-            const warmed = new Map((await liveWarmup.ready).map(server => [server.name, server]));
-            return accepted.map(server => warmed.get(server.name) ?? server);
+      const remoteGuard = hostedMcp ? createAntigravityRemoteWorkspaceGuard(hostedMcp.serverNames) : undefined;
+      const expandSlashInvocation = hosted || isolatedBot || !this.agyDeps.listSessionSkills
+        ? undefined
+        : (text: string) => expandPluginEngineSkillInvocation(
+            text,
+            () => this.readSessionSkills(cwd, this.agyDeps.logger),
+            (message) => this.agyDeps.logger.warn('antigravity: Skill invocation left unexpanded', { message }),
+          );
+
+      const openBegin = performance.now();
+      let activeBridge = bridge;
+      let warmHit = false;
+      let warmReason = activeBridge.warmOutcome?.reason ?? 'none';
+      let fallbackCold = false;
+
+      const launchWithBridge = async (
+        currentBridge: AgyPreparedBridge,
+        allowPrewarmed: boolean,
+      ): Promise<{
+        session: AcpSession;
+        endpoint: AgyAcpProcessHandle;
+        marker: string;
+        resumeSessionId: string | undefined;
+        usedPrewarmed: boolean;
+      }> => {
+        const { stateDir } = currentBridge;
+        const marker = path.join(stateDir, 'cindy-acp-session-id');
+        const saved = opts.resumeSessionId ? await readAcpIdentity(marker) : undefined;
+        const resumeSessionId = saved === opts.resumeSessionId ? saved : undefined;
+        const sessionSkills = !hosted && !resumeSessionId && !isolatedBot
+          ? (prefetchedSkills ?? await this.readSessionSkills(cwd, this.agyDeps.logger))
+          : [];
+        const skillBriefing = formatPluginEngineSkillList(sessionSkills);
+        const skillCommandNames = collectPluginEngineSkillNames(sessionSkills);
+
+        const canAdoptPrewarmed = allowPrewarmed
+          && !!currentBridge.prewarmed
+          && !hosted
+          && !resumeSessionId
+          && !(readOnlySandboxDirs && readOnlySandboxDirs.length > 0);
+
+        if (currentBridge.prewarmed && !canAdoptPrewarmed) {
+          await currentBridge.prewarmed.preinitialized.close().catch(() => {});
+          await currentBridge.prewarmed.endpoint.transport.close().catch(() => {});
+          warmReason = readOnlySandboxDirs?.length ? 'readonly-dirs' : resumeSessionId ? 'resume' : 'ineligible';
+        }
+
+        let launchEndpoint: AgyAcpProcessHandle;
+        let logCursor: AgyLogCursor;
+        let preinitialized: PreinitializedAcpConnection | undefined;
+
+        if (canAdoptPrewarmed && currentBridge.prewarmed) {
+          launchEndpoint = currentBridge.prewarmed.endpoint;
+          preinitialized = currentBridge.prewarmed.preinitialized;
+          logCursor = currentBridge.prewarmed.logCursor;
+        } else {
+          const agyEnv = { ...this.agyDeps.getEnv(), ...(currentBridge.env ?? {}) };
+          const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
+          await seedAgyStateDir(stateDir, {
+            ...(nativeHomeDir ? { homeDir: nativeHomeDir } : {}),
+            ...(agySettings?.orchestratorExecutorModel ? { orchestratorExecutorOverride: agySettings.orchestratorExecutorModel } : {}),
+          });
+          if (hostedMcp) {
+            remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hostedMcp.serverNames);
+          }
+          const launchCwd = remoteWorkspace ? remoteWorkspace.dir : cwd;
+          logCursor = await markAgyLogs(stateDir);
+          launchEndpoint = startAgyAcpProcess(
+            this.deps.binaryPath,
+            launchCwd,
+            stateDir,
+            agyEnv,
+            hosted ? { useG1Credits } : { readOnlyDirs: readOnlySandboxDirs, useG1Credits },
+          );
+        }
+
+        const launchCwd = remoteWorkspace ? remoteWorkspace.dir : cwd;
+        const subagentReader = createAntigravitySubagentRunsReader(stateDir);
+        const cleanupWorkspace = remoteWorkspace;
+        const liveWarmup = warmup;
+        endpoint = launchEndpoint;
+        releaseStoppedResources = launchEndpoint.whenStopped.then(async () => {
+          subagentReader.clearCache();
+          await liveWarmup?.close();
+          await cleanupWorkspace?.cleanup();
+          currentBridge.dispose();
+        }).catch(() => {
+          this.agyDeps.logger.warn('Could not release the Agy MCP bridge');
+        });
+
+        const opened = await openAcpSession({
+          agentKind: this.kind,
+          transport: launchEndpoint.transport,
+          ...(preinitialized ? { preinitialized } : {}),
+          cwd: launchCwd,
+          clientInfo: agyClientInfo(this.agyDeps.clientVersion),
+          mcpServers: hostedMcp ? hostedMcp.servers : currentBridge.servers,
+          ...(liveWarmup ? {
+            resolveMcpServers: async (accepted) => {
+              const warmed = new Map((await liveWarmup.ready).map(server => [server.name, server]));
+              return accepted.map(server => warmed.get(server.name) ?? server);
+            },
+          } : {}),
+          ...(cleanupWorkspace ? {
+            verifyFirstModelOutput: () => (cleanupWorkspace.hooksLoaded() ? undefined : ANTIGRAVITY_REMOTE_HOOKS_NOT_LOADED_MESSAGE),
+          } : {}),
+          resumeSessionId,
+          logger: this.agyDeps.logger,
+          requestTimeoutMs: AGY_HANDSHAKE_TIMEOUT_MS,
+          restoreTimeoutMs: AGY_RESTORE_TIMEOUT_MS,
+          endTurnCoversBackgroundWork: init => agyEndTurnCoversBackgroundWork(init.agentInfo?.version),
+          ...(!hosted && opts.sessionId && this.deps.turnChangeCapture
+            ? { captureSessionId: opts.sessionId, turnChangeCapture: this.deps.turnChangeCapture }
+            : {}),
+          cancelGraceMs: 5_000,
+          classifyWarning: classifyAgyWarning,
+          classifyRefusal: () => ({
+            error: 'You have reached your Antigravity quota for this period.',
+            reason: 'agy-rate-limited',
+            sdkError: 'rate_limit',
+          }),
+          additionalDirectories: hosted ? undefined : writableDirs,
+          nativeCompactCommand: true,
+          embedTextAttachments: !hosted,
+          ...(skillBriefing ? { briefing: skillBriefing } : {}),
+          ...(skillCommandNames.length > 0 ? { skillCommandNames } : {}),
+          ...(expandSlashInvocation ? { expandSlashInvocation } : {}),
+          steerByPrompt: true,
+          continueWhileToolsPending: true,
+          promptInactivityTimeoutMs: AGY_PROMPT_INACTIVITY_TIMEOUT_MS,
+          backgroundCommandHoldMaxMs: AGY_BACKGROUND_HOLD_MAX_MS,
+          replyEndsWithUsageUpdate: true,
+          watchPromptOutcome: (sessionId) => watchAntigravityPromptOutcome({
+            stateDir,
+            sessionId,
+            openSqlite: this.agyDeps.openReadonlySqlite,
+          }),
+          readNativeCompactions: (sessionId, afterIndex) => readAntigravityCheckpointSteps({
+            stateDir,
+            sessionId,
+            afterIndex,
+            openSqlite: this.agyDeps.openReadonlySqlite,
+          }),
+          checkBackgroundActivity: (sessionId) => readAntigravityBackgroundState(stateDir, sessionId),
+          pollSubagentRuns: (sessionId, extraChildIds) =>
+            subagentReader.readRuns(sessionId, { extraChildIds }),
+          onSessionBroken: async () => {
+            await rm(marker, { force: true }).catch(() => {});
           },
-        } : {}),
-        ...(cleanupWorkspace ? {
-          verifyFirstModelOutput: () => (cleanupWorkspace.hooksLoaded() ? undefined : ANTIGRAVITY_REMOTE_HOOKS_NOT_LOADED_MESSAGE),
-        } : {}),
-        resumeSessionId,
-        logger: this.agyDeps.logger,
-        requestTimeoutMs: AGY_HANDSHAKE_TIMEOUT_MS,
-        restoreTimeoutMs: AGY_RESTORE_TIMEOUT_MS,
-        endTurnCoversBackgroundWork: init => agyEndTurnCoversBackgroundWork(init.agentInfo?.version),
-        ...(!hosted && opts.sessionId && this.deps.turnChangeCapture
-          ? { captureSessionId: opts.sessionId, turnChangeCapture: this.deps.turnChangeCapture }
-          : {}),
-        cancelGraceMs: 5_000,
-        classifyWarning: classifyAgyWarning,
-        classifyRefusal: () => ({
-          error: 'You have reached your Antigravity quota for this period.',
-          reason: 'agy-rate-limited',
-          sdkError: 'rate_limit',
-        }),
-        additionalDirectories: hosted ? undefined : writableDirs,
-        nativeCompactCommand: true,
-        embedTextAttachments: !hosted,
-        ...(skillBriefing ? { briefing: skillBriefing } : {}),
-        ...(skillCommandNames.length > 0 ? { skillCommandNames } : {}),
-        ...(expandSlashInvocation ? { expandSlashInvocation } : {}),
-        steerByPrompt: true,
-        continueWhileToolsPending: true,
-        promptInactivityTimeoutMs: AGY_PROMPT_INACTIVITY_TIMEOUT_MS,
-        backgroundCommandHoldMaxMs: AGY_BACKGROUND_HOLD_MAX_MS,
-        replyEndsWithUsageUpdate: true,
-        watchPromptOutcome: (sessionId) => watchAntigravityPromptOutcome({
-          stateDir,
-          sessionId,
-          openSqlite: this.agyDeps.openReadonlySqlite,
-        }),
-        readNativeCompactions: (sessionId, afterIndex) => readAntigravityCheckpointSteps({
-          stateDir,
-          sessionId,
-          afterIndex,
-          openSqlite: this.agyDeps.openReadonlySqlite,
-        }),
-        checkBackgroundActivity: (sessionId) => readAntigravityBackgroundState(stateDir, sessionId),
-        pollSubagentRuns: (sessionId, extraChildIds) =>
-          subagentReader.readRuns(sessionId, { extraChildIds }),
-        onSessionBroken: async () => {
-          await rm(marker, { force: true }).catch(() => {});
-        },
-        ...(this.agyDeps.observeContextWindow ? {
-          observeContextWindow: (modelId: string, size: number) => {
-            this.agyDeps.observeContextWindow?.(sessionProviderId, modelId, size);
-          },
-        } : {}),
-        ...(hosted
-          ? { interceptToolCall: remoteGuard!.inspect }
-          : { reviewPermission: toolCall => reviewAutoAction(normalizeAcpToolForAutoReview(toolCall)) }),
-        sessionMetadata(init) {
-          const antigravity: Record<string, unknown> = {};
-          if (systemPromptAppend) {
-            const agy = asRecord(init.agentMetadata.antigravity);
-            if (asRecord(agy.systemPrompt).append !== true) {
-              throw new Error('Update Agy to use Cindy instructions through ACP.');
+          ...(this.agyDeps.observeContextWindow ? {
+            observeContextWindow: (modelId: string, size: number) => {
+              this.agyDeps.observeContextWindow?.(sessionProviderId, modelId, size);
+            },
+          } : {}),
+          ...(hosted
+            ? { interceptToolCall: remoteGuard!.inspect }
+            : { reviewPermission: toolCall => reviewAutoAction(normalizeAcpToolForAutoReview(toolCall)) }),
+          sessionMetadata(init) {
+            const antigravity: Record<string, unknown> = {};
+            if (systemPromptAppend) {
+              const agy = asRecord(init.agentMetadata.antigravity);
+              if (asRecord(agy.systemPrompt).append !== true) {
+                throw new Error('Update Agy to use Cindy instructions through ACP.');
+              }
+              antigravity.systemPrompt = { append: systemPromptAppend };
             }
-            antigravity.systemPrompt = { append: systemPromptAppend };
-          }
-          if (hostedMcp && hostedMcp.serverNames.length > 0 && agySupportsNativeLazyMcp(init.agentInfo?.version ?? hostedCliVersion)) {
-            antigravity.eagerMcpServers = hostedMcp.serverNames;
-          }
-          return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
-        },
-      }).catch(async (error: unknown) => { throw await explainAgyStartupFailure(error, stateDir, logCursor); });
+            if (hostedMcp && hostedMcp.serverNames.length > 0 && agySupportsNativeLazyMcp(init.agentInfo?.version ?? hostedCliVersion)) {
+              antigravity.eagerMcpServers = hostedMcp.serverNames;
+            }
+            return Object.keys(antigravity).length > 0 ? { antigravity } : undefined;
+          },
+        }).catch(async (error: unknown) => { throw await explainAgyStartupFailure(error, stateDir, logCursor); });
+
+        return {
+          session: opened,
+          endpoint: launchEndpoint,
+          marker,
+          resumeSessionId,
+          usedPrewarmed: canAdoptPrewarmed,
+        };
+      };
+
+      let launched: Awaited<ReturnType<typeof launchWithBridge>>;
+      try {
+        launched = await launchWithBridge(activeBridge, true);
+        warmHit = launched.usedPrewarmed;
+      } catch (firstError) {
+        const retryableWarmError = !!activeBridge.prewarmed
+          && !!activeBridge.fallbackColdPrepare
+          && (firstError instanceof AcpConnectionClosedError
+            || firstError instanceof AcpRequestTimeoutError
+            || (firstError instanceof Error && (firstError.cause instanceof AcpConnectionClosedError
+              || firstError.cause instanceof AcpRequestTimeoutError)));
+        if (!retryableWarmError) throw firstError;
+        this.agyDeps.logger.warn('antigravity: prewarmed slot failed during session open; falling back to cold startup', {
+          message: firstError instanceof Error ? firstError.message : String(firstError),
+        });
+        if (endpoint) {
+          await endpoint.transport.close().catch(() => {});
+          await releaseStoppedResources;
+          endpoint = undefined;
+          releaseStoppedResources = undefined;
+        } else {
+          activeBridge.dispose();
+        }
+        activeBridge = await activeBridge.fallbackColdPrepare!();
+        bridge = activeBridge;
+        fallbackCold = true;
+        warmHit = false;
+        warmReason = 'fallback-after-warm-failure';
+        launched = await launchWithBridge(activeBridge, false);
+      }
+
+      const openSessionMs = Math.round(performance.now() - openBegin);
+      const { session, marker, resumeSessionId } = launched;
       sessionRef = session;
-      const liveEndpoint = endpoint;
+      const liveEndpoint = launched.endpoint;
       if (session.droppedMcpServers.length > 0) throw new Error('Agy did not advertise support for the Cindy MCP bridge. Update Agy and try again.');
       if (!session.model) throw new Error('Agy did not return a model catalog. Check Agy sign-in and the configured proxy.');
+      const configureBegin = performance.now();
       await session.waitForInitialUpdates(150);
       const capOptions = { includeCindyAuto: !hosted };
       if (!antigravityCapabilities(session, capOptions).permissionModes.some(option => option.id === mode)) {
@@ -611,6 +753,16 @@ export class AntigravityAgent extends BaseAgent {
       await session.setPermissionMode(wantsPlan ? 'plan' : mode);
       await setModel(opts.model, opts.effort);
       if (!resumeSessionId) await writeFile(marker, session.nativeId, { mode: 0o600 });
+      const configureMs = Math.round(performance.now() - configureBegin);
+      this.agyDeps.logger.info('antigravity: session startup timing', {
+        warmHit,
+        warmReason,
+        fallbackCold,
+        totalMs: Math.round(performance.now() - startAt),
+        prepareMs,
+        openSessionMs,
+        configureMs,
+      });
       let liveCapabilities = this.buildCapabilities(antigravityCapabilities(session, capOptions));
       session.onCapabilitiesChange(() => { liveCapabilities = this.buildCapabilities(antigravityCapabilities(session, capOptions)); });
 

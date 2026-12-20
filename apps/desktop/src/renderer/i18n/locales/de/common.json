@@ -28276,6 +28276,13 @@
       "provenance": "Lokal geschätzt aus {{samples}} Kontingent-Änderungen ({{delta}}% gesamt) anhand öffentlicher API-Referenzpreise. Die tatsächliche Token-Menge hängt von Modell und Cache ab.",
       "provenanceCache": "Lokal geschätzt aus {{samples}} Kontingent-Änderungen ({{delta}}% gesamt, {{cache}}% Cache-Treffer) anhand öffentlicher API-Referenzpreise. Die tatsächliche Token-Menge hängt von Modell und Cache ab.",
       "warmingDetail": "Schätzungen erscheinen nach {{target}}% kumulierter lokaler Kontingent-Nutzung auf diesem Computer."
+    },
+    "keepWarm": {
+      "tag": "Bereit",
+      "enable": "Für schnelleren Start warmhalten",
+      "disable": "Warmhalten beenden",
+      "hint": "Hält bis zu {{max}} Konten im Hintergrund bereit, damit neue Aufgaben schneller starten.",
+      "tooMany": "Höchstens {{max}} Agy-Konten können gleichzeitig warmgehalten werden. Deaktiviere zuerst ein anderes."
     }
   },
   "sessionNotify": {

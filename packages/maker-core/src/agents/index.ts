@@ -246,6 +246,21 @@ export {
   agySupportsNativeLazyMcp,
   isAntigravityPermissionMode,
   probeAntigravityCatalog,
+  type AgyPreparedBridge,
+  type AgyPrewarmedSession,
   type AntigravityAgentDeps,
   type ProbeAntigravityCatalogOptions,
 } from './antigravity/index.js';
+export {
+  agyClientInfo,
+  markAgyLogs,
+  seedAgyStateDir,
+  startAgyAcpProcess,
+  type AgyAcpProcessHandle,
+  type AgyLogCursor,
+} from './antigravity/acp-process.js';
+export {
+  initializeAcpConnection,
+  type InitializeAcpConnectionOptions,
+  type PreinitializedAcpConnection,
+} from './agy-acp/session.js';

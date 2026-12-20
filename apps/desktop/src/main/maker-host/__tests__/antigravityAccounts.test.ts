@@ -406,4 +406,34 @@ describe('models, identity and usage', () => {
       { label: 'Something new · 5h', remainingPercent: 0, windowMinutes: 300, models: [] },
     ]);
   });
+
+  it('persists keepWarm per Agy account and enforces the 2-account warm cap', async () => {
+    fixture.ownConnected = true;
+    fixture.ownEmail = 'own@example.com';
+    const secondId = await addAccount('second@example.com');
+    const thirdId = await addAccount('third@example.com');
+
+    const firstEnabled = await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: 'default', keepWarm: true,
+    });
+    expect(firstEnabled.accounts.find(a => a.id === 'default')?.keepWarm).toBe(true);
+
+    const secondEnabled = await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: secondId, keepWarm: true,
+    });
+    expect(secondEnabled.accounts.filter(a => a.keepWarm)).toHaveLength(2);
+
+    await expect(runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: thirdId, keepWarm: true,
+    })).rejects.toThrow('Too many warm accounts');
+
+    await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: 'default', keepWarm: false,
+    });
+    const thirdEnabled = await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: thirdId, keepWarm: true,
+    });
+    expect(thirdEnabled.accounts.find(a => a.id === 'default')?.keepWarm).toBeUndefined();
+    expect(thirdEnabled.accounts.find(a => a.id === thirdId)?.keepWarm).toBe(true);
+  });
 });

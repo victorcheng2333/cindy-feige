@@ -28606,6 +28606,13 @@
       "provenance": "Estimado localmente com {{samples}} variações de cota ({{delta}}% no total) usando preços públicos de API. O total real de tokens varia conforme modelo e cache.",
       "provenanceCache": "Estimado localmente com {{samples}} variações de cota ({{delta}}% no total, {{cache}}% leitura de cache) usando preços públicos de API. O total real de tokens varia conforme modelo e cache.",
       "warmingDetail": "As estimativas aparecem após observar {{target}}% de uso local de cota neste computador."
+    },
+    "keepWarm": {
+      "tag": "Aquecido",
+      "enable": "Manter pronto para iniciar mais rápido",
+      "disable": "Desativar modo pronto",
+      "hint": "Mantém até {{max}} contas prontas em segundo plano para iniciar novas tarefas mais rápido.",
+      "tooMany": "No máximo {{max}} contas do Agy podem ficar prontas ao mesmo tempo. Desative outra primeiro."
     }
   },
   "sessionNotify": {

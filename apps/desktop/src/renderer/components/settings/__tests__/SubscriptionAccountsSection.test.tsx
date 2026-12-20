@@ -901,4 +901,51 @@ describe('SubscriptionAccountsSection for plugin engines', () => {
     expect(screen.queryByRole('button', { name: 'subscriptionAccounts.add' })).toBeNull();
     expect(within(row).queryByRole('button', { name: 'providerGroup.member.moreAria' })).toBeNull();
   });
+
+  it('toggles keepWarm for local Agy accounts, shows the Warm tag, and surfaces the cap error', async () => {
+    const agyProviderId = 'antigravity';
+    let current: SubscriptionPoolView = {
+      providerId: agyProviderId,
+      configured: true,
+      strategy: 'expiring',
+      pluginEngine: { engineKey: '_builtin:antigravity', methods: [{ id: 'google', label: 'Google', kind: 'browser' }] },
+      accounts: [
+        { id: 'default', paused: false, limit: 4, weight: 1, directory: '/tmp/agy-default', status: 'ready', running: 0, identity: 'one@example.test' },
+        { id: 'cindy-111111111111-11111111-2222-3333-4444-555555555555', paused: false, limit: 4, weight: 1, directory: '/tmp/agy-2', status: 'ready', running: 0, identity: 'two@example.test' },
+      ],
+    };
+    let rejectNextWarm = false;
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => '');
+    const command = vi.fn(async (request: { action: string; accountId?: string; keepWarm?: boolean }) => {
+      if (request.action === 'configure' && request.keepWarm !== undefined && request.accountId) {
+        if (rejectNextWarm) throw new Error('[SUBSCRIPTION_ACCOUNT_FAILED] Too many warm accounts');
+        current = {
+          ...current,
+          accounts: current.accounts.map(account =>
+            account.id === request.accountId ? { ...account, keepWarm: request.keepWarm } : account),
+        };
+      }
+      return current;
+    });
+    (window.electronAPI.subscriptionAccounts as { command: unknown }).command = command;
+
+    render(<SubscriptionAccountsSection providerId={agyProviderId} />);
+    const rows = () => screen.getAllByTestId('subscription-account');
+    await screen.findAllByTestId('subscription-account');
+    expect(within(rows()[0]!).queryByText('subscriptionAccounts.keepWarm.tag')).toBeNull();
+
+    fireEvent.pointerDown(within(rows()[0]!).getByRole('button', { name: 'providerGroup.member.moreAria' }),
+      { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /subscriptionAccounts\.keepWarm\.enable/ }));
+    await waitFor(() => expect(command).toHaveBeenCalledWith({
+      action: 'configure', providerId: agyProviderId, accountId: 'default', keepWarm: true,
+    }));
+    await waitFor(() => expect(within(rows()[0]!).getByText('subscriptionAccounts.keepWarm.tag')).toBeTruthy());
+
+    rejectNextWarm = true;
+    fireEvent.pointerDown(within(rows()[1]!).getByRole('button', { name: 'providerGroup.member.moreAria' }),
+      { button: 0, ctrlKey: false, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /subscriptionAccounts\.keepWarm\.enable/ }));
+    await waitFor(() => expect(error).toHaveBeenCalledWith('subscriptionAccounts.keepWarm.tooMany'));
+  });
 });

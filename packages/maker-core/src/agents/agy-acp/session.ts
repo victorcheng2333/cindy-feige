@@ -294,9 +294,54 @@ export interface AcpClientInfo {
   title?: string;
   version: string;
 }
+export interface PreinitializedAcpConnection {
+  readonly connection: AcpConnection;
+  readonly router: AcpRouter;
+  readonly init: AcpInitializeResult;
+  close(): Promise<void>;
+}
+
+export interface InitializeAcpConnectionOptions {
+  transport: AcpLineTransport;
+  clientInfo: AcpClientInfo;
+  logger?: Logger;
+  requestTimeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export async function initializeAcpConnection(
+  opts: InitializeAcpConnectionOptions,
+): Promise<PreinitializedAcpConnection> {
+  const router = new AcpRouter();
+  const connection = new AcpConnection(opts.transport, {
+    ...(opts.logger ? { logger: opts.logger } : {}),
+    ...(opts.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
+    onNotification: (method, params) => router.notification(method, params),
+    onRequest: (method, params, signal) => router.request(method, params, signal),
+  });
+  try {
+    const init = normalizeInitializeResult(await connection.request('initialize', {
+      protocolVersion: ACP_PROTOCOL_VERSION,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
+      clientInfo: { name: opts.clientInfo.name, version: opts.clientInfo.version, ...(opts.clientInfo.title ? { title: opts.clientInfo.title } : {}) },
+    }, { ...(opts.signal ? { signal: opts.signal } : {}) }));
+    if (init.protocolVersion !== ACP_PROTOCOL_VERSION) throw new AcpProtocolVersionError(init.protocolVersion);
+    return {
+      connection,
+      router,
+      init,
+      close: () => connection.close(),
+    };
+  } catch (error) {
+    await connection.close().catch(() => {});
+    throw error;
+  }
+}
+
 export interface OpenAcpSessionOptions {
   agentKind: AgentKind;
   transport: AcpLineTransport;
+  preinitialized?: PreinitializedAcpConnection;
   cwd: string;
   clientInfo: AcpClientInfo;
   mcpServers?: readonly AcpMcpServer[];
@@ -451,15 +496,15 @@ class AcpRouter {
 }
 
 export async function openAcpSession(opts: OpenAcpSessionOptions): Promise<AcpSession> {
-  const router = new AcpRouter();
-  const connection = new AcpConnection(opts.transport, {
+  const router = opts.preinitialized?.router ?? new AcpRouter();
+  const connection = opts.preinitialized?.connection ?? new AcpConnection(opts.transport, {
     ...(opts.logger ? { logger: opts.logger } : {}),
     ...(opts.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
     onNotification: (method, params) => router.notification(method, params),
     onRequest: (method, params, signal) => router.request(method, params, signal),
   });
   try {
-    const init = normalizeInitializeResult(await connection.request('initialize', {
+    const init = opts.preinitialized?.init ?? normalizeInitializeResult(await connection.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
       clientInfo: { name: opts.clientInfo.name, version: opts.clientInfo.version, ...(opts.clientInfo.title ? { title: opts.clientInfo.title } : {}) },
