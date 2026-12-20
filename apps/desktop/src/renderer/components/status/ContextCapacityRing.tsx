@@ -85,8 +85,9 @@ export function ContextCapacityRing({
     refreshKey: `${isRunning}:${contextInspection}`,
   });
   const agyAutoCompactPct = useAntigravityAutoCompactPct(
-    visible && !reportedOnly && vendorKey === 'antigravity' && !deviceId && !remoteHostId,
+    visible && !reportedOnly && vendorKey === 'antigravity' && !remoteHostId,
     `${isRunning}:${contextInspection}`,
+    { deviceId, modelId: model },
   );
   const contextWindow = reportedOnly ? sdkContextWindow : resolveDisplayContextWindow({
     sdkContextWindow,

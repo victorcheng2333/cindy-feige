@@ -479,6 +479,99 @@ describe('ContextWindowBudgetChip', () => {
     }
   });
 
+  it('reads remote device Agy auto-compaction threshold without falling back to local settings', async () => {
+    resetAntigravityAutoCompactPctCacheForTest();
+    const prevAuth = (window.electronAPI.maker as { auth?: unknown }).auth;
+    const localGet = vi.fn(async () => 60);
+    (window.electronAPI.maker as { auth?: { getAgyAutoCompactPct?: () => Promise<number | null> } }).auth = {
+      getAgyAutoCompactPct: localGet,
+    };
+    const invoke = vi.mocked(window.electronAPI.deviceLink.invoke).mockImplementation(async (_device, channel) =>
+      channel === 'maker:model-context-limit:get'
+        ? { compaction: { pct: 90, isCustomized: true }, limit: null, isCustomized: false }
+        : null);
+    try {
+      const { container, rerender } = render(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={726_738}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+        deviceId="execution-device"
+      />);
+      await waitFor(() => {
+        expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--msg-tool-card-chevron)');
+      });
+      expect(localGet).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith('execution-device', 'maker:model-context-limit:get', [{
+        agent: 'antigravity',
+        providerId: 'antigravity',
+        modelId: 'gemini-4-neon',
+      }]);
+      fireEvent.click(document.querySelector('[data-context-window-budget-chip]')!);
+      expect(await screen.findByText('ccAgent.contextRingPanel.agyAutoHelpCustomized#{"pct":90}')).toBeTruthy();
+      expect(screen.getByText('ccAgent.contextRingPanel.agyAutoDetailCustomized#{"tokens":"943.7K","pct":90}')).toBeTruthy();
+      expect(screen.queryByText('ccAgent.contextRingPanel.nearAutoCompact')).toBeNull();
+
+      rerender(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={780_000}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+        deviceId="execution-device"
+      />);
+      expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--warning-fg)');
+      expect(screen.getByText('ccAgent.contextRingPanel.nearAutoCompact')).toBeTruthy();
+    } finally {
+      resetAntigravityAutoCompactPctCacheForTest();
+      (window.electronAPI.maker as { auth?: unknown }).auth = prevAuth;
+    }
+  });
+
+  it('falls back to default Agy auto-compaction when remote threshold is uncustomized or peer is scoped', async () => {
+    resetAntigravityAutoCompactPctCacheForTest();
+    const invoke = vi.mocked(window.electronAPI.deviceLink.invoke).mockResolvedValue({
+      compaction: { pct: 90, isCustomized: false },
+      limit: null,
+      isCustomized: false,
+    });
+    try {
+      const { container } = render(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={470_000}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+        deviceId="execution-device"
+      />);
+      await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+      expect(container.querySelectorAll('circle')[1]?.getAttribute('stroke')).toBe('var(--warning-fg)');
+      fireEvent.click(document.querySelector('[data-context-window-budget-chip]')!);
+      expect(await screen.findByText('ccAgent.contextRingPanel.agyAutoHelp')).toBeTruthy();
+      expect(screen.getByText('ccAgent.contextRingPanel.nearAutoCompact')).toBeTruthy();
+
+      invoke.mockClear();
+      cleanup();
+      render(<ContextCapacityRing
+        sessionId={SESSION_ID}
+        contextTokens={470_000}
+        sdkContextWindow={1_048_576}
+        model="gemini-4-neon"
+        providerId="antigravity"
+        vendorKey="antigravity"
+        deviceId={sharedTaskHostPeer('host-a', 'task-1')}
+      />);
+      await act(async () => {});
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      resetAntigravityAutoCompactPctCacheForTest();
+    }
+  });
+
   it('keeps the card open when the trigger is clicked after hover opened it', async () => {
     renderChip();
     const trigger = document.querySelector('[data-context-window-budget-chip]')!;

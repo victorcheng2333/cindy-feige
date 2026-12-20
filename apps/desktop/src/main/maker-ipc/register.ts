@@ -1810,6 +1810,7 @@ import { getActiveCatalog, getXdGatewayModelAccessSnapshot, setDiscoveredProvide
 import { createSilentGatewaySwitchForSend } from './silentGatewaySwitch.js';
 import { createSubscriptionFastPolicy } from '../maker-host/subscription-fast-policy.js';
 import { DEFAULT_MODEL_COMPACTION_PCT, modelCompactionTarget } from '../../shared/modelContextLimit.js';
+import { readAntigravityAutoCompactPctOverride } from '../maker-host/antigravity-proxy-settings-store.js';
 import { resolveModelDefaultContextWindow } from '../maker-host/catalog-to-descriptors.js';
 import {
   isModelContextLimitCustomized,
@@ -10165,6 +10166,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       ),
     }),
     readModelCompaction: (target) => {
+      if (target.agent === 'antigravity') {
+        const pct = readAntigravityAutoCompactPctOverride();
+        return { pct: pct ?? 50, isCustomized: pct !== null };
+      }
       const provider = getActiveCatalog().providers.find((entry) => entry.id === target.providerId);
       const identity = provider ? modelCompactionTarget(provider, target.agent, target.modelId) : target;
       const pct = readModelCompactionPct(identity.providerId, identity.modelId);

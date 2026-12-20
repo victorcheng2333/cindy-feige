@@ -5868,6 +5868,24 @@ describe('model context limit IPC', () => {
       .rejects.toThrow('PERMISSION_DENIED');
     expect(readNative).toHaveBeenCalledExactlyOnceWith(primary, 'remote-task');
   });
+
+  it('returns customized antigravity compaction over authorized same-account remote read', async () => {
+    const harness = new IpcHarness();
+    const readModelCompaction = vi.fn(() => ({ pct: 90, isCustomized: true }));
+    registerProviderHandlers(harness, makeDeps({
+      assertTrustedSender: () => { throwIpcError('PERMISSION_DENIED', 'untrusted sender'); },
+      isRemoteContextRead: () => readDeviceLinkModelSelectionOrigin() === 'owner',
+      readModelContextLimit: () => ({ limit: null, isCustomized: false }),
+      writeModelContextLimit: vi.fn(),
+      readModelCompaction,
+    }));
+    const agyTarget = { providerId: 'antigravity', agent: 'antigravity', modelId: 'gemini-4-neon' };
+    const channel = MAKER_INVOKE.MODEL_CONTEXT_LIMIT_GET;
+    await expect(harness.invoke(channel, agyTarget)).rejects.toThrow('PERMISSION_DENIED');
+    await expect(runDeviceLinkInvokeContext({ controllerDeviceId: 'device-a', channel }, () => harness.invoke(channel, agyTarget)))
+      .resolves.toMatchObject({ compaction: { pct: 90, isCustomized: true }, limit: null, isCustomized: false });
+    expect(readModelCompaction).toHaveBeenCalledExactlyOnceWith(agyTarget);
+  });
   it('rejects a native context read that finishes after an account switch', async () => {
     let finish!: (value: null) => void;
     let generation = 1;
