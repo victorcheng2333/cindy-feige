@@ -1815,7 +1815,7 @@ export function GenericOAuthHeader({
       await pageApi.subscriptionAccounts.command({
         action: 'configure',
         providerId: provider.id,
-        accountId: provider.id,
+        accountId: 'default',
         keepWarm: nextWarm,
       });
       onChanged();

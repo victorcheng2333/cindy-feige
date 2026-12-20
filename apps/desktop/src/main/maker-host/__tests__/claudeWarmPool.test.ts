@@ -11,6 +11,7 @@ import {
 } from '@cindy/maker-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { parseSubscriptionAccountCommand } from '../../subscription-accounts/commands.js';
 import { normalizePoolFile } from '../../subscription-accounts/store.js';
 import {
   CLAUDE_WARM_DEFAULT_MAX_SLOTS,
@@ -424,5 +425,16 @@ describe('ClaudeHostedWarmPool', () => {
     expect(normalizeWarmClaudeAccountId('7c34a2f2b486:anthropic:cindy-7c34a2f2b486-87ab4575-f821-461e-b508-23d1baade378'))
       .toBe('cindy-7c34a2f2b486-87ab4575-f821-461e-b508-23d1baade378');
     expect(normalizeWarmClaudeAccountId('default')).toBe('default');
+    expect(parseSubscriptionAccountCommand({
+      action: 'configure',
+      providerId: 'anthropic-e4166d18',
+      accountId: 'default',
+      keepWarm: true,
+    })).toEqual({
+      action: 'configure',
+      providerId: 'anthropic-e4166d18',
+      accountId: 'default',
+      keepWarm: true,
+    });
   });
 });
