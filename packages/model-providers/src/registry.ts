@@ -48,7 +48,7 @@ export interface ProviderView extends Provider {
   subscriptionPoolTarget?: string;
   subscriptionPoolAliasFollowsTarget?: true;
   subscriptionAccountPool?: 'openai' | 'anthropic';
-  subscriptionAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean };
+  subscriptionAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean; keepWarm?: boolean };
   openAiAccount?: { source: 'local' | 'oauth' | 'unknown'; identity?: string; reconnectRequired?: boolean; accountKey?: string };
   connected: boolean;
   availableMediaModelIds?: string[];

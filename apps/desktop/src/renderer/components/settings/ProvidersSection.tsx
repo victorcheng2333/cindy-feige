@@ -41,6 +41,7 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -101,7 +102,7 @@ import { MergeProviderButton } from './SubscriptionPlacement';
 import { openAiAccountGroupKind } from '../../../shared/openAiAccountGroup';
 import { subscriptionAccountErrorKey } from './subscriptionAccountErrors';
 import { placementErrorKey } from './SubscriptionPlacement';
-import { isSubscriptionProvider, type SubscriptionPoolView } from '../../../shared/subscriptionAccounts';
+import { CLAUDE_MAX_WARM_ACCOUNTS, isSubscriptionProvider, type SubscriptionPoolView } from '../../../shared/subscriptionAccounts';
 import type { SubscriptionProvider } from '../../../shared/subscriptionAccounts';
 import { ProviderAccountUsageModule } from './ProviderAccountUsageModule';
 import { QuotaHoverCard } from '../status/QuotaHoverCard';
@@ -1806,6 +1807,31 @@ export function GenericOAuthHeader({
           },
           disabled: busy,
         };
+  const claudeKeepWarm = provider.auth.native === 'claude' && provider.subscriptionAccount?.keepWarm === true;
+  const canToggleClaudeKeepWarm = provider.auth.native === 'claude' && connected && can('subscriptionAccounts');
+  const toggleClaudeKeepWarm = useCallback(async (nextWarm: boolean) => {
+    setBusy(true);
+    try {
+      await pageApi.subscriptionAccounts.command({
+        action: 'configure',
+        providerId: provider.id,
+        accountId: provider.id,
+        keepWarm: nextWarm,
+      });
+      onChanged();
+    } catch (error) {
+      const key = subscriptionAccountErrorKey(error);
+      if (key) {
+        toast.error(
+          key === 'subscriptionAccounts.keepWarm.tooMany'
+            ? t(key, { max: CLAUDE_MAX_WARM_ACCOUNTS })
+            : t(key),
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [onChanged, pageApi, provider.id, t]);
   const detail =
     loggingIn && (deviceFlow || xaiDeviceLogin) ? (
       <OAuthDeviceCodeCard deviceCode={deviceCode} />
@@ -1817,6 +1843,27 @@ export function GenericOAuthHeader({
       </Button>
     ) : !connected && !loggingIn && provider.auth.native === 'claude' ? (
       <p className="text-13 text-[var(--text-secondary)]">{t('settings.providers.claudeAccountRetired')}</p>
+    ) : canToggleClaudeKeepWarm ? (
+      <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-13 font-medium text-[var(--text-primary)]">
+            <Zap size={14} className="shrink-0 text-[var(--text-secondary)]" />
+            <span>{t('subscriptionAccounts.keepWarm.enable')}</span>
+            {claudeKeepWarm && (
+              <Badge tone="neutral">{t('subscriptionAccounts.keepWarm.tag')}</Badge>
+            )}
+          </div>
+          <p className="mt-1 text-12 text-[var(--text-secondary)]">
+            {t('subscriptionAccounts.keepWarm.hint', { max: CLAUDE_MAX_WARM_ACCOUNTS })}
+          </p>
+        </div>
+        <Switch
+          checked={claudeKeepWarm}
+          disabled={busy}
+          aria-label={t(claudeKeepWarm ? 'subscriptionAccounts.keepWarm.disable' : 'subscriptionAccounts.keepWarm.enable')}
+          onCheckedChange={(checked) => void toggleClaudeKeepWarm(checked)}
+        />
+      </div>
     ) : undefined;
 
   return (

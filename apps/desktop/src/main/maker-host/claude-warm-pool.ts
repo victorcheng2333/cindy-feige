@@ -4,8 +4,8 @@ import {
   type ClaudeHostedWarmSlotInstance,
 } from '@cindy/maker-core';
 
-export const CLAUDE_WARM_DEFAULT_MAX_SLOTS = 2;
-export const CLAUDE_WARM_MAX_SLOTS_CAP = 3;
+export const CLAUDE_WARM_DEFAULT_MAX_SLOTS = 4;
+export const CLAUDE_WARM_MAX_SLOTS_CAP = 4;
 export const CLAUDE_WARM_TTL_MS = 45 * 60_000;
 export const CLAUDE_WARM_REPLENISH_DELAY_MS = 1_500;
 export const CLAUDE_WARM_REBUILD_DEBOUNCE_MS = 1_000;
@@ -116,6 +116,13 @@ export class ClaudeHostedWarmPool {
       if (entry.state !== 'disposing') ids.add(entry.slotId);
     }
     return ids;
+  }
+
+  hasReadySlot(accountId: string): boolean {
+    if (this.disposed) return false;
+    const entry = this.slots.get(accountId);
+    if (!entry || entry.state !== 'ready' || !entry.instance) return false;
+    return entry.instance.isAlive();
   }
 
   snapshot(): Array<{ accountId: string; slotId: string; state: SlotState; readyAt?: number }> {

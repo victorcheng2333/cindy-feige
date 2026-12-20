@@ -19,7 +19,8 @@ import { readModelPriceOverrideView } from '../usage/modelPriceOverrideStore.js'
 import { readProviderPresentation, readProviderConnectionIcons } from './provider-presentation-store.js';
 import { projectSubscriptionFastPolicy } from './subscription-fast-policy.js';
 import { filterLegacyGptContextProfiles } from './legacy-context-profiles.js';
-import { subscriptionAccountState, isXaiSubscriptionProviderId, resetSubscriptionAccountCaches } from './subscription-account-auth.js';
+import { isClaudeAccountKeepWarm } from './claude-account-auth.js';
+import { subscriptionAccountKind, subscriptionAccountState, isXaiSubscriptionProviderId, resetSubscriptionAccountCaches } from './subscription-account-auth.js';
 
 import { app, net } from 'electron';
 import { promises as fsp } from 'node:fs';
@@ -1091,7 +1092,13 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
           identity: hasGrokOAuthLogin() ? grokAccountIdentity('xai') : undefined,
         };
       }
-      return { source: 'oauth', identity: subscriptionAccountState(providerId).identity };
+      const accountState = subscriptionAccountState(providerId);
+      const keepWarm = subscriptionAccountKind(providerId) === 'claude' && isClaudeAccountKeepWarm(providerId);
+      return {
+        source: 'oauth',
+        identity: accountState.identity,
+        ...(keepWarm ? { keepWarm: true } : {}),
+      };
     },
     openAiAccountInfo: async (providerId) => {
       const state = providerId === 'openai' ? await desktopCodexAuthAdapter.readAccountPresentationState() : codexAccountState(providerId);

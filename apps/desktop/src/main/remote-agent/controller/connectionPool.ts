@@ -4,7 +4,7 @@ export const REMOTE_AGENT_POOL_WATERMARK_RATIO = 0.8;
 export const REMOTE_AGENT_POOL_CHECK_MS = 60_000;
 export const REMOTE_AGENT_POOL_CLOSE_RETRY_MS = 2_000;
 export const REMOTE_AGENT_POOL_CLOSE_HOLD_MS = 3 * 60_000 + 30_000;
-export const REMOTE_AGENT_POOL_CAPS_TTL_MS = 45_000;
+export const REMOTE_AGENT_POOL_CAPS_TTL_MS = 10 * 60_000;
 
 export interface PooledRemoteConnection {
   occupiesSlot(): boolean;

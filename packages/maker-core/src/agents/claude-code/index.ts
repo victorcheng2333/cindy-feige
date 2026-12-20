@@ -4264,7 +4264,8 @@ export class ClaudeCodeAgent extends BaseAgent {
           && process.env.XDT_CC_DEBUG_NET !== '1';
         let warmQuery: Query | undefined;
         if (canTryHostedWarm) {
-          const warmAccountId = nativeSubscriptionAccount?.id ?? 'default';
+          const warmAccountId = nativeSubscriptionAccount?.id
+            ?? (nativeRuntime?.configDir && opts.providerId ? `claude-account:${opts.providerId}` : 'default');
           const warmConfigDir = env.CLAUDE_CONFIG_DIR?.trim() || nativeConfigDir || path.join(os.homedir(), '.claude');
           const effectiveEnv = appliedMidConversationSystemFallback
             ? { ...env, [modelCapabilitiesKey]: appliedMidConversationSystemFallback }
@@ -4386,7 +4387,10 @@ export class ClaudeCodeAgent extends BaseAgent {
           onRuntimeStartAttempted();
           query = sdkQuery(queryArgs);
           if (canTryHostedWarm) {
-            warmPool.noteSessionCommitted?.(nativeSubscriptionAccount?.id ?? 'default');
+            warmPool.noteSessionCommitted?.(
+              nativeSubscriptionAccount?.id
+                ?? (nativeRuntime?.configDir && opts.providerId ? `claude-account:${opts.providerId}` : 'default'),
+            );
           }
         }
       } catch (error) {

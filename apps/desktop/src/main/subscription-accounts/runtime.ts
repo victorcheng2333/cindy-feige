@@ -4,6 +4,7 @@ import { parse as parseToml } from 'smol-toml';
 import { hasSamePoolReplacement } from './sessionAccountReplacement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ClaudeCliLoginStatus } from '../maker-host/claude-native-cli-status.js';
+import { subscriptionAccountKind } from '../maker-host/subscription-account-kind.js';
 import { readClaudeHistoryHome } from '../maker-host/claude-history-home.js';
 import { clearCodexModelSnapshot, readSavedCodexModelAccount, restoreCodexModelSnapshot, saveCodexModelSnapshot } from './codexModelSnapshot.js';
 import { codexAccountDisplayKey } from '../maker-host/codex-auth-identity.js';
@@ -3897,7 +3898,27 @@ export async function acquireSubscriptionAccount(
       });
       return { scheduling: true as const };
     }
-    const picked = pinned === undefined ? pickRouteMember(grouped.candidates, strategy, { ...grouped, weightCounters }) : null;
+    let picked = pinned === undefined ? pickRouteMember(grouped.candidates, strategy, { ...grouped, weightCounters }) : null;
+    if (
+      provider === 'anthropic'
+      && !control
+      && pinned === undefined
+      && !options.resuming
+      && options.remote === true
+      && options.ownComputer === true
+      && claudeWarmSlotReady
+      && picked?.key
+      && !claudeWarmSlotReady(picked.key)
+    ) {
+      const warmCandidates = grouped.candidates.filter(
+        (candidate) => candidate.usable && !candidate.paused && !grouped.exclude.has(candidate.key)
+          && candidate.running < candidate.limit && claudeWarmSlotReady!(candidate.id),
+      );
+      if (warmCandidates.length > 0) {
+        const warmPicked = pickRouteMember(warmCandidates, strategy, { ...grouped, weightCounters });
+        if (warmPicked?.key) picked = warmPicked;
+      }
+    }
     weightStep = picked?.weightStep;
     let choice = pinned ?? picked?.key ?? null;
     if (!choice && pendingReads.size) return null;
@@ -4413,6 +4434,34 @@ export async function attachExternalLogin(provider: SubscriptionProvider,
   changed(provider);
 }
 
+let claudeWarmSlotReady: ((accountId: string) => boolean) | undefined;
+let legacyClaudeWarmProviderIds: (() => string[]) | undefined;
+
+export function setClaudeWarmSlotAvailabilityCheck(
+  check: ((accountId: string) => boolean) | undefined,
+): void {
+  claudeWarmSlotReady = check;
+}
+
+export function setLegacyClaudeWarmProviderIdsReader(
+  reader: (() => string[]) | undefined,
+): void {
+  legacyClaudeWarmProviderIds = reader;
+}
+
+function countTotalWarmClaudeAccounts(options?: {
+  excludePoolIds?: ReadonlySet<string>;
+  excludeLegacyProviderId?: string;
+}): number {
+  const poolWarm = (readPool('anthropic')?.accounts ?? []).filter(
+    (account) => account.keepWarm === true && !options?.excludePoolIds?.has(account.id),
+  ).length;
+  const legacyWarm = (legacyClaudeWarmProviderIds?.() ?? []).filter(
+    (id) => id !== options?.excludeLegacyProviderId,
+  ).length;
+  return poolWarm + legacyWarm;
+}
+
 export async function runSubscriptionAccountCommand(
   command: SubscriptionAccountCommand,
   assertCanMerge?: () => void,
@@ -4422,7 +4471,34 @@ export async function runSubscriptionAccountCommand(
   const state = currentRuntime();
   assertOwner(state);
   const ref = resolveSubscriptionPoolProvider(command.providerId);
-  if (!ref) throw new Error('Unknown subscription provider');
+  if (!ref) {
+    if (
+      command.action === 'configure'
+      && command.keepWarm !== undefined
+      && subscriptionAccountKind(command.providerId) === 'claude'
+    ) {
+      const legacyAuth = await import('../maker-host/claude-account-auth.js');
+      assertOwner(state);
+      if (command.keepWarm === true) {
+        const poolWarm = (readPool('anthropic')?.accounts ?? []).filter((account) => account.keepWarm === true).length;
+        const legacyWarm = legacyAuth.listWarmClaudeAccountProviderIds().filter((id) => id !== command.providerId).length;
+        if (poolWarm + legacyWarm >= CLAUDE_MAX_WARM_ACCOUNTS) {
+          throw new Error('Too many warm accounts');
+        }
+      }
+      await legacyAuth.setClaudeAccountKeepWarm(command.providerId, command.keepWarm);
+      assertOwner(state);
+      changed('anthropic');
+      return {
+        providerId: command.providerId,
+        kind: 'anthropic',
+        strategy: DEFAULT_ROUTE_STRATEGY,
+        configured: false,
+        accounts: [],
+      };
+    }
+    throw new Error('Unknown subscription provider');
+  }
   const provider = ref.kind;
   const owned = ref.providerId;
   if (command.action === 'read') return readSubscriptionPool(owned, false, command.taskId);
@@ -4492,9 +4568,7 @@ export async function runSubscriptionAccountCommand(
       throw new Error('Invalid warm setting');
     }
     if (command.keepWarm === true && provider === 'anthropic') {
-      const existingWarm = (readPool('anthropic')?.accounts ?? []).filter(
-        (account) => account.keepWarm === true && !managed.has(account.id),
-      ).length;
+      const existingWarm = countTotalWarmClaudeAccounts({ excludePoolIds: managed });
       if (existingWarm >= CLAUDE_MAX_WARM_ACCOUNTS) {
         throw new Error('Too many warm accounts');
       }

@@ -122,7 +122,7 @@ describe('ClaudeHostedWarmPool', () => {
     vi.useFakeTimers();
     const spawned: FakeSlot[] = [];
     const pool = new ClaudeHostedWarmPool({
-      maxSlots: CLAUDE_WARM_DEFAULT_MAX_SLOTS,
+      maxSlots: 2,
       replenishDelayMs: 1_500,
       getOwnerGeneration: () => 1,
       resolveAccountFingerprint: async (id) => `fp-${id}`,
@@ -137,6 +137,8 @@ describe('ClaudeHostedWarmPool', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(spawned.map((item) => item.instance.accountId)).toEqual(['acc-1', 'acc-2']);
     expect(pool.snapshot()).toHaveLength(2);
+    expect(pool.hasReadySlot('acc-1')).toBe(true);
+    expect(pool.hasReadySlot('acc-3')).toBe(false);
 
     const [first, second] = await Promise.all([
       pool.claim({ accountId: 'acc-1', fingerprint: 'fp-acc-1', ownerGeneration: 1 }),
@@ -144,6 +146,9 @@ describe('ClaudeHostedWarmPool', () => {
     ]);
     expect(first.hit).toBe(true);
     expect(second.hit).toBe(false);
+    expect(pool.hasReadySlot('acc-1')).toBe(false);
+    expect(pool.hasReadySlot('acc-2')).toBe(true);
+    expect(CLAUDE_WARM_DEFAULT_MAX_SLOTS).toBe(4);
 
     await vi.advanceTimersByTimeAsync(1_600);
     expect(spawned.filter((item) => item.instance.accountId === 'acc-1')).toHaveLength(2);

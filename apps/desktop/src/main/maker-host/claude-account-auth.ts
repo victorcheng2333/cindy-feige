@@ -22,6 +22,25 @@ export interface ClaudeAccountRecord {
   identity: ClaudeCliLoginStatus;
   principal: string | null;
   invalidated?: 'oauth_expired' | 'account_mismatch';
+  keepWarm?: true;
+}
+
+const keepWarmListeners = new Set<(providerId: string) => void>();
+
+export function onClaudeAccountKeepWarmChanged(listener: (providerId: string) => void): () => void {
+  keepWarmListeners.add(listener);
+  return () => {
+    keepWarmListeners.delete(listener);
+  };
+}
+
+function notifyClaudeAccountKeepWarmChanged(providerId: string): void {
+  for (const listener of keepWarmListeners) {
+    try {
+      listener(providerId);
+    } catch {
+    }
+  }
 }
 
 function accountRoot(providerId: string): string {
@@ -87,6 +106,62 @@ export function readClaudeAccountRecord(providerId: string): ClaudeAccountRecord
   return readRecord(accountRoot(providerId));
 }
 
+export function isClaudeAccountKeepWarm(providerId: string): boolean {
+  try {
+    const record = readClaudeAccountRecord(providerId);
+    return Boolean(record?.connected && !record.invalidated && record.keepWarm === true);
+  } catch {
+    return false;
+  }
+}
+
+export function listWarmClaudeAccountProviderIds(): string[] {
+  try {
+    if (!getActiveAppSession().dataOwnerId || isAppSessionBoundaryPending()) return [];
+    const parent = ownerScopedUserDataPath('claude-accounts');
+    const entries = fs.readdirSync(parent, { withFileTypes: true });
+    const ids: string[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[a-z0-9_-]{1,80}$/.test(entry.name)) continue;
+      try {
+        const record = readRecord(path.join(parent, entry.name));
+        if (record?.connected && !record.invalidated && record.keepWarm === true) {
+          ids.push(entry.name);
+        }
+      } catch {
+      }
+    }
+    return ids.sort();
+  } catch {
+    return [];
+  }
+}
+
+export async function setClaudeAccountKeepWarm(providerId: string, keepWarm: boolean): Promise<boolean> {
+  const owner = activeOwnerScopeKey();
+  const root = accountRoot(providerId);
+  const changed = await mutateAccount(root, async () => {
+    if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending()) {
+      throw new Error('Claude account changed');
+    }
+    const record = readRecord(root);
+    if (!record?.connected || record.invalidated) {
+      throw new Error('Claude account requires login');
+    }
+    const nextValue = keepWarm ? (true as const) : undefined;
+    if (record.keepWarm === nextValue) return false;
+    const next: ClaudeAccountRecord = {
+      ...record,
+      ...(nextValue ? { keepWarm: nextValue } : {}),
+    };
+    if (!nextValue) delete next.keepWarm;
+    writeRecord(root, next);
+    return true;
+  });
+  if (changed) notifyClaudeAccountKeepWarmChanged(providerId);
+  return changed;
+}
+
 export function claudeAccountHome(providerId: string, record = readClaudeAccountRecord(providerId)): string {
   if (!record) throw new Error('Claude account requires login');
   return homePath(accountRoot(providerId), record.homeId);
@@ -141,7 +216,10 @@ export async function observeManagedClaudeStatus(configDir: string, status: Clau
     const next: ClaudeAccountRecord = { ...record, revision: record.invalidated !== invalidated ? randomUUID() : record.revision, invalidated,
       identity: invalidated ? record.identity : status };
     writeRecord(root, next);
-    if (invalidated) await retire(providerId);
+    if (invalidated) {
+      await retire(providerId);
+      notifyClaudeAccountKeepWarmChanged(providerId);
+    }
     return owner === activeOwnerScopeKey() && !isAppSessionBoundaryPending() ? providerId : null;
   });
 }
@@ -300,7 +378,9 @@ export async function disconnectClaudeAccountReversibly(providerId: string): Pro
     const previous = readRecord(root);
     if (!previous) return async () => true;
     const next = { ...previous, connected: false, revision: randomUUID() };
+    delete next.keepWarm;
     writeRecord(root, next);
+    notifyClaudeAccountKeepWarmChanged(providerId);
     invalidateClaudeCliLoginStatus(path.join(root, 'homes', previous.homeId));
     return () => mutateAccount(root, async () => {
       if (readRecord(root)?.revision !== next.revision) return false;

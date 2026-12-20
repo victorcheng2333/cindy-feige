@@ -32,8 +32,18 @@ import {
   resolveIdleResidentReclaimPolicy,
 } from '../remote-agent/host/idleReclaimPolicy.js';
 import { computeManagedSkillsSignature, managedSkillDigest } from '../remote-agent/managedSkillDigest.js';
+import {
+  claudeAccountHome,
+  claudeAccountState,
+  listWarmClaudeAccountProviderIds,
+  onClaudeAccountKeepWarmChanged,
+} from './claude-account-auth.js';
 import { readNativeAccount } from '../subscription-accounts/nativeCli.js';
-import { onSubscriptionAccountsChanged } from '../subscription-accounts/runtime.js';
+import {
+  onSubscriptionAccountsChanged,
+  setClaudeWarmSlotAvailabilityCheck,
+  setLegacyClaudeWarmProviderIdsReader,
+} from '../subscription-accounts/runtime.js';
 import { accountDirectory, readPool } from '../subscription-accounts/store.js';
 import { subscribeSleepState } from '../sleepAware.js';
 import {
@@ -47,7 +57,14 @@ const CLAUDE_WARM_MCP_TIMEOUT_MS = 120_000;
 const CLAUDE_WARM_SPARES_DIR = 'claude-warm-spares';
 const CLAUDE_WARM_MANAGED_PLUGINS_DIR = 'claude-warm-managed-plugins';
 const CLAUDE_WARM_MAX_PLUGIN_SNAPSHOTS = 4;
+const LEGACY_CLAUDE_ACCOUNT_PREFIX = 'claude-account:';
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function parseLegacyClaudeWarmAccountId(accountId: string): string | null {
+  return accountId.startsWith(LEGACY_CLAUDE_ACCOUNT_PREFIX)
+    ? accountId.slice(LEGACY_CLAUDE_ACCOUNT_PREFIX.length) || null
+    : null;
+}
 
 export interface DesktopClaudeWarmHostDeps {
   getBinaryPath: () => string | undefined;
@@ -83,15 +100,20 @@ function createWarmPoolMemoryPressureCheck(): () => Promise<boolean> {
 }
 
 function readDesiredWarmClaudeAccounts(): string[] {
+  const desired: string[] = [];
   try {
     const pool = readPool('anthropic');
-    if (!pool || pool.disconnected) return [];
-    return pool.accounts
-      .filter((account) => account.keepWarm === true && !account.paused)
-      .map((account) => account.id);
+    if (pool && !pool.disconnected) {
+      for (const account of pool.accounts) {
+        if (account.keepWarm === true && !account.paused) desired.push(account.id);
+      }
+    }
   } catch {
-    return [];
   }
+  for (const providerId of listWarmClaudeAccountProviderIds()) {
+    desired.push(`${LEGACY_CLAUDE_ACCOUNT_PREFIX}${providerId}`);
+  }
+  return desired;
 }
 
 async function computeBinaryStatKey(bin: string): Promise<string> {
@@ -101,6 +123,14 @@ async function computeBinaryStatKey(bin: string): Promise<string> {
 }
 
 function resolveAccountConfigDir(accountId: string): string | null {
+  const legacyProviderId = parseLegacyClaudeWarmAccountId(accountId);
+  if (legacyProviderId) {
+    try {
+      return claudeAccountHome(legacyProviderId);
+    } catch {
+      return null;
+    }
+  }
   try {
     return accountDirectory('anthropic', accountId);
   } catch {
@@ -114,11 +144,13 @@ async function buildWarmHostedClaudeEnv(
   runtimeConfig: AgentRuntimeConfig,
   deps?: Pick<DesktopClaudeWarmHostDeps, 'getNetworkEnv' | 'resolveSubagentContextWindow'>,
 ): Promise<Record<string, string>> {
+  const legacyProviderId = parseLegacyClaudeWarmAccountId(accountId);
+  const sessionProviderId = legacyProviderId ?? 'anthropic';
   const env = cleanProcessEnv();
   const behaviorFlags = typeof runtimeConfig.behaviorFlags === 'function'
     ? runtimeConfig.behaviorFlags({
         credentialMode: 'oauth-bearer',
-        sessionProviderId: 'anthropic',
+        sessionProviderId,
         spawnMode: 'local',
       })
     : runtimeConfig.behaviorFlags;
@@ -126,7 +158,7 @@ async function buildWarmHostedClaudeEnv(
   if (runtimeConfig.resolveClaudeToolSearch) {
     env.ENABLE_TOOL_SEARCH = await runtimeConfig.resolveClaudeToolSearch({
       credentialMode: 'oauth-bearer',
-      sessionProviderId: 'anthropic',
+      sessionProviderId,
       spawnMode: 'local',
     });
   }
@@ -135,11 +167,11 @@ async function buildWarmHostedClaudeEnv(
     Object.assign(env, await deps.getNetworkEnv().catch(() => ({})));
   }
   delete env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST;
-  if (accountId !== 'default') {
+  if (legacyProviderId || accountId !== 'default') {
     env.CLAUDE_CONFIG_DIR = configDir;
   }
   const subagentDefault = (runtimeConfig.subagentModelForRoute
-    ? runtimeConfig.subagentModelForRoute('anthropic', 'oauth-bearer')
+    ? runtimeConfig.subagentModelForRoute(sessionProviderId, 'oauth-bearer')
     : runtimeConfig.subagentModel)?.trim();
   if (subagentDefault) {
     env.CLAUDE_CODE_SUBAGENT_MODEL = claudeSubagentModelWithContextWindow(
@@ -374,6 +406,8 @@ export async function disposeClaudeWarmPool(): Promise<void> {
     clearTimeout(warmPoolBootTimer);
     warmPoolBootTimer = undefined;
   }
+  setClaudeWarmSlotAvailabilityCheck(undefined);
+  setLegacyClaudeWarmProviderIdsReader(undefined);
   const active = warmPool;
   warmPool = undefined;
   await active?.dispose();
@@ -395,9 +429,18 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
         if (!bin) throw new Error('Claude Code binary is unavailable.');
         const configDir = resolveAccountConfigDir(accountId);
         if (!configDir) throw new Error('Claude account is unavailable.');
-        const auth = await readNativeAccount('anthropic', configDir);
-        if (!auth.authenticated) {
-          throw new Error(`Claude account is not logged in (${auth.errorReason ?? 'signed_out'}).`);
+        const legacyProviderId = parseLegacyClaudeWarmAccountId(accountId);
+        if (legacyProviderId) {
+          const auth = claudeAccountState(legacyProviderId);
+          if (!auth.authenticated) {
+            const reason = 'errorReason' in auth ? auth.errorReason : undefined;
+            throw new Error(`Claude account is not logged in (${reason ?? 'signed_out'}).`);
+          }
+        } else {
+          const auth = await readNativeAccount('anthropic', configDir);
+          if (!auth.authenticated) {
+            throw new Error(`Claude account is not logged in (${auth.errorReason ?? 'signed_out'}).`);
+          }
         }
         signal.throwIfAborted();
         if (ownerGeneration !== getActiveAppSession().generation) {
@@ -442,6 +485,9 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
     });
   }
 
+  setClaudeWarmSlotAvailabilityCheck((accountId) => warmPool?.hasReadySlot(accountId) ?? false);
+  setLegacyClaudeWarmProviderIdsReader(listWarmClaudeAccountProviderIds);
+
   if (!warmPoolLifecycleSubscribed) {
     warmPoolLifecycleSubscribed = true;
     onSubscriptionAccountsChanged((providerId, resetAccountId, change) => {
@@ -449,6 +495,10 @@ function ensureWarmPool(deps: DesktopClaudeWarmHostDeps): ClaudeHostedWarmPool {
       if (resetAccountId) {
         warmPool?.invalidateAccount(resetAccountId, 'account-changed');
       }
+      syncWarmPoolFromConfig();
+    });
+    onClaudeAccountKeepWarmChanged((providerId) => {
+      warmPool?.invalidateAccount(`${LEGACY_CLAUDE_ACCOUNT_PREFIX}${providerId}`, 'account-changed');
       syncWarmPoolFromConfig();
     });
     subscribeSleepState((state) => {
