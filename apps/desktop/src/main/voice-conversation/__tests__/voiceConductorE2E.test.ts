@@ -620,7 +620,7 @@ async function bootConductor(protocol: RealtimeProtocol = 'openai-realtime', tas
   const realtimeRef: { current?: RealtimeVoiceSession } = {};
   const dialogue = new CompanionCallDialogue({
     callId: 'call-e2e',
-    ...(taskSessionId ? { sessionId: taskSessionId, allowProviderShare: true } : { botId: 'bot-cindy', sessionId: 'bot-main' }),
+    ...(taskSessionId ? { sessionId: taskSessionId, allowRemoteAgent: true } : { botId: 'bot-cindy', sessionId: 'bot-main' }),
     mode: 'realtime',
     getLocale: () => 'zh-CN',
     emit: () => {},
@@ -699,10 +699,15 @@ async function bootConductor(protocol: RealtimeProtocol = 'openai-realtime', tas
 }
 
 describe('Voice Conductor full-stack E2E', () => {
-  it('hands off a local realtime turn to a provider-share task and reads back its saved reply', async () => {
+  it.each([
+    { label: 'provider-share codex', providerId: 'openai', agentKind: 'codex', model: 'test-model', agentDeviceId: 'share:received-model' },
+    { label: 'remote antigravity', providerId: 'antigravity', agentKind: 'antigravity', model: 'gemini-4-neon', agentDeviceId: 'remote-mac-device' },
+    { label: 'remote claude-code', providerId: 'anthropic', agentKind: 'cc', model: 'claude-sonnet-4-6', agentDeviceId: 'remote-mac-device' },
+    { label: 'remote pi', providerId: 'xd', agentKind: 'pi', model: 'glm-5', agentDeviceId: 'remote-mac-device' },
+  ])('hands off a local realtime turn to a $label task and reads back its saved reply', async ({ providerId, agentKind, model, agentDeviceId }) => {
     const sessionId = 'task-pr-voice';
     h.sqlite!.prepare('UPDATE sessions SET provider_id = ?, agent_kind = ?, model = ?, agent_device_id = ? WHERE id = ?')
-      .run('openai', 'codex', 'test-model', 'share:received-model', sessionId);
+      .run(providerId, agentKind, model, agentDeviceId, sessionId);
     const env = await bootConductor('openai-realtime', sessionId);
     const request = '核对测试结果';
     const receipt = await env.dialogue.nativeHandoffWithReceipt('shared-input', '', request, 'queue');
@@ -714,12 +719,12 @@ describe('Voice Conductor full-stack E2E', () => {
     const clientId = receipt.taskId!;
     await messageStore.createMessage(sessionId, { clientId, role: 'user', content: request });
     await messageStore.createMessage(sessionId, {
-      clientId: 'shared-reply', role: 'assistant', content: '共享模型任务已完成核对。',
+      clientId: 'shared-reply', role: 'assistant', content: '远程模型任务已完成核对。',
       agentMeta: { replyToClientId: clientId, turnCompleted: true },
     });
     await vi.waitFor(() =>
       expect(env.received.some(frame =>
-        (frame.item as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text?.includes('共享模型任务已完成核对'),
+        (frame.item as { content?: Array<{ text?: string }> } | undefined)?.content?.[0]?.text?.includes('远程模型任务已完成核对'),
       )).toBe(true),
     );
   });

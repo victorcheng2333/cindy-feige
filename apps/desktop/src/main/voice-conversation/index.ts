@@ -263,8 +263,8 @@ export function registerVoiceConversationIpc(deps: {
     if (bot.hiddenAt !== null || bot.canonicalSessionId !== sessionId)
       throw new Error('invalid_companion');
   };
-  const assertSession = async (sessionId: string, allowProviderShare?: boolean) => {
-    if (!(await isVoiceSessionBindingValid(sessionId, allowProviderShare))) {
+  const assertSession = async (sessionId: string, allowRemoteAgent?: boolean) => {
+    if (!(await isVoiceSessionBindingValid(sessionId, allowRemoteAgent))) {
       throw new Error('invalid_session');
     }
   };

@@ -100,16 +100,17 @@ describe('RemoteVoiceCallBridge', () => {
 
   it.each([
     { name: 'verified controller can start realtime in an active provider-share task', allowed: true },
-    { name: 'provider-share realtime requires a verified controller even with a request flag', verified: false },
-    { name: 'provider-share realtime denies remote Host tasks', row: { remoteHostId: 'host' } },
-    { name: 'provider-share realtime denies other-device tasks', row: { agentDeviceId: 'other-device' } },
-    { name: 'provider-share realtime denies Orca Worker tasks', row: { orcaRole: 'worker' } },
-    { name: 'provider-share realtime denies bot-source tasks', row: { source: 'bot' } },
-    { name: 'provider-share realtime denies shared-source tasks', row: { source: 'shared' } },
-    { name: 'provider-share realtime denies hidden tasks', row: { hiddenAt: 1 } },
-    { name: 'provider-share realtime denies archived tasks', row: { status: 'archived' } },
-    { name: 'provider-share realtime denies non-active tasks', row: { status: 'deleted' } },
-    { name: 'verified controller cannot start speech synthesis in a provider-share task', mode: 'speech' as const },
+    { name: 'verified controller can start realtime in a same-account remote-agent task (Agy/Claude/Codex/Pi)', row: { agentDeviceId: 'other-device' }, allowed: true },
+    { name: 'verified controller can start speech synthesis in a remote-agent task', row: { agentDeviceId: 'other-device' }, mode: 'speech' as const, allowed: true },
+    { name: 'verified controller can start speech synthesis in a provider-share task', mode: 'speech' as const, allowed: true },
+    { name: 'remote-agent calls require a verified controller even with a request flag', verified: false },
+    { name: 'remote-agent calls deny remote Host tasks', row: { remoteHostId: 'host' } },
+    { name: 'remote-agent calls deny Orca Worker tasks', row: { orcaRole: 'worker' } },
+    { name: 'remote-agent calls deny bot-source tasks', row: { source: 'bot' } },
+    { name: 'remote-agent calls deny shared-source tasks', row: { source: 'shared' } },
+    { name: 'remote-agent calls deny hidden tasks', row: { hiddenAt: 1 } },
+    { name: 'remote-agent calls deny archived tasks', row: { status: 'archived' } },
+    { name: 'remote-agent calls deny non-active tasks', row: { status: 'deleted' } },
   ])('$name', async ({ allowed = false, verified = true, row, mode = 'realtime' }) => {
     querySession.mockResolvedValue({
       status: 'active',
@@ -118,20 +119,33 @@ describe('RemoteVoiceCallBridge', () => {
       agentDeviceId: 'share:provider',
       ...row,
     });
-    const assertSession = async (id: string, allowProviderShare?: boolean) => {
-      if (!await isVoiceSessionBindingValid(id, allowProviderShare)) throw new Error('invalid_session');
+    const assertSession = async (id: string, allowRemoteAgent?: boolean) => {
+      if (!await isVoiceSessionBindingValid(id, allowRemoteAgent)) throw new Error('invalid_session');
     };
     const assertCompanion = async () => { throw new Error('invalid_companion'); };
     const speechModels = (): VoiceConversationModel[] => [{
       id: 'gpt-4o-mini-tts', name: 'Speech', providerId: 'xd', providerName: 'Cindy AI',
       protocol: 'openai', protocolLocked: true, defaultVoice: 'alloy',
     }];
-    const endpoint = allowed ? await startMockRealtimeServer() : undefined;
+    const endpoint = allowed && mode === 'realtime' ? await startMockRealtimeServer() : undefined;
     const createDialogue = vi.fn<NonNullable<ConstructorParameters<typeof VoiceConversationService>[0]['createDialogue']>>(fakeDialogue);
     const fetchSpeech = vi.fn();
+    const createProvider = vi.fn(async () => ({
+      start: vi.fn(async () => undefined),
+      stop: vi.fn(async () => ''),
+      sendAudio: vi.fn(),
+      dispose: vi.fn(async () => undefined),
+      onSegment: vi.fn(),
+      onEvent: vi.fn(),
+      onPartial: vi.fn(),
+      onFinal: vi.fn(),
+      onError: vi.fn(),
+    }));
+    const readCompletedReply = vi.fn(async () => 'Remote agent reply.');
     const service = new VoiceConversationService({
       owner: () => 'owner', hasDictation: () => false, assertSession, assertCompanion,
-      models: speechModels, createDialogue, createProvider: vi.fn(), fetch: fetchSpeech, emit: vi.fn(),
+      readCompletedReply,
+      models: speechModels, createDialogue, createProvider: createProvider as never, fetch: fetchSpeech, emit: vi.fn(),
       connection: () => ({ baseUrl: 'https://speech.test/v1', headers: {}, protocol: 'openai' }),
       realtimeConnection: () => ({
         url: endpoint?.url ?? 'ws://127.0.0.1:1', headers: {}, protocol: 'openai-realtime',
@@ -152,15 +166,15 @@ describe('RemoteVoiceCallBridge', () => {
       op, sessionId: 'task', callId: 'call', allowProviderShare: true,
     }, vi.fn(), () => verified);
     if (allowed) {
-      await expect(invoke('probe')).resolves.toMatchObject({ available: true, mode: 'realtime' });
-      expect(await invoke('probe')).not.toHaveProperty('readAloud');
-      await expect(invoke('start')).resolves.toMatchObject({ mode: 'realtime' });
+      await expect(invoke('probe')).resolves.toMatchObject({ available: true, mode, readAloud: true });
+      await expect(invoke('start')).resolves.toMatchObject({ mode });
       expect(createDialogue).toHaveBeenCalledOnce();
-      expect(createDialogue.mock.calls[0]?.[0]).toMatchObject({ allowProviderShare: true });
+      expect(createDialogue.mock.calls[0]?.[0]).toMatchObject({ allowRemoteAgent: true });
       await bridge.handleInvoke('phone', { op: 'end', callId: 'call' }, vi.fn());
       await expect(bridge.handleInvoke('phone', {
         op: 'open-reply', sessionId: 'task', callId: 'read', messageId: 'reply',
-      }, vi.fn(), () => verified)).rejects.toThrow('invalid_session');
+      }, vi.fn(), () => verified)).resolves.toEqual({ count: 1 });
+      await bridge.handleInvoke('phone', { op: 'end', callId: 'read' }, vi.fn());
     } else {
       await expect(invoke('probe')).resolves.toEqual({ available: false, reason: 'invalid_session' });
       await expect(invoke('start')).rejects.toThrow('invalid_session');

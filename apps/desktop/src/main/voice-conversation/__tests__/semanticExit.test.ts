@@ -167,14 +167,18 @@ describe('ephemeral semantic voice exit', () => {
 
   it.each([
     { change: {}, allowed: true },
-    { change: { agentDeviceId: 'other-device' }, allowed: false },
+    { change: { agentDeviceId: 'other-device' }, allowed: true },
+    { change: { agentDeviceId: 'other-device', agentKind: 'cc' }, allowed: true },
+    { change: { agentDeviceId: 'other-device', agentKind: 'codex' }, allowed: true },
+    { change: { agentDeviceId: 'other-device', agentKind: 'pi' }, allowed: true },
+    { change: { agentDeviceId: 'other-device', agentKind: 'antigravity', providerId: 'antigravity' }, allowed: true },
     { change: { remoteHostId: 'ssh-host' }, allowed: false },
     { change: { orcaRole: 'worker' }, allowed: false },
     { change: { source: 'bot' }, allowed: false },
     { change: { source: 'shared' }, allowed: false },
     { change: { hiddenAt: 1 }, allowed: false },
     { change: { status: 'archived' }, allowed: false },
-  ])('allows only eligible local realtime tasks with a provider share ($change)', async ({ change, allowed }) => {
+  ])('allows only eligible local tasks with a remote agent or provider share ($change)', async ({ change, allowed }) => {
     h.query.mockResolvedValue({
       ...row, source: 'desktop', status: 'active', agentDeviceId: 'share:received-model',
       orcaRole: null, remoteHostId: null, ...change,
@@ -184,10 +188,33 @@ describe('ephemeral semantic voice exit', () => {
     expect(await readVoiceSessionRoute('task')).toBeNull();
   });
 
-  it('accepts local ACP companion bindings while keeping utility-text route null', async () => {
+  it('accepts local and remote companion bindings across all four harnesses and ACP while keeping non-direct utility-text routes null', async () => {
     h.query.mockResolvedValue({ ...row, agentKind: 'acp', providerId: 'plugin-engine:ag', model: '' });
     expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
     expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(true);
+
+    h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon' });
+    expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
+    expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(true);
+
+    h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', providerId: 'antigravity', model: '' });
+    expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(false);
+
+    for (const remoteHarness of [
+      { agentKind: 'cc', providerId: 'anthropic', model: 'claude-sonnet-4-6' },
+      { agentKind: 'codex', providerId: 'openai', model: 'gpt-5.4' },
+      { agentKind: 'pi', providerId: 'xd', model: 'glm-5' },
+      { agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon' },
+      { agentKind: 'acp', providerId: 'plugin-engine:ag', model: '' },
+    ]) {
+      h.query.mockResolvedValue({ ...row, ...remoteHarness, agentDeviceId: 'other-device' });
+      expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
+      expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(false);
+      expect(await isVoiceCompanionBindingValid('bot', 'canonical', true)).toBe(true);
+    }
+
+    h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', remoteHostId: 'ssh-host' });
+    expect(await isVoiceCompanionBindingValid('bot', 'canonical', true)).toBe(false);
 
     h.query.mockResolvedValue({ ...row, agentKind: 'acp', providerId: null, model: '' });
     expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(false);

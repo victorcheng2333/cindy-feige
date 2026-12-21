@@ -438,7 +438,7 @@ export class CompanionCallDialogue {
       botId?: string;
       sessionId: string;
       mode?: 'speech' | 'realtime';
-      allowProviderShare?: boolean;
+      allowRemoteAgent?: boolean;
       emit(record: VoiceCallRecord): void;
       nativeResult?(taskId: string, text: string): void;
       nativeProgress?(taskId: string, progress: VoiceCallTaskProgress): boolean | void;
@@ -462,12 +462,12 @@ export class CompanionCallDialogue {
   private async hasValidTargetBinding(): Promise<boolean> {
     if (this.input.botId) {
       if (typeof isVoiceCompanionBindingValid === 'function') {
-        return isVoiceCompanionBindingValid(this.input.botId, this.input.sessionId);
+        return isVoiceCompanionBindingValid(this.input.botId, this.input.sessionId, this.input.allowRemoteAgent);
       }
       return Boolean(await readVoiceCompanionRoute(this.input.botId, this.input.sessionId));
     }
     if (typeof isVoiceSessionBindingValid === 'function') {
-      return isVoiceSessionBindingValid(this.input.sessionId, this.input.allowProviderShare);
+      return isVoiceSessionBindingValid(this.input.sessionId, this.input.allowRemoteAgent);
     }
     return Boolean(await this.readActiveRoute());
   }
@@ -688,12 +688,9 @@ export class CompanionCallDialogue {
     const isCompanion = Boolean(this.input.botId);
     if (!this.db) throw new Error('call_model_unavailable');
     if (this.input.botId) {
-      const binding = await readVoiceCompanionBinding(this.input.botId, this.input.sessionId);
+      const binding = await readVoiceCompanionBinding(this.input.botId, this.input.sessionId, this.input.allowRemoteAgent);
       this.assertActive();
       if (!binding) throw new Error('call_model_unavailable');
-      if (binding === 'realtime-only' && this.input.mode !== 'realtime') {
-        throw new CompanionSpeechUnsupportedError();
-      }
     } else if (!(await this.hasValidTargetBinding())) {
       throw new Error('call_model_unavailable');
     }
@@ -934,7 +931,7 @@ export class CompanionCallDialogue {
           if (!result.ok) throw new Error('call_response_failed');
           return result.text;
         }
-        if (isCompanion || typeof requestUtilityText !== 'function') {
+        if (typeof requestUtilityText !== 'function') {
           throw new Error('call_model_unavailable');
         }
         const { getMaker } = await import('../maker-host/index.js');

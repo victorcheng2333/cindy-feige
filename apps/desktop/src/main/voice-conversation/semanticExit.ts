@@ -1,4 +1,3 @@
-import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import type { VoiceExitDecision } from '../../shared/voiceConversation.js';
 import type { AgentKind } from '@cindy/maker-core';
 import type { UtilityTextResult } from '../../shared/utilityTextResult.js';
@@ -50,7 +49,7 @@ type CompanionBindingRow = {
 
 async function readVoiceSessionBindingRow(
   sessionId: string,
-  allowProviderShare = false,
+  allowRemoteAgent = false,
 ): Promise<SessionBindingRow | null> {
   const row = await getDbClient().queryOne<SessionBindingRow>(
     `SELECT s.provider_id AS providerId, s.agent_kind AS agentKind, s.model, s.source,
@@ -67,7 +66,7 @@ async function readVoiceSessionBindingRow(
     row.source === 'bot' ||
     row.source === 'shared' ||
     row.remoteHostId ||
-    (row.agentDeviceId && !(allowProviderShare && isProviderShareAgentDeviceId(row.agentDeviceId))) ||
+    (!allowRemoteAgent && row.agentDeviceId) ||
     row.orcaRole === 'worker'
   ) {
     return null;
@@ -75,8 +74,8 @@ async function readVoiceSessionBindingRow(
   return row;
 }
 
-export async function isVoiceSessionBindingValid(sessionId: string, allowProviderShare = false): Promise<boolean> {
-  const row = await readVoiceSessionBindingRow(sessionId, allowProviderShare);
+export async function isVoiceSessionBindingValid(sessionId: string, allowRemoteAgent = false): Promise<boolean> {
+  const row = await readVoiceSessionBindingRow(sessionId, allowRemoteAgent);
   return Boolean(row);
 }
 
@@ -97,6 +96,7 @@ export async function readVoiceSessionRoute(sessionId: string): Promise<Route | 
 async function readVoiceCompanionBindingRow(
   botId: string,
   sessionId: string,
+  allowRemoteAgent = false,
 ): Promise<CompanionBindingRow | null> {
   const row = await getDbClient().queryOne<CompanionBindingRow>(
     `SELECT s.provider_id AS providerId, s.agent_kind AS agentKind, s.model, s.source,
@@ -117,7 +117,7 @@ async function readVoiceCompanionBindingRow(
     row.botStatus === 'deleting' ||
     row.source !== 'bot' ||
     row.remoteHostId ||
-    row.agentDeviceId
+    (!allowRemoteAgent && row.agentDeviceId)
   )
     return null;
   return row;
@@ -126,26 +126,35 @@ async function readVoiceCompanionBindingRow(
 export async function readVoiceCompanionBinding(
   botId: string,
   sessionId: string,
+  allowRemoteAgent = false,
 ): Promise<Route | 'realtime-only' | null> {
-  const row = await readVoiceCompanionBindingRow(botId, sessionId);
-  const providerId = row?.providerId?.trim();
-  if (!row || !providerId) return null;
-  if (row.agentKind === 'acp') return 'realtime-only';
+  const row = await readVoiceCompanionBindingRow(botId, sessionId, allowRemoteAgent);
+  if (!row) return null;
+  const providerId = row.providerId?.trim();
   const model = row.model?.trim();
+  if (row.agentKind === 'acp') {
+    return providerId ? 'realtime-only' : null;
+  }
+  if (row.agentKind === 'antigravity') {
+    return model ? 'realtime-only' : null;
+  }
+  if (!providerId || !model) return null;
   const agentKind =
     row.agentKind === 'cc' || row.agentKind === 'claude-code'
       ? 'claude-code'
       : row.agentKind === 'codex' || row.agentKind === 'pi'
         ? row.agentKind
         : null;
-  return model && agentKind ? { providerId, model, agentKind } : null;
+  if (!agentKind) return null;
+  return row.agentDeviceId ? 'realtime-only' : { providerId, model, agentKind };
 }
 
 export async function isVoiceCompanionBindingValid(
   botId: string,
   sessionId: string,
+  allowRemoteAgent = false,
 ): Promise<boolean> {
-  return (await readVoiceCompanionBinding(botId, sessionId)) !== null;
+  return (await readVoiceCompanionBinding(botId, sessionId, allowRemoteAgent)) !== null;
 }
 
 export async function readVoiceCompanionRoute(botId: string, sessionId: string): Promise<Route | null> {

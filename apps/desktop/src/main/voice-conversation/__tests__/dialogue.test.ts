@@ -30,6 +30,7 @@ const h = vi.hoisted(() => ({
   windowSend: vi.fn(),
   warn: vi.fn(),
   generate: vi.fn(),
+  fallbackGenerate: vi.fn(),
   dispatch: vi.fn(),
   dispatchWithReceipt: null as ((input: VoiceTaskDispatchInput) => Promise<VoiceTaskDispatchResult>) | null,
   liveState: null as VoiceCallLiveSessionState | null,
@@ -114,6 +115,10 @@ vi.mock('../../device-link/broadcast-tap.js', () => ({
 }));
 vi.mock('../../utility-model/oneShotCandidates.js', () => ({
   requestExplicitUtilityText: h.generate,
+  requestUtilityText: h.fallbackGenerate,
+}));
+vi.mock('../../maker-host/index.js', () => ({
+  getMaker: () => ({}),
 }));
 vi.mock('../semanticExit.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../semanticExit.js')>(),
@@ -149,7 +154,7 @@ vi.mock('../taskBridge.js', () => ({
   readVoiceCallUserMemory: async () => 'Call user Dash and reply in Chinese',
   readVoiceCallUserName: () => 'Dash',
 }));
-import { CompanionCallDialogue, CompanionSpeechUnsupportedError, classifyVoiceTaskErrorRow } from '../dialogue.js';
+import { CompanionCallDialogue, classifyVoiceTaskErrorRow } from '../dialogue.js';
 import * as messageStore from '../../localDb/ipc/messages.js';
 import { verifiedOwnerRequestText } from '../../../shared/forwardedRequest.js';
 
@@ -850,26 +855,41 @@ it('follows interrupted-turn autoResume chains to deliver final taskResult and i
   expect(delivered).toEqual([[taskId, '日志查完了，发现静音重连循环。']]);
 });
 
-it('allows realtime call startup and handoff_task on ACP companions while still rejecting invalid bindings', async () => {
+it('allows both speech and realtime calls on non-direct companions (Agy/ACP/remote) while still rejecting invalid bindings', async () => {
   h.sqlite!.prepare("UPDATE sessions SET agent_kind = 'acp' WHERE id = 'main'").run();
   h.route = null;
   h.bindingValid = true;
+  h.fallbackGenerate.mockReset();
+  h.fallbackGenerate.mockResolvedValueOnce({
+    ok: true,
+    text: JSON.stringify({ handoff: '查 PR 状态' }),
+  });
   const speechCall = new CompanionCallDialogue({
     callId: 'speech-acp',
     botId: 'bot',
     sessionId: 'main',
     mode: 'speech',
+    allowRemoteAgent: true,
     emit: h.emit,
   });
-  await expect(speechCall.start()).rejects.toThrow(CompanionSpeechUnsupportedError);
-  expect(h.emit).not.toHaveBeenCalled();
+  calls.push(speechCall);
+  await speechCall.start();
+  h.dispatch.mockImplementationOnce(async (input) => {
+    await input.authorizationGuard.validate();
+    return true;
+  });
+  expect(await speechCall.submit('u0', '帮我查下 PR 状态', false)).toBe(true);
+  await vi.waitFor(() => expect(h.fallbackGenerate).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(h.dispatch).toHaveBeenCalledOnce());
   expect(h.generate).not.toHaveBeenCalled();
+  await speechCall.end();
 
   const realtimeCall = new CompanionCallDialogue({
     callId: 'realtime-acp',
     botId: 'bot',
     sessionId: 'main',
     mode: 'realtime',
+    allowRemoteAgent: true,
     emit: h.emit,
   });
   calls.push(realtimeCall);
@@ -890,13 +910,14 @@ it('allows realtime call startup and handoff_task on ACP companions while still 
   expect(await realtimeCall.nativeHandoff('u2', '再查')).toBe(false);
 });
 
-it.each(['speech', 'realtime'] as const)('rechecks the companion after switching back to Codex for %s', async mode => {
-  const switchEngine = h.sqlite!.prepare("UPDATE sessions SET agent_kind = ? WHERE id = 'main'");
-  switchEngine.run('acp');
-  await expect(start()).rejects.toThrow(CompanionSpeechUnsupportedError);
+it.each(['speech', 'realtime'] as const)('allows antigravity and remote-agent companions for %s and still rejects SSH remote hosts', async mode => {
+  const updateSession = h.sqlite!.prepare("UPDATE sessions SET agent_kind = ?, agent_device_id = ?, remote_host_id = ? WHERE id = 'main'");
+  updateSession.run('antigravity', 'other-device', 'ssh-host');
+  const blocked = new CompanionCallDialogue({ callId: 'blocked', botId: 'bot', sessionId: 'main', mode, allowRemoteAgent: true, emit: h.emit });
+  await expect(blocked.start()).rejects.toThrow('call_model_unavailable');
   expect(storedRecord()).toBeUndefined();
-  switchEngine.run('codex');
-  const call = new CompanionCallDialogue({ callId: 'call', botId: 'bot', sessionId: 'main', mode, emit: h.emit });
+  updateSession.run('antigravity', 'other-device', null);
+  const call = new CompanionCallDialogue({ callId: 'call', botId: 'bot', sessionId: 'main', mode, allowRemoteAgent: true, emit: h.emit });
   calls.push(call);
   await call.start();
   expect(storedRecord()?.record.callId).toBe('call');

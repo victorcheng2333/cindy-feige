@@ -126,7 +126,7 @@ export type RemoteVoiceCallBridgeDeps = {
   service: VoiceConversationService;
   supportsReplyPlayback?: boolean;
   assertCompanion(botId: string, sessionId: string): Promise<void>;
-  assertSession?(sessionId: string, allowProviderShare?: boolean): Promise<void>;
+  assertSession?(sessionId: string, allowRemoteAgent?: boolean): Promise<void>;
   assertCompanionBot?(botId: string): Promise<void>;
   isChangingAccount(): boolean;
   readPreference(botId: string): VoiceConversationPreference;
@@ -832,7 +832,7 @@ export class RemoteVoiceCallBridge {
   private async assertTarget(
     botId: string | undefined,
     sessionId: string,
-    allowProviderShare?: boolean,
+    allowRemoteAgent?: boolean,
   ): Promise<'invalid_companion' | 'invalid_session' | null> {
     if (botId) {
       try {
@@ -844,7 +844,7 @@ export class RemoteVoiceCallBridge {
     }
     if (!this.deps.assertSession) return 'invalid_session';
     try {
-      await this.deps.assertSession(sessionId, allowProviderShare);
+      await this.deps.assertSession(sessionId, allowRemoteAgent);
       return null;
     } catch {
       return 'invalid_session';
@@ -875,9 +875,14 @@ export class RemoteVoiceCallBridge {
         this.active = call;
         this.armWatchdog(call);
         try {
-          const { replyText } = await this.deps.service.startPlayback(sender, {
-            ...selection, callId: req.callId, sessionId: req.sessionId, botId: req.botId,
-          }, req.messageId);
+          const { replyText } = await this.deps.service.startPlayback(
+            sender,
+            {
+              ...selection, callId: req.callId, sessionId: req.sessionId, botId: req.botId,
+            },
+            req.messageId,
+            isVerifiedController?.() ? { allowRemoteAgent: true } : undefined,
+          );
           if (this.active !== call || this.deps.isChangingAccount()) throw new Error('call_ended');
           const segments = speechChunks(streamingSpeechText(replyText ?? '', true), 160);
           if (!segments.length) throw new Error('invalid_reply');
@@ -1020,13 +1025,16 @@ export class RemoteVoiceCallBridge {
         }
         const targetError = await this.assertTarget(req.botId, req.sessionId);
         const resolved = this.resolveCallConfig(req.botId);
-        if (targetError && (
-          targetError !== 'invalid_session' || resolved.selection?.mode !== 'realtime' ||
-          !isVerifiedController?.() || await this.assertTarget(req.botId, req.sessionId, true) || !isVerifiedController()
-        )) {
+        const allowedRemoteAgent = Boolean(
+          targetError === 'invalid_session' &&
+          isVerifiedController?.() &&
+          !(await this.assertTarget(req.botId, req.sessionId, true)) &&
+          isVerifiedController(),
+        );
+        if (targetError && !allowedRemoteAgent) {
           return { available: false, reason: targetError } satisfies RemoteVoiceCallProbeResult;
         }
-        const playback = !targetError && this.deps.supportsReplyPlayback && resolved.speechSelection
+        const playback = this.deps.supportsReplyPlayback && resolved.speechSelection
           ? { readAloud: true } : {};
         if (this.deps.service.isBusy()) {
           return { available: false, reason: 'busy', ...playback } satisfies RemoteVoiceCallProbeResult;
@@ -1113,7 +1121,7 @@ export class RemoteVoiceCallBridge {
             {
               skipLocalAudioGate: true,
               locale: req.locale,
-              ...(selection.mode === 'realtime' && isVerifiedController?.() ? { allowProviderShare: true } : {}),
+              ...(isVerifiedController?.() ? { allowRemoteAgent: true } : {}),
             },
           );
           if (this.active !== call) throw new Error('call_ended');

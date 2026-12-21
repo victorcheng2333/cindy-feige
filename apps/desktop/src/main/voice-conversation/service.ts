@@ -65,7 +65,7 @@ export type VoiceCallSender = number | string;
 export type VoiceCallStartOptions = {
   skipLocalAudioGate?: boolean;
   locale?: string;
-  allowProviderShare?: boolean;
+  allowRemoteAgent?: boolean;
 };
 
 type Call = {
@@ -133,10 +133,10 @@ export class VoiceConversationService {
       hasDictation(): boolean;
       readCompletedReply?(sessionId: string, messageId: string): Promise<string>;
       assertCompanion(botId: string, sessionId: string): Promise<void>;
-      assertSession?(sessionId: string, allowProviderShare?: boolean): Promise<void>;
+      assertSession?(sessionId: string, allowRemoteAgent?: boolean): Promise<void>;
       models(): VoiceConversationModel[];
       createDialogue?(
-        selection: VoiceConversationStart & { allowProviderShare?: boolean },
+        selection: VoiceConversationStart & { allowRemoteAgent?: boolean },
         emit: (record: import('@cindy/maker-core').VoiceCallRecord) => void,
         nativeResult?: (taskId: string, text: string) => void,
         nativeProgress?: (
@@ -230,13 +230,13 @@ export class VoiceConversationService {
     });
   }
 
-  private async assertTarget(botId: string | undefined, sessionId: string, allowProviderShare?: boolean): Promise<void> {
+  private async assertTarget(botId: string | undefined, sessionId: string, allowRemoteAgent?: boolean): Promise<void> {
     if (botId) {
       await this.deps.assertCompanion(botId, sessionId);
       return;
     }
     if (this.deps.assertSession) {
-      await this.deps.assertSession(sessionId, allowProviderShare);
+      await this.deps.assertSession(sessionId, allowRemoteAgent);
       return;
     }
     throw new Error('invalid_session');
@@ -262,7 +262,7 @@ export class VoiceConversationService {
     try {
       if (selection.botId || selection.sessionId) {
         if (!selection.sessionId) throw new Error('invalid_session');
-        await this.assertTarget(selection.botId, selection.sessionId);
+        await this.assertTarget(selection.botId, selection.sessionId, typeof sender === 'number');
       }
       return await preview.speech.start({
         requestId: preview.id,
@@ -357,11 +357,11 @@ export class VoiceConversationService {
       if (this.call !== call || this.deps.owner() !== owner) throw new Error('call_ended');
     };
     try {
-      const allowProviderShare = typeof sender === 'number' || options?.allowProviderShare === true;
-      await this.assertTarget(selection.botId, selection.sessionId, allowProviderShare);
+      const allowRemoteAgent = typeof sender === 'number' || options?.allowRemoteAgent === true;
+      await this.assertTarget(selection.botId, selection.sessionId, allowRemoteAgent);
       assertCurrent();
       call.dialogue = this.deps.createDialogue?.(
-        { ...selection, allowProviderShare },
+        { ...selection, allowRemoteAgent },
         (record) => {
           if (this.call === call && this.deps.owner() === owner)
             this.deps.emit(sender, { callId: id, event: { type: 'call-record', record } });
@@ -1302,8 +1302,9 @@ export class VoiceConversationService {
     sender: VoiceCallSender,
     selection: VoiceConversationStart,
     messageId?: string,
+    options?: VoiceCallStartOptions,
   ): Promise<{ callId: string; replyText?: string }> {
-    return this.open(sender, selection, 'playback', undefined, messageId);
+    return this.open(sender, selection, 'playback', options, messageId);
   }
 
   private async open(
@@ -1370,7 +1371,8 @@ export class VoiceConversationService {
     let stage: 'companion' | 'call_record' | 'input' = 'companion';
     this.deps.log?.info('call starting', { callId: id, kind, protocol: binding.protocol });
     try {
-      await this.assertTarget(selection.botId, selection.sessionId);
+      const allowRemoteAgent = typeof sender === 'number' || options?.allowRemoteAgent === true;
+      await this.assertTarget(selection.botId, selection.sessionId, allowRemoteAgent);
       assertCurrent();
       if (messageId) {
         const replyText = await this.deps.readCompletedReply?.(selection.sessionId, messageId);
@@ -1381,7 +1383,7 @@ export class VoiceConversationService {
       if (kind === 'conversation') {
         stage = 'call_record';
         call.dialogue = this.deps.createDialogue?.(
-          selection,
+          { ...selection, allowRemoteAgent },
           (record) => {
             if (call.owner === this.deps.owner())
               this.deps.emit(sender, { callId: id, event: { type: 'call-record', record } });

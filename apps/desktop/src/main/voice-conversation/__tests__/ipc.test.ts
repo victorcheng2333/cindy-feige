@@ -191,24 +191,23 @@ const startInput = () => ({
 });
 const start = () => call('start', startInput());
 
-it('only reports a valid local realtime-only binding as incompatible with speech at startup', async () => {
+it('rejects invalid companion bindings at startup without leaking the voice lease', async () => {
   const actual = await vi.importActual<typeof import('../dialogue.js')>('../dialogue.js');
   const binding = {
     role: 'canonical', source: 'bot', hiddenAt: null, archivedAt: null, botStatus: 'active',
     agentKind: 'acp', providerId: 'plugin-engine:test', model: 'chosen',
   };
-  for (const [row, code] of [
-    [binding, 'VOICE_MODEL_UNAVAILABLE'],
-    [{ ...binding, remoteHostId: 'other' }, 'PRECONDITION_FAILED'],
-    [{ ...binding, providerId: ' ' }, 'PRECONDITION_FAILED'],
-    [{ ...binding, role: 'task' }, 'PRECONDITION_FAILED'],
-    [{ ...binding, agentDeviceId: 'other' }, 'PRECONDITION_FAILED'],
-    [{ ...binding, agentKind: 'codex', model: '' }, 'PRECONDITION_FAILED'],
-    [null, 'PRECONDITION_FAILED'],
+  for (const row of [
+    { ...binding, remoteHostId: 'other' },
+    { ...binding, providerId: ' ' },
+    { ...binding, role: 'task' },
+    { ...binding, agentKind: 'codex', model: '' },
+    { ...binding, agentKind: 'antigravity', model: '' },
+    null,
   ] as const) {
     vi.mocked(CompanionCallDialogue).mockImplementationOnce(input => new actual.CompanionCallDialogue(input));
     h.queryOne.mockResolvedValueOnce(row);
-    await expect(start()).rejects.toThrow(`[${code}]`);
+    await expect(start()).rejects.toThrow('[PRECONDITION_FAILED]');
     expect(hasVoiceConversationLease()).toBe(false);
   }
   vi.mocked(CompanionCallDialogue).mockImplementationOnce(input => new actual.CompanionCallDialogue(input));
@@ -546,6 +545,8 @@ it('maps gateway 429 quota refusals on realtime start and preview to VOICE_QUOTA
     h.queryOne.mockResolvedValueOnce({ ...row, agentDeviceId: 'share:received-model' });
     await expect(call('start', task)).rejects.toThrow('[VOICE_QUOTA_EXCEEDED]');
     h.queryOne.mockResolvedValueOnce({ ...row, agentDeviceId: 'other-device' });
+    await expect(call('start', task)).rejects.toThrow('[VOICE_QUOTA_EXCEEDED]');
+    h.queryOne.mockResolvedValueOnce({ ...row, remoteHostId: 'ssh-host' });
     await expect(call('start', task)).rejects.toThrow('[PRECONDITION_FAILED]');
     expect(h.warn).toHaveBeenCalledWith('IPC operation failed', { operation: 'start', reason: 'invalid_session' });
   } finally {
