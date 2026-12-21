@@ -330,6 +330,34 @@ describe('session list projection backfill SQL', () => {
     db.close();
   });
 
+  it('refreshes an emptied preview without recounting the history and counts only when the count was dropped', () => {
+    const db = openPreviewDb();
+    db.prepare(
+      `INSERT INTO sessions (id, list_preview, list_preview_role, list_message_count)
+       VALUES ('edited', NULL, NULL, 5), ('dropped', NULL, NULL, NULL)`,
+    ).run();
+    const insert = db.prepare(
+      'INSERT INTO messages (id, session_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)',
+    );
+    insert.run('e1', 'edited', 'user', JSON.stringify({ text: 'question' }), 1);
+    insert.run('e2', 'edited', 'assistant', JSON.stringify('answer'), 2);
+    insert.run('d1', 'dropped', 'user', JSON.stringify({ text: 'question' }), 1);
+    insert.run('d2', 'dropped', 'message_tombstone', 'null', 2);
+    insert.run('d3', 'dropped', 'assistant', JSON.stringify('answer'), 3);
+
+    db.prepare(SESSION_LIST_PROJECTION_BACKFILL_SQL).run(
+      JSON.stringify([{ id: 'edited' }, { id: 'dropped' }]),
+    );
+
+    expect(
+      db.prepare('SELECT id, list_preview, list_message_count FROM sessions ORDER BY id').all(),
+    ).toEqual([
+      { id: 'dropped', list_preview: 'answer', list_message_count: 3 },
+      { id: 'edited', list_preview: 'answer', list_message_count: 5 },
+    ]);
+    db.close();
+  });
+
   it('replaces a stored empty preview and never stores an empty one again', () => {
     const db = openPreviewDb();
     db.prepare(
@@ -455,6 +483,14 @@ describe('session list projection backfill SQL', () => {
         .prepare('INSERT INTO plugin_task_requests (id, plugin_id, operation, payload) VALUES (?, ?, ?, ?)')
         .run('chrome-side-panel-project', '_ns__local__my-browser', 'create', JSON.stringify({ imProject: '/repo' }));
 
+      const cachedEmptyChannel = sqlite.prepare('INSERT INTO sessions (id, source, im_channel) VALUES (?, ?, ?)');
+      cachedEmptyChannel.run('chrome-cached-empty', 'plugin', '');
+      cachedEmptyChannel.run('plugin-cached-empty', 'plugin', '');
+      sqlite
+        .prepare('INSERT INTO plugin_task_requests (id, plugin_id, operation, payload) VALUES (?, ?, ?, ?)')
+        .run('chrome-cached-empty', '_ns__local__my-browser', 'create', JSON.stringify({ imProject: '/repo' }));
+      insertReceipt.run('plugin-cached-empty', 'create', JSON.stringify({ imProject: '/repo' }));
+
       insertSession.run('plugin-ordinary', 'plugin');
       insertReceipt.run('plugin-ordinary', 'create', JSON.stringify({ title: 'Code review' }));
       insertMsg.run('m2', 'plugin-ordinary', 'user', '"review"', JSON.stringify({ sourcePlugin: { pluginId: 'reviewer' } }), 10);
@@ -488,6 +524,8 @@ describe('session list projection backfill SQL', () => {
       expect(byId.get('plugin-wechat')).toBe('wechat');
       expect(byId.get('plugin-improject-only')).toBe('im');
       expect(byId.get('chrome-side-panel-project')).toBeNull();
+      expect(byId.get('chrome-cached-empty')).toBeNull();
+      expect(byId.get('plugin-cached-empty')).toBe('im');
       expect(byId.get('plugin-ordinary')).toBeNull();
       expect(byId.get('official-slack')).toBe('slack');
       expect(byId.get('desktop-takeover')).toBeNull();

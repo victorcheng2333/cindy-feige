@@ -65,11 +65,12 @@ import { createHostFeishu, type HostFeishuPorts } from './feishu.js';
 import { createHostImBindingWrites, subscribeHostImBindingChanges } from './ipc-bindings/im-bindings.js';
 import { createHostDiscord, type HostDiscordPorts } from './discord.js';
 import { createHostOfficialTelegramRuntime } from './official-telegram-runtime.js';
+import { registerHostImChatSource } from './agent/imChatSettingsCore.js';
 import { createLogger } from '../../desktop/src/main/logger.js';
 
 type OfficialTelegramPorts = Omit<Parameters<typeof createHostOfficialTelegramRuntime>[0],
   'owner' | 'ownerRoot' | 'input' | 'createMessage' |
-  'emitSessionCreated' | 'assertWritable' | 'publish' | 'agents'>;
+  'emitSessionCreated' | 'assertWritable' | 'publish' | 'agents' | 'listProviders'>;
 
 interface HostTelegramRuntimePorts extends Pick<HostTelegramPorts,
   'profileDir' | 'ownerId' | 'credentials' | 'isCurrent' | 'assertWritable' | 'fetch'> {
@@ -412,7 +413,10 @@ export async function createHostTelegramRuntime(ports: HostTelegramRuntimePorts)
     canWrite: input.canSettleTurnControls, assertWritable: ports.assertWritable,
     holdGeneration: input.profileHoldGeneration, warn: message => log.warn(message),
   });
+  const chatSources: Array<() => void> = [];
+  const releaseChatSources = () => { for (const release of chatSources.splice(0)) release(); };
   const stopIngress = () => {
+    releaseChatSources();
     officialProjection.stop();
     bindingWrites.stop();
     if (boundary) {
@@ -520,6 +524,16 @@ export async function createHostTelegramRuntime(ports: HostTelegramRuntimePorts)
     } catch (error) {
       log.warn('Discord runtime initialization failed', { type: safeInitializationFailure(error) });
     }
+    const personalCurrent = () => {
+      if (closed || !boundary || getCurrentDbClientSnapshot() !== owner) throwIpcError('PRECONDITION_FAILED', 'Personal IM runtime retired');
+      assertCurrent();
+    };
+    const registerChatSources = () => {
+      releaseChatSources();
+      chatSources.push(registerHostImChatSource('telegram', telegram.chatSource(personalCurrent), personalCurrent));
+      if (feishu) chatSources.push(registerHostImChatSource('feishu', feishu.chatSource(personalCurrent), personalCurrent));
+      if (discord) chatSources.push(registerHostImChatSource('discord', discord.chatSource(personalCurrent), personalCurrent));
+    };
     const bindingChanges = subscribeHostImBindingChanges({
       store: bindingStore, owner: getActiveDataOwnerPushStamp(), isCurrent: ports.isCurrent, publish: ports.publish,
       cleanup: (identity, previous) => getImOrchestrator(identity.channel)?.detachFromSession(previous),
@@ -653,6 +667,7 @@ export async function createHostTelegramRuntime(ports: HostTelegramRuntimePorts)
             officialPause = null;
             official?.start();
             officialProjection.start();
+            registerChatSources();
             bindingChanges.refresh();
           } catch (error) {
             stopIngress();

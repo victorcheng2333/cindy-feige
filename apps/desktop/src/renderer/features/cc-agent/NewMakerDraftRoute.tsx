@@ -856,9 +856,11 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
   const localAlternate = alternateModel?.ownerGeneration === dataOwnerGeneration &&
     !savedDraft.deviceLinkDeviceId && !savedDraft.remoteHostId && !savedDraft.agentDeviceId
     ? alternateModel : null;
+  const hasPinnedRemotePluginEngine = !!savedDraft.pluginEngine?.deviceId && savedDraft.pluginEngineSourcePinned === true;
   const currentWorkdirKey =
     !savedDraft.deviceLinkDeviceId &&
     !savedDraft.agentDeviceId &&
+    (savedDraft.remoteHostId != null || !hasPinnedRemotePluginEngine) &&
     savedDraft.workingDir != null
       ? normalizeWorkdirMemoryKey(savedDraft.workingDir)
       : null;
@@ -1544,10 +1546,11 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
     deviceLinkHostProviders,
     localProviders,
   ]);
+  const pinnedRemotePluginEngine = hasPinnedRemotePluginEngine && rememberedPluginEngineDeviceId ? draft.pluginEngine : null;
   const pluginEnginesProps = useMemo(
     () => {
       if (!(
-        (pluginEnginesAllowed && (pluginEngineList.length || pluginEngineDevices.length
+        (pluginEnginesAllowed && (pluginEngineList.length || pluginEngineDevices.length || pinnedRemotePluginEngine
           || localProviders.some(provider => provider.byokPluginModels?.length))) ||
         controlledPluginEnginesAllowed
       )) {
@@ -1792,7 +1795,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
               modelId: activePluginEngine.modelId,
               ...(activePluginEngine.effort ? { effort: activePluginEngine.effort } : {}),
             }
-          : null,
+          : pinnedRemotePluginEngine,
         readCatalogue: readPluginEngineCatalogues,
         onSelect: selectPluginEngine,
         onSelectEffort: selectPluginEngineEffort,
@@ -1807,6 +1810,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
       pluginEngineChoices,
       localProviders,
       activePluginEngine,
+      pinnedRemotePluginEngine,
       dlPluginEngine,
       readPluginEngineCatalogues,
       remoteDraftPermissionForDevice,
@@ -3538,7 +3542,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
   const provisionalDraftArgs = useMemo<ProvisionalDraftCreateArgs | null>(() => {
     if (isDeviceLinkDraft || (usesDeviceCatalog && !effectiveAgentDeviceId) || localModelIssue) return null;
     if ((effectiveWtEnabledForDraft && wtConfirmedIneligible !== true) || wtExistingWorktree) return null;
-    if (activePluginEngine) return null;
+    if (activePluginEngine || unresolvedDraftPluginEngine) return null;
     const workingDir = effectiveWorkingDir?.trim() || undefined;
     return {
       id: localDraftSessionIdRef.current,
@@ -3564,6 +3568,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
     wtExistingWorktree,
     wtConfirmedIneligible,
     activePluginEngine,
+    unresolvedDraftPluginEngine,
     effectiveWorkingDir,
     persistedAgentKind,
     draftInitialModel,
@@ -3838,7 +3843,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
       const shouldRestoreWorkdirModel =
         !req.deviceId &&
         req.workingDir != null &&
-        (remoteHostId != null || !effectiveAgentDeviceId);
+        (remoteHostId != null || (!effectiveAgentDeviceId && !hasPinnedRemotePluginEngine));
       const savedWorkdirChoice = shouldRestoreWorkdirModel
         ? getWorkdirModelChoice(req.workingDir, { remoteHostId })
         : null;
@@ -3882,6 +3887,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
     [
       clearPendingLocalWorkdirModelRestore,
       effectiveAgentDeviceId,
+      hasPinnedRemotePluginEngine,
       isDeviceLinkDraft,
       workdirModelSelectabilityContext,
       shownModelSignature,
@@ -3894,13 +3900,9 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
   useEffect(() => {
     const pending = pendingWorkdirRestoreRef.current;
     if (!pending) return;
-    const currentKey =
-      !isDeviceLinkDraft && !effectiveAgentDeviceId
-        ? normalizeWorkdirMemoryKey(effectiveWorkingDir)
-        : null;
     if (
-      !currentKey ||
-      currentKey !== pending.workdirKey ||
+      effectiveAgentDeviceId ||
+      currentWorkdirKey !== pending.workdirKey ||
       (effectiveRemoteHostId ?? null) !== pending.remoteHostId ||
       !isDataOwnerGenerationCurrent(pending.ownerGeneration)
     ) {
@@ -3922,10 +3924,9 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
       buildRestoredWorkdirChoicePlan(pending.workdirKey, pending.remoteHostId, pending.choice),
     );
   }, [
-    isDeviceLinkDraft,
+    currentWorkdirKey,
     effectiveRemoteHostId,
     effectiveAgentDeviceId,
-    effectiveWorkingDir,
     dataOwnerGeneration,
     workdirModelSelectabilityContext,
     shownModelSignature,
@@ -4943,10 +4944,7 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
         });
       };
       const localRemoteChoice = !isDeviceLinkDraft && !effectiveRemoteHostId && selection.agentDevice;
-      const keepModelTaskOnly = !localRemoteChoice && !effectiveRemoteHostId && (
-        (localAlternate && localAlternate.recentScope !== 'effort-only') || (!usesDeviceCatalog && localModelIssue)
-      );
-      if (keepModelTaskOnly || selection.fromRecent) {
+      if (selection.fromRecent) {
         if (localAlternate?.agentDevice) {
           setDlSel(null);
           dlSeedKeyRef.current = null;
@@ -4966,9 +4964,8 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
           },
           fast: selection.fast,
           favoriteUid: selection.favoriteUid,
-          ...(selection.fromRecent && { recentScope: keepModelTaskOnly ? 'task-only-model' : 'effort-only' }),
+          recentScope: 'effort-only',
         });
-        if (keepModelTaskOnly) return;
       } else {
         setAlternateModel(null);
       }
@@ -5160,7 +5157,6 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
     [
       draft.vendor,
       localAlternate,
-      localModelIssue,
       dataOwnerGeneration,
       setAlternateModel,
       forgetRemoteAlternateDraftModel,
@@ -10373,9 +10369,9 @@ function NewMakerDraftForm({ composerKey: NEW_MAKER_DRAFT_KEY }: { composerKey: 
                       usesDeviceCatalog ? undefined : handleRememberedEffortChange
                     }
                   />
-                  {!newGoalOpen && (localModelIssueText || (localAlternate && !localAlternate.agentDevice)) && (
+                  {!newGoalOpen && (localModelIssueText || (localAlternate?.recentScope && !localAlternate.agentDevice)) && (
                     <p role="status" className="mt-2 px-3 text-12 text-[var(--text-secondary)]">
-                      {localModelIssueText ?? t('ccAgent.draft.savedModel.thisTaskOnly')}
+                      {localModelIssueText ?? t('ccAgent.draft.savedModel.recentEffortOnly')}
                     </p>
                   )}
                   {!newGoalOpen && isRemoteProjectDraft && pendingWorkdirModelRestore && retryAvailableAgents && (

@@ -651,7 +651,7 @@ export function buildPiNativeProvidersFromConfigs(
         if (modelApi === 'openai-completions' && resolved?.supportsStore !== undefined) {
           spec.compat = { ...spec.compat, supportsStore: resolved.supportsStore };
         }
-        if (modelApi === 'openai-completions' && resolved?.supportsLongCacheRetention === false) {
+        if ((modelApi === 'openai-completions' || modelApi === 'openai-responses') && resolved?.supportsLongCacheRetention === false) {
           spec.compat = { ...spec.compat, supportsLongCacheRetention: false };
         }
         if (modelApi === 'openai-completions') {
@@ -662,6 +662,10 @@ export function buildPiNativeProvidersFromConfigs(
           if (resolved?.maxToolCallIdLength !== undefined) {
             spec.compat = { ...spec.compat, maxToolCallIdLength: resolved.maxToolCallIdLength };
           }
+        }
+        if (resolvedProvider?.routing.pi?.usagePresetId === 'magpie' &&
+          (modelApi === 'openai-completions' || modelApi === 'anthropic-messages')) {
+          spec.compat = { ...spec.compat, sendSessionAffinityHeaders: true };
         }
         return managedOllama && shouldApplyQwen38Overlay(m.id)
           ? applyQwen38NativeOverlay(spec, resolved?.reasoningOverride)

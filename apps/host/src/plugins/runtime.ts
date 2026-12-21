@@ -60,6 +60,7 @@ import { clearGhostUnread, loadGhostUnread, markGhostUnread, readGhostUnread } f
 import { forgetGhostRecommendations, recordGhostUpdated, replaceGhostRecommendations } from '../../../desktop/src/main/cindy-brain/ghostRecommendationStore.js';
 import { revokeForgeInstallAutoConsentForUninstall } from '../../../desktop/src/main/cindy-brain/ghostInstallAutoConsent.js';
 import { setPluginRuntimeProbe } from '../../../desktop/src/main/scheduler-host/webhook/pluginEvents.js';
+import { createHostPluginRoutineEvents } from './pluginRoutineEventsCore.js';
 import { getDirDepositVault, getSaveDepositVault } from '../../../desktop/src/main/cindy-brain/dirDeposit.js';
 import { PluginDownloadSlot } from '../../../desktop/src/main/cindy-brain/downloadSlot.js';
 import { createDownloader } from '../../../desktop/src/main/downloader/service.js';
@@ -129,6 +130,9 @@ import { createSetSessionHidden } from '../../../desktop/src/main/localDb/ipc/se
 import { createHostPluginChangeChecks } from './pluginChangeChecksCore.js';
 import { createHostPluginCindyRequests } from './pluginCindyRequestCore.js';
 import type { HostPluginOneshotTextPorts } from './pluginOneshotTextCore.js';
+import { pluginTaskSourceSessionId, type HostPluginCindyImagePorts } from './pluginCindyImageCore.js';
+import type { HostPluginCindySearchPorts } from './pluginCindySearchCore.js';
+import type { HostPluginCindyVideoService } from './pluginCindyVideoCore.js';
 import { createHostPluginPipeCore, createHostPluginSessionStateReader } from './pluginPipeCore.js';
 import { drainPendingLibraryGrantRevocations } from '../agent/wave4/plugin43/libraryGrantRevocationCore.js';
 import { createHostForgeInstallService } from './forgeInstallCore.js';
@@ -180,6 +184,9 @@ interface PluginRuntimeOptions {
   assets?: Awaited<ReturnType<typeof prepareHostPluginAssets>>;
   scheduleDeferredRestartCheck?(check: () => void): () => void;
   oneshotText?: Omit<HostPluginOneshotTextPorts, 'pendingCallSignal'>;
+  cindyImages?: HostPluginCindyImagePorts;
+  cindyVideos?: HostPluginCindyVideoService;
+  cindySearch?: Omit<HostPluginCindySearchPorts, 'claims'>;
 }
 
 const DEFERRED_RESTART_CHECK_MS = 5_000;
@@ -739,6 +746,26 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
       ...options.oneshotText,
       pendingCallSignal: (id: string, callId: string) => dispatcher.getPendingCallSignal(id, callId),
     } } : {}),
+    ...(options.cindyImages ? { images: {
+      ...options.cindyImages,
+      sessionIdFor: (id: string, callId: string) => pluginTaskSourceSessionId(id, callId, {
+        pendingSession: (ghostId, pendingCallId) => dispatcher.pendingCallSessionIdFor(ghostId, pendingCallId),
+        callInfo: pendingCallId => cards.inFlightCallInfoOf(pendingCallId),
+      }),
+    } } : {}),
+    ...(options.cindyVideos ? { videos: {
+      ...options.cindyVideos,
+      holdCall: (id: string, callId: string, budgetMs: number) => dispatcher.holdCall(id, callId, budgetMs),
+      releaseCall: (id: string, callId: string) => dispatcher.releaseCall(id, callId),
+    } } : {}),
+    ...(options.cindySearch ? { search: {
+      ...options.cindySearch,
+      claims: {
+        claim: (...call: Parameters<GhostPipeDispatcher['claimPendingCall']>) => dispatcher.claimPendingCall(...call),
+        settle: (...call: Parameters<GhostPipeDispatcher['settlePendingCallClaim']>) => dispatcher.settlePendingCallClaim(...call),
+      },
+      pendingCallSignal: (id: string, callId: string) => dispatcher.getPendingCallSignal(id, callId),
+    } } : {}),
     log,
   });
   let taskExecution: HostPluginTaskExecutionPorts | undefined;
@@ -780,6 +807,13 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     if (documentFocus.size >= 128) documentFocus.delete(documentFocus.keys().next().value!);
     documentFocus.set(document, sessionId);
   };
+  const routineEvents = createHostPluginRoutineEvents({
+    getGhost: id => (current() ? getGhost(id) : null),
+    isCurrent: ghost => isCurrent(ghost) && canStartResident(ghost),
+    isRunning: id => runtimeProbe(id),
+    deliver: (id, message) => sandbox.acceptGatewayDelivery(id, message),
+    startResident: ghost => startResident(ghost),
+  });
   const pluginPipe = createHostPluginPipeCore({
     ownerId: options.ownerId,
     signal: () => delivery.signal,
@@ -895,6 +929,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
       },
     },
     cindyRequests,
+    routineEvents,
     focusedSessionOf: document => (current() ? documentFocus.get(document) ?? null : null),
     nativeUi,
     changeChecks,
@@ -981,6 +1016,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     onStateChanged: (id, state) => {
       cardDelivery.stateChanged(id, state);
       if (state !== 'running' && state !== 'starting') disposeRuntimeHostServices(id);
+      routineEvents.stateChanged(id, state);
       dispatcher?.onRuntimeState(id, state); publish('ghosts:runtime-changed', { states: runtime.listStates() });
     } });
   const runtimeProbe = (id: string) => {
@@ -1110,6 +1146,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     }
     spawnResidentGhost(ghost, {
       isAvailable: () => canStartResident(ghost),
+      eventSubscribed: routineEvents.isSubscribed(storagePart),
       startNode: item => track(node.startResident(item)),
       spawnBrowser: item => track(runtime.spawn(item)),
       warn: (message, fields) => log.warn(message, fields),
@@ -1288,6 +1325,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     const ids = new Set([...known.keys(), ...Object.keys(runtime.listStates())]);
     const pause = { reason, signal: delivery.signal, cleanup: Promise.resolve<CleanupJob[]>([]), resuming: false };
     desktopPause = pause;
+    options.cindyVideos?.settlement.stop();
     taskOrigins.reset(false);
     track(marketInstalls.clear());
     clearDeferredRestarts();
@@ -1351,6 +1389,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
         }
         restoring = null;
         taskOrigins.reset(true);
+        options.cindyVideos?.settlement.start();
         for (const push of recoveryCleanupPushes.splice(0)) {
           if (!isInstanceInstalled(push.id)) publish(push.channel, push.payload);
         }
@@ -1888,6 +1927,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
   });
   async function dispose() {
     closed = true;
+    options.cindyVideos?.settlement.stop();
     taskOrigins.reset(false);
     changeChecks.dispose();
     pluginPipe.close();
@@ -1905,6 +1945,7 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     runtime.destroyAll();
     clearDeferredRestarts();
     stopGithubSetupOnOwnerChange();
+    routineEvents.close();
     if (activeRuntimeProbe === runtimeProbe) {
       activeRuntimeProbe = null;
       setPluginRuntimeProbe(null);
@@ -1994,6 +2035,8 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
       });
     }
   }
+  routineEvents.start();
+  options.cindyVideos?.settlement.start();
   return {
     noteDocumentFocus,
     nativeUi: { subscribe: nativeUi.subscribe },
@@ -2199,6 +2242,9 @@ export async function createHostPluginRuntime(options: PluginRuntimeOptions) {
     },
     pauseForDesktop, resumeAfterDesktop,
     reconcileAfterMarketChange: () => reconcile(),
+    noteModelAccessChanged() {
+      if (!closed && !desktopPause && !restoring) options.cindyVideos?.settlement.start();
+    },
     onResumeAfterDesktop(listener: () => void) {
       if (closed) return () => {};
       resumeListeners.add(listener);
