@@ -95,7 +95,7 @@ node plugins/cindy-chrome/scripts/update-extension.mjs
 
 ## 相对市场版的改动
 
-- **图标**：墨镜柴犬圆角图标（源文件 `plugin/assets/icon-source/shiba-sunglasses.png`），浅/深色工具栏、扩展列表与网页内标记统一呈现。改图标用 `scripts/make-icons.sh` 重新生成。
+- **图标**：墨镜柴犬图标（源文件 `plugin/assets/icon-source/shiba-sunglasses.png`）；工具栏采用无框透明底满画布大头（深色主题附柔和浅光边），扩展列表与网页内标记保留鼠尾草绿圆角底。改图标用 `scripts/make-icons.sh` 重新生成。
 - **快捷键 ⌘D 开关侧边栏**：Mac 上按 ⌘D 打开 Cindy，再按一次收起（其他系统 Alt+Shift+C）；只在 Chrome 在前台时生效，会顶掉 Chrome 自带的「⌘D 加书签」。要换键到 chrome://extensions/shortcuts 改。
 - **侧边栏跟着标签页走**：只在点开它的标签页显示，新开或切到其他标签页不带侧边栏；再点一次工具栏图标或快捷键收起（收起依赖 Chrome 141 起的侧边栏关闭接口）。
 - **模型选择器对齐 Mac**：顶部胶囊式引擎切换（Claude / Codex / Pi / Agy；Agy 是 Cindy 内置的 antigravity 引擎，需要 Cindy 桌面端支持插件任务切到 Agy；仅列出有可用模型的引擎，隐藏 ACP 插件引擎），下面一列先列本机供应商，再列远程电脑的供应商，每组左边是供应商、右边是电脑名，没有单独的电脑标题行；引擎下直接显示模型分组和支持收藏的本机模型星标；推理强度和 Fast 在悬停出现的调节按钮里改。默认选中 Cindy 里最近一次用的模型，侧边栏自己选过就记住那个。
