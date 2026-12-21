@@ -68,6 +68,7 @@ const catalogs = vi.hoisted(() => {
     deviceError: {} as Record<string, string | null>,
     deviceLoading: {} as Record<string, boolean>,
     hiddenProviders: {} as Record<string, boolean>,
+    shareRetained: false,
     local: [provider('a-local', 'A Local', 'a-model')] as unknown[],
     byDevice: {
       'device-b': [provider('b-main', 'B Main', 'b-model')],
@@ -114,6 +115,7 @@ vi.mock('@/hooks/useDevicesProviders', () => ({
         const error = deviceId === 'share:abc' ? catalogs.shareError : (catalogs.deviceError[deviceId] ?? null);
         const loading = deviceId === 'share:abc' ? catalogs.shareLoading : Boolean(catalogs.deviceLoading[deviceId]);
         return [key, {
+          retained: deviceId === 'share:abc' && catalogs.shareRetained,
           providers: error || loading ? [] : catalogs.byDevice[deviceId] ?? [],
           loading,
           error,
@@ -190,6 +192,7 @@ beforeEach(() => {
   catalogs.hiddenProviders = {};
   capabilityRequests.calls = [];
   capabilityRequests.errorByKey = {};
+  catalogs.shareRetained = false;
   catalogs.byDevice['share:abc'] = [{ ...(catalogs.byDevice['share:abc'][0] as object), connected: true, hidden: false }];
   shareState.received = [];
   vi.clearAllMocks();
@@ -203,6 +206,20 @@ afterEach(() => {
 });
 
 describe('模型面板底部「配置模型」', () => {
+  it.each([undefined, 'device-b'])('仅在共享目录可用时向对应主机补读，保留展示时不抢先请求 (%s)', async (catalogHostDeviceId) => {
+    catalogs.shareRetained = true;
+    const panel = renderPanel({ catalogHostDeviceId });
+    await browse(SHARE_CELL);
+    expect(prefetchDeviceProviders).not.toHaveBeenCalled();
+
+    catalogs.shareRetained = false;
+    panel.refresh();
+    await browse(SHARE_CELL);
+    expect(prefetchDeviceProviders).toHaveBeenCalledExactlyOnceWith(
+      modelCatalogKey(share.deviceId, catalogHostDeviceId), { revalidate: true },
+    );
+  });
+
   it.each([undefined, 'device-b'])('keeps a first-load failed share browsable and retries on its catalog host (%s)', async (catalogHostDeviceId) => {
     catalogs.shareError = 'share catalog unavailable';
     const membership = Promise.withResolvers<{ ok: true }>();
@@ -257,6 +274,7 @@ describe('模型面板底部「配置模型」', () => {
       await browse(share.name);
       expect(screen.getByRole('alert').textContent).toContain('newChat.modelSelector.remoteEmpty');
       expect(screen.getByRole('button', { name: 'newChat.modelSelector.retryRemoteModels' })).toBeTruthy();
+      expect(prefetchDeviceProviders).not.toHaveBeenCalled();
       expect(panel.onUnifiedSelect).not.toHaveBeenCalled();
     } finally {
       catalogs.byDevice['share:abc'] = original;

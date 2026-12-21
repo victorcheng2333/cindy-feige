@@ -44,6 +44,24 @@ const raw = JSON.stringify({ error: {
 } });
 afterEach(cleanup);
 
+it('shows how to unblock a reserved workspace in the live and saved error and keeps retry available', async () => {
+  const i18n = createInstance();
+  await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } } });
+  const reason = 'worktree-reservation-conflict';
+  const message = 'Unable to continue in an isolated checkout.';
+  const retry = vi.fn();
+  const { rerender } = render(<I18nextProvider i18n={i18n}>
+    <ErrorBanner error={message} errorReason={reason} agentKind="codex" retryText="original" onRetry={retry} />
+  </I18nextProvider>);
+  expect(screen.getByText(/已全部保留.*仍未检出.*隐藏.*保留 \.git.*移出.*重试/)).toBeTruthy();
+  fireEvent.click(screen.getByTitle(zhCN.chat.errorBanner.retryTitle));
+  expect(retry).toHaveBeenCalledWith('original');
+  rerender(<I18nextProvider i18n={i18n}>
+    <ErrorMessageCard message={message} reason={reason} />
+  </I18nextProvider>);
+  expect(screen.getByText(zhCN.logic.errors.worktreeReservationConflict)).toBeTruthy();
+});
+
 it.each(['context-overflow', 'context_length_exceeded', undefined])('guides a request overflow to a new task (%s)', async reason => {
   const i18n = createInstance();
   await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } } });
@@ -122,39 +140,36 @@ it.each([
 });
 
 it.each([
-  [
-    'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN',
-    '[MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN] The target context window cannot be verified; choose the model again',
-    zhCN.ipcError.MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN,
-  ],
-  [
-    'MODEL_CONTEXT_USAGE_UNKNOWN',
-    '[MODEL_CONTEXT_USAGE_UNKNOWN] current context usage is unknown and the target window cannot be verified to retain it',
-    zhCN.ipcError.MODEL_CONTEXT_USAGE_UNKNOWN,
-  ],
-] as const)('offers model selection until %s is reselected', async (_code, error, expected) => {
+  ['MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN', 'pi'],
+  ['MODEL_CONTEXT_USAGE_UNKNOWN', 'pi'],
+  ['MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN', 'antigravity'],
+  ['MODEL_CONTEXT_USAGE_UNKNOWN', 'antigravity'],
+  ['MODEL_CONTEXT_USAGE_UNKNOWN', 'cc'],
+] as const)('offers model selection and localized guidance for %s on %s', async (code, agentKind) => {
   const i18n = createInstance();
   await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } } });
+  const error = `[${code}] The context cannot be verified`;
   const retry = vi.fn();
   const choose = vi.fn();
   const banner = (onReselectFailedModel?: () => void) => <I18nextProvider i18n={i18n}>
-    <ErrorBanner error={error} agentKind="antigravity" retryText="original" onRetry={retry} onReselectFailedModel={onReselectFailedModel} />
+    <ErrorBanner error={error} agentKind={agentKind} inputNotDispatched={agentKind === 'pi'} queuedSendRecovery={agentKind === 'pi'} retryText="original" onRetry={retry} onReselectFailedModel={onReselectFailedModel} />
   </I18nextProvider>;
   const { rerender } = render(banner(choose));
-  expect(screen.getByText(expected)).toBeTruthy();
-  expect(screen.queryByTitle(zhCN.chat.errorBanner.retryTitle)).toBeNull();
+  expect(screen.getByText(zhCN.ipcError[code])).toBeTruthy();
+  if (code === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' || agentKind !== 'pi') {
+    expect(screen.queryByTitle(zhCN.chat.errorBanner.retryTitle)).toBeNull();
+  } else {
+    expect(screen.getByTitle(zhCN.chat.errorBanner.retryTitle)).toBeTruthy();
+  }
   fireEvent.click(screen.getByRole('button', { name: zhCN.chat.forkRecovery.selectModel }));
   expect(choose).toHaveBeenCalledOnce();
   expect(retry).not.toHaveBeenCalled();
-  rerender(banner());
+  if (code === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' || agentKind !== 'pi') rerender(banner());
   fireEvent.click(screen.getByTitle(zhCN.chat.errorBanner.retryTitle));
   expect(retry).toHaveBeenCalledWith('original');
-  rerender(<I18nextProvider i18n={i18n}>
-    <ErrorMessageCard message={error} onRetry={retry} />
-  </I18nextProvider>);
-  expect(screen.getByText(expected)).toBeTruthy();
+  rerender(<I18nextProvider i18n={i18n}><ErrorMessageCard message={error} onRetry={retry} /></I18nextProvider>);
+  expect(screen.getByText(zhCN.ipcError[code])).toBeTruthy();
 });
-
 
 it.each([
   [undefined, zhCN.chat.errorBanner.upstreamServerError],

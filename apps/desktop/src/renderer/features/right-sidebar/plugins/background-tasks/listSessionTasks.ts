@@ -1,5 +1,6 @@
 import { isAgentTaskToolCall } from '@cindy/maker-shared/message-normalize';
 import {
+  backgroundBashResultIndicatesRunning,
   deriveAgentTaskStatus,
   extractAgySubagentConversationId,
   isAgySubagentToolName,
@@ -262,10 +263,10 @@ export function listSessionTasks(input: {
     const resultText = typeof resultContent === 'string' ? resultContent : undefined;
     const persistedStatus = msg.agentMeta?.agentTaskStatus;
     const resultIsError = isClaudeSubagentResult(toolName, update?.provider) && isSubagentResultError(resultText);
-    const durableStatus = isWorkflowTool
+    const durableStatus = isWorkflowTool || isBackgroundBash
       ? undefined
       : lookupSubagentRunStatus(subagentRunStatuses, toolUseId, update);
-    const status: AgentTaskStatus = isWorkflowTool || (isBackgroundBash && update?.taskType === 'local_bash')
+    const status: AgentTaskStatus = isWorkflowTool
       ? update?.status ?? (settled ? 'completed' : isSessionStreaming ? 'running' : 'stopped')
       : update
         ? deriveAgentTaskStatus(update.status, resultText, {
@@ -275,7 +276,8 @@ export function listSessionTasks(input: {
             durableStatus,
 
             resultIsLaunchReceipt:
-              subagentSpawnReceiptName(toolName, toolInput, resultText) !== undefined
+              backgroundBashResultIndicatesRunning(toolName, toolInput, resultText)
+              || subagentSpawnReceiptName(toolName, toolInput, resultText) !== undefined
               || subagentSpawnResultIndicatesRunning(toolName, resultText, update.provider),
             resultIsError,
           })

@@ -1,3 +1,4 @@
+import type { ViewerRelay } from './hostRelayCore.js';
 import {
   app,
   BrowserWindow,
@@ -88,6 +89,8 @@ async function requestRemote<T>(
   request: unknown,
   check: () => void,
   cancelWait?: AbortSignal,
+  relay?: ViewerRelay,
+  sender?: WebContents,
 ): Promise<T> {
   check();
   if (!getAppCapabilities().canUseDeviceLink || isAppSessionBoundaryPending())
@@ -95,15 +98,16 @@ async function requestRemote<T>(
   const startedAt = Date.now();
   const startedMonotonic = performance.now();
   try {
-    const result = await remoteInvoke(device, REMOTE_DESKTOP_CHANNEL, [request], {
-      ...(cancelWait ? { cancelWait } : {}),
-      preSend: () => {
-        cancelWait?.throwIfAborted();
-        check();
-        if (!getAppCapabilities().canUseDeviceLink || isAppSessionBoundaryPending())
-          throw new Error('DESKTOP_STOPPED');
-      },
-    });
+    const preSend = () => {
+      cancelWait?.throwIfAborted();
+      check();
+      if (!getAppCapabilities().canUseDeviceLink || isAppSessionBoundaryPending())
+        throw new Error('DESKTOP_STOPPED');
+    };
+    if (relay && !sender) throw new Error('DESKTOP_STOPPED');
+    const result = relay && sender
+      ? await relay(sender, device, request, preSend, cancelWait)
+      : await remoteInvoke(device, REMOTE_DESKTOP_CHANNEL, [request], { cancelWait, preSend });
     if (!result.ok && remoteDesktopRequiresEncryption(result.error.code, result.error.message))
       throw new Error('DESKTOP_ENCRYPTION_REQUIRED');
     if (!result.ok)
@@ -164,6 +168,7 @@ export class RemoteDesktopViewerWindows {
     available: () => getAppCapabilities().canUseDeviceLink && !isAppSessionBoundaryPending(),
     selfDeviceId: getSelfDeviceId,
     request: requestRemote,
+    requestFor: sender => (device, message, check, cancel) => requestRemote(device, message, check, cancel, this.relay, sender),
     ice: loadDesktopVideoIceConfig,
   });
   private locale: SupportedLocale | null = null;
@@ -173,6 +178,7 @@ export class RemoteDesktopViewerWindows {
     private readonly isRelayHost: (sender: WebContents) => boolean = isOpenSender,
     private readonly inactiveBoundIdleMs = DEFAULT_INACTIVE_BOUND_VIEWER_IDLE_MS,
     private readonly enableSpareReplenish = true,
+    private readonly relay?: ViewerRelay,
   ) {
     desktopViewLoop.provideViewers({
       watching: (deviceId) =>
@@ -362,7 +368,7 @@ export class RemoteDesktopViewerWindows {
   private create(): Entry {
     const counter = new ClipboardCounter(resolveDesktopInputBinary);
     const credentials: ViewerCredentials = new ViewerCredentials({
-      request: (message, check) => requestRemote(connection.target!.deviceId, message, check),
+      request: (message, check) => requestRemote(connection.target!.deviceId, message, check, undefined, this.relay, entry.window?.webContents),
     });
     const connection: RemoteViewerConnection = new RemoteViewerConnection({
       owner: activeOwnerScopeKey,
@@ -406,7 +412,7 @@ export class RemoteDesktopViewerWindows {
           return result.version;
         },
       },
-      request: requestRemote,
+      request: (device, message, check, cancel) => requestRemote(device, message, check, cancel, this.relay, entry.window?.webContents),
       credentials,
       viewLoop: (deviceId) => desktopViewLoop.loops(deviceId),
       nativeViewerAddresses: nativeScreenSharingAddressTokens,
@@ -521,7 +527,7 @@ export class RemoteDesktopViewerWindows {
     if (pluginViews) {
       pluginViews.connect({
         selfDeviceId: getSelfDeviceId,
-        invoke: (deviceId, request) => requestRemote(deviceId, request, () => {}),
+        invoke: (deviceId, request) => requestRemote(deviceId, request, () => {}, undefined, this.relay, pluginViews.relayHost()),
       });
       ipcMain.handle(LIVE_SCREEN_RELAY.HOST, (event) => {
         assertTrustedAppRendererEvent(event);

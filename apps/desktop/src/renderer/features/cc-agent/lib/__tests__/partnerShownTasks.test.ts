@@ -15,6 +15,7 @@ import {
 const NOW = Date.parse('2026-12-10T08:00:00.000Z');
 
 type Task = PartnerTaskSessionLike & {
+  orcaRole?: 'lead' | 'worker' | null;
   id: string;
   status: string;
   pinnedAt?: string | null;

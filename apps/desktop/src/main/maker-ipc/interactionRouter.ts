@@ -96,7 +96,7 @@ type ActiveRoute = RouteRegistration & {
 
 interface PendingRequest {
   shared?: SharedPermission;
-  desktopQuestion?: boolean;
+  cancelOnDesktop: boolean;
   routeToken: symbol | null;
   request: InteractionRequest;
   cancel(decision: InteractionDecision): void;
@@ -207,7 +207,7 @@ class SessionInteractionRouter {
         for (const [requestId, pending] of this.pending) {
           if (pending.routeToken !== active.token) continue;
           const decision = safeDecision(pending.request, reason);
-          if (pending.desktopQuestion) {
+          if (pending.cancelOnDesktop) {
             callSafely(() => this.desktopCancel?.(requestId, decision));
             pending.cancel(decision);
             continue;
@@ -294,6 +294,8 @@ class SessionInteractionRouter {
       }
     }
 
+    const cancelOnDesktop = Boolean(questionPresentation) ||
+      (active?.route.interactionSurface === 'desktop' && request.kind === 'permission' && Boolean(request.metadata?.mcpApp));
     const shared = request.kind === 'permission' && active?.route.interactionSurface === 'channel-card'
       ? createSharedPermission() : undefined;
 
@@ -308,7 +310,7 @@ class SessionInteractionRouter {
     });
     this.pending.set(request.requestId, {
       shared,
-      desktopQuestion: !!questionPresentation,
+      cancelOnDesktop,
       routeToken: active?.token ?? null,
       request,
       cancel,
@@ -338,7 +340,7 @@ class SessionInteractionRouter {
       timeoutMs && timeoutMs > 0
         ? setTimeout(() => {
             const decision = safeDecision(request, 'interaction_timeout');
-            if (questionPresentation) {
+            if (cancelOnDesktop) {
               callSafely(() => this.desktopCancel?.(request.requestId, decision));
               cancel(decision);
               return;

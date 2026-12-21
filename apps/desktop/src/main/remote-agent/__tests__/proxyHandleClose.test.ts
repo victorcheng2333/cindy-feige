@@ -816,7 +816,11 @@ describe('bot runtime refresh on a remote Claude Code turn', () => {
           preflight: async () => true,
           isCurrentOwner: () => true,
           isIdle: () => !isBotRuntimeBusy(session, () => false),
-          close,
+          closeIfIdle: async () => {
+            if (isBotRuntimeBusy(session, () => false)) return false;
+            await close();
+            return true;
+          },
           bootstrap,
         });
         return 'refreshed';

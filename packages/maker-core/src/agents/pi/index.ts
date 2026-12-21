@@ -218,6 +218,7 @@ import {
 } from './project-resource-assembly.js';
 import { applyPiBotSkillPolicy } from './bot-skill-policy.js';
 import { resolveAllowedManagedSkills, snapshotManagedSkillGrants } from '../shared/managed-skill-policy.js';
+import { applyMacOsPkillGuardEnv } from '../shared/macos-pkill-guard.js';
 import {
   DEVICE_HOSTED_PI_ENV,
   deviceHostedGhostRoster,
@@ -5250,6 +5251,9 @@ export class PiAgent extends BaseAgent {
         }
       }
       mergeLoopbackNoProxy(spawnEnv, remote ? nativeProviders : []);
+      if (!remote) {
+        applyMacOsPkillGuardEnv(spawnEnv, { mode: 'path-only' });
+      }
       durableSpawnEnv = spawnEnv;
       const initialHostProxyForward = nativeProviderById.get(initialProvider)?.hostProxyForward;
       companionEnvironment?.assertCurrent?.();
@@ -8304,7 +8308,12 @@ export class PiAgent extends BaseAgent {
         return normalizePiSessionTree(resp.data);
       },
 
-      async navigateSessionTree(entryId: string, options: NavigateSessionTreeOptions = {}): Promise<NavigateSessionTreeResult> {
+      navigationDispatchGuard: !hosted && !opts.remoteHostId,
+      async navigateSessionTree(
+        entryId: string,
+        options: NavigateSessionTreeOptions = {},
+        beforeDispatch?: () => void,
+      ): Promise<NavigateSessionTreeResult> {
         if (!entryId || entryId.length > 128) throw new Error('pi session tree: invalid entry id');
         if (ctx.isStreaming) throw new Error('SESSION_RUNNING: 会话进行中，无法切换分支');
         const customInstructions = options.customInstructions?.trim();
@@ -8326,10 +8335,13 @@ export class PiAgent extends BaseAgent {
             ...(label ? { label } : {}),
           }),
         );
-        const switched = await runExclusivePiRpc(() => proc.request(
-          { type: 'prompt', message: `/cindy-branch-switch ${payload}` },
-          { timeoutMs: PI_BRANCH_NAVIGATION_TIMEOUT_MS },
-        ));
+        const switched = await runExclusivePiRpc(() => {
+          beforeDispatch?.();
+          return proc.request(
+            { type: 'prompt', message: `/cindy-branch-switch ${payload}` },
+            { timeoutMs: PI_BRANCH_NAVIGATION_TIMEOUT_MS },
+          );
+        });
         if (!switched.success) {
           throw new Error(`pi branch navigation failed: ${switched.error ?? 'unknown'}`);
         }

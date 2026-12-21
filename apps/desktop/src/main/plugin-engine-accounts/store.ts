@@ -1,3 +1,4 @@
+import { runDesktopProviderWork } from '../provider-group/writeBarrierCore.js';
 import { taskAccountRestore, type TaskAccountBindingOptions } from '../model-groups/taskAccountRestore.js';
 import { activeOwnerScopeKey, ownerScopedUserDataPath } from '../appSessionState.js';
 import { createOverrideSettingsFile } from '../maker-host/override-settings-file.js';
@@ -119,6 +120,10 @@ const store = createOverrideSettingsFile<PoolFile>({
   logLoadedValue: false,
 });
 
+function updateAtomically(...args: Parameters<typeof store.updateAtomic>) {
+  return runDesktopProviderWork(() => store.updateAtomic(...args));
+}
+
 export function readPluginEnginePool(engineKey: string): PluginEnginePoolConfig | null {
   store.invalidateIfChanged();
   return store.read().engines[engineKey] ?? null;
@@ -134,7 +139,7 @@ export async function updatePluginEnginePool(
 ): Promise<PluginEnginePoolConfig> {
   if (!ENGINE_KEY_RE.test(engineKey)) throw new Error('Invalid plugin engine');
   let result: PluginEnginePoolConfig | undefined;
-  await store.updateAtomic(({ value }) => {
+  await updateAtomically(({ value }) => {
     result = edit(value.engines[engineKey] ?? defaultPluginEnginePool());
     return { engines: { ...value.engines, [engineKey]: result } };
   });
@@ -157,7 +162,7 @@ export async function writePluginEngineBindings(
 ): Promise<void> {
   const through = via ? { via } : {};
   let restore: (() => Promise<void>) | undefined;
-  await store.updateAtomic(({ value }) => {
+  await updateAtomically(({ value }) => {
     if (onReplaced && keys.length === 1) {
       restore = taskAccountRestore(store, value.bindings, bindingKey(engineKey, keys[0]!), accountId, via, assertCurrent);
     }
@@ -175,7 +180,7 @@ export async function deletePluginEngineBindings(
   engineKey: string,
   keys: readonly string[],
 ): Promise<void> {
-  await store.updateAtomic(({ value }) => {
+  await updateAtomically(({ value }) => {
     const bindings = { ...value.bindings };
     let changed = false;
     for (const key of keys.filter(Boolean)) {
@@ -202,7 +207,7 @@ export function hasPluginEngineAccountBinding(engineKey: string, accountId: stri
 export async function forgetPluginEngineAccountsOfPlugin(ghostId: string, assertCurrent?: () => void): Promise<void> {
   assertCurrent?.();
   const prefix = `${ghostId}:`;
-  await store.updateAtomic(({ value }) => {
+  await updateAtomically(({ value }) => {
     assertCurrent?.();
     const engines = Object.fromEntries(Object.entries(value.engines).filter(([key]) => !key.startsWith(prefix)));
     const bindings = Object.fromEntries(Object.entries(value.bindings).filter(([key]) => !key.startsWith(prefix)));

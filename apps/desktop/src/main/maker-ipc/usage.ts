@@ -60,6 +60,7 @@ import {
   writePeerUsageCacheFile,
 } from '../usage/peerUsageSync.js';
 import { getAllSpendDays, localDayKey } from '../localDb/dailySpend.js';
+import { currentProviderYears } from '../usage/providerPartyUsageStore.js';
 import { getModelUsageSince } from '../localDb/dailyModelUsage.js';
 import { getSessionUsageSince } from '../localDb/dailySessionUsage.js';
 import { readRemoteBotSessionAccessBatch } from '../localDb/ipc/botRemoteSessionAccess.js';
@@ -591,6 +592,7 @@ export function registerMakerUsageIpc(maker: Maker): void {
         {
           getAllSpendDays,
           getModelUsageSince,
+          getProviderYears: currentProviderYears,
           getSessionUsageSince,
           remoteVisibleTaskIds: async (ids) => {
             const access = await readRemoteBotSessionAccessBatch(ids, 'session');

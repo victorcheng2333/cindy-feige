@@ -2,9 +2,9 @@ import type { TFunction } from 'i18next';
 
 import type { TurnUsageDetails } from '../../shared/turnUsageDetails';
 import type { RegionalMoney } from '../../shared/regionalMoney';
+import { turnUsageModels } from './turnUsageModels';
 import {
   formatCompactTokens,
-  formatItemizedUsageModelLabel,
   formatTurnCostMoney,
   formatTurnCostUsd,
 } from '@/lib/usageFormat';
@@ -100,15 +100,6 @@ export function formatTurnDuration(durationMs: number, t?: TFunction): string | 
     : `${minutes}m ${paddedSeconds}s`;
 }
 
-function modelLabel(details: TurnUsageDetails, t: TFunction): string | null {
-  if (details.model) return details.model;
-  if (details.models && details.models.length === 1) return details.models[0];
-  if (details.models && details.models.length > 1) {
-    return t('usageDetails.multipleModels', { count: details.models.length });
-  }
-  return null;
-}
-
 const LOW_CACHE_MIN_INPUT_TOKENS = 50_000;
 const LOW_CACHE_MAX_HIT_RATE = 0.2;
 
@@ -146,14 +137,15 @@ export function buildTurnUsageTooltipLines({
       cost: formattedCost,
     }));
   }
-  const perModelCost = details.perModelCost;
-  const showBreakdown = !usageOnly && Array.isArray(perModelCost) && perModelCost.length >= 2;
+  const models = usageOnly ? null : turnUsageModels(details, t);
+  const perModelCost = models?.perModelCost;
+  const showBreakdown = perModelCost && perModelCost.length >= 2;
   if (showBreakdown) {
     lines.push(t('usageDetails.costBreakdownHeader'));
     for (const m of perModelCost) {
       lines.push(t('usageDetails.modelCostLine', {
-        model: formatItemizedUsageModelLabel(m.model),
-        cost: formatTurnCostMoney(m.money),
+        model: m.model,
+        cost: m.costText,
       }));
     }
   }
@@ -188,9 +180,8 @@ export function buildTurnUsageTooltipLines({
   } else if (turnDuration) {
     lines.push(t('usageDetails.timeLine', { duration: turnDuration }));
   }
-  if (!showBreakdown && !usageOnly) {
-    const model = modelLabel(details, t);
-    if (model) lines.push(t('usageDetails.modelLine', { model }));
+  if (!showBreakdown && models?.model) {
+    lines.push(t('usageDetails.modelLine', { model: models.model }));
   }
   const suggestionText = getTurnUsageSuggestion(details, t);
   if (suggestionText) {

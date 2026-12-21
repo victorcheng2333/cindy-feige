@@ -121,7 +121,6 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
   if (value.action === 'create' && (isSubscriptionProvider(providerId) || isAccountEngineProviderIdShape(providerId)) && validLoginKey)
     return { action: 'create', providerId, loginKey, ...pluginLoginFields(value, providerId) };
   if (value.action === 'place' && accountIdValid(accountId)
-    && (accountId !== 'default' || isAccountEngineProviderIdShape(providerId))
     && (value.target === null || isAccountProviderIdShape(value.target)))
     return { action: 'place', providerId, accountId, target: value.target };
   if (value.action === 'merge' && isAccountProviderIdShape(value.target) && value.target !== providerId)

@@ -169,9 +169,9 @@ export function ErrorMessageCard({
   let showRetry = false;
   let explain: NoticeExplainContent | undefined;
   let fallbackText: string;
-  const ipcCode = extractIpcError(new Error(message))?.code;
-  if (ipcCode === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' || ipcCode === 'MODEL_CONTEXT_USAGE_UNKNOWN') {
-    fallbackText = t(`ipcError.${ipcCode}`);
+  const code = extractIpcError(new Error(message))?.code;
+  if (code === 'MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN' || code === 'MODEL_CONTEXT_USAGE_UNKNOWN') {
+    fallbackText = t(`ipcError.${code}`);
   } else if (isProviderSafetyRefusal) {
     fallbackText = localizeSafetyRefusal(t, decoded, externalProviderName);
     explain = buildChatErrorExplain('providerSafetyRefusal', t, { providerName: externalProviderName });

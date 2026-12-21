@@ -155,7 +155,8 @@ export function appendDiscoveredCustomProviderModels(
   discoveryUrl?: string,
 ): { models: ProviderRuntimeModelConfig[]; addedIds: string[] } {
   let prior = existing;
-  if (discoveryUrl && isOpenRouterModelsUrl(discoveryUrl)) {
+  const openRouterCatalog = !!discoveryUrl && isOpenRouterModelsUrl(discoveryUrl);
+  if (openRouterCatalog) {
     const actual = new Map(discovered.map(model => [model.id, model]));
     const canonicalId = (model: ProviderRuntimeModelConfig) => {
       if (actual.has(model.id) || !model.discoveredMetadata || model.nameExplicit || model.route || model.piApi || !model.id.startsWith('anthropic/')) return model.id;
@@ -174,7 +175,7 @@ export function appendDiscoveredCustomProviderModels(
   }
   const listed = new Set(discovered.map((model) => model.id));
   const known = new Set(prior.map((model) => model.id));
-  const models = mergeDiscoveredRuntimeModels(prior, discovered).map((model) => {
+  const models = mergeDiscoveredRuntimeModels(prior, discovered, false, openRouterCatalog).map((model) => {
     const next = !known.has(model.id) ? { ...model, defaultEnabled: false } : model;
     if (!listed.has(next.id)) return next;
     const { missingUpstream: _missing, ...rest } = next;

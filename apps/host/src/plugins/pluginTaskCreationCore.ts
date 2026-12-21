@@ -1,3 +1,4 @@
+import type { PermissionSource } from './pluginTaskPermissionCore.js';
 import type { PluginTaskQueue } from '../agent/pluginTaskQueueCore.js';
 import type { HostPluginTaskLifecycleHooks } from '../agent/coordinator-deps.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -17,7 +18,10 @@ export type TaskCreation = Extract<PluginTaskRequest, { kind: 'create' }>;
 
 export interface HostPluginTaskExecutionPorts {
   capture(): (newSessionId?: string) => void;
+  taskPermissions?: PermissionSource;
   tasks?: {
+    idle(id: string): boolean;
+    drain(id: string): Promise<void>;
     queue(): PluginTaskQueue;
     bind(hooks: HostPluginTaskLifecycleHooks): () => void;
   };
@@ -31,6 +35,7 @@ function unsupported(): never {
 export function preparePluginTaskCreation(input: {
   pluginId: string;
   request: TaskCreation;
+  opened?(receipt: PluginTaskReceipt, createdAt: number): void;
   client: DbClient;
   check(): void;
   execution: HostPluginTaskExecutionPorts;
@@ -40,7 +45,7 @@ export function preparePluginTaskCreation(input: {
   const { pluginId, request, client, execution } = input;
   const route = request.route;
   if (!isPluginModelSelection(route) || route.modelGroup || route.agentDeviceId || route.agentKind === 'acp'
-    || request.autoTitle || request.callId || request.imProject !== undefined || request.imOverride !== undefined
+    || request.autoTitle || (request.callId && !input.opened) || request.imProject !== undefined || request.imOverride !== undefined
     || request.permissionMode !== undefined) unsupported();
 
   const checkExecution = execution.capture();
@@ -117,6 +122,7 @@ export function preparePluginTaskCreation(input: {
             throw new PluginTaskError('ROUTE_UNAVAILABLE', 'Session admission changed the requested route');
           }
           await insertPluginTaskAndSession(client, receipt, row, assertOwner);
+          input.opened?.(receipt, row.createdAt);
         });
         check();
         if (!request.hidden) execution.sessionCreated(taskId);

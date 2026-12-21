@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGY_SUBAGENT_TOOL_NAME,
   applyAgentTaskUpdateEvent,
+  backgroundBashResultIndicatesRunning,
   buildAgentTaskCardModel,
   buildSubagentRunStatusIndex,
   deriveAgentTaskStatus,
@@ -301,6 +302,31 @@ describe('deriveAgentTaskStatus', () => {
       persistedStatus: 'completed',
       durableStatus: 'running',
     })).toBe('completed');
+  });
+});
+
+describe('backgroundBashResultIndicatesRunning', () => {
+  it('recognizes only the run_in_background launch receipt', () => {
+    expect(backgroundBashResultIndicatesRunning(
+      'Bash',
+      { command: 'sleep 300', run_in_background: true },
+      'Command running in background with ID: job-1.',
+    )).toBe(true);
+    expect(backgroundBashResultIndicatesRunning(
+      'Bash',
+      { command: 'echo done', run_in_background: true },
+      'done',
+    )).toBe(false);
+    expect(backgroundBashResultIndicatesRunning(
+      'Bash',
+      { command: 'sleep 300' },
+      'Command running in background with ID: job-1.',
+    )).toBe(false);
+    expect(backgroundBashResultIndicatesRunning(
+      'Task',
+      { run_in_background: true },
+      'Command running in background with ID: job-1.',
+    )).toBe(false);
   });
 });
 

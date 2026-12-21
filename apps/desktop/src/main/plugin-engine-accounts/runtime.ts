@@ -37,7 +37,7 @@ import {
 import { readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
 import { readTurnUsageResetAt } from '../goal-host/usageLimit.js';
 import { desktopMakerLogger } from '../maker-host/logger-adapter.js';
-import { AccountServiceUnreachableError } from '../subscription-accounts/accountServiceError.js';
+import { AccountServiceUnreachableError, PluginAccountLoginError } from '../subscription-accounts/accountServiceError.js';
 import { readAccountBeforeSend } from '../subscription-accounts/remotePreflight.js';
 import type { RemoteSubscriptionInvoke } from '../subscription-accounts/runtime.js';
 import {
@@ -2123,6 +2123,7 @@ async function runLogin(
         case 'unsupported': throw new Error('login_unsupported');
         case 'invalid-secret': throw new Error('login_invalid_secret');
         case 'duplicate': throw new Error('login_duplicate');
+        case 'failed': throw new PluginAccountLoginError('login');
         default: throw new Error('login_failed');
       }
     }
@@ -2130,7 +2131,7 @@ async function runLogin(
     assertOwner(state);
     if (login.cancelled) throw new Error('login_cancelled');
     if (confirmed.failed) throw new AccountServiceUnreachableError('plugin-unavailable');
-    if (confirmed.status?.state !== 'signed-in') throw new Error('login_failed');
+    if (confirmed.status?.state !== 'signed-in') throw new PluginAccountLoginError('confirmation');
     void refreshUsageAfterLogin(state, ref, accountId);
   } finally {
     if (state.logins.get(fullKey)?.accountId === accountId) state.logins.delete(fullKey);
