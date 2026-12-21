@@ -5,7 +5,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseArgs as parsePersonalReleaseArgs, validateMetadata, commonSource, validateOrigin, githubEnv, REPOSITORY } from '../release-personal-macos.mjs';
+import {
+  parseArgs as parsePersonalReleaseArgs,
+  validateMetadata,
+  commonSource,
+  validateOrigin,
+  githubEnv,
+  resolveNextTag,
+  classifyCommitSubject,
+  buildReleaseNotes,
+  buildPackageEnv,
+  REPOSITORY,
+} from '../release-personal-macos.mjs';
 
 test('personal release is restricted to the fork and rejects accidental publishing options', () => {
   assert.equal(REPOSITORY, 'victorcheng2333/cindy-feige');
@@ -14,7 +25,24 @@ test('personal release is restricted to the fork and rejects accidental publishi
     assert.throws(() => parsePersonalReleaseArgs(argv));
   }
   assert.deepEqual(parsePersonalReleaseArgs(['--tag', 'personal-cn-2026-10-13', '--reuse-artifacts', '--prepare-only']), {
-    tag: 'personal-cn-2026-10-13', reuse: true, prepareOnly: true, help: false,
+    tag: 'personal-cn-2026-10-13',
+    since: null,
+    highlights: null,
+    reuse: true,
+    prepareOnly: true,
+    notesOnly: false,
+    allowDirty: false,
+    help: false,
+  });
+  assert.deepEqual(parsePersonalReleaseArgs(['--tag', 'auto', '--since', 'personal-cn-2026-12-21', '--highlights', 'notes.md', '--notes-only', '--allow-dirty']), {
+    tag: 'auto',
+    since: 'personal-cn-2026-12-21',
+    highlights: 'notes.md',
+    reuse: false,
+    prepareOnly: false,
+    notesOnly: true,
+    allowDirty: true,
+    help: false,
   });
   assert.equal(parsePersonalReleaseArgs(['--help']).help, true);
   for (const url of [`git@github.com:${REPOSITORY}.git`, `https://github.com/${REPOSITORY}.git`, `https://github.com/${REPOSITORY}`]) {
@@ -55,6 +83,69 @@ test('personal release rejects wrong region, signing, version, and mixed source 
   assert.throws(() => commonSource([arm, { ...intel, sourceCommit: 'b'.repeat(40) }]));
   assert.throws(() => commonSource([arm]));
   assert.throws(() => commonSource([arm, arm]));
+});
+
+test('personal release auto-tags, builds official Node 22 env, and renders feature/fix/upstream release notes', (t) => {
+  const day = new Date(2026, 11, 21);
+  assert.equal(resolveNextTag([], day), 'personal-cn-2026-12-21');
+  assert.equal(resolveNextTag(['personal-cn-2026-12-21'], day), 'personal-cn-2026-12-21-2');
+  assert.equal(resolveNextTag(['personal-cn-2026-12-21', 'personal-cn-2026-12-21-2'], day), 'personal-cn-2026-12-21-3');
+
+  assert.deepEqual(classifyCommitSubject('feat(voice): 支持远程语音'), {
+    bucket: 'features', scope: 'voice', description: '支持远程语音',
+  });
+  assert.deepEqual(classifyCommitSubject('fix(agy): 修复常热池'), {
+    bucket: 'fixes', scope: 'agy', description: '修复常热池',
+  });
+  assert.deepEqual(classifyCommitSubject('test(ci): 补充测试'), {
+    bucket: 'internal', scope: 'ci', description: '补充测试',
+  });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-official-node-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const nodeBin = path.join(tmp, 'tmp', 'official-node', `node-v22.22.2-darwin-${process.arch}`, 'bin');
+  fs.mkdirSync(nodeBin, { recursive: true });
+  fs.writeFileSync(path.join(nodeBin, 'node'), '');
+  const env = buildPackageEnv({ PATH: '/usr/bin:/bin' }, [tmp], process.arch);
+  assert.equal(env.PATH.split(path.delimiter)[0], nodeBin);
+  assert.equal(env.NODE_OPTIONS, '--max-old-space-size=12288');
+
+  const notes = buildReleaseNotes({
+    tag: 'personal-cn-2026-12-21-3',
+    source: '6d997c6750f376a710eca7afee8b4e5bef07e0e1',
+    previousTag: 'personal-cn-2026-12-21-2',
+    highlights: '本次重点打通四引擎远程语音通话。',
+    dirty: false,
+    infos: [
+      { arch: 'arm64', file: 'cindy-cn-unversioned-arm64-developer-id.zip', size: 349000000, sha256: 'a'.repeat(64) },
+      { arch: 'x64', file: 'cindy-cn-unversioned-x64-developer-id.zip', size: 366000000, sha256: 'b'.repeat(64) },
+    ],
+    changelog: {
+      fork: {
+        features: [{ sha: '1111111111aaaa', scope: 'voice', description: '新增四引擎语音通话支持' }],
+        fixes: [{ sha: '6d997c6750aaaa', scope: 'voice', description: '修复远程 Agy 语音秒断' }],
+        improvements: [],
+        internal: [],
+      },
+      upstreamSyncs: [{
+        mergeSha: '4d1483c706aaaa',
+        upstreamRef: 'e6c163fd61',
+        totalCount: 273,
+        features: [{ sha: '78b3eb6813aaaa', scope: 'host', description: '工作区迁移支持' }],
+        fixes: [{ sha: 'e6c163fd61aaaa', scope: 'desktop', description: '统一企业 BYOK 引导' }],
+      }],
+    },
+  });
+  assert.match(notes, /## 更新内容（相对 `personal-cn-2026-12-21-2`）/);
+  assert.match(notes, /### ✨ 新增功能/);
+  assert.match(notes, /新增四引擎语音通话支持/);
+  assert.match(notes, /### 🐛 问题修复/);
+  assert.match(notes, /修复远程 Agy 语音秒断/);
+  assert.match(notes, /### 🔄 同步上游/);
+  assert.match(notes, /`e6c163fd61`/);
+  assert.match(notes, /### 📦 下载与校验/);
+  assert.match(notes, /compare\/personal-cn-2026-12-21-2\.\.\.personal-cn-2026-12-21-3/);
+  assert.doesNotMatch(notes, /未提交改动/);
 });
 
 import {
