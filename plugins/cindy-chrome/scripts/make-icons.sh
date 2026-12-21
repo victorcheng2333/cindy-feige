@@ -30,7 +30,7 @@ python3 - "$src" "$work/tile.png" "$out" <<'EOF'
 import os, sys
 from collections import deque
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageEnhance, ImageFilter
 
 src_path, tile_path, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 im = Image.open(src_path).convert("RGBA")
@@ -82,13 +82,22 @@ py = pad - y0
 light_512.paste(cut, (px, py), cut)
 light_512 = light_512.resize((512, 512), Image.Resampling.LANCZOS)
 
+def soften_saturation(img, factor=0.72):
+    r, g, b, a = img.split()
+    rgb = Image.merge("RGB", (r, g, b))
+    rgb = ImageEnhance.Color(rgb).enhance(factor)
+    nr, ng, nb = rgb.split()
+    return Image.merge("RGBA", (nr, ng, nb, a))
+
+light_512 = soften_saturation(light_512, 0.72)
+
 a = light_512.split()[3]
 halo_alpha = a.filter(ImageFilter.MaxFilter(25)).filter(ImageFilter.GaussianBlur(radius=4))
 halo = Image.new("RGBA", (512, 512), (255, 250, 240, 255))
-halo.putalpha(halo_alpha.point(lambda v: int(v * 0.85)))
+halo.putalpha(halo_alpha.point(lambda v: int(v * 0.82)))
 dark_512 = Image.alpha_composite(halo, light_512)
 
-tile_512 = Image.open(tile_path).convert("RGBA")
+tile_512 = soften_saturation(Image.open(tile_path).convert("RGBA"), 0.75)
 
 def save_resized(img, size, dest):
     r = img.resize((size, size), Image.Resampling.LANCZOS)
