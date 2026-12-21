@@ -89,7 +89,7 @@ def soften_saturation(img, factor=0.72):
     nr, ng, nb = rgb.split()
     return Image.merge("RGBA", (nr, ng, nb, a))
 
-light_512 = soften_saturation(light_512, 0.72)
+light_512 = soften_saturation(light_512, 0.42)
 
 a = light_512.split()[3]
 halo_alpha = a.filter(ImageFilter.MaxFilter(25)).filter(ImageFilter.GaussianBlur(radius=4))
@@ -97,7 +97,7 @@ halo = Image.new("RGBA", (512, 512), (255, 250, 240, 255))
 halo.putalpha(halo_alpha.point(lambda v: int(v * 0.82)))
 dark_512 = Image.alpha_composite(halo, light_512)
 
-tile_512 = soften_saturation(Image.open(tile_path).convert("RGBA"), 0.75)
+tile_512 = soften_saturation(Image.open(tile_path).convert("RGBA"), 0.48)
 
 def save_resized(img, size, dest):
     r = img.resize((size, size), Image.Resampling.LANCZOS)
