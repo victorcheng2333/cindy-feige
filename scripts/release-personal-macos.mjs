@@ -100,6 +100,14 @@ export function buildPackageEnv(env = process.env, searchRoots = [ROOT], arch = 
       next.PATH = [nodeBin, ...segments.filter((segment) => segment !== nodeBin)].join(path.delimiter);
     }
   }
+  for (const targetArch of ARCHS) {
+    if (targetArch === arch) continue;
+    const key = `CINDY_REMOTE_DAEMON_${targetArch.toUpperCase()}_NODE`;
+    if (!next[key]?.trim()) {
+      const targetBin = resolveOfficialNodeBin(searchRoots, targetArch);
+      if (targetBin) next[key] = path.join(targetBin, 'node');
+    }
+  }
   const existingNodeOptions = (next.NODE_OPTIONS ?? '').trim();
   if (!/--max[-_]old[-_]space[-_]size(?:=|\s+)/.test(existingNodeOptions)) {
     next.NODE_OPTIONS = existingNodeOptions

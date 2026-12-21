@@ -104,10 +104,15 @@ test('personal release auto-tags, builds official Node 22 env, and renders featu
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cindy-official-node-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const nodeBin = path.join(tmp, 'tmp', 'official-node', `node-v22.22.2-darwin-${process.arch}`, 'bin');
+  const otherArch = process.arch === 'arm64' ? 'x64' : 'arm64';
+  const crossNodeBin = path.join(tmp, 'tmp', 'official-node', `node-v22.22.2-darwin-${otherArch}`, 'bin');
   fs.mkdirSync(nodeBin, { recursive: true });
+  fs.mkdirSync(crossNodeBin, { recursive: true });
   fs.writeFileSync(path.join(nodeBin, 'node'), '');
+  fs.writeFileSync(path.join(crossNodeBin, 'node'), '');
   const env = buildPackageEnv({ PATH: '/usr/bin:/bin' }, [tmp], process.arch);
   assert.equal(env.PATH.split(path.delimiter)[0], nodeBin);
+  assert.equal(env[`CINDY_REMOTE_DAEMON_${otherArch.toUpperCase()}_NODE`], path.join(crossNodeBin, 'node'));
   assert.equal(env.NODE_OPTIONS, '--max-old-space-size=12288');
 
   const notes = buildReleaseNotes({
