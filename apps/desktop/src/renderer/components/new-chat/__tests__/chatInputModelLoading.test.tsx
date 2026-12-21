@@ -70,6 +70,7 @@ const h = vi.hoisted(() => ({ t: (key: string, _options?: Record<string, unknown
   platform: 'darwin',
   controlledAgyCreation: undefined as boolean | undefined,
   controlledAgyRegistered: false,
+  availableVendorsByDevice: null as Record<string, string[]> | null,
   processing: null as 'submitting' | 'refining' | null,
   ghosts: [] as InstalledGhost[],
   showPluginChoices: false,
@@ -201,10 +202,14 @@ vi.mock('@/hooks/useDevicesProviders', () => ({
 }));
 vi.mock('@/hooks/useModelAccessStatus', () => ({ useModelAccessStatus: () => ({ accountTier: null }) }));
 vi.mock('@/hooks/useConnectedSource', () => ({ useConnectedSource: () => ({ hasConnectedSource: true, loading: false }) }));
-vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: () => ({
-  loaded: h.controlledAgyRegistered,
-  availableVendors: new Set(h.controlledAgyRegistered ? ['codex', 'antigravity'] : []),
-}) }));
+vi.mock('@/hooks/useAvailableAgents', () => ({ useAvailableAgents: (deviceId?: string | null, requested = true) => (
+  h.availableVendorsByDevice
+    ? { loaded: requested, availableVendors: new Set(requested ? h.availableVendorsByDevice[deviceId ?? ''] ?? [] : []) }
+    : {
+        loaded: h.controlledAgyRegistered,
+        availableVendors: new Set(h.controlledAgyRegistered ? ['codex', 'antigravity'] : []),
+      }
+) }));
 vi.mock('@/hooks/useAgentCapabilities', async (original) => ({
   ...await original<typeof import('@/hooks/useAgentCapabilities')>(),
   useAgentCapabilities: (agent: string | null, deviceId?: string) => ({
@@ -1441,6 +1446,20 @@ it.each([
   const harnesses = screen.getByTestId('model-selector').getAttribute('data-harnesses')?.split(',');
   expect(harnesses).toContain('codex');
   expect(harnesses?.includes('antigravity')).toBe(offered);
+});
+
+it('keeps task-computer harnesses in draft engine tabs while a remote model is selected', () => {
+  h.availableVendorsByDevice = { '': ['cc', 'codex', 'pi'], 'remote-mac': ['cc', 'codex'] };
+  try {
+    render(<ChatInput {...props} sessionId={undefined} runtimeAgentKind={undefined} vendorKey="cc"
+      deviceLinkDeviceId={null} hideRuntimeControls={false} draftEngineTabs
+      remoteAgentDevices={[{ deviceId: 'remote-mac', name: 'Remote Mac' }]} agentDeviceId="remote-mac"
+      onUnifiedDraftSelect={vi.fn()} onSend={vi.fn()} />);
+    const harnesses = screen.getByTestId('model-selector').getAttribute('data-harnesses')?.split(',');
+    expect(harnesses).toEqual(expect.arrayContaining(['claude-code', 'codex', 'pi']));
+  } finally {
+    h.availableVendorsByDevice = null;
+  }
 });
 
 it('confirms a thinking preference only after the real session write succeeds', async () => {
