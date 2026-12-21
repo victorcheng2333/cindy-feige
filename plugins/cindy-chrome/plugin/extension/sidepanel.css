@@ -131,7 +131,6 @@ footer{flex:none;padding:0 12px 10px}
 .mp-star,.mp-customize{display:grid;place-items:center;flex:none;width:20px;height:20px;border-radius:6px;color:var(--sp-tertiary)}
 @media(max-width:340px){.mp-line{gap:4px}.mp-line .mp-row-device{max-width:4em}}
 .mp-line .mp-star:focus-visible{outline:2px solid var(--sp-focus)}
-.mp-engines:has(:nth-child(4)) .mp-engine-tab{flex:auto;padding-inline:4px;gap:3px}
 .mp-star:hover{color:var(--sp-star)}
 .mp-star.filled{color:var(--sp-star)}
 .mp-customize:hover{color:var(--sp-secondary)}
@@ -463,7 +462,7 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 /* Model picker like the Mac ModelSelector: a pill engine switch, a rule, then one grouped list. */
 .mp-engines{position:relative;display:flex;gap:2px;flex:none;margin:0;padding:2px;border-radius:999px;background:var(--sp-chip)}
 .mp-engines::after{content:'';position:absolute;left:4px;right:4px;bottom:-7px;height:1px;background:var(--sp-border);pointer-events:none}
-.mp-engine-tab{display:flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;height:24px;padding:0 8px;border-radius:999px;color:var(--sp-secondary);font-size:12px;font-weight:500;line-height:1;white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s}
+.mp-engine-tab{display:flex;align-items:center;justify-content:center;gap:6px;flex:1 1 0;min-width:0;height:24px;padding:0 6px;border-radius:999px;color:var(--sp-secondary);font-size:12px;font-weight:500;line-height:1;white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s}
 .mp-engine-tab:hover:not(.active){color:var(--sp-text)}
 .mp-engine-tab.active{background:var(--sp-elevated);color:var(--sp-text);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08),0 0 0 .5px var(--sp-border)}
 .mp-engine-mark{display:grid;place-items:center;flex:none}
@@ -493,7 +492,7 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 .mp-row:focus-visible{outline:none}
 .mp-host.mp-kb .mp-engine-tab:focus-visible{outline:2px solid var(--sp-focus);outline-offset:-2px;box-shadow:none}
 .mp-host:not(.mp-kb) .mp-engine-tab:focus-visible{outline:none;box-shadow:none}
-@media(max-width:340px){.mp-engine-tab{padding-inline:4px;gap:3px}.mp-engine-label{font-size:12px}}
+@media(max-width:340px){.mp-engine-tab{padding-inline:4px;gap:4px}.mp-engine-label{font-size:12px}}
 .trigger-device{min-width:2em;max-width:7em;flex-shrink:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;background:var(--sp-chip);color:var(--sp-secondary);padding:0 4px;font-size:11px}
 .model-trigger:has(.trigger-device) .trigger-name{min-width:0}
 @container (max-width:425px){.model-trigger:has(.trigger-device) :is(.trigger-effort,.trigger-chevron){display:none}}

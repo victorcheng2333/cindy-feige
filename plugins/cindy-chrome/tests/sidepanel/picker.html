@@ -42,6 +42,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
     if(params.get('agy')){
       check('built-in Agy appears after Pi when Cindy offers its models; Pi is available and plugin engines stay out',tabsOf().join(',')==='*Claude,Codex,Pi,Agy',tabsOf().join(','));
       document.querySelectorAll('.mp-engine-tab')[2].click();
+      const tabWidths=[...document.querySelectorAll('.mp-engine-tab')].map(n=>n.getBoundingClientRect().width);
+      check('all four engine capsules share equal width like the desktop app',Math.max(...tabWidths)-Math.min(...tabWidths)<=1,tabWidths.map(w=>w.toFixed(1)).join(','));
       const piStar=document.querySelector('.mp-row .mp-star');
       check('Pi with fixed settings exposes a star without an effort control',!!piStar&&!document.querySelector('.mp-customize'));
       piStar.focus();piStar.click();await wait(30);
