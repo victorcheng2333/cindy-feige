@@ -364,3 +364,24 @@ it('hydrates the last confirmed Agy catalog immediately after restart, survives 
   agy.resetAntigravityDiscoveryCacheForTest();
   expect(agy.antigravityProvider()?.models.antigravity).toEqual([]);
 });
+
+it('does not let a non-default Agy account backfill overwrite the default account catalog snapshot', async () => {
+  fixture.probe.mockResolvedValueOnce(catalog);
+  await expect(agy.readAntigravityConnection({ allowSideEffects: true, waitForDiscovery: true, force: true })).resolves.toBe(true);
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  const secondAccountCatalog = {
+    ...ANTIGRAVITY_CAPABILITIES,
+    availableModels: [
+      { id: 'gemini-other-tier', displayName: 'Gemini Other Tier', contextWindow: 200_000, efforts: ['low'] as const, defaultEffort: 'low' as const },
+    ],
+  };
+  agy.recordDiscoveredAntigravityCapabilities('antigravity', secondAccountCatalog, 'account-second');
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  agy.resetAntigravityDiscoveryCacheForTest();
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-fixture' }]);
+
+  agy.recordDiscoveredAntigravityCapabilities('antigravity', secondAccountCatalog, 'default');
+  expect(agy.antigravityProvider()?.models.antigravity).toMatchObject([{ id: 'gemini-other-tier' }]);
+});

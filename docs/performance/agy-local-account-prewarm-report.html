@@ -615,7 +615,7 @@
       <div class="sec-head">
         <div class="sec-num">01 / ARCHITECTURE</div>
         <h2>方案架构与核心设计取舍</h2>
-        <p class="sec-desc">聚焦本机 Agy 新任务关键路径，不改动既有账号池路由选号规则，所有异常均无感回退标准冷启动。</p>
+        <p class="sec-desc">聚焦本机 Agy 新任务关键路径，不改动既有账号池路由选号规则，异常场景自动回退标准冷启动。</p>
       </div>
 
       <div class="figure-card">
@@ -947,7 +947,7 @@
         <div class="issue-item">
           <div class="issue-header">
             <h3 class="issue-title">问题 1：重启 Cindy 后 Agy 显示「模型不可用」，点重试才恢复</h3>
-            <span class="badge badge-pos">已根治并真机验证 · 7d481ad3cf</span>
+            <span class="badge badge-pos">已修复并真机验证 · 7d481ad3cf</span>
           </div>
           <div class="issue-meta">
             <div class="issue-key">已证实根因</div>
@@ -987,6 +987,19 @@
             <div class="issue-val">① <code>pool.claim</code> 与本地 MCP 桥串行执行，占掉近一半启动时间；② <code>prepareCold</code> 在会话尚未建成功前就提前重置失败退避，会击穿终端错误熔断器；③ 领养后若在提交前失败，<code>cindy-warm-pointer.json</code> 与失效 <code>_warm</code> 目录会残留；④ 宿主机内存压力检测未接线。</div>
             <div class="issue-key">修复结果</div>
             <div class="issue-val">准备阶段改为全并行且冷启复用已建桥（实测 <code>prepareMs</code> 从 139 ms 降至 69–78 ms）；熔断恢复改由真实会话提交触发；提交前失败统一解绑并删目录；接通宿主机内存压力采样器并在 60 秒后自动复检。</div>
+          </div>
+        </div>
+
+        <div class="issue-item">
+          <div class="issue-header">
+            <h3 class="issue-title">问题 4：架构复审补强——孤儿清理防误删、退避与唤醒自愈、多账号目录隔离</h3>
+            <span class="badge badge-pos">已修复并补齐回归单测</span>
+          </div>
+          <div class="issue-meta">
+            <div class="issue-key">复审发现</div>
+            <div class="issue-val">① 孤儿目录扫描若遇目录或指针文件读取异常会误判未引用；② 预热就绪立刻清空退避，短命崩溃会循环重建；③ 断网耗尽重试暂停后，系统唤醒仅探活已有槽、不会自动补建缺失槽；④ 设置防抖重建期间关闭常热可能被旧闭包列表重新拉起；⑤ 等待预热中的槽固定 5 秒预算偏长；⑥ 非默认账号任务回填模型目录会覆盖默认账号主快照。</div>
+            <div class="issue-key">修复结果</div>
+            <div class="issue-val">扫描遇非 <code>ENOENT</code> 异常直接中止且为新目录保留 60 秒保护窗；就绪后延迟 30 秒稳定期或任务成功才清空退避；区分终态/暂态暂停并在唤醒时自动恢复非终态缺失槽；防抖重建改读实时目标列表并在配置更新时取消旧定时器；按已预热耗时动态收紧领养等待预算（上限 2.5 秒、总预热封顶 3.5 秒）；非默认账号回填严格写入各自账号发现缓存，不污染默认快照。长期端到端首字延迟稳定性仍将在日常使用中持续观察。</div>
           </div>
         </div>
       </div>

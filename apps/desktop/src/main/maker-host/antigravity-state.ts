@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { createLogger } from '../logger.js';
@@ -10,6 +10,7 @@ const log = createLogger('agy-task-state');
 const WARM_DIR_NAME = '_warm';
 const WARM_POINTER_FILE = 'cindy-warm-pointer.json';
 const WARM_SLOT_ID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const WARM_ORPHAN_MIN_AGE_MS = 60_000;
 
 export function isValidAntigravityWarmSlotId(value: unknown): value is string {
   return typeof value === 'string' && WARM_SLOT_ID_RE.test(value);
@@ -39,14 +40,30 @@ export function antigravityWarmSlotDir(slotId: string, ownerRoot = antigravityOw
   return path.join(antigravityWarmRoot(ownerRoot), slotId);
 }
 
-function readWarmPointerSlotId(defaultDir: string): string | undefined {
+type WarmPointerRead =
+  | { status: 'present'; slotId: string }
+  | { status: 'missing' }
+  | { status: 'unreadable' };
+
+function isEnoentError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+function readWarmPointerState(defaultDir: string): WarmPointerRead {
   try {
     const raw = readFileSync(path.join(defaultDir, WARM_POINTER_FILE), 'utf8');
     const parsed = JSON.parse(raw) as { slotId?: unknown } | null;
-    return isValidAntigravityWarmSlotId(parsed?.slotId) ? parsed.slotId : undefined;
-  } catch {
-    return undefined;
+    return isValidAntigravityWarmSlotId(parsed?.slotId)
+      ? { status: 'present', slotId: parsed.slotId }
+      : { status: 'unreadable' };
+  } catch (error) {
+    return isEnoentError(error) ? { status: 'missing' } : { status: 'unreadable' };
   }
+}
+
+function readWarmPointerSlotId(defaultDir: string): string | undefined {
+  const result = readWarmPointerState(defaultDir);
+  return result.status === 'present' ? result.slotId : undefined;
 }
 
 export function antigravityStateDir(
@@ -107,28 +124,65 @@ async function collectWarmTargetsUnderTaskRoot(root: string, ownerRoot: string):
 export async function sweepOrphanedWarmStateDirs(
   activeSlotIds: ReadonlySet<string>,
   ownerRoot = antigravityOwnerRoot(),
+  options?: { minAgeMs?: number; now?: () => number },
 ): Promise<number> {
   const acpRoot = path.join(ownerRoot, 'acp');
   const warmRoot = antigravityWarmRoot(ownerRoot);
-  const warmEntries = await readdir(warmRoot, { withFileTypes: true }).catch(() => []);
+  let warmEntries;
+  try {
+    warmEntries = await readdir(warmRoot, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
   if (warmEntries.length === 0) return 0;
 
   const referenced = new Set<string>(activeSlotIds);
-  const taskDirs = await readdir(acpRoot, { withFileTypes: true }).catch(() => []);
+  let taskDirs;
+  try {
+    taskDirs = await readdir(acpRoot, { withFileTypes: true });
+  } catch (error) {
+    if (!isEnoentError(error)) {
+      log.warn('Skipping Agy warm orphan sweep because task state root could not be read');
+    }
+    return 0;
+  }
   for (const taskDir of taskDirs) {
     if (!taskDir.isDirectory() || taskDir.name === WARM_DIR_NAME) continue;
-    const workDirs = await readdir(path.join(acpRoot, taskDir.name), { withFileTypes: true }).catch(() => []);
+    let workDirs;
+    try {
+      workDirs = await readdir(path.join(acpRoot, taskDir.name), { withFileTypes: true });
+    } catch (error) {
+      if (isEnoentError(error)) continue;
+      log.warn('Skipping Agy warm orphan sweep because a task directory could not be read');
+      return 0;
+    }
     for (const workDir of workDirs) {
       if (!workDir.isDirectory()) continue;
-      const slotId = readWarmPointerSlotId(path.join(acpRoot, taskDir.name, workDir.name));
-      if (slotId) referenced.add(slotId);
+      const pointer = readWarmPointerState(path.join(acpRoot, taskDir.name, workDir.name));
+      if (pointer.status === 'unreadable') {
+        log.warn('Skipping Agy warm orphan sweep because a warm pointer file could not be read');
+        return 0;
+      }
+      if (pointer.status === 'present') referenced.add(pointer.slotId);
     }
   }
 
+  const minAgeMs = Math.max(0, options?.minAgeMs ?? WARM_ORPHAN_MIN_AGE_MS);
+  const nowMs = (options?.now ?? Date.now)();
   let removed = 0;
   for (const entry of warmEntries) {
     if (referenced.has(entry.name)) continue;
-    await rm(path.join(warmRoot, entry.name), { recursive: true, force: true }).catch(() => {});
+    const targetPath = path.join(warmRoot, entry.name);
+    if (minAgeMs > 0) {
+      let info;
+      try {
+        info = await stat(targetPath);
+      } catch {
+        continue;
+      }
+      if (nowMs - info.mtimeMs < minAgeMs) continue;
+    }
+    await rm(targetPath, { recursive: true, force: true }).catch(() => {});
     removed += 1;
   }
   return removed;

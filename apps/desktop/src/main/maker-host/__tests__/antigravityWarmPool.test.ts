@@ -127,11 +127,32 @@ describe('antigravity warm state pointer files', () => {
 
     await expect(stat(antigravityWarmSlotDir(unboundSlot, ownerRoot))).rejects.toThrow();
 
-    const removed = await sweepOrphanedWarmStateDirs(new Set([activeSlot]), ownerRoot);
+    const removed = await sweepOrphanedWarmStateDirs(new Set([activeSlot]), ownerRoot, { minAgeMs: 0 });
     expect(removed).toBe(1);
     await expect(stat(antigravityWarmSlotDir(referencedSlot, ownerRoot))).resolves.toBeDefined();
     await expect(stat(antigravityWarmSlotDir(activeSlot, ownerRoot))).resolves.toBeDefined();
     await expect(stat(antigravityWarmSlotDir(orphanSlot, ownerRoot))).rejects.toThrow();
+  });
+
+  it('aborts orphan sweep on corrupt pointer files and skips freshly created warm directories', async () => {
+    const ownerRoot = await mkdtemp(path.join(os.tmpdir(), 'agy-warm-guard-'));
+    roots.push(ownerRoot);
+    const boundSlot = '11111111-1111-1111-1111-111111111111';
+    const freshOrphanSlot = '22222222-2222-2222-2222-222222222222';
+    await mkdir(antigravityWarmSlotDir(boundSlot, ownerRoot), { recursive: true });
+    await mkdir(antigravityWarmSlotDir(freshOrphanSlot, ownerRoot), { recursive: true });
+
+    await expect(sweepOrphanedWarmStateDirs(new Set(), ownerRoot)).resolves.toBe(0);
+    await expect(stat(antigravityWarmSlotDir(freshOrphanSlot, ownerRoot))).resolves.toBeDefined();
+
+    await bindAntigravityWarmStateDir('sess-corrupt', '/repo/c', boundSlot, ownerRoot);
+    const corruptDir = path.join(ownerRoot, 'acp', 'corrupt-task', 'corrupt-work');
+    await mkdir(corruptDir, { recursive: true });
+    await writeFile(path.join(corruptDir, 'cindy-warm-pointer.json'), '{not-json');
+
+    await expect(sweepOrphanedWarmStateDirs(new Set(), ownerRoot, { minAgeMs: 0 })).resolves.toBe(0);
+    await expect(stat(antigravityWarmSlotDir(boundSlot, ownerRoot))).resolves.toBeDefined();
+    await expect(stat(antigravityWarmSlotDir(freshOrphanSlot, ownerRoot))).resolves.toBeDefined();
   });
 });
 
@@ -343,6 +364,115 @@ describe('AntigravityWarmPool', () => {
     expect(spawnWarmSlot).toHaveBeenCalledTimes(1);
     expect(pool.snapshot()[0]?.state).toBe('ready');
 
+    await pool.dispose();
+  });
+
+  it('halts crash-looping warm slots that exit before stableReadyMs elapses', async () => {
+    vi.useFakeTimers();
+    const spawnWarmSlot = vi.fn(async ({ slotId }: { slotId: string }) => {
+      const fake = createFakeWarmInstance(slotId);
+      setTimeout(() => fake.triggerExit(), 5);
+      return fake.instance;
+    });
+    const pool = new AntigravityWarmPool({
+      retryBackoffMs: [10, 20],
+      stableReadyMs: 30_000,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot,
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(3);
+    expect(pool.snapshot()).toHaveLength(0);
+
+    await pool.dispose();
+  });
+
+  it('recovers transient-exhausted accounts on system resume without reviving terminal auth failures', async () => {
+    vi.useFakeTimers();
+    let transientFailing = true;
+    const spawnWarmSlot = vi.fn(async ({ accountId, slotId }: { accountId: string; slotId: string }) => {
+      if (accountId === 'auth-bad') {
+        throw Object.assign(new Error('Authentication required'), { reason: 'acp-auth-required' });
+      }
+      if (transientFailing) {
+        throw new Error('upstream proxy EOF');
+      }
+      return createFakeWarmInstance(slotId).instance;
+    });
+    const pool = new AntigravityWarmPool({
+      maxSlots: 2,
+      retryBackoffMs: [10],
+      wakeProbeDelayMs: 20,
+      rebuildDebounceMs: 10,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async accountId => `fp:${accountId}`,
+      spawnWarmSlot,
+    });
+
+    pool.syncDesiredAccounts(['default', 'auth-bad']);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pool.snapshot()).toHaveLength(0);
+    const callsBeforeWake = spawnWarmSlot.mock.calls.length;
+
+    transientFailing = false;
+    pool.handleSystemResume();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pool.snapshot().map(item => item.accountId)).toEqual(['default']);
+    expect(spawnWarmSlot.mock.calls.slice(callsBeforeWake).map(call => call[0].accountId)).toEqual(['default']);
+
+    await pool.dispose();
+  });
+
+  it('does not revive disabled accounts when syncDesiredAccounts clears during rebuild debounce', async () => {
+    vi.useFakeTimers();
+    const spawnWarmSlot = vi.fn(async ({ slotId }: { slotId: string }) => createFakeWarmInstance(slotId).instance);
+    const pool = new AntigravityWarmPool({
+      rebuildDebounceMs: 50,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot,
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(1);
+
+    pool.invalidateAll('settings-changed', { rebuild: true });
+    pool.syncDesiredAccounts([]);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(spawnWarmSlot).toHaveBeenCalledTimes(1);
+    expect(pool.snapshot()).toHaveLength(0);
+    await pool.dispose();
+  });
+
+  it('short-circuits warming claim immediately when warmup already exceeded total wait cap', async () => {
+    let nowMs = 1_000;
+    let releaseSpawn!: () => void;
+    const spawnGate = new Promise<void>(resolve => { releaseSpawn = resolve; });
+    const pool = new AntigravityWarmPool({
+      now: () => nowMs,
+      claimWarmingBudgetMs: 2_500,
+      claimWarmingMaxTotalMs: 3_500,
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => 'fp:default',
+      spawnWarmSlot: async ({ slotId }) => {
+        await spawnGate;
+        return createFakeWarmInstance(slotId).instance;
+      },
+    });
+
+    pool.syncDesiredAccounts(['default']);
+    await vi.waitFor(() => expect(pool.snapshot()[0]?.state).toBe('warming'));
+
+    nowMs = 5_000;
+    const result = await pool.claim({ accountId: 'default', fingerprint: 'fp:default', ownerGeneration: 1 });
+    expect(result).toEqual({ hit: false, reason: 'warming-timeout' });
+
+    releaseSpawn();
     await pool.dispose();
   });
 });

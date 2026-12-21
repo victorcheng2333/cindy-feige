@@ -7,7 +7,9 @@ export const AGY_WARM_TTL_MS = 45 * 60_000;
 export const AGY_WARM_REPLENISH_DELAY_MS = 1_500;
 export const AGY_WARM_REBUILD_DEBOUNCE_MS = 1_000;
 export const AGY_WARM_WAKE_PROBE_DELAY_MS = 2_500;
-export const AGY_WARM_CLAIM_WARMING_BUDGET_MS = 5_000;
+export const AGY_WARM_CLAIM_WARMING_BUDGET_MS = 2_500;
+export const AGY_WARM_CLAIM_MAX_TOTAL_WARMUP_MS = 3_500;
+export const AGY_WARM_STABLE_READY_MS = 30_000;
 export const AGY_WARM_MEMORY_PRESSURE_RETRY_MS = 60_000;
 export const AGY_WARM_RETRY_BACKOFF_MS = [3_000, 10_000, 30_000, 60_000, 120_000] as const;
 
@@ -64,6 +66,8 @@ export interface AgyWarmPoolDeps {
   rebuildDebounceMs?: number;
   wakeProbeDelayMs?: number;
   claimWarmingBudgetMs?: number;
+  claimWarmingMaxTotalMs?: number;
+  stableReadyMs?: number;
   memoryPressureRetryMs?: number;
   retryBackoffMs?: readonly number[];
   now?: () => number;
@@ -107,11 +111,13 @@ interface SlotEntry {
   readyAt?: number;
   instance?: AgyWarmProcessInstance;
   ttlTimer?: ReturnType<typeof setTimeout>;
+  stableTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface AccountBackoff {
   failures: number;
   halted: boolean;
+  haltReason?: 'terminal' | 'transient';
   retryTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -134,6 +140,8 @@ export class AntigravityWarmPool {
   private readonly rebuildDebounceMs: number;
   private readonly wakeProbeDelayMs: number;
   private readonly claimWarmingBudgetMs: number;
+  private readonly claimWarmingMaxTotalMs: number;
+  private readonly stableReadyMs: number;
   private readonly memoryPressureRetryMs: number;
   private readonly retryBackoffMs: readonly number[];
   private readonly now: () => number;
@@ -153,6 +161,11 @@ export class AntigravityWarmPool {
     this.rebuildDebounceMs = deps.rebuildDebounceMs ?? AGY_WARM_REBUILD_DEBOUNCE_MS;
     this.wakeProbeDelayMs = deps.wakeProbeDelayMs ?? AGY_WARM_WAKE_PROBE_DELAY_MS;
     this.claimWarmingBudgetMs = deps.claimWarmingBudgetMs ?? AGY_WARM_CLAIM_WARMING_BUDGET_MS;
+    this.claimWarmingMaxTotalMs = Math.max(
+      this.claimWarmingBudgetMs,
+      deps.claimWarmingMaxTotalMs ?? AGY_WARM_CLAIM_MAX_TOTAL_WARMUP_MS,
+    );
+    this.stableReadyMs = Math.max(0, deps.stableReadyMs ?? AGY_WARM_STABLE_READY_MS);
     this.memoryPressureRetryMs = deps.memoryPressureRetryMs ?? AGY_WARM_MEMORY_PRESSURE_RETRY_MS;
     this.retryBackoffMs = deps.retryBackoffMs ?? AGY_WARM_RETRY_BACKOFF_MS;
     this.now = deps.now ?? Date.now;
@@ -177,6 +190,10 @@ export class AntigravityWarmPool {
 
   syncDesiredAccounts(accountIds: readonly string[]): void {
     if (this.disposed) return;
+    if (this.rebuildTimer) {
+      clearTimeout(this.rebuildTimer);
+      this.rebuildTimer = undefined;
+    }
     const deduped: string[] = [];
     const seen = new Set<string>();
     for (const id of accountIds) {
@@ -240,7 +257,11 @@ export class AntigravityWarmPool {
     }
 
     if (entry.state === 'warming' && entry.warmingPromise) {
-      const joined = await this.waitForWarmingEntry(entry, this.claimWarmingBudgetMs);
+      const budgetMs = this.computeWarmingClaimBudgetMs(entry);
+      if (budgetMs <= 0) {
+        return { hit: false, reason: 'warming-timeout' };
+      }
+      const joined = await this.waitForWarmingEntry(entry, budgetMs);
       if (!joined) {
         return { hit: false, reason: 'warming-timeout' };
       }
@@ -282,10 +303,9 @@ export class AntigravityWarmPool {
     }
 
     if (!this.disposed && options?.rebuild && this.desiredAccounts.length > 0) {
-      const desired = [...this.desiredAccounts];
       this.rebuildTimer = setTimeout(() => {
         this.rebuildTimer = undefined;
-        if (!this.disposed) this.syncDesiredAccounts(desired);
+        if (!this.disposed) this.syncDesiredAccounts([...this.desiredAccounts]);
       }, this.rebuildDebounceMs);
       this.rebuildTimer.unref?.();
     }
@@ -357,6 +377,10 @@ export class AntigravityWarmPool {
       clearTimeout(entry.ttlTimer);
       entry.ttlTimer = undefined;
     }
+    if (entry.stableTimer) {
+      clearTimeout(entry.stableTimer);
+      entry.stableTimer = undefined;
+    }
     this.slots.delete(input.accountId);
     if (this.desiredAccounts.includes(input.accountId)) {
       this.scheduleReplenish(input.accountId);
@@ -373,6 +397,12 @@ export class AntigravityWarmPool {
         ...(instance.env ? { env: instance.env } : {}),
       },
     };
+  }
+
+  private computeWarmingClaimBudgetMs(entry: SlotEntry): number {
+    const elapsed = Math.max(0, this.now() - entry.createdAt);
+    const remaining = Math.max(0, this.claimWarmingMaxTotalMs - elapsed);
+    return Math.min(this.claimWarmingBudgetMs, remaining);
   }
 
   private async waitForWarmingEntry(entry: SlotEntry, budgetMs: number): Promise<boolean> {
@@ -455,7 +485,17 @@ export class AntigravityWarmPool {
         entry.instance = instance;
         entry.readyAt = this.now();
         entry.state = 'ready';
-        this.backoffs.delete(accountId);
+        if (this.stableReadyMs === 0) {
+          this.backoffs.delete(accountId);
+        } else {
+          entry.stableTimer = setTimeout(() => {
+            entry.stableTimer = undefined;
+            if (!this.disposed && entry.state === 'ready' && this.slots.get(accountId) === entry) {
+              this.backoffs.delete(accountId);
+            }
+          }, this.stableReadyMs);
+          entry.stableTimer.unref?.();
+        }
 
         entry.ttlTimer = setTimeout(() => {
           if (this.slots.get(accountId) !== entry || entry.state !== 'ready') return;
@@ -502,6 +542,7 @@ export class AntigravityWarmPool {
 
     if (classification === 'terminal') {
       existing.halted = true;
+      existing.haltReason = 'terminal';
       this.backoffs.set(accountId, existing);
       this.deps.logger?.warn?.('antigravity warm pool: halting background warmup after terminal error', {
         accountId,
@@ -513,6 +554,7 @@ export class AntigravityWarmPool {
     existing.failures += 1;
     if (existing.failures > this.retryBackoffMs.length) {
       existing.halted = true;
+      existing.haltReason = 'transient';
       this.backoffs.set(accountId, existing);
       this.deps.logger?.warn?.('antigravity warm pool: pausing background warmup after repeated failures', {
         accountId,
@@ -552,6 +594,16 @@ export class AntigravityWarmPool {
           this.scheduleReplenish(entry.accountId, this.rebuildDebounceMs);
         }
       }
+    }
+    for (const accountId of [...this.desiredAccounts]) {
+      if (this.disposed || this.slots.has(accountId)) continue;
+      const backoff = this.backoffs.get(accountId);
+      if (backoff?.haltReason === 'terminal') continue;
+      if (backoff) {
+        this.clearBackoffTimer(accountId);
+        this.backoffs.delete(accountId);
+      }
+      this.scheduleReplenish(accountId, this.rebuildDebounceMs);
     }
   }
 
@@ -595,6 +647,10 @@ export class AntigravityWarmPool {
     if (entry.ttlTimer) {
       clearTimeout(entry.ttlTimer);
       entry.ttlTimer = undefined;
+    }
+    if (entry.stableTimer) {
+      clearTimeout(entry.stableTimer);
+      entry.stableTimer = undefined;
     }
     if (this.slots.get(entry.accountId) === entry) {
       this.slots.delete(entry.accountId);

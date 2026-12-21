@@ -489,6 +489,30 @@ export function resetAgyAccountCaches(): void {
   quotaRuns.clear();
 }
 
+export function recordDiscoveredAgyAccountCapabilities(accountId: string, rawCapabilities: Capabilities): void {
+  if (!accountId || accountId === 'default' || !rawCapabilities.availableModels.length || !host) return;
+  const account = findAccount(accountId);
+  if (!account) return;
+  const scope = accountScope(accountId);
+  const previous = currentDiscovery(accountId);
+  const enriched = host.enrich(rawCapabilities);
+  const prevIds = previous?.capabilities?.availableModels.map(model => model.id).join('\n') ?? '';
+  const nextIds = enriched.capabilities.availableModels.map(model => model.id).join('\n');
+  discoveries.set(accountId, {
+    scope,
+    capabilities: enriched.capabilities,
+    runtimeVerifiedContextModels: enriched.runtimeVerifiedContextModels,
+    tierName: previous?.tierName,
+    email: account.email ?? previous?.email,
+    expiresAt: Date.now() + DISCOVERY_SUCCESS_TTL_MS,
+    failure: null,
+    failures: 0,
+  });
+  if (prevIds !== nextIds || previous?.failure) {
+    host.onChanged();
+  }
+}
+
 export function agyAccountEmail(id: string): string | undefined {
   return findAccount(id)?.email ?? currentDiscovery(id)?.email;
 }

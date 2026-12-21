@@ -83,6 +83,7 @@ import {
   agyPoolModelsFallback,
   configureAgyAccounts,
   invalidateAgyAccountQuotas,
+  recordDiscoveredAgyAccountCapabilities,
   isAgyPoolAlias,
   observeAgyAccountContextWindow,
   prepareAgyTaskAccount,
@@ -921,8 +922,17 @@ export function resetAntigravityDiscoveryCacheForTest(): void {
   discoveryFailures = undefined;
 }
 
-function recordDiscoveredAntigravityCapabilities(providerId: string, rawCapabilities: Capabilities): void {
-  if ((providerId !== 'antigravity' && !isAgyPoolAlias(providerId)) || !rawCapabilities.availableModels.length) return;
+export function recordDiscoveredAntigravityCapabilities(
+  providerId: string,
+  rawCapabilities: Capabilities,
+  accountId?: string,
+): void {
+  if (!rawCapabilities.availableModels.length) return;
+  if (accountId && accountId !== 'default') {
+    recordDiscoveredAgyAccountCapabilities(accountId, rawCapabilities);
+    return;
+  }
+  if (providerId !== 'antigravity' && !isAgyPoolAlias(providerId)) return;
   const scope = ownerScopedUserDataPath('antigravity');
   const enriched = enrichAntigravityCapabilities(rawCapabilities);
   const previous = snapshot?.scope === scope ? snapshot : undefined;
@@ -1400,6 +1410,7 @@ export function buildAntigravityAgent(
           if (opts.deviceHosted) {
             return {
               stateDir,
+              accountId,
               dispose: release,
               servers: [],
               warmOutcome: { hit: false, reason: warmReason },
@@ -1410,6 +1421,7 @@ export function buildAntigravityAgent(
           const transport = bridge?.mcpBridge;
           return {
             stateDir,
+            accountId,
             ...env,
             warmOutcome: { hit: false, reason: warmReason },
             onSessionStarted: () => pool.noteTaskSuccess(accountId),
@@ -1466,6 +1478,7 @@ export function buildAntigravityAgent(
         const transport = bridge?.mcpBridge;
         return {
           stateDir,
+          accountId,
           ...(claimed.slot.env ? { env: claimed.slot.env } : {}),
           prewarmed: {
             endpoint: claimed.slot.endpoint,

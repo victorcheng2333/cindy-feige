@@ -113,6 +113,7 @@ export interface AgyPreparedBridge {
   stateDir: string;
   servers: AcpMcpServer[];
   dispose(): void;
+  accountId?: string;
   env?: NodeJS.ProcessEnv;
   prewarmed?: AgyPrewarmedSession;
   warmOutcome?: { hit: boolean; reason: string };
@@ -134,7 +135,7 @@ export interface AntigravityAgentDeps extends AgentDeps {
   openReadonlySqlite?: OpenReadonlySqlite;
   listSessionSkills?: (ctx: { workingDir?: string }) => Promise<readonly PluginEngineBriefingSkill[]>;
   observeContextWindow?: (providerId: string, modelId: string, size: number) => void;
-  onCapabilitiesDiscovered?: (providerId: string, capabilities: Capabilities) => void;
+  onCapabilitiesDiscovered?: (providerId: string, capabilities: Capabilities, accountId?: string) => void;
 }
 
 function antigravityPermissionModes(
@@ -734,7 +735,7 @@ export class AntigravityAgent extends BaseAgent {
       const capOptions = { includeCindyAuto: !hosted };
       const negotiatedCap = antigravityCapabilities(session, capOptions);
       if (!hosted && negotiatedCap.availableModels.length > 0 && this.agyDeps.onCapabilitiesDiscovered) {
-        try { this.agyDeps.onCapabilitiesDiscovered(sessionProviderId, negotiatedCap); } catch { }
+        try { this.agyDeps.onCapabilitiesDiscovered(sessionProviderId, negotiatedCap, activeBridge.accountId); } catch { }
       }
       if (!negotiatedCap.permissionModes.some(option => option.id === mode)) {
         mode = 'default';
