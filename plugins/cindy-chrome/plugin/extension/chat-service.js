@@ -724,15 +724,15 @@
       if(canRecap(last.failed)&&last.requestId)return {recapFor:last.requestId};
       return last.failed==='TASK_FAILED'?{continueReading:previous.text}:null;
     }
-    async function ask(m,revision=null,lookup=null){
+    async function ask(m,revision=null){
       const chat=chats.get(m.chatId);if(!chat)return;
       if(chat.appTask&&(m.regenerate||m.resume||m.approved||m.recapFor!==undefined||revision))return;
-      const continuation=!revision&&!lookup&&unfinishedReading(chat,m);
+      const continuation=!revision&&unfinishedReading(chat,m);
       const recapFor=m.recapFor??continuation?.recapFor;
       if(recapFor!==undefined){
         const turn=chat.messages.at(-1);
         if(typeof recapFor!=='string'||!/^[a-f0-9-]{36}$/.test(recapFor)||!canRecap(turn?.failed)||turn.requestId!==recapFor||
-          chat.changing||chat.pending||chat.nextSettings||chat.approval||m.resume||m.regenerate||m.queued||revision||lookup)return;
+          chat.changing||chat.pending||chat.nextSettings||chat.approval||m.resume||m.regenerate||m.queued||revision)return;
       }
       const matchTaskModel=inheritsModel(chat,m.route);
       if(chat.changing){
@@ -742,7 +742,7 @@
       // Asking something else sets aside a step that was waiting for the user's OK.
       if(chat.approval&&m.approved!==true)chat.approval=null;
       // A screenshot still being taken goes with this question, not the next one.
-      if(!recapFor&&!lookup&&!revision&&chat.capturing)await chat.capturing;
+      if(!recapFor&&!revision&&chat.capturing)await chat.capturing;
       // Sent while an answer is being written: it waits its turn, like the app's queue.
       if(chat.pending){
         const question=str(m.question,QUESTION_MAX).trim();
@@ -762,15 +762,10 @@
       const previousGoal=chat.goal,previousAsks=chat.asks,previousTitle=chat.title;
       const resumed=m.resume===true?chat.messages.findLast(x=>x.role==='user'&&!x.resume):null;
       const original=regenerate?chat.messages.at(-2):revision?.original||m.queued||resumed;
-      const quoteOnly=!!recapFor||!!lookup||original?.quoteOnly===true;
+      const quoteOnly=!!recapFor||original?.quoteOnly===true;
       const brief=!quoteOnly&&(original?original.page?.brief===true&&samePage(original.page.url,chat.url):chat.brief===true);
       const sourcePage=chat.url&&!quoteOnly?pageInfo(chat,brief):null;
       if(recapFor){quotes=[];extra=[];shots=[];}
-      if(lookup){
-        quotes=[lookup.text];
-        if(lookup.title)quotes.push((lookup.zh?'网页标题：':'Page title: ')+str(lookup.title,500));
-        extra=[];shots=[];
-      }
       if(resumed?.quoteOnly){quotes=resumed.quotes||[];extra=[];shots=[];}
       if(revision)({quotes,tabs:extra,shots}=revision);
       if(regenerate){replaced=chat.messages.pop();const asked=chat.messages.at(-1);question=asked.text;quotes=asked.quotes||[];extra=[];shots=sameShots(asked.shots,chat.lastShots)?chat.lastShots:[];}
@@ -791,10 +786,6 @@
         chat.messages.pop();chat.goal=previousGoal;chat.asks=previousAsks;
         if(!previousTitle&&chat.title===question.slice(0,80))chat.title=previousTitle;
         if(recapFor&&!continuation||resumed?.quoteOnly)return;
-        if(lookup){
-          if(!chat.live&&!chat.quotes.some(q=>q.text===lookup.text))addQuote(chat,lookup.text);
-          return;
-        }
         if(brief&&samePage(sourcePage?.url,chat.url))chat.brief=true;
         if(quotes.length&&!chat.quotes.length)chat.quotes=quoteItems(quotes);
         if(extra.length&&!chat.tabs.length)chat.tabs=extra;
@@ -811,8 +802,6 @@
         if(recapFor&&!cfg.features.includes('webpage-chat-recap-v1'))throw Error('UPDATE_CINDY_CHROME');
         const tab=!recapFor&&chat.tabId!=null?await chrome.tabs.get(chat.tabId).catch(()=>null):null;
         if(!live())return;
-        if(lookup&&(!tab||tab.id!==lookup.tabId||!samePage(tab.url,lookup.url)||!samePage(chat.url,lookup.url)||
-          chat.settings.project?.id!==lookup.project||lookup.title&&str(tab.title,500)!==lookup.title))throw Error('PAGE_CHANGED');
         const prepared=await preparePages(chat,{tab,sourcePage,quoteOnly,extra,brief,quotes,cfg,live});
         if(!live()||!prepared)return;
         const {primary,others,mark,head,quoted}=prepared;
@@ -877,11 +866,6 @@
         }
         preparing.delete(chat.pending);
         delete chat.pending.beforeRevision;
-        if(lookup){
-          if(chat.live===lookup.text){chat.live=null;chat.dismissedQuote=lookup.text;}
-          chat.quotes=chat.quotes.filter(q=>q.id!==lookup.id);
-          publish(chat);
-        }
         chat.pending.sent=true;chat.pending.stage='opening-task';persist();stream(chat);
         if(chat.appTask){
           chat.notice=page?.truncated?{key:'partial'}:notice;
@@ -1275,15 +1259,6 @@
         case 'brief':{
           if(!chat||chat.id!==client.chatId||chat.tabId!==m.tabId||!samePage(chat.url,m.url)||(!pageable(chat.url)&&!chat.tabs.length))return;
           chat.brief=m.enabled===true;publish(chat);save();return;
-        }
-        case 'lookup':{
-          if(!chat||chat.id!==client.chatId)return;
-          const picked=m.id==='live'?chat.live:chat.quotes.find(q=>q.id===m.id)?.text;
-          if(!picked||picked!==m.text||!m.project||chat.settings.project?.id!==m.project||chat.settings.full!==m.full||
-            chat.tabId!==m.tabId||!samePage(chat.url,m.url)||!pageable(chat.url)||chat.pending||chat.changing||chat.nextSettings||chat.approval){
-            chat.notice={key:'checkBeforeSend'};publish(chat);return;
-          }
-          return ask({chatId:chat.id,question:m.question,route:m.route,modelName:m.modelName,keepDraft:true},null,m);
         }
         case 'ask':if(m.recapFor!==undefined&&m.chatId!==client.chatId)return;return ask(m);
         case 'stop':return stop(chat);

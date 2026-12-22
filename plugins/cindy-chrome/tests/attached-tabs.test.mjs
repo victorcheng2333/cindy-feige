@@ -7,11 +7,11 @@ import '../plugin/extension/chat-service.js';
 
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 
-async function scenario({project=null}={}){
+async function scenario({saved=[]}={}){
   const pages=new Map(Array.from({length:5},(_,idx)=>[idx+1,{
     id:idx+1,title:'Article '+(idx+1),url:'https://article-'+(idx+1)+'.example/reader',
   }]));
-  const memory={get:async()=>({cindyProject:project}),set:async()=>{}};
+  const memory={get:async()=>({cindyChats:saved}),set:async()=>{}};
   const reads=[],sent=[],messages=[],pending=new Map(),lookup=new Map();
   const chrome={
     storage:{local:memory,session:memory},
@@ -131,21 +131,6 @@ test('a preview reads no new tab after cancellation and cannot leak into a diffe
   assert.deepEqual(f.sent,[]);
 });
 
-test('requested page title is verified and kept with the quote but no location or page content goes with it',async()=>{
-  const project={id:'/work/library',label:'Library'},f=await scenario({project});
-  const target={tabId:1,url:f.pages.get(1).url};
-  const action={...target,project:project.id,full:false,id:'live',text:'Revenue',question:'Check',title:'Article 1'};
-  await f.send('selection',{tabId:1,text:action.text});
-  await f.send('lookup',{...action,title:'Earlier dashboard'});
-  assert.deepEqual(f.sent,[]);
-  await f.send('lookup',action);
-  assert.equal(f.sent.length,1);
-  assert.match(f.sent[0].text,/Revenue.*Page title: Article 1/);
-  assert.equal(JSON.parse(f.sent[0].context).page,false);
-  assert.doesNotMatch(JSON.stringify(f.sent[0]),/https:|Page contents|Article 2/);
-  assert.deepEqual(f.reads,[]);
-});
-
 test('a queued question keeps its own highlights and an interrupted read restores the original choice',async()=>{
   const f=await scenario();
   const target={tabId:1,url:f.pages.get(1).url,enabled:true};
@@ -183,53 +168,24 @@ test('long quotes and page highlights share room without silently dropping the f
   for(const n of [2,3,4])assert.ok(req.text.includes('## Other tab '+ctx.tabMark+': Article '+n));
 });
 
-test('selection lookups use the verified project and quote alone and reject stale or duplicate requests',async()=>{
-  const project={id:'/work/library',label:'Library'};
-  const f=await scenario({project});
-  const target={tabId:1,url:f.pages.get(1).url};
-  const text='TypeError: missing title',question='Look up this error in my code.';
-  const action={...target,id:'live',text,question,project:project.id,full:false};
-  await f.send('draft',{draft:'My unsent question',at:Date.now()});
-  await f.send('brief',{...target,enabled:true});
-  await f.send('addQuote',{text:'private draft quote'});
-  await f.send('selection',{tabId:1,text});
-  for(const change of [{text:'earlier selection'},{project:'/work/wrong'},{full:true},{tabId:9},{url:'https://wrong.example/'}]){
-    await f.send('lookup',{...action,...change});
-  }
-  assert.equal(f.sent.length,0);
-  const gate=Promise.withResolvers();
-  f.lookup.set(1,gate);
-  await f.send('lookup',action);
-  await f.send('lookup',action);
-  gate.resolve();await settle();
-  assert.deepEqual(f.reads,[]);
-  assert.equal(f.sent.length,1);
-  const req=f.sent[0],ctx=JSON.parse(req.context);
-  assert.equal(ctx.project,project.id);
-  assert.equal(ctx.page,false);
-  assert.equal(ctx.tab,undefined);
-  assert.equal(req.source.url,'');
-  assert.equal(req.instruction,question);
-  assert.equal(req.text.includes(text),true);
-  assert.doesNotMatch(JSON.stringify(req),/unsent|private draft|article-|Page contents/);
-  const chat=f.messages.at(-1).chat;
-  assert.equal(chat.draft,'My unsent question');
-  assert.equal(chat.tabs.length,3);
-  assert.equal(chat.brief,true);
-  assert.equal(chat.live,null);
-  assert.equal(chat.quotes[0].text,'private draft quote');
-  await f.send('ask',{regenerate:true});
+test('a saved question that carried only its quote stays quote-only when regenerated or continued',async()=>{
+  const id='11111111-1111-4111-8111-111111111111',quote='TypeError: missing title',url='https://article-1.example/reader';
+  const f=await scenario({saved:[{id,url,title:'Article 1',created:1,updated:2,draft:'My unsent question',messages:[
+    {role:'user',text:'Look up this error.',quoteOnly:true,quotes:[quote],at:1},
+    {role:'assistant',text:'Found it.',at:2},
+  ]}]});
+  await f.send('open',{chatId:id,tab:f.pages.get(1)});
+  await f.send('ask',{chatId:id,regenerate:true});
+  await f.send('ask',{chatId:id,resume:true,question:'Continue.'});
   assert.equal(f.sent.length,2);
-  assert.equal(JSON.parse(f.sent[1].context).page,false);
+  for(const req of f.sent){
+    assert.equal(JSON.parse(req.context).page,false);
+    assert.equal(req.source.url,'');
+    assert.ok(req.text.includes(quote));
+    assert.doesNotMatch(JSON.stringify(req),/article-|Page contents|unsent/);
+  }
   assert.deepEqual(f.reads,[]);
-  await f.send('ask',{resume:true,question:'Continue the previous lookup.'});
-  assert.equal(f.sent.length,3);
-  assert.equal(JSON.parse(f.sent[2].context).page,false);
-  assert.equal(f.sent[2].text.includes(text),true);
   assert.equal(f.messages.at(-1).chat.draft,'My unsent question');
-  assert.equal(f.messages.at(-1).chat.tabs.length,3);
-  assert.equal(f.messages.at(-1).chat.brief,true);
-  assert.deepEqual(f.reads,[]);
 });
 
 test('a tab that navigates or closes before dispatch is excluded even after it finished reading',async()=>{

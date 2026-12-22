@@ -332,7 +332,19 @@ test('expanding work refreshes the jump action and the disclosure survives retur
   await panel.waitForFunction(()=>document.querySelectorAll('.work-body .work-step').length===22);
   const gap=()=>panel.locator('#messages').evaluate(list=>list.scrollHeight-list.scrollTop-list.clientHeight);
   assert.ok(await gap()>=160);
+  assert.equal(await jump.isVisible(),false);
+  await panel.locator('#messages').hover();
+  await panel.mouse.wheel(0,40);
   await jump.waitFor({state:'visible',timeout:1800});
+  assert.equal(await jump.innerText(),'跳到底部');
+  if(process.env.CINDY_PANEL_CAPTURE)await panel.screenshot({path:join(process.env.CINDY_PANEL_CAPTURE,'jump-down.png')});
+  await panel.mouse.wheel(0,-20);
+  await jump.waitFor({state:'hidden',timeout:1000});
+  await panel.mouse.wheel(0,20);
+  await jump.waitFor({state:'visible',timeout:1000});
+  await jump.waitFor({state:'hidden',timeout:3000});
+  assert.ok(await gap()>=160);
+  await panel.mouse.wheel(0,20);
   await jump.click();
   await jump.waitFor({state:'hidden'});
   assert.ok(await gap()<2);
@@ -382,7 +394,10 @@ test('search and jump within one live chat without sending a draft or answering 
   await filter.press('ArrowDown');
   await filter.press('Enter');
   assert.match(await jumped.innerText(),/第4个提问/);
-  await panel.waitForFunction(()=>document.querySelector('#to-bottom')?.hidden===false);
+  await panel.waitForFunction(()=>{
+    const row=document.querySelectorAll('.turn.user')[3];
+    return !!row&&Math.abs(row.getBoundingClientRect().top-document.querySelector('#messages').getBoundingClientRect().top-12)<3;
+  },undefined,{timeout:2500});
   await panel.reload();
   await panel.waitForFunction(()=>document.querySelectorAll('.turn.user').length===8);
   const restored=panel.locator('.turn.user').nth(3);

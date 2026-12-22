@@ -289,10 +289,7 @@ footer{flex:none;padding:0 12px 10px}
 .context{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-height:90px;overflow-y:auto;scroll-snap-type:y proximity;scrollbar-width:thin;overscroll-behavior:contain}
 .context>*{scroll-snap-align:start}
 .context .quote-chip{height:26px}
-.lookup-actions{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
-.lookup-title{display:inline-flex;align-items:center;gap:5px;padding:0 4px;height:26px;cursor:pointer;color:var(--sp-secondary);font-size:12px;white-space:nowrap}
-.lookup-title input{margin:0;width:13px;height:13px;accent-color:var(--sp-focus)}
-.lookup-title:hover,.preview-link:hover{color:var(--sp-text)}
+.preview-link:hover{color:var(--sp-text)}
 .preview-link{display:inline-flex;align-items:center;gap:5px;height:100%}
 .page-preview{width:min(540px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 36px);padding:0;border:1px solid var(--sp-border);border-radius:14px;background:var(--sp-surface);color:var(--sp-text);box-shadow:var(--sp-menu-shadow);overflow:hidden}
 .page-preview[open]{display:flex;flex-direction:column}
@@ -311,8 +308,6 @@ footer{flex:none;padding:0 12px 10px}
 .preview-url{padding:0 16px 10px;overflow-wrap:anywhere}
 .preview-page pre{margin:0 16px 16px;font:inherit;font-size:13px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
 .preview-page[data-kind="files"] pre{word-break:break-all}
-.lookup-actions button{display:inline-flex;align-items:center;gap:3px;min-height:26px;padding:2px 8px;border:1px solid var(--sp-border);border-radius:999px;color:var(--sp-secondary);font-size:12px;line-height:18px}
-.lookup-actions button:hover,.lookup-actions button:focus-visible{background:var(--sp-hover);color:var(--sp-text)}
 .context button:focus-visible,.queue button:focus-visible{outline:2px solid var(--sp-focus);outline-offset:-2px;box-shadow:none}
 .chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;height:26px;padding:0 4px 0 8px;border-radius:8px;background:var(--sp-chip);color:var(--sp-secondary);font-size:12px;line-height:26px}
 /* Quote pills match the app's inline reference chip: one line, 12px, an outline, up to min(240px, 55vw) in the box. */
@@ -421,9 +416,6 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
   footer:has(.queue:not([hidden])) #question{max-height:66px}
   .project-row{margin-bottom:4px}
   .project-pill{height:24px;padding:0 9px;font-size:12px}
-}
-@media(min-height:480px) and (max-height:560px){
-  footer:has(.queue[hidden]) .context:has(.lookup-actions){max-height:90px}
 }
 @media(max-height:460px){
   .empty-mark{display:none}
@@ -572,11 +564,12 @@ footer{position:relative}
 .tag.failed{color:var(--sp-danger)}
 .in-cindy-running{display:flex;align-items:center;gap:8px;color:var(--sp-secondary);font-size:13px;line-height:20px}
 .turn-actions .tag{align-self:center}
-.to-bottom,.to-previous{position:absolute;left:50%;top:-44px;z-index:5;display:grid;place-items:center;width:32px;height:32px;margin-left:-16px;border:1px solid var(--sp-border);border-radius:999px;background:var(--sp-elevated);color:var(--sp-secondary);box-shadow:var(--sp-menu-shadow)}
-.jump-label:empty{display:none}
-.to-bottom.with-label{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:max-content;max-width:calc(100% - 20px);padding:0 13px;margin-left:0;transform:translateX(-50%);font-size:13px;font-weight:500;color:var(--sp-text);white-space:nowrap}
-.to-previous{top:48px;width:28px;height:28px;margin-left:-14px}
-.to-bottom:hover,.to-previous:hover{color:var(--sp-text)}
+/* Both match the app: the way down is a small pill, the way to the previous question sits in the corner. */
+.to-bottom,.to-previous{position:absolute;z-index:5;border:1px solid var(--sp-border);border-radius:999px;box-shadow:var(--sp-menu-shadow)}
+.to-bottom{left:50%;top:-44px;display:inline-flex;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 16px);height:32px;padding:0 12px;transform:translateX(-50%);background:var(--sp-surface);color:var(--sp-secondary);font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
+.jump-label{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:16px}
+.to-previous{top:52px;right:12px;display:grid;place-items:center;width:28px;height:28px;background:var(--sp-elevated);color:var(--sp-text)}
+.to-bottom:hover,.to-previous:hover{background-image:linear-gradient(var(--sp-hover),var(--sp-hover))}
 .history-day{padding:10px 10px 4px;color:var(--sp-tertiary);font-size:12px;line-height:16px}
 .history-day:first-child{padding-top:0}
 .prompt-list{display:flex;flex-direction:column}

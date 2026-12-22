@@ -19,7 +19,7 @@ function fixture(t) {
 test('checking the release is read-only and a release only changes the extension version', t => {
   const { dir, read } = fixture(t);
   const original = read();
-  assert.equal(original.name, 'Cindy for Chrome · Feige');
+  assert.equal(original.name, 'Cindy');
   assert.equal(original.short_name, 'Cindy');
   assert.equal(original.action.default_title, original.name);
   assert.equal(updateExtension(dir, { checkOnly: true }), '0.4.184');

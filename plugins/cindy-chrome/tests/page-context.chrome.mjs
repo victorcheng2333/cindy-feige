@@ -8,7 +8,7 @@ import {test} from 'node:test';
 const {chromium}=createRequire(new URL('../../../apps/desktop/package.json',import.meta.url))('playwright-core');
 const url='https://review.example/team/library/-/merge_requests/14/diffs';
 
-test('a page selection opens the existing project picker, sends only the quote, and leaves the page attachment for the draft',{timeout:45000},async t=>{
+test('a page selection is only quoted, and page highlights, previews and added tabs go with the question asked',{timeout:45000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'feige-context-')),ext=join(dir,'extension');
   let context;
   t.after(async()=>{try{await context?.close();}finally{rmSync(dir,{recursive:true,force:true});}});
@@ -33,7 +33,6 @@ test('a page selection opens the existing project picker, sends only the quote, 
     ' else if(m.type==="cindy-selection"&&sender.tab)service.selection(sender.tab.id,m.text);',
     ' else reply({ok:false});',
     '});',
-    'self.pin=async text=>service.quote((await chrome.tabs.query({url:"https://review.example/*"}))[0],text);',
   ].join('\n'));
   context=await chromium.launchPersistentContext(join(dir,'profile'),{
     channel:'chromium',headless:true,ignoreDefaultArgs:['--disable-extensions'],
@@ -66,7 +65,7 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await panel.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
   await panel.goto(address);
   await panel.locator('.quote-chip.live').waitFor();
-  await panel.locator('.lookup-actions button').click();
+  await panel.locator('#project').click();
   await panel.locator('.menu-item').filter({hasText:'周末书店'}).click();
   await panel.locator('#project.chosen').waitFor();
   await box.fill('保留我的草稿');
@@ -76,8 +75,10 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await panel.locator('.page-brief').waitFor();
   const requests=()=>worker.evaluate(()=>self.sent);
   assert.deepEqual(await requests(),[]);
-  const actions=panel.locator('.lookup-actions');
-  assert.equal(await actions.locator('button').count(),2);
+  const chips=panel.locator('#context');
+  assert.equal(await chips.locator('.quote-chip').count(),1);
+  assert.equal(await chips.locator('input').count(),0);
+  assert.doesNotMatch(await chips.innerText(),/查代码|查数仓|附当前页标题/);
   assert.equal(await panel.evaluate(()=>document.documentElement.scrollWidth),320);
   await shot('context-320');
   assert.ok(await panel.locator('#context').evaluate(node=>node.scrollHeight<=node.clientHeight+1));
@@ -93,37 +94,15 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await panel.keyboard.press('Escape');
   await preview.waitFor({state:'detached'});
   assert.equal(await box.inputValue(),'保留我的草稿');
-  assert.equal(await actions.locator('input').isChecked(),false);
-  await actions.getByText('查代码').click();
-  await panel.getByText('收到第 1 个问题。').waitFor();
-  const [lookup]=await requests();
-  assert.equal(JSON.parse(lookup.context).project,'/work/library');
-  assert.equal(JSON.parse(lookup.context).page,false);
-  assert.equal(lookup.route.model,'reader');
-  assert.match(lookup.instruction,/项目里只读排查相关代码/);
-  assert.match(lookup.text,/TypeError: 未找到订单状态/);
-  assert.doesNotMatch(JSON.stringify(lookup),/保留我的草稿|only in full text|review\.example|src\/orders\.ts|修复订单统计/);
-  assert.equal(await box.inputValue(),'保留我的草稿');
   assert.equal(await panel.locator('.page-brief').isVisible(),true);
-  await worker.evaluate(()=>self.pin('订单成功率'));
+  await chips.locator('.quote-close').click();
+  await chips.locator('.quote-chip').waitFor({state:'detached'});
   await panel.setViewportSize({width:410,height:680});
   await panel.emulateMedia({colorScheme:'dark'});
-  await actions.getByText('查数仓').waitFor();
-  await actions.getByText('附当前页标题').click();
-  assert.equal(await actions.locator('input').isChecked(),true);
   await shot('context-dark');
-  await actions.getByText('查数仓').click();
-  await panel.getByText('收到第 2 个问题。').waitFor();
-  const data=(await requests())[1];
-  assert.match(data.instruction,/数仓.*只读/);
-  assert.match(data.text,/订单成功率/);
-  assert.match(data.text,/网页标题：修复订单统计 · MR 14/);
-  assert.doesNotMatch(JSON.stringify(data),/review\.example|only in full text|保留我的草稿/);
-  assert.equal(JSON.parse(data.context).project,'/work/library');
-  assert.equal(await box.inputValue(),'保留我的草稿');
   await box.press('Enter');
-  await panel.getByText('收到第 3 个问题。').waitFor();
-  const brief=(await requests())[2];
+  await panel.getByText('收到第 1 个问题。').waitFor();
+  const brief=(await requests())[0];
   assert.equal(brief.instruction,'保留我的草稿');
   assert.equal(brief.source.url,url);
   assert.equal(brief.text,firstPreview);
@@ -143,10 +122,10 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await preview.getByRole('button',{name:'重新读取'}).click();
   await preview.getByText(/Updated without navigation/).waitFor();
   await preview.getByRole('button',{name:'关闭预览'}).click();
-  assert.equal((await requests()).length,3);
+  assert.equal((await requests()).length,1);
   await box.press('Enter');
-  await panel.getByText('收到第 4 个问题。').waitFor();
-  assert.match((await requests())[3].text,/only in full text/);
+  await panel.getByText('收到第 2 个问题。').waitFor();
+  assert.match((await requests())[1].text,/only in full text/);
   await source.locator('main').evaluate(node=>{
     node.innerHTML='<div>Files changed 2</div><div role="tree"><div role="treeitem"><div>apps/web</div><div role="group">'+
       '<div role="treeitem" aria-label="orders.ts"><div><a href="#diff-orders">📄</a></div></div>'+
@@ -162,8 +141,8 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await panel.locator('.page-brief').waitFor();
   await box.fill('列出改动文件');
   await box.press('Enter');
-  await panel.getByText('收到第 5 个问题。').waitFor();
-  assert.deepEqual((await requests())[4].text.split('\n').slice(1),['- apps/web/orders.ts','- apps/web/tests/orders.test.ts']);
+  await panel.getByText('收到第 3 个问题。').waitFor();
+  assert.deepEqual((await requests())[2].text.split('\n').slice(1),['- apps/web/orders.ts','- apps/web/tests/orders.test.ts']);
   await context.route('https://dashboard.example/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
     '<title>订单数据</title><main><div role="alert">导出失败</div><table><tr><th>渠道</th><th>金额</th><th>订单数</th></tr>'+
     Array.from({length:10},(_,n)=>'<tr><td>渠道'+n+'</td><td hidden>私有</td><td>'+n+'</td></tr>').join('')+'</table></main>'}));
@@ -189,17 +168,17 @@ test('a page selection opens the existing project picker, sends only the quote, 
   assert.doesNotMatch(sample,/渠道9|私有/);
   await shot('preview-multiple');
   await panel.keyboard.press('Escape');
-  assert.equal((await requests()).length,5);
+  assert.equal((await requests()).length,3);
   await box.fill('比较这两页');
   await box.press('Enter');
-  await panel.getByText('收到第 6 个问题。').waitFor();
-  assert.ok((await requests())[5].text.endsWith(sample));
+  await panel.getByText('收到第 4 个问题。').waitFor();
+  assert.ok((await requests())[3].text.endsWith(sample));
   await panel.locator('#new-chat').click();
   await box.fill('总结一下');
   await box.press('Enter');
-  await panel.getByText('收到第 7 个问题。').waitFor();
+  await panel.getByText('收到第 5 个问题。').waitFor();
   assert.equal(await panel.title(),'总结一下 · 修复订单统计 · MR 14');
-  assert.equal((await requests())[6].instruction,'总结一下');
+  assert.equal((await requests())[4].instruction,'总结一下');
   await source.evaluate(()=>{
     document.title='Untitled';
     const meta=document.createElement('meta');
@@ -208,8 +187,8 @@ test('a page selection opens the existing project picker, sends only the quote, 
   await panel.locator('#new-chat').click();
   await box.fill('总结一下');
   await box.press('Enter');
-  await panel.getByText('收到第 8 个问题。').waitFor();
-  assert.equal((await requests())[7].source.title,'订单渠道对账指南');
+  await panel.getByText('收到第 6 个问题。').waitFor();
+  assert.equal((await requests())[5].source.title,'订单渠道对账指南');
   assert.equal(await panel.title(),'总结一下 · 订单渠道对账指南');
   await panel.locator('#history').click();
   const titles=panel.locator('.history-title');

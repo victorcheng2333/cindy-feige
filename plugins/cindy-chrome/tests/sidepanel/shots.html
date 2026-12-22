@@ -225,7 +225,7 @@ window.fakeChrome={
   runtime:{
     id:'visual-shots',
     getURL:p=>'../../plugin/extension/'+String(p||'').replace(/^\/+/,''),
-    getManifest:()=>({name:'Cindy for Chrome · Feige',version:'0.4.209'}),
+    getManifest:()=>({name:'Cindy',version:'0.4.209'}),
     connect:({name})=>{const [panel,background]=portPair(name);service.connect(background);return panel;},
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{

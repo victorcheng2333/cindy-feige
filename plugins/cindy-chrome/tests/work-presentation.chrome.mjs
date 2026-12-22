@@ -238,6 +238,8 @@ test('desktop work presentation flows end-to-end through plugin, relay validatio
   const previous = panel.locator('.to-previous');
   await previous.waitFor({state:'visible',timeout:3000});
   assert.match(await previous.getAttribute('aria-label'),/帮我核对步骤文案/);
+  const corner = await previous.boundingBox();
+  assert.ok(corner.x+corner.width>=300,'the previous question control sits in the right corner');
   await previous.click();
   await panel.waitForFunction(() => Math.abs(document.querySelector('.turn.user').getBoundingClientRect().top -
     document.getElementById('messages').getBoundingClientRect().top - 8) < 2,undefined,{timeout:3000});
@@ -267,6 +269,8 @@ test('desktop work presentation flows end-to-end through plugin, relay validatio
   await edit.press('Escape');
   assert.equal(await edit.count(),0);
   assert.equal(await bubble.locator('.user-text').textContent(),question);
+  await list.hover();
+  await panel.mouse.wheel(0,40);
   await panel.locator('#to-bottom').click();
   await panel.waitForFunction(() => {
     const root = document.getElementById('messages');

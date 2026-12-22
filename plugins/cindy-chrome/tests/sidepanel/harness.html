@@ -156,7 +156,7 @@ window.fakeChrome={
   permissions:{contains:async()=>false},
   runtime:{
     id:'test',
-    getManifest:()=>({name:'Cindy for Chrome · Feige',version:'1.2.3'}),
+    getManifest:()=>({name:'Cindy',version:'1.2.3'}),
     connect:({name})=>{const [panel,background]=portPair(name);service.connect(background);panelPorts.push(panel);return panel;},
     onMessage:{addListener:f=>listeners.message.push(f)},
     sendMessage:async m=>{
@@ -234,7 +234,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     const chip=d().querySelector('.setting-art .cta-chip');
     const [red,green,blue]=(chip&&f.contentWindow.getComputedStyle(chip).backgroundColor.match(/\d+/g)||[]).map(Number);
     check('the group preview has a short green Cindy label',chip?.textContent==='Cindy'&&green>red&&green>blue&&chip.closest('[role=img]').getAttribute('aria-label').includes('「Cindy」'));
-    check('the group hint matches the preview while the extension keeps its full name',style.closest('label').textContent.includes('绿色标记「Cindy」')&&d().querySelector('.extension-version').title==='Cindy for Chrome · Feige');
+    check('the group hint matches the preview while the extension keeps its full name',style.closest('label').textContent.includes('绿色标记「Cindy」')&&d().querySelector('.extension-version').title==='Cindy');
     check('the optional label explains how to toggle the group without changing its default',style.closest('label').textContent.includes('点击组名')&&!style.closest('label').textContent.includes('自动收起')&&place.closest('label').querySelector('small').textContent===placementHint);
     delete fakeChrome.permissions.request;
     const choose=async value=>{place.value=value;place.dispatchEvent(new Event('change'));await until(()=>!place.disabled);};
@@ -250,11 +250,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     desk.value='desk';desk.dispatchEvent(new Event('change'));await until(()=>!desk.disabled);
     check('keeping that window on the desktop is saved and explained',localStore.cindyReadingPreferences.agentWindowMode==='desk'&&desk.closest('label').querySelector('small').textContent.includes('不会自动收起'));
     const version=d().querySelector('.extension-version');
-    check('settings show the running Feige version without a stale update',version?.title==='Cindy for Chrome · Feige'&&version.textContent==='Feige · v1.2.3'&&$('extension-update')?.hidden);
+    check('settings show the running extension version without a stale update',version?.title==='Cindy'&&version.textContent==='Cindy · v1.2.3'&&$('extension-update')?.hidden);
     service.notifyUpdate('1.2.4');await wait(25);
     check('settings explain when an upgrade will start and keep the stream alive',!$('extension-update').hidden&&$('extension-update').textContent.includes('1.2.4')&&$('extension-update').textContent.includes('侧栏')&&!$('stop').hidden);
     service.notifyUpdate('1.2.4',true);await wait(25);
-    check('an unsuccessful reload points to Feige in Chrome without interrupting the answer',$('extension-update').textContent.includes('重新加载 Feige')&&!$('stop').hidden);
+    check('an unsuccessful reload points to the browser extensions page without interrupting the answer',$('extension-update').textContent.includes('重新加载 Cindy')&&!$('stop').hidden);
     service.notifyUpdate(null);await wait(25);
     check('withdrawing the update clears the notice',$('extension-update').hidden&&!$('extension-update').textContent);
     check('settings offer to follow Cindy or pick a colour',swatch('follow')?.getAttribute('aria-checked')==='true'&&!!swatch('blue')&&!!swatch('custom'),d().querySelector('#settings-view')?.innerHTML.slice(0,200));
@@ -1482,13 +1482,13 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     answerDelay=30000;
     await submit(f,'Answer while I read earlier messages');
     const list=$('messages'),firstTurn=list.querySelector('.user-text');
-    list.scrollTop=0;
+    list.dispatchEvent(new WheelEvent('wheel',{deltaY:-400}));list.scrollTop=0;
     const range=d().createRange();range.selectNodeContents(firstTurn);d().getSelection().removeAllRanges();d().getSelection().addRange(range);
     const activeRun=[...service._chats.values()].find(c=>c.pending?.question==='Answer while I read earlier messages');
     live.get(activeRun.pending.id)({ok:true,text:'Done reading',model:'test-model'});
     await until(()=>!d().querySelector('.assistant-live'));
     check('finishing does not disturb an earlier selection or pull a reader to the bottom',list.scrollHeight>list.clientHeight+160&&list.scrollTop===0&&firstTurn.isConnected&&d().getSelection().toString()===firstTurn.textContent,JSON.stringify([list.scrollHeight,list.clientHeight,list.scrollTop,firstTurn.isConnected,d().getSelection().toString(),firstTurn.textContent]));
-    check('the jump to latest control has an accessible name',!$('to-bottom').hidden&&!!$('to-bottom').getAttribute('aria-label'));
+    check('a reply that arrived out of view is announced on the way down',!$('to-bottom').hidden&&$('to-bottom').getAttribute('aria-label')==='有新回复');
     d().getSelection().removeAllRanges();
     f.style.width='320px';f.style.height='520px';
     await submit(f,'Busy in a compact window');
