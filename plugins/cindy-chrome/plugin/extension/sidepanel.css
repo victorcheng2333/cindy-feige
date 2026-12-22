@@ -563,7 +563,9 @@ footer{position:relative}
 .turn-resume:disabled{opacity:.5;cursor:default}
 .turn-error{margin:6px 0 0;font-size:12px;line-height:17px;color:var(--sp-danger)}
 .tag.failed{color:var(--sp-danger)}
-.in-cindy-running{display:flex;align-items:center;gap:8px;color:var(--sp-secondary);font-size:13px;line-height:20px}
+.in-cindy-running{display:flex;align-items:center;gap:6px;color:var(--sp-secondary);font-size:13px;font-weight:500;line-height:20px}
+.cindy-running-logo{flex:none;color:var(--sp-secondary);animation:cindy-sparkle 1.8s ease-in-out infinite}
+@keyframes cindy-sparkle{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:1;transform:scale(1)}}
 .turn-actions .tag{align-self:center}
 /* Both match the app: the way down is a small pill, the way to the previous question sits in the corner. */
 .to-bottom,.to-previous{position:absolute;z-index:5;border:1px solid var(--sp-border);border-radius:999px;box-shadow:var(--sp-menu-shadow)}
