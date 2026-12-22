@@ -455,6 +455,14 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 .history-running-badge{display:inline-flex;align-items:center;gap:5px;flex:none;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--sp-success) 15%,transparent);color:var(--sp-success);font-size:11px;font-weight:500;line-height:16px}
 .history-running-dot{width:6px;height:6px;border-radius:999px;background:currentColor;animation:pulse-dot 1.4s ease-in-out infinite}
 @keyframes pulse-dot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.82)}}
+.history-more{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 8px}
+.history-more-state,.history-more-error{margin:0;color:var(--sp-tertiary);font-size:12px;line-height:18px;text-align:center}
+.history-more-state{padding:12px 8px}
+.history-scope-tab[hidden]{display:none}
+.task-keeps{flex:0 1 auto;min-width:0;margin-left:auto;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sp-tertiary);font-size:12px;line-height:20px}
+.in-cindy-running.app-sent{align-self:flex-end}
+.project-row:has(~.composer .task-keeps:not([hidden])) #project svg:last-child,.composer:has(.task-keeps:not([hidden]))~.project-row #project svg:last-child{display:none}
+.task-keeps[hidden],.model-trigger[hidden]{display:none}
 .history-delete{flex:none;margin-right:4px;opacity:0}
 .history-row:hover .history-delete,.history-delete:focus-visible{opacity:1}
 #history[aria-pressed=true]{background:var(--sp-hover);color:var(--sp-text)}

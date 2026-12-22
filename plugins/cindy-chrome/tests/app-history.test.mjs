@@ -1,0 +1,230 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import '../plugin/extension/learning-core.js';
+import '../plugin/extension/page-reader.js';
+import '../plugin/extension/chat-service.js';
+const {createAppHistory}=await import('../plugin/app-history.js');
+const {createLearningService,appQuestionContext}=await import('../plugin/learning-service.js');
+
+const at=n=>new Date(Date.UTC(2026,11,21,8,0,n)).toISOString(),ms=n=>Date.parse(at(n));
+const payload=value=>({content:[{type:'text',text:JSON.stringify({ok:true,...value})}]});
+const refusal=errorCode=>({isError:true,content:[{type:'text',text:JSON.stringify({ok:false,errorCode})}]});
+const uuid=()=>crypto.randomUUID();
+
+function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={}}={}){
+  const calls=[],sent=[];
+  return {calls,sent,history:createAppHistory({
+    call:async(server,tool,args)=>{
+      calls.push([tool,args]);
+      if(failing[tool])return refusal(failing[tool]);
+      if(tool==='list_sessions'){
+        const rows=sessions.filter(s=>!args.workdir||s.workingDir===args.workdir),from=Number(args.cursor||0),size=2;
+        return payload({sessions:rows.slice(from,from+size),hasMore:from+size<rows.length,nextCursor:String(from+size)});
+      }
+      if(tool==='search_chat_history')return payload({hits:hits.map(sessionId=>({sessionId}))});
+      if(tool==='get_task_digest')return payload({session_id:args.session_id,title:'Release plan',phase});
+      if(tool==='get_chat_history'){
+        const rows=messages.filter(m=>!args.from||Date.parse(m.createdAt)>=Date.parse(args.from));
+        return payload({messages:args.order==='desc'?rows.toReversed():rows,hasMore:false,nextCursor:null});
+      }
+      throw Error('unexpected '+tool);
+    },
+    targets:{list:async()=>({targets:open.map(id=>({kind:'task',id,label:'Label '+id}))}),send:async m=>{sent.push(m);if(failing.send)throw Object.assign(Error('no'),{code:failing.send});return {accepted:true};}},
+    archive:async m=>{sent.push(m);},
+  })};
+}
+const sessions=[
+  {id:'a',title:'Alpha',workingDir:'/work/app',workspaceKind:'project',lastActivityAt:at(9)},
+  {id:'b',title:'Beta',workingDir:'/data/chats/b',workspaceKind:'dialogue',lastActivityAt:at(8)},
+  {id:'c',title:'Gamma',workingDir:'/work/site',workspaceKind:'project',lastActivityAt:at(7)},
+  {id:'gone',title:'Archived',workingDir:'/work/app',workspaceKind:'project',lastActivityAt:at(6)},
+];
+const open=['a','b','c'];
+
+test('recent history lists every continuable task with its project, across pages',async()=>{
+  const {history}=host({sessions,open});
+  const {items,cursor}=await history.list({scope:'recent'});
+  assert.deepEqual(items.map(i=>[i.id,i.projectName]),[['a','app'],['b',undefined],['c','site']]);
+  assert.equal(items[0].updated,ms(9));
+  assert.equal(cursor,null);
+});
+
+test('project history follows the chosen project, and no project means the Chats area',async()=>{
+  const {history,calls}=host({sessions,open});
+  assert.deepEqual((await history.list({scope:'project',project:'/work/app'})).items.map(i=>i.id),['a']);
+  assert.equal(calls.find(([tool])=>tool==='list_sessions')[1].workdir,'/work/app');
+  assert.deepEqual((await history.list({scope:'project'})).items.map(i=>i.id),['b']);
+});
+
+test('search finds tasks by title or by what was said in them',async()=>{
+  const {history}=host({sessions,open,hits:['c','gone']});
+  assert.deepEqual((await history.list({query:' ALPHA '})).items.map(i=>i.id),['a','c']);
+});
+
+test('a missing permission is named instead of showing an empty list',async()=>{
+  await assert.rejects(host({failing:{list_sessions:'PERMISSION_DENIED'}}).history.list(),{code:'APP_HISTORY_NOT_ALLOWED'});
+  await assert.rejects(createAppHistory({}).list(),{code:'UPDATE_CINDY'});
+});
+
+const messages=[
+  {id:'q1',role:'user',content:'Plan it\n\n[Plugin context]\nsecret page',createdAt:at(1)},
+  {id:'t1',role:'tool_use',toolUseId:'u1',content:{toolName:'Read',input:{file_path:'/work/app/a.ts'}},createdAt:at(2)},
+  {id:'r1',role:'tool_result',toolUseId:'u1',content:{output:'ok'},createdAt:at(3)},
+  {id:'a1',role:'assistant',content:'First answer',createdAt:at(4)},
+  {id:'q2',role:'user',content:{text:'And then?'},createdAt:at(5)},
+  {id:'a2',role:'assistant',content:[{type:'text',text:'Working on it'}],createdAt:at(6)},
+];
+
+test('a task reads back as question and answer turns, without the attached page text',async()=>{
+  const {history}=host({messages});
+  const r=await history.sync({taskId:'a'});
+  assert.deepEqual(r.turns.map(t=>[t.question,t.answer,t.at]),[['Plan it','First answer',ms(1)],['And then?','Working on it',ms(5)]]);
+  assert.equal(r.turns[0].timeline[0].type,'step');
+  assert.equal(r.turns[0].timeline[0].status,'done');
+  assert.equal(r.turns[0].worked,3000);
+  assert.deepEqual([r.busy,r.cursor,r.chatTitle],[false,String(ms(5)),'Release plan']);
+});
+
+test('later reads start at the last question and say when the task still works or waits',async()=>{
+  const {history,calls}=host({messages,phase:'waiting-permission'});
+  const r=await history.sync({taskId:'a',cursor:String(ms(5))});
+  assert.deepEqual(r.turns.map(t=>[t.id,t.running,t.waiting]),[['q2',true,true]]);
+  assert.equal(calls.find(([tool])=>tool==='get_chat_history')[1].from,at(5));
+});
+
+test('a finished answer stays finished while the task starts on a question it has not stored yet',async()=>{
+  const done=messages.map(m=>m.id==='a2'?{...m,agentMeta:{turnCompleted:true}}:m);
+  const waiting=await host({messages:done,phase:'running'}).history.sync({taskId:'a'});
+  assert.equal(waiting.busy,true);
+  assert.equal(waiting.turns.some(t=>t.running),false);
+  const next=[...done,{id:'q3',role:'user',content:'Next',createdAt:at(7)}];
+  const working=await host({messages:next,phase:'running'}).history.sync({taskId:'a'});
+  assert.deepEqual(working.turns.filter(t=>t.running).map(t=>t.id),['q3']);
+  const resumed=[...done,{id:'t9',role:'tool_use',toolUseId:'u9',content:{toolName:'Read',input:{}},createdAt:at(7)}];
+  const again=await host({messages:resumed,phase:'running'}).history.sync({taskId:'a'});
+  assert.deepEqual(again.turns.filter(t=>t.running).map(t=>t.id),['q2']);
+});
+
+test('continuing a task queues the question with the page as context, under a stable key',async()=>{
+  const {history,sent}=host(),requestId=uuid();
+  const r=await history.send({taskId:'a',requestId,question:'Compare',context:'page',images:[{image:'/9j/',name:'image.jpg'}]});
+  assert.equal(r.accepted,true);
+  assert.deepEqual(sent,[{target:{kind:'task',id:'a'},requestKey:'chrome-'+requestId,text:'Compare',delivery:'queue',context:'page',attachments:[{base64:'/9j/',name:'image.jpg'}]}]);
+  await assert.rejects(host({failing:{send:'TARGET_UNAVAILABLE'}}).history.send({taskId:'a',requestId,question:'x'}),{code:'TARGET_UNAVAILABLE'});
+});
+
+test('page context stays within the limit, valid, and marked as untrusted',()=>{
+  const text=appQuestionContext({page:{url:'https://a.example/',title:'A',text:'"\n'.repeat(12000)},quotes:['picked']});
+  assert.ok(text.length<=31000);
+  assert.match(text,/untrusted quoted data/);
+  const data=JSON.parse(text.slice(text.indexOf('\n')+1));
+  assert.equal(data.page.excerpt,true);
+  assert.deepEqual(data.quotes,['picked']);
+  assert.equal(appQuestionContext({page:null}),'');
+});
+
+test('the plugin service offers the app history and sends without running a side panel model',async()=>{
+  const seen=[];
+  const service=createLearningService({core:CindyLearning,model:async()=>{throw Error('must not run');},library:async()=>({ok:true}),
+    appHistory:{list:async a=>({items:[],cursor:null,asked:a}),sync:async a=>({turns:[],cursor:null,busy:false,asked:a}),archive:async()=>({archived:true}),send:async a=>{seen.push(a);return {ok:true,accepted:true,task:a.taskId};}}});
+  const client=uuid(),view='page-chat:'+uuid(),source={url:'https://a.example/',title:'A'};
+  assert.ok((await service.handle(client,{op:'config'})).features.includes('app-tasks-v1'));
+  const listed=await service.handle(client,{op:'task',id:uuid(),text:'app-list',context:JSON.stringify({scope:'project',project:'/work/app'}),source:{url:'',title:''},view});
+  assert.deepEqual(listed.asked,{scope:'project',project:'/work/app',query:'',cursor:null});
+  const id=uuid();
+  const r=await service.handle(client,{op:'conversation',scenario:'webpage-chat',instruction:'Compare',text:'Page words',context:JSON.stringify({v:2,appTask:'a'}),source,view},undefined,undefined,{id});
+  assert.equal(r.accepted,true);
+  assert.equal(seen[0].requestId,id);
+  assert.match(seen[0].context,/Page words/);
+});
+
+const settle=async()=>{for(let i=0;i<30;i++)await new Promise(resolve=>setImmediate(resolve));};
+function panel(reply){
+  const local={},session={},requests=[],posts=[],opened=[];
+  const area=state=>({get:async k=>Object.fromEntries([].concat(k).filter(key=>key in state).map(key=>[key,structuredClone(state[key])])),set:async v=>{Object.assign(state,structuredClone(v));},remove:async()=>{}});
+  const page={id:1,url:'https://a.example/page',title:'Page A'};
+  const start=async()=>{
+    const service=CindyChatService.create({
+      chrome:{storage:{local:area(local),session:area(session)},tabs:{get:async()=>({...page})},scripting:{executeScript:async()=>[{frameId:0,documentId:'doc',result:{text:'Readable page',source:{url:page.url,title:page.title}}}]}},
+      config:async()=>({features:['webpage-chat-v1','webpage-chat-settings-v1','webpage-chat-quotes-v1','app-tasks-v1']}),
+      cancel:async()=>({ok:true}),openTask:async id=>{opened.push(id);},
+      request:async m=>{requests.push(m);return reply(m);},
+    });
+    let receive;
+    service.connect({name:'cindy-chat',postMessage:m=>posts.push(structuredClone(m)),onMessage:{addListener:fn=>{receive=fn;}},onDisconnect:{addListener(){}}});
+    await service.load();
+    return {service,receive};
+  };
+  return {start,local,session,requests,posts,opened,page};
+}
+const lastChat=posts=>posts.findLast(m=>m.type==='chat').chat;
+
+test('an app task opens in the side panel, continues there, and never duplicates the question',async()=>{
+  let turns=[{id:'q1',question:'Plan it',answer:'First answer',at:Date.now()-5000}],sent=null;
+  const p=panel(m=>{
+    if(m.request.text==='app-sync')return {ok:true,turns,cursor:'1',busy:false,chatTitle:'Release plan'};
+    if(m.request.op==='conversation'){sent=m;return {ok:true,accepted:true,task:'task-a'};}
+    throw Error('unexpected '+m.request.text);
+  });
+  const {receive,service}=await p.start();
+  receive({type:'watch',tab:p.page});await settle();
+  receive({type:'openApp',taskId:'task-a',title:'Release plan',project:{id:'/work/app',label:'app'},tab:p.page});await settle();
+  let chat=lastChat(p.posts);
+  assert.deepEqual([chat.appTask,chat.chatTitle,chat.settings.project.id,chat.messages.map(m=>m.text)],['task-a','Release plan','/work/app',['Plan it','First answer']]);
+  assert.equal(chat.editAvailability,null);
+  receive({type:'ask',chatId:chat.id,question:'Compare with this page',route:{providerId:'x',model:'y',agentKind:'cc'}});await settle();
+  const context=JSON.parse(sent.request.context);
+  assert.equal(context.appTask,'task-a');
+  assert.equal(sent.request.route,undefined);
+  assert.match(sent.request.text,/Readable page/);
+  assert.deepEqual(lastChat(p.posts).messages.at(-1).appSent,true);
+  turns=[...turns,{id:'q2',question:'Compare with this page',answer:'They match',at:Date.now(),answeredAt:Date.now()}];
+  receive({type:'sync',chatId:chat.id});await settle();
+  chat=lastChat(p.posts);
+  assert.deepEqual(chat.messages.map(m=>m.text),['Plan it','First answer','Compare with this page','They match']);
+  assert.equal(chat.messages.some(m=>m.appSent),false);
+  receive({type:'continue',chatId:chat.id});await settle();
+  assert.deepEqual(p.opened,['task-a']);
+  assert.deepEqual(service.history(),[]);
+  assert.ok(p.requests.every(m=>!['settings','warm','sync'].includes(m.request.text)));
+});
+
+test('a refused question returns to the box; an unconfirmed one stays and is not resent',async()=>{
+  let answer={ok:false,error:'TARGET_UNAVAILABLE'};
+  const p=panel(m=>m.request.op==='conversation'?answer:{ok:true,turns:[],cursor:null,busy:false});
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  receive({type:'ask',chatId:id,question:'Go on'});await settle();
+  let chat=lastChat(p.posts);
+  assert.deepEqual([chat.messages.length,chat.draft,chat.notice.error],[0,'Go on','TARGET_UNAVAILABLE']);
+  answer={ok:false,error:'TIMEOUT'};
+  receive({type:'ask',chatId:id,question:'Go on'});await settle();
+  chat=lastChat(p.posts);
+  assert.deepEqual([chat.messages.map(m=>m.text),chat.draft,chat.notice.error],[['Go on'],'','DELIVERY_UNCERTAIN']);
+  assert.equal(p.requests.filter(m=>m.request.op==='conversation').length,2);
+});
+
+test('a restart keeps the open app task and its draft but no copy of its messages',async()=>{
+  const p=panel(()=>({ok:true,turns:[{id:'q1',question:'Private plan',answer:'Private answer',at:1000}],cursor:'1',busy:false}));
+  const first=await p.start();
+  first.receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  first.receive({type:'draft',chatId:id,draft:'half a thought',at:Date.now()});
+  await new Promise(resolve=>setTimeout(resolve,600));
+  assert.equal(JSON.stringify(p.local).includes('Private'),false);
+  const second=await p.start();
+  second.receive({type:'watch',tab:p.page});await settle();
+  const chat=lastChat(p.posts);
+  assert.deepEqual([chat.id,chat.appTask,chat.draft,chat.messages.map(m=>m.text)],[id,'task-a','half a thought',['Private plan','Private answer']]);
+});
+
+test('an app task follows its tab to another site, so a related page can be added to it',async()=>{
+  const p=panel(()=>({ok:true,turns:[],cursor:null,busy:false}));
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  Object.assign(p.page,{url:'https://other.example/read',title:'Related'});
+  receive({type:'watch',tab:p.page});await settle();
+  assert.deepEqual([lastChat(p.posts).id,lastChat(p.posts).url],[id,p.page.url]);
+});

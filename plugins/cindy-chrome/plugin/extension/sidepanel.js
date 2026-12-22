@@ -98,7 +98,8 @@
     queueQuoteLimit:'Over 8 quotes. Remove a quote from the draft first. The question is still queued.',
     queueShotMoved:'The screenshot belongs to a different page. The question is still queued.',
     editQueued:'Edit in input box',previewImage:'Preview image',closePreview:'Close preview',
-    historyAll:'All chats',historyThisSite:'This site',historyNoSiteMatch:'No chats on {{site}} yet.',
+    historyAll:'All chats',historyRecent:'Recent',historyProject:'This project',historyThisSite:'This site',historyLoading:'Loading tasks from Cindy…',historyMore:'Load more',historyRetry:'Try again',historyProjectEmpty:'No tasks in {{project}} yet.',
+    appKeeps:'Uses this task’s own model and permissions',appLoading:'Loading this task from Cindy…',appEmpty:'This task has no messages to show yet.',appSent:'Sent to Cindy. Waiting for a reply…',historyNoSiteMatch:'No chats on {{site}} yet.',
     sectionAppearance:'Appearance',sectionReading:'Translation & Subtitles',sectionTabs:'Tabs & Windows',sectionPrompts:'Quick Prompts',
     editPrompt:'Edit prompt',savePrompt:'Save',cancelEdit:'Cancel',
     connectGuideTitle:'Cindy is not connected',connectGuideBody:'Make sure Cindy is running with the Cindy Chrome plugin enabled.',
@@ -143,7 +144,8 @@
     queueQuoteLimit:'合并后超过 8 段引用，请先移除草稿中的引用。问题仍在队列中。',
     queueShotMoved:'截图来自其他页面，问题仍在队列中。',
     editQueued:'放回输入框修改',previewImage:'查看大图',closePreview:'关闭预览',
-    historyAll:'全部对话',historyThisSite:'当前网站',historyNoSiteMatch:'{{site}} 还没有历史对话。',
+    historyAll:'全部对话',historyRecent:'最近',historyProject:'当前项目',historyThisSite:'当前网站',historyLoading:'正在读取 Cindy 里的任务…',historyMore:'加载更多',historyRetry:'重试',historyProjectEmpty:'「{{project}}」还没有任务。',
+    appKeeps:'沿用原任务的模型和权限',appLoading:'正在从 Cindy 读取这个任务…',appEmpty:'这个任务还没有可显示的内容。',appSent:'已送达 Cindy，等待回复…',historyNoSiteMatch:'{{site}} 还没有历史对话。',
     sectionAppearance:'外观',sectionReading:'网页翻译与字幕',sectionTabs:'标签页与窗口',sectionPrompts:'快捷指令',
     editPrompt:'编辑指令',savePrompt:'保存',cancelEdit:'取消',
     connectGuideTitle:'尚未连接到 Cindy',connectGuideBody:'请确认 Cindy 客户端正在运行，并已开启 Cindy Chrome 插件。',
@@ -188,7 +190,7 @@
       for(const item of imageWaiters.values())item.done(false);
       setTimeout(()=>{
         connect();flushDraft();refresh(true).catch(()=>{});
-        if(!$('history-view').hidden)send({type:'history',open:true});
+        if(!$('history-view').hidden){send({type:'history',open:true});loadAppTasks();}
         checkConnection();
       },200);
     };
@@ -209,7 +211,7 @@
   function scheduleSync(immediate=false,changed=false){
     const id=port&&chat?.inCindy&&!chat.pending&&!document.hidden&&!$('messages').hidden?chat.id:null;
     const last=chat?.messages.at(-1);
-    syncSchedule.watch(id,{immediate,changed,working:!!last?.running,waiting:!!last?.waiting||askedInApp(last)});
+    syncSchedule.watch(id,{immediate,changed,working:!!last?.running||!!last?.appSent&&Date.now()-last.at<600000,waiting:!!last?.waiting||askedInApp(last)});
   }
   const watch=()=>{needsWatch=!send({type:'watch',tab:tabInfo(tab),compactCheck:true});};
   function configure(requested=false){
@@ -267,6 +269,7 @@
         if(typeof m.userBubble==='string'){appBubble=m.userBubble;paintBubble();}
         locale=m.locale||'en';features=m.features||[];ready=features.includes('webpage-chat-v1');
         labels();
+        if(!$('history-view').hidden&&appTasks.state==='idle')loadAppTasks();
         if(project&&features.includes('webpage-chat-projects-v1'))loadProjects().catch(()=>{});
         if(!ready)setStatus(copy.upgrade);
         else if($('status').textContent===copy.upgrade)setStatus('');
@@ -312,6 +315,7 @@
     }
     if(m?.type==='stream'){if(chat?.pending&&chat.id===m.chatId&&(!m.runId||m.runId===chat.pending.id)){Object.assign(chat.pending,{started:m.started||chat.pending.started,text:m.text,stage:m.stage,stopping:m.stopping===true,steps:Array.isArray(m.steps)?m.steps:[],timeline:Array.isArray(m.timeline)?m.timeline:[],waiting:m.waiting===true,interaction:m.interaction||null,answering:m.answering||null,answered:m.answered||null});paintStream();}return;}
     if(m?.type==='history'){paintHistory(m.items||[]);return;}
+    if(m?.type==='appTasks'){receiveAppTasks(m);return;}
     if(m?.type==='continued'){if(m.chatId!==chat?.id)return;$('continue').disabled=false;
       const questionLink=$('messages').querySelector('.question-link button');
       if(questionLink)questionLink.disabled=false;
@@ -330,7 +334,7 @@
     agentMode=chat?.settings?.full?'full':'auto';
     project=chat?.settings?.project||null;
     if(project&&projectList.state==='idle'&&features.includes('webpage-chat-projects-v1'))loadProjects().catch(()=>{});
-    paintAct();paintProject();paintChange();
+    paintAct();paintProject();paintChange();paintAppTask();
     const messagesChanged=switched||!sameSnapshot(next?.messages,previous?.messages);
     scheduleSync(!switched&&wasPending&&!chat?.pending,messagesChanged);
     if(switched)for(const done of mediaWaiters.values())done(null);
@@ -386,7 +390,7 @@
   function setStatus(text,error=false){$('status').textContent=text||'';$('status').classList.toggle('error',!!text&&error);}
   function labels(){copy=locale==='zh-CN'?zh:en;document.documentElement.lang=locale;
     for(const [id,label] of [['new-chat',copy.newChat],['history',copy.history],['continue',copy.continueInCindy],['settings',copy.settings],['send',copy.send],['stop',copy.stop],['attach',copy.attach],['to-bottom',copy.toBottom]]){$(id).setAttribute('aria-label',label);$(id).title=label;}
-    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();paintConversationBar();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();paintGroupHint();}
+    $('composer').dataset.drop=copy.dropImage;paintUpdate();paintContext();paintConversationBar();$('model').title=copy.chooseModel;picker?.paintTrigger();paintAct?.();paintProject?.();paintAppTask?.();paintGroupHint();}
   const sessionStatus=globalThis.CindyChatStatus.create({
     el,icon,duration,openTask:()=>$('continue').click(),
     refresh:chatId=>send({type:'sync',chatId,refreshUsage:true}),
@@ -820,11 +824,15 @@
       readingPosition.cancel();resetMessages();emptyState=null;shownFor=chat?.id;
     }
     if(!chat?.messages.length&&!chat?.pending){
-      const state=[attached(),tab?.url,tab?.title,openShortcut,locale,ready,configured,connectError];
+      const state=[attached(),tab?.url,tab?.title,openShortcut,locale,ready,configured,connectError,chat?.appTask,chat?.appLoading];
       if(sameSnapshot(state,emptyState))return;
       if(!switched)resetMessages();
       emptyState=state;
       $('to-bottom').hidden=true;stuck=true;
+      if(chat?.appTask&&!connectError){
+        const box=el('div','empty app-task-empty');box.append(el('p','empty-lead',chat.appLoading?copy.appLoading:copy.appEmpty));
+        list.replaceChildren(box);rhythm.releaseDetached();return;
+      }
       const withPage=attached(),box=el('div','empty'),mark=el('img','empty-mark');mark.alt='';mark.src='icons/mark-48.png';
       const lead=el('p','empty-lead',withPage?tab.title?.trim()||copy.emptyBody:pageHint()||copy.emptyBodyAny);
       if(withPage)lead.title=lead.textContent;
@@ -1002,8 +1010,10 @@
         }
         if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title+(x.kind?' · '+copy.briefKinds[x.kind]:'')).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
         const actions=el('div','turn-actions');actions.append(copyButton(item.text));
-        if(item.inCindy)actions.append(el('span','tag',copy.inCindy));
-        row.append(p,actions);return row;
+        if(item.inCindy&&!chat.appTask)actions.append(el('span','tag',copy.inCindy));
+        row.append(p,actions);
+        if(item.appSent)row.append(el('div','in-cindy-running app-sent',copy.appSent));
+        return row;
       }
       const p=el('div','message assistant');p.dataset.selectionQuoteScope='';
       const work=timelineOf(item),liveInCindy=item.running&&work.length>0;
@@ -1035,7 +1045,7 @@
       // Still being answered in Cindy: it is watched and stopped there.
       if(item.running){const note=el('div','in-cindy-running'+(item.waiting?' needs-user':''),item.waiting?copy.waitingInCindy:copy.inCindyRunning),go=el('button','turn-resume',item.waiting?copy.handleInCindy:copy.inCindyOpen);go.type='button';go.onclick=()=>{go.disabled=true;send({type:'continue',chatId:chat.id});setTimeout(()=>{go.disabled=false;},3000);};note.append(go);p.append(note);}
       const meta=el('div','meta');if(item.text)meta.append(copyButton(item.text));
-      if(item.inCindy)meta.append(el('span','tag',copy.inCindy));
+      if(item.inCindy&&!chat.appTask)meta.append(el('span','tag',copy.inCindy));
       if(item.stopped)meta.append(el('span','tag',copy.stopped));
       // A turn that ended partway keeps what it did; the user finishes it rather than asking again.
       if(item.failed==='TASK_PERMISSION_EXCEEDED'&&!work.length&&!item.text){
@@ -1693,7 +1703,7 @@
   function ask({question,regenerate=false,keepDraft=false}={}){
     if(!chat||chat.changing||!ready||(chat.pending&&regenerate))return false;
     if(deferForModel(()=>ask({question,regenerate,keepDraft})))return false;
-    const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
+    const model=chat.appTask?null:routeFor(selection),modelName=chat.appTask?'':(selection&&picker.resolveName(selection))||defaultModelName||'';
     const chatId=chat.id,go=()=>{
       const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(model?{route:model}:{}),modelName});
       if(!posted){if(chatId===chat?.id)setStatus(copy.reconnecting,true);return false;}
@@ -1761,7 +1771,7 @@
   let warmAsked={chatId:'',at:0},warmWhenReady=null;
   function warmUp(){
     warmWhenReady=null;
-    if(!chat||chat.pending||delayedSend||document.hidden||!$('question').value.trim()||$('question').value.trimStart().startsWith('/'))return;
+    if(!chat||chat.appTask||chat.pending||delayedSend||document.hidden||!$('question').value.trim()||$('question').value.trimStart().startsWith('/'))return;
     if(!ready||chat.changing||modelLoading()){
       if(!connectError&&(!chat.changing||chat.checkingSettings))warmWhenReady=chat.id;
       return;
@@ -2027,6 +2037,14 @@
     b.replaceChildren(icon(full?'unlock':'sparkle',16));
     b.classList.toggle('auto',full);b.setAttribute('aria-label',copy.actLabel.replace('{{mode}}',mode));b.title=full?copy.actFullHint:copy.actReviewHint;
   }
+  function paintAppTask(){
+    const own=!!chat?.appTask;
+    let note=$('task-keeps');
+    if(!note){note=el('span','task-keeps');note.id='task-keeps';$('model').before(note);}
+    note.hidden=!own;note.textContent=note.title=own?copy.appKeeps:'';
+    $('model').hidden=own;$('act').hidden=own;
+    if(own){$('project').disabled=true;if(!project)$('project').hidden=true;}
+  }
   function requestChange(change){
     if(!chat||chat.changing)return;
     cancelDelayedSend();
@@ -2116,9 +2134,54 @@
 
   // ---- History ----
   const relative=at=>{const diff=Date.now()-at;if(!at||diff<60000)return copy.justNow;const f=new Intl.RelativeTimeFormat(locale,{numeric:'auto'});
-    for(const [unit,ms] of [['day',864e5],['hour',36e5],['minute',6e4]])if(diff>=ms)return f.format(-Math.floor(diff/ms),unit);return copy.justNow;};
+    for(const [unit,ms] of [['day',864e5],['hour',36e5],['minute',6e4]])if(diff>=ms)return f.format(-(unit==='day'?Math.round((new Date().setHours(0,0,0,0)-new Date(at).setHours(0,0,0,0))/ms):Math.floor(diff/ms)),unit);return copy.justNow;};
   // The head and search box stay while the list repaints, so typing is not interrupted by live updates.
   let historyItems=[],historyQuery='',historyScope='all';
+  let appTasks={state:'idle',key:0,items:[],cursor:null,scope:'',error:''},appTasksTimer=null;
+  const deletedTasks=new Set();
+  const appTasksOn=()=>features.includes('app-tasks-v1');
+  const appScope=()=>historyScope==='site'?null:JSON.stringify([historyScope,historyScope==='project'?project?.id||'':'']);
+  function loadAppTasks(more=false){
+    clearTimeout(appTasksTimer);
+    const scope=appScope();
+    if(!appTasksOn()||!scope||$('history-view').hidden)return;
+    if(more&&(appTasks.state!=='ready'||!appTasks.cursor))return;
+    const key=appTasks.key+1,cursor=more?appTasks.cursor:null;
+    appTasks={state:'loading',key,scope,cursor,error:'',items:more||appTasks.scope===scope?appTasks.items:[],more};
+    if(!send({type:'appTasks',key,scope:historyScope==='project'?'project':'recent',project:historyScope==='project'?project?.id||'':'',query:historyQuery,...(cursor?{cursor}:{})}))
+      appTasks={...appTasks,state:'failed',error:'CINDY_DISCONNECTED'};
+    paintHistory();
+  }
+  function receiveAppTasks(m){
+    if(m.key!==appTasks.key)return;
+    const {more}=appTasks;
+    if(!m.ok)appTasks={...appTasks,state:'failed',error:m.error||'APP_HISTORY_UNAVAILABLE'};
+    else{
+      const items=new Map((more?appTasks.items:[]).map(item=>[item.id,item]));
+      for(const item of m.items||[])items.set(item.id,item);
+      appTasks={...appTasks,state:'ready',items:[...items.values()],cursor:m.cursor||null};
+    }
+    paintHistory();
+  }
+  function withAppTasks(own,q){
+    const scope=appScope();
+    if(!appTasksOn()||!scope||appTasks.scope!==scope)return own;
+    const shown=new Set(historyItems.map(item=>item.task).filter(Boolean)),updated=new Map(appTasks.items.map(item=>[item.id,item.updated]));
+    const known=own.map(item=>item.task&&updated.has(item.task)?{...item,updated:Math.max(item.updated,updated.get(item.task))}:item);
+    const more=appTasks.items.filter(item=>!shown.has(item.id)&&!deletedTasks.has(item.id)&&(!q||appTasks.state!=='loading'||item.title.toLowerCase().includes(q)))
+      .map(item=>({...item,app:true,chatTitle:item.title,site:item.projectName||copy.noProject}));
+    return [...known,...more].sort((a,b)=>b.updated-a.updated);
+  }
+  function appTasksFooter(){
+    if(!appTasksOn()||!appScope())return null;
+    if(appTasks.state==='loading')return el('p','history-more-state',copy.historyLoading);
+    const failed=appTasks.state==='failed';
+    if(!failed&&!appTasks.cursor)return null;
+    const box=el('div','history-more'),button=el('button','waiting-action',failed?copy.historyRetry:copy.historyMore);
+    button.type='button';button.onclick=()=>loadAppTasks(!failed);
+    if(failed){const said=el('span','history-more-error',U.error(appTasks.error,locale));said.setAttribute('role','status');box.append(said);}
+    box.append(button);return box;
+  }
   const currentHost=()=>{try{return pageable(tab)?new URL(tab.url).hostname.replace(/^www\./,''):'';}catch{return '';}};
   function paintHistory(items=historyItems){
     historyItems=items;
@@ -2130,43 +2193,52 @@
       view.replaceChildren();
       const head=el('div','settings-head'),back=iconButton('icon-button','back',copy.back,17);back.onclick=hideHistory;head.append(back,el('h2',undefined,copy.history));
       const search=el('input','history-search');search.type='search';search.placeholder=copy.searchChats;search.setAttribute('aria-label',copy.searchChats);search.value=historyQuery;
-      search.oninput=()=>{historyQuery=search.value;paintHistory();};
-      search.onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229&&search.value){e.preventDefault();e.stopPropagation();search.value='';historyQuery='';paintHistory();}};
+      search.oninput=()=>{historyQuery=search.value;paintHistory();if(appTasksOn()){clearTimeout(appTasksTimer);appTasksTimer=setTimeout(()=>loadAppTasks(),300);}};
+      search.onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229&&search.value){e.preventDefault();e.stopPropagation();search.value='';historyQuery='';paintHistory();loadAppTasks();}};
       const scopeBar=el('div','history-scope');scopeBar.setAttribute('role','tablist');
-      for(const [val,label] of [['all',copy.historyAll],['site',copy.historyThisSite]]){
+      for(const [val,label] of appTasksOn()?[['all',copy.historyRecent],['project',copy.historyProject],['site',copy.historyThisSite]]:[['all',copy.historyAll],['site',copy.historyThisSite]]){
         const b=el('button','history-scope-tab',label);b.type='button';b.dataset.scope=val;b.setAttribute('role','tab');
-        b.onclick=()=>{if(historyScope===val)return;historyScope=val;paintHistory();};
+        b.onclick=()=>{if(historyScope===val)return;historyScope=val;paintHistory();loadAppTasks();};
         scopeBar.append(b);
       }
       body=el('div','history-body');view.append(head,search,scopeBar,body);
-      if(items.length)search.focus();else back.focus();
+      if(items.length||appTasksOn())search.focus();else back.focus();
     }
     const scopeBar=view.querySelector(':scope > .history-scope');
     if(scopeBar){
-      scopeBar.hidden=!items.length||!site;
+      scopeBar.hidden=!appTasksOn()&&(!items.length||!site);
       for(const b of scopeBar.children){
         const on=b.dataset.scope===historyScope;
         b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));
-        if(b.dataset.scope==='site')b.textContent=site?copy.historyThisSite+' · '+site:copy.historyThisSite;
+        if(b.dataset.scope==='project'){b.textContent=project?copy.historyProject+' · '+project.label:copy.noProject;b.title=project?.id||'';}
+        if(b.dataset.scope==='site'){b.hidden=!site;b.textContent=site&&!appTasksOn()?copy.historyThisSite+' · '+site:copy.historyThisSite;b.title=site;}
       }
     }
     body.replaceChildren();
     paintUndo(view);
-    if(!items.length){view.querySelector('.history-search').hidden=true;body.append(el('p','history-empty',copy.historyEmpty));return;}
+    if(!items.length&&!appTasksOn()){view.querySelector('.history-search').hidden=true;body.append(el('p','history-empty',copy.historyEmpty));return;}
     view.querySelector('.history-search').hidden=false;
+    if(historyScope==='project')items=items.filter(item=>(item.project||'')===(project?.id||''));
     if(historyScope==='site'&&site)items=items.filter(item=>(item.site||'').toLowerCase()===site.toLowerCase());
     const q=historyQuery.trim().toLowerCase();
     const askedIn=item=>(Array.isArray(item.asked)&&item.asked.length?item.asked:[item.preview]).filter(v=>typeof v==='string'&&v);
     const matches=value=>typeof value==='string'&&value.toLowerCase().includes(q);
     const named=item=>(q&&[item.chatTitle,item.preview,...askedIn(item)].find(matches))||item.chatTitle||item.preview||askedIn(item)[0]||item.title;
     if(q)items=items.filter(item=>[item.title,item.chatTitle,item.preview,item.site,...askedIn(item)].some(matches));
-    if(!items.length){body.append(el('p','history-empty',!q&&historyScope==='site'?copy.historyNoSiteMatch.replace('{{site}}',site):copy.noChatMatch));return;}
+    items=withAppTasks(items,q);
+    const footer=appTasksFooter();
+    if(!items.length){
+      if(footer){body.append(footer);return;}
+      body.append(el('p','history-empty',q?copy.noChatMatch:historyScope==='site'?copy.historyNoSiteMatch.replace('{{site}}',site):
+        historyScope==='project'?copy.historyProjectEmpty.replace('{{project}}',()=>project?.label||copy.noProject):appTasksOn()?copy.historyEmpty:copy.noChatMatch));
+      return;
+    }
     const list=el('div','history-list');
     const startOfToday=new Date().setHours(0,0,0,0),dayOf=at=>at>=startOfToday?copy.today:at>=startOfToday-864e5?copy.yesterday:copy.earlier;
     let group='';
     for(const item of items){
       const day=dayOf(item.updated);if(day!==group){group=day;list.append(el('div','history-day',day));}
-      const row=el('div','history-row'+(item.id===chat?.id?' current':'')+(item.running?' running':''));
+      const row=el('div','history-row'+(item.app?' from-app':'')+(item.id===chat?.id||item.app&&item.id===chat?.syncTask?' current':'')+(item.running?' running':''));
       const open=el('button','history-open');open.type='button';
       const meta=[item.count===0?copy.draftLabel:'',item.site,relative(item.updated)].filter(Boolean).join(' · ');
       open.title=item.title||'';
@@ -2177,11 +2249,15 @@
         if(meta)metaEl.append(el('span','history-meta-text',meta));
       }else metaEl.textContent=meta;
       open.append(el('span','history-title',named(item)),metaEl);
+      if(item.app){
+        open.onclick=()=>{flushDraft();if(tab)send({type:'openApp',taskId:item.id,title:item.title,...(item.project?{project:{id:item.project,label:item.projectName}}:{}),tab:tabInfo(tab)});hideHistory();};
+        row.append(open);list.append(row);continue;
+      }
       open.onclick=()=>{flushDraft();if(tab)send({type:'open',chatId:item.id,tab:tabInfo(tab)});hideHistory();};
       const del=iconButton('icon-button history-delete','trash',copy.deleteChat,15);del.onclick=()=>{send({type:'delete',chatId:item.id});offerUndo(item);};
       row.append(open,del);list.append(row);
     }
-    body.append(list);
+    body.append(list);if(footer)body.append(footer);
   }
   // The chat just deleted can be brought back for a few seconds from the top of the list.
   // One live region above the list says what was deleted, so a repaint or a search does not re-announce it.
@@ -2191,7 +2267,7 @@
     if(!bar){
       bar=el('div','history-undo');bar.setAttribute('role','status');
       const back=el('button','history-undo-button',copy.undo);back.type='button';
-      back.onclick=()=>{if(!undoable)return;const id=undoable.id;dropUndo();send({type:'undelete',chatId:id});view.querySelector('.history-search')?.focus();};
+      back.onclick=()=>{if(!undoable)return;const {id,task}=undoable;deletedTasks.delete(task);dropUndo();send({type:'undelete',chatId:id});view.querySelector('.history-search')?.focus();};
       bar.append(el('span','history-undo-text'),back);view.querySelector(':scope > .history-body')?.before(bar);
     }
     bar.hidden=!undoable;bar.querySelector('.history-undo-text').textContent=undoable?copy.deletedChat.replace('{{title}}',()=>undoable.title):'';
@@ -2199,7 +2275,7 @@
   }
   function dropUndo(){clearTimeout(undoTimer);if(!undoable)return;undoable=null;if(!$('history-view').hidden)paintUndo();}
   function offerUndo(item){
-    clearTimeout(undoTimer);undoable={id:item.id,title:Array.from(String(item.preview||item.title||'')).slice(0,40).join('')};
+    clearTimeout(undoTimer);if(item.task)deletedTasks.add(item.task);undoable={id:item.id,task:item.task,title:Array.from(String(item.preview||item.title||'')).slice(0,40).join('')};
     undoTimer=setTimeout(dropUndo,8000);paintUndo().querySelector('.history-undo-button').focus();
   }
   function setPane(name,open){
@@ -2215,7 +2291,7 @@
   }
   function showHistory(){
     flushDraft();menu.close();picker.close();hideSettings();
-    historyQuery='';historyScope='all';$('history-view').replaceChildren();setPane('history',true);
+    historyQuery='';historyScope='all';$('history-view').replaceChildren();setPane('history',true);loadAppTasks();
   }
   function hideHistory(){if(!$('history-view').hidden)setPane('history',false);}
   $('history').onclick=()=>$('history-view').hidden?showHistory():hideHistory();
@@ -2288,7 +2364,7 @@
   }
   function paintModelWarning(){
     paintSession();
-    const missing=ready&&unavailableModel();
+    const missing=ready&&!chat?.appTask&&unavailableModel();
     modelWarning.hidden=!missing;
     if(missing){
       modelHint.textContent=copy.missingRoute;
@@ -2298,6 +2374,7 @@
     controls();
   }
   function guardModel(){
+    if(chat?.appTask)return true;
     if(!unavailableModel()&&!modelLoading())return true;
     paintModelWarning();
     if(modelWarning.hidden)setStatus(copy.modelNotReady,true);
@@ -2330,6 +2407,7 @@
   }
   function deferForModel(run){
     if(delayedSend)return true;
+    if(chat?.appTask)return false;
     if(!modelLoading())return !guardModel();
     const intent={context:sendContext(),selection,status:copy.preparingModel};delayedSend=intent;
     setStatus(copy.preparingModel);controls();

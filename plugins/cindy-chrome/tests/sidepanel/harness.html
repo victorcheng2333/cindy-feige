@@ -5,7 +5,7 @@
 <script src="../../plugin/extension/network-guard.js"></script><script src="../../plugin/extension/learning-core.js"></script><script src="../../plugin/extension/vendor/chat-quotes.js"></script><script src="../../plugin/extension/page-reader.js"></script><script src="../../plugin/extension/chat-service.js"></script>
 <script>
 'use strict';
-let projectsOn=false,manyProjects=false,offline=false,externalFull=null;
+let appOn=false,projectsOn=false,manyProjects=false,offline=false,externalFull=null;
 const tabs={1:{id:1,url:'https://a.example/page',title:'Page A',favIconUrl:'',active:true,windowId:1},2:{id:2,url:'https://b.example/page',title:'Page B',active:false,windowId:1},3:{id:3,url:'chrome://newtab/',title:'New Tab',active:false,windowId:1}};
 const listeners={activated:[],updated:[],message:[]};
 const sessionStore={},localStore={},log=[],requests=[],opened=[],captures=[],answers=[],syncs=[],states=[],scopes=[];let syncReply={ok:true,turns:[],cursor:null},stateEnded=true,stateHangs=false,noStateFeature=false,scopeReply={ok:true,applied:true};let answerReply={ok:true,answered:true},answerWait=0;let captureFails=false,captureDelay=0;const shrinks=[],mediaAsked=[],callsAsked=[];
@@ -13,6 +13,15 @@ const pick=(store,keys)=>{const out={};for(const k of [].concat(keys??Object.key
 const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(store,structuredClone(v));},remove:async k=>{for(const x of [].concat(k))delete store[x];}});
 let answerDelay=1500,oneImage=false,cancelFails=false,oldQuotes=false;
 const live=new Map();
+const appSends=[],appLists=[];let appFails=null,appTurns=[{id:'aq1',question:'梳理发布计划',answer:'已经整理成三步。',at:Date.now()-7200000,answeredAt:Date.now()-7100000}];
+function appReply(op,asked){
+  if(op!=='app-list')return {ok:true,turns:appTurns,cursor:null,busy:appTurns.at(-1).running===true,chatTitle:'发布计划'};
+  appLists.push(asked);
+  if(appFails)return {ok:false,error:appFails};
+  if(asked.cursor)return {ok:true,items:[{id:'app-3',title:'更早的任务',updated:Date.now()-9e8}],cursor:null};
+  const items=[{id:'app-1',title:'发布计划',updated:Date.now()-60000,project:'/work/alpha',projectName:'alpha'},{id:'app-2',title:'随便聊聊',updated:Date.now()-120000}];
+  return {ok:true,items:items.filter(i=>(asked.scope!=='project'||(i.project||'')===asked.project)&&(!asked.query||i.title.includes(asked.query))),cursor:asked.scope==='recent'&&!asked.query?'next':null};
+}
 // The background's chat service, with a fake Cindy behind it.
 const transcripts={},pdfTexts={},pdfBudgets=[];
 const service=CindyChatService.create({
@@ -21,7 +30,7 @@ const service=CindyChatService.create({
     tabs:{get:async id=>{if(!tabs[id])throw Error('No tab');return {...tabs[id]};}},
     scripting:{executeScript:async({target})=>[{frameId:0,documentId:'doc'+target.tabId,result:{text:tabs[target.tabId].empty||tabs[target.tabId].pdf?'':'Readable text of '+tabs[target.tabId].title,source:{url:tabs[target.tabId].url,title:tabs[target.tabId].title},truncated:false,...(tabs[target.tabId].pdf?{pdf:true}:{})}}]},
   },
-  config:async()=>offline?Promise.reject(Error('NATIVE_HOST_UNAVAILABLE')):({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-recap-v1','webpage-chat-settings-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[])]}),
+  config:async()=>offline?Promise.reject(Error('NATIVE_HOST_UNAVAILABLE')):({ok:true,locale:'zh-CN',userBubble:'sage',features:['webpage-chat-v1','webpage-chat-recap-v1','webpage-chat-settings-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1',...(oldQuotes?[]:['webpage-chat-quotes-v1']),...(noStateFeature?[]:['webpage-chat-state-v1']),'webpage-chat-scope-v1',...(oneImage?[]:['webpage-chat-images-v1','learning-images-v1']),...(projectsOn?['webpage-chat-projects-v1']:[]),...(appOn?['app-tasks-v1']:[])]}),
   transcript:async tabId=>transcripts[tabId]||null,
   pdfText:async(url,budget)=>{pdfBudgets.push(budget);return pdfTexts[url]||null;},
   shrink:async(base64,max)=>{shrinks.push(max);return '/9j/'+'S'.repeat(Math.floor((max-4)/4)*4);},
@@ -31,6 +40,8 @@ const service=CindyChatService.create({
   request:(message,id)=>{
     const r=message.request;
     // Reading a chat back from Cindy happens on its own while the panel is open; it is kept apart.
+    if(r.op==='task'&&r.text.startsWith('app-'))return Promise.resolve(appReply(r.text,JSON.parse(r.context)));
+    if(r.op==='conversation'&&JSON.parse(r.context||'{}').appTask){appSends.push(message);return Promise.resolve({ok:true,accepted:true,task:JSON.parse(r.context).appTask});}
     if(r.op==='task'&&r.text==='settings'){
       const {boundTask,change}=JSON.parse(r.context);
       const current=service._chats.get(message.chatId).settings;
@@ -1592,6 +1603,45 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     check('the visible tail slides without replacing the selected step',middle.isConnected&&middle.getAttribute('aria-expanded')==='true'&&d().activeElement===middle&&middle===d().querySelector('.assistant-live .work-tail .work-step'));
     const userShot=d().querySelector('.turn.user .user-shot');
     if(userShot){userShot.click();await wait(30);check('clicking a sent picture opens the lightbox preview',!!d().querySelector('dialog.md-lightbox[open]'));d().querySelector('dialog.md-lightbox .md-lightbox-close')?.click();await wait(20);}
+    unmount(f);appOn=projectsOn=true;tabs[1].url='https://a.example/apptasks';tabs[1].title='Release notes';
+    {
+      const g=await mount(),gd=()=>g.contentDocument,g$=id=>gd().getElementById(id);
+      const rowOf=name=>[...gd().querySelectorAll('.history-row')].find(r=>r.querySelector('.history-title').textContent===name);
+      const scopeTab=name=>gd().querySelector('.history-scope-tab[data-scope="'+name+'"]');
+      g$('history').click();await until(()=>rowOf('发布计划'));
+      check('recent history mixes Cindy tasks with side panel chats, newest first',!!rowOf('随便聊聊')&&gd().querySelectorAll('.history-row:not(.from-app)').length>=1&&gd().querySelectorAll('.history-scope-tab').length===3);
+      check('a Cindy task names its project and offers no delete',rowOf('发布计划').textContent.includes('alpha')&&!rowOf('发布计划').querySelector('.history-delete'));
+      gd().querySelector('.history-more button').click();await until(()=>rowOf('更早的任务'));
+      check('older Cindy tasks load on demand and keep the earlier ones',!!rowOf('发布计划')&&!gd().querySelector('.history-more'));
+      scopeTab('project').click();await until(()=>rowOf('随便聊聊')&&!rowOf('发布计划'));
+      check('without a project the project view lists the Chats area',appLists.at(-1).scope==='project'&&!appLists.at(-1).project,JSON.stringify(appLists.at(-1)));
+      scopeTab('all').click();await until(()=>rowOf('发布计划'));
+      const box=gd().querySelector('.history-search');box.value='发布';box.dispatchEvent(new Event('input'));
+      await until(()=>appLists.at(-1).query==='发布');await wait(40);
+      check('search also asks Cindy',!!rowOf('发布计划')&&!rowOf('随便聊聊'));
+      rowOf('发布计划').querySelector('.history-open').click();
+      await until(()=>gd().getElementById('messages').textContent.includes('已经整理成三步'));
+      check('opening a Cindy task shows its questions and answers',gd().getElementById('messages').textContent.includes('梳理发布计划')&&g$('history-view').hidden);
+      check('a Cindy task keeps its own model and permissions, and says so',g$('model').hidden&&g$('act').hidden&&!g$('task-keeps').hidden&&g$('task-keeps').textContent==='沿用原任务的模型和权限');
+      check('a Cindy task offers no edit or regenerate',!gd().querySelector('#messages .turn-action'));
+      check('its project stays visible but cannot be moved from here',!g$('project').hidden&&g$('project').disabled&&g$('project').textContent.includes('alpha'),g$('project').textContent);
+      await type(g,'和这个网页对比一下');g$('composer').requestSubmit();await until(()=>appSends.length===1);await wait(60);
+      const said=JSON.parse(appSends[0].request.context);
+      check('continuing sends the question and the page to that same task',said.appTask==='app-1'&&appSends[0].request.text.includes('Release notes')&&!appSends[0].request.route&&!g$('question').value,JSON.stringify(said));
+      check('a delivered question says so until Cindy shows it',gd().getElementById('messages').textContent.includes('已送达 Cindy'));
+      appTurns=[...appTurns,{id:'aq2',question:'和这个网页对比一下',answer:'两边一致。',at:Date.now(),answeredAt:Date.now()+1}];
+      await until(()=>gd().getElementById('messages').textContent.includes('两边一致'),200);
+      check('the answer arrives without repeating the question',gd().querySelectorAll('.turn.user').length===2&&!gd().getElementById('messages').textContent.includes('已送达 Cindy'),String(gd().querySelectorAll('.turn.user').length));
+      g$('history').click();await until(()=>rowOf('发布计划'));
+      check('the open Cindy task is marked in history',rowOf('发布计划').classList.contains('current'));
+      scopeTab('project').click();await until(()=>appLists.at(-1).project==='/work/alpha');await until(()=>rowOf('发布计划')&&!rowOf('随便聊聊'));
+      check('the project view follows the project shown in the panel',scopeTab('project').textContent.includes('alpha'),scopeTab('project').textContent);
+      appFails='APP_HISTORY_NOT_ALLOWED';scopeTab('all').click();await until(()=>gd().querySelector('.history-more-error'));
+      check('a missing permission is explained and can be retried, with side panel chats still listed',gd().querySelector('.history-more-error').textContent.includes('允许')&&gd().querySelectorAll('.history-row').length>=1);
+      appFails=null;gd().querySelector('.history-more button').click();await until(()=>rowOf('发布计划'));
+      check('retry brings the Cindy tasks back',!gd().querySelector('.history-more-error'));
+      unmount(g);
+    }
   }catch(e){checks.push('FAIL harness :: '+(e?.stack||e));}
   document.getElementById('result').textContent='DONE\n'+checks.join('\n');
 })();

@@ -35,7 +35,7 @@
   const hostOf=url=>{try{const u=new URL(url);return /^https?:$/.test(u.protocol)?u.hostname.replace(/^www\./,''):'';}catch{return '';}};
   const siteOf=url=>{const host=hostOf(url).toLowerCase(),labels=host.split('.');return labels.length>2&&['m','mobile'].includes(labels[0])?labels.slice(1).join('.'):host;};
   // Other sites the user let one chat work on, beyond the page's own; a plain site name each.
-  const MAX_SITES=8,RUN_KEEP_MS=2*60*60*1000,RESUME_PAUSE_MS=2000;
+  const MAX_SITES=8,RUN_KEEP_MS=2*60*60*1000,RESUME_PAUSE_MS=2000,SENT_CLOCK_SLACK_MS=5000;
   // How a long chat began and what the user asked along the way, kept apart from the messages (which
   // keep only the last MAX_MESSAGES): each request shortened to ASK_MAX, at most ASKS_MAX of them.
   const GOAL_MAX=1000,ASK_MAX=160,ASKS_MAX=100,ASKED_ROOM=1500;
@@ -155,7 +155,7 @@
       await local.set(mode?{cindyAgentMode:next.full?'full':'auto'}:{cindyProject:next.project}).catch(()=>{});
     }
     async function applySettings(chat,change=null,remember=true){
-      if(chat.pending||chat.changing)return false;
+      if(chat.pending||chat.changing||chat.appTask)return false;
       const before=JSON.stringify([chat.settings,chat.syncTask]);
       chat.changing=true;
       chat.checkingSettings=!change;
@@ -219,7 +219,7 @@
       }
     }
     function refreshSettings(chat){
-      if(chat.pending||chat.changing||(!chat.messages.length&&!chat.syncTask))return false;
+      if(chat.appTask||chat.pending||chat.changing||(!chat.messages.length&&!chat.syncTask))return false;
       void applySettings(chat);
       return true;
     }
@@ -239,6 +239,8 @@
     }:null;
     function revive(c,run){
       if(!c||typeof c.id!=='string'||!Array.isArray(c.messages))return null;
+      if(taskIdOf(c.appTask))return appChat({id:c.id,taskId:c.appTask,title:c.chatTitle,project:c.settings?.project,url:str(c.url,8192),pageTitle:str(c.title,500),favicon:str(c.favicon,4000),
+        draft:str(c.draft,QUESTION_MAX),detached:c.detached===true,created:num(c.created),updated:num(c.updated)});
       const messages=c.messages.filter(m=>m&&typeof m.text==='string'&&(m.role==='user'||m.role==='assistant')).slice(-MAX_MESSAGES)
         .map(m=>{const steps=stepsOf(m.steps),timeline=timelineOf(m.timeline);const {steps:_,timeline:_____,shot:__,shots:____,page:___,quote:______,quotes:_______,...rest}=m;const shots=shotsOf(m),quotes=m.role==='user'?quoteTexts(m.quotes,m.quote):[];const page=pageInfo(m.page);return {...rest,...(quotes.length?{quotes}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline:settled(timeline)}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
       let draft=str(c.draft,QUESTION_MAX);
@@ -321,7 +323,7 @@
         }
       })();
     }
-    const kept=chat=>chat.messages.length>0||!!chat.draft.trim();
+    const kept=chat=>chat.appTask?chat.tabId!=null||!!chat.draft.trim():chat.messages.length>0||!!chat.draft.trim();
     const hasComposer=chat=>!!(chat.brief||chat.quotes.length||chat.live||chat.tabs.length||chat.queue.length);
     const saveBindings=()=>session?.set({cindyChatTabs:[...tabChats]}).catch(()=>{});
     function storeSnapshot(data,full){
@@ -357,11 +359,12 @@
       // Previews of the last few pictures in a chat are kept, at most MAX_SHOTS in all; older ones go,
       // so history stays small.
       const keepShots=c=>{const keep=new Set();let n=0;for(const m of [...c.messages].reverse()){if(!m.shots?.length)continue;if(n+m.shots.length>MAX_SHOTS)break;n+=m.shots.length;keep.add(m);}return keep;};
-      const saved=list.map(c=>({id:c.id,...savedSettings(c),url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,...(c.chatTitle?{chatTitle:c.chatTitle}:{}),syncCursor:c.syncCursor||null,...(c.syncTask?{syncTask:c.syncTask}:{})}:{}),
+      const saved=list.map(c=>c.appTask?{id:c.id,appTask:c.appTask,settings:c.settings,chatTitle:c.chatTitle,url:c.url,title:c.title,favicon:c.favicon,detached:c.detached,created:c.created,updated:c.updated,messages:[],
+        draft:c.pending&&!c.pending.sent?[c.pending.question,c.draft].filter(Boolean).join('\n').slice(0,QUESTION_MAX):c.draft}:({id:c.id,...savedSettings(c),url:c.url,title:c.title,site:c.site,favicon:c.favicon,draft:c.draft,detached:c.detached,created:c.created,updated:c.updated,...(c.sites?.length?{sites:c.sites}:{}),...(c.goal?{goal:c.goal}:{}),...(c.asks?.length?{asks:c.asks}:{}),...(c.inCindy?{inCindy:true,...(c.chatTitle?{chatTitle:c.chatTitle}:{}),syncCursor:c.syncCursor||null,...(c.syncTask?{syncTask:c.syncTask}:{})}:{}),
         messages:((shots,timed)=>c.messages.slice(-MAX_MESSAGES).map(m=>({role:m.role,text:m.text.slice(0,MAX_TEXT),...(m.model?{model:m.model}:{}),...(m.quotes?.length?{quotes:m.quotes}:{}),...(m.tabs?{tabs:m.tabs}:{}),...(m.source?{source:m.source}:{}),...(m.page?{page:m.page}:{}),...(m.quoteOnly?{quoteOnly:true}:{}),...(m.transcript?{transcript:true}:{}),...(m.limited==='review'||m.limited==='ask'?{limited:m.limited,...(m.unasked&&m.limited==='ask'?{unasked:m.unasked}:{})}:{}),...(m.stopped?{stopped:true}:{}),...(m.requestId?{requestId:m.requestId}:{}),...(m.truncated?{truncated:true}:{}),...(typeof m.failed==='string'?{failed:m.failed.slice(0,80)}:{}),...(m.widen?{widen:m.widen}:{}),...(m.cindyId?{cindyId:m.cindyId,inCindy:true,...(m.running?{running:true}:{}),...(m.waiting?{waiting:true}:{})}:{}),...(m.at?{at:m.at}:{}),...(m.timeline?.length&&timed.has(m)?{timeline:m.timeline}:plainSteps(m).length?{steps:plainSteps(m)}:{}),...(m.worked?{worked:m.worked}:{}),...(m.shots?.length&&shots.has(m)?{shots:m.shots}:{})})))(keepShots(c),new Set(c.messages.filter(m=>m.timeline?.length).slice(-KEEP_TIMELINES)))}));
       const composer=[...chats.values()].filter(c=>keep.has(c.id)||c.tabId!=null).filter(hasComposer)
         .map(c=>[c.id,{settings:c.settings,...(c.brief?{brief:true}:{}),quotes:c.quotes.map(q=>q.text),...(c.live?{live:c.live}:{}),tabs:c.tabs,queue:c.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.tabs?.length?{tabs:q.tabs}:{}),...(q.route?{route:q.route}:{}),...(q.modelName?{modelName:q.modelName}:{}),...(q.page?{page:q.page}:{}),...(q.shots?.length||q.lostImages?{lostImages:(q.shots?.length||0)+(q.lostImages||0)}:{})})),url:c.url,title:c.title,favicon:c.favicon,created:c.created}]);
-      const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started,...(typeof c.pending.full==='boolean'?{full:c.pending.full}:{})}]));
+      const running=Object.fromEntries([...chats.values()].filter(c=>c.pending?.sent&&!c.pending.stopping&&!c.appTask).map(c=>[c.id,{id:c.pending.id,model:c.pending.model,started:c.pending.started,...(typeof c.pending.full==='boolean'?{full:c.pending.full}:{})}]));
       // What is being asked and typed is kept where a reload or update of the extension leaves it; which
       // tab shows which chat is not, since tab numbers start again with the browser.
       drafts.clear();savedChats.clear();
@@ -411,7 +414,7 @@
     // The last answer stopped at a site this chat may not use yet: the user is offered to allow it.
     const widenOf=chat=>{
       const last=chat.messages.at(-1);
-      if(chat.pending||last?.role!=='assistant'||last.widen)return null;
+      if(chat.appTask||chat.pending||last?.role!=='assistant'||last.widen)return null;
       const own=siteOf(chat.url),allowed=chat.sites||[];
       return [...(last.timeline||[])].reverse().find(i=>i.type==='step'&&i.error==='PAGE_OUT_OF_SCOPE'&&i.site&&i.site!==own&&!allowed.includes(i.site))?.site||null;
     };
@@ -430,15 +433,15 @@
         tabs:turn.tabs.length,
       };
     }
-    const view=chat=>chat&&{id:chat.id,chatTitle:chat.chatTitle||'',usage:chat.usage||null,quota:chat.quota||null,editAvailability:editAvailability(chat),...savedSettings(chat),taskModel:selectedModel(chat),changing:!!chat.changing,...(chat.confirmingMode?{confirmingMode:true}:{}),...(chat.checkingSettings?{checkingSettings:true}:{}),...(chat.inCindy?{inCindy:true}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,favicon:chat.favicon,messages:chat.messages,draft:chat.draft,brief:!!chat.brief,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
+    const view=chat=>chat&&{id:chat.id,chatTitle:chat.chatTitle||'',usage:chat.usage||null,quota:chat.quota||null,editAvailability:editAvailability(chat),...savedSettings(chat),taskModel:selectedModel(chat),changing:!!chat.changing,...(chat.confirmingMode?{confirmingMode:true}:{}),...(chat.checkingSettings?{checkingSettings:true}:{}),...(chat.inCindy?{inCindy:true}:{}),...(chat.appTask?{appTask:chat.appTask,...(chat.appLoading?{appLoading:true}:{})}:{}),...(chat.syncTask?{syncTask:chat.syncTask}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,favicon:chat.favicon,messages:chat.messages,draft:chat.draft,brief:!!chat.brief,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
       pending:chat.pending&&{id:chat.pending.id,opened:chat.pending.opened||0,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
-      canContinue:chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
+      canContinue:!!chat.appTask||chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
     const trashed=new Map();
     const allowances=new Map();
     function history(){
-      return [...chats.values()].filter(kept).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
-        .map(c=>({id:c.id,title:c.title||c.site||c.url,chatTitle:c.chatTitle,site:c.site,updated:c.updated,count:c.messages.length,preview:globalThis.CindyLearning.chatPreview(c.messages.find(m=>m.role==='user'))||str(c.title||c.site,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
+      return [...chats.values()].filter(c=>!c.appTask&&kept(c)).sort((a,b)=>b.updated-a.updated).slice(0,MAX_CHATS)
+        .map(c=>({id:c.id,...(c.syncTask?{task:c.syncTask}:{}),...(c.settings?.project?{project:c.settings.project.id}:{}),title:c.title||c.site||c.url,chatTitle:c.chatTitle,site:c.site,updated:c.updated,count:c.messages.length,preview:globalThis.CindyLearning.chatPreview(c.messages.find(m=>m.role==='user'))||str(c.title||c.site,120),asked:c.messages.filter(m=>m.role==='user').slice(-12).map(m=>str(m.text,160)),running:!!c.pending}));
     }
     function historyChanged(){
       let items;
@@ -508,7 +511,7 @@
         chat.live=null;
         if(!chat.messages.length&&!chat.pending){chat.url=str(tab.url,8192);chat.title=str(tab.title,500);chat.site=hostOf(chat.url);chat.shots=chat.shots.filter(uploaded);}
         // A chat whose answer is still being written follows its tab, as when its agent opens a link.
-        else if(chat.pending){chat.url=str(tab.url,8192);chat.title=str(tab.title,500)||chat.title;chat.site=hostOf(chat.url);chat.shots=chat.shots.filter(uploaded);}
+        else if(chat.pending||chat.appTask){chat.url=str(tab.url,8192);chat.title=str(tab.title,500)||chat.title;chat.site=hostOf(chat.url);chat.shots=chat.shots.filter(uploaded);}
         // Like the app's side panels, a conversation goes on when its tab moves to another page of the same
         // site, as long as it was used in the last half hour; the next question carries the new page. Another
         // site starts a new chat, so its page never shares an agent task with what was read before. A quote
@@ -528,8 +531,36 @@
       if(!chat.goal&&!chat.messages.some(m=>m.role==='user'))chat.goal=question.slice(0,GOAL_MAX);
       chat.asks=[...asksOf(chat.asks),{text:question.slice(0,ASK_MAX),at:now()}].slice(-ASKS_MAX);
     }
+    const taskIdOf=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)?v:null;
+    function appChat({id=uuid(),taskId,title='',project=null,url='',pageTitle='',favicon='',draft='',detached=false,created=now(),updated=now()}){
+      return {id,appTask:taskId,appLoading:true,inCindy:true,syncTask:taskId,syncCursor:null,chatTitle:str(title,200),settings:{project:projectOf(project),full:false},
+        tabId:null,url,title:pageTitle,site:hostOf(url),favicon,messages:[],draft,detached,quotes:[],live:null,tabs:[],queue:[],shots:[],notice:null,pending:null,restore:null,created,updated};
+    }
+    const appRequest=(text,context,chatId=uuid())=>request({request:{op:'task',id:uuid(),text,context:JSON.stringify(context),source:{url:'',title:''}},chatId,app:true},uuid());
+    async function listAppTasks(client,m){
+      const reply=data=>post(client,{type:'appTasks',key:m.key,...data});
+      try{
+        const r=await appRequest('app-list',{scope:m.scope==='project'?'project':'recent',...(typeof m.project==='string'?{project:m.project}:{}),
+          ...(typeof m.query==='string'&&m.query.trim()?{query:m.query.trim().slice(0,200)}:{}),...(typeof m.cursor==='string'?{cursor:m.cursor}:{})});
+        if(!r?.ok||!Array.isArray(r.items))throw Error(r?.error||'APP_HISTORY_UNAVAILABLE');
+        reply({ok:true,items:r.items.filter(item=>taskIdOf(item?.id)).map(item=>({id:item.id,title:str(item.title,200),updated:num(item.updated),
+          ...(projectOf({id:item.project})?{project:item.project,projectName:str(item.projectName,200)}:{})})),cursor:typeof r.cursor==='string'?r.cursor:null});
+      }catch(error){reply({ok:false,error:error?.message||'APP_HISTORY_UNAVAILABLE'});}
+    }
+    const NOT_DELIVERED=/^(UPDATE_CINDY|UPDATE_CINDY_CHROME|INVALID_INPUT|TARGET_UNAVAILABLE|TARGET_NOT_FOUND|TARGET_READ_ONLY|DELIVERY_REJECTED|PERMISSION_DENIED|RATE_LIMITED|SOURCE_EXPIRED|PAYLOAD_TOO_LARGE|NOT_READY|HOST_NOT_READY|INVALID_PARAMS|UNSUPPORTED_CAPABILITY|NATIVE_HOST_UNAVAILABLE|PAGE_CHANGED)$/;
+    async function sendToApp(chat,id,message){
+      const result=await request(message,id).catch(error=>({ok:false,error:error?.message}));
+      if(chat.pending?.id!==id)return;
+      const asked=chat.messages.at(-1);
+      if(result?.ok&&result.accepted===true){asked.inCindy=true;asked.appSent=true;return;}
+      const code=result?.error||'DELIVERY_UNCERTAIN';
+      if(NOT_DELIVERED.test(code)){chat.pending.sent=false;throw Error(code);}
+      asked.inCindy=true;asked.appSent=true;
+      chat.notice={error:'DELIVERY_UNCERTAIN'};
+    }
     function contextFor(chat,quoted,{page,regenerate,revised,tabs,mark,matchTaskModel,pictures=[],tabId,full=false,project='',cut=false,unseen=0,resumeOf='',recapFor,continueReading,sites=[]}){
       const ctx={v:2,...(chat.syncTask?{boundTask:chat.syncTask}:{}),...(matchTaskModel?{matchTaskModel:true}:{}),...(project?{project}:{}),...(sites.length?{sites}:{}),...(page?{}:{page:false}),...(resumeOf?{resume:resumeOf.slice(0,1500)}:{}),...(page&&cut?{cut:true}:{}),...(page&&unseen>0?{unseen:Math.min(unseen,50)}:{}),...(Number.isInteger(tabId)?{tab:{id:tabId}}:{}),...(full?{full:true}:{}),...(pictures.length===1&&uploaded(pictures[0])?{image:'upload'}:{}),...(pictures.length>1?{images:pictures.map(s=>uploaded(s)?'upload':'shot')}:{}),...(regenerate?{regenerate:true}:{}),...(revised?{revised:true}:{}),...(tabs?{tabs,tabMark:mark}:{}),...quoted};
+      if(chat.appTask)return JSON.stringify({v:2,appTask:chat.appTask,...(page?{}:{page:false}),...(page&&cut?{cut:true}:{}),...(ctx.image?{image:ctx.image}:{}),...(ctx.images?{images:ctx.images}:{}),...(tabs?{tabs,tabMark:mark}:{}),...quoted});
       if(recapFor)return JSON.stringify({...ctx,recapFor});
       if(continueReading)ctx.continueReading=continueReading;
       // How the conversation began (where lasting instructions usually are) goes along whenever the
@@ -695,6 +726,7 @@
     }
     async function ask(m,revision=null,lookup=null){
       const chat=chats.get(m.chatId);if(!chat)return;
+      if(chat.appTask&&(m.regenerate||m.resume||m.approved||m.recapFor!==undefined||revision))return;
       const continuation=!revision&&!lookup&&unfinishedReading(chat,m);
       const recapFor=m.recapFor??continuation?.recapFor;
       if(recapFor!==undefined){
@@ -790,7 +822,8 @@
         if(page?.source?.title&&samePage(page.source.url,chat.url)){const title=str(page.source.title,500),asked=chat.messages.findLast(x=>x.role==='user');if(asked?.page&&samePage(asked.page.url,page.source.url))asked.page.title=title;chat.title=title;}
         const route=m.route&&typeof m.route==='object'?m.route:undefined;
         const {full,project:chosen}=chat.settings;
-        const project=chosen?.id||'';
+        const project=chat.appTask?'':chosen?.id||'';
+        if(chat.appTask&&!cfg.features.includes('app-tasks-v1'))throw Error('UPDATE_CINDY');
         if(project&&!cfg.features.includes('webpage-chat-projects-v1'))throw Error('UPDATE_CINDY');
         if(!live())return;
         chat.pending.full=full;
@@ -806,7 +839,7 @@
         const images=pictures.map(s=>s.base64);
         // Cindy takes no empty text: a page with none goes as "-", which the plugin reads as no text.
         const payload=()=>({op:'conversation',scenario:'webpage-chat',instruction:question,text:head+(page?.text.trim()?page.text:'-'),
-          context:contextFor(chat,quoted,{page:!!page,regenerate,revised,tabs:others.length,mark,matchTaskModel,pictures,tabId:page?.documentId?tab?.id:undefined,full,project,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,recapFor,continueReading:continuation?.continueReading,sites:recapFor?[]:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route?{route}:{}),
+          context:contextFor(chat,quoted,{page:!!page,regenerate,revised,tabs:others.length,mark,matchTaskModel,pictures,tabId:page?.documentId?tab?.id:undefined,full,project,cut:!!page?.truncated,unseen:page?.unseen||0,resumeOf,recapFor,continueReading:continuation?.continueReading,sites:recapFor?[]:chat.sites||[]}),source:page?page.source:{url:'',title:''},...(route&&!chat.appTask?{route}:{}),
           ...(images.length===1?{image:images[0]}:images.length>1?{images}:{})});
         // Cindy takes at most REQUEST_MAX bytes per question. Several pictures are made smaller to fit
         // beside the page text; a single one keeps its size and the page text gives way.
@@ -850,6 +883,11 @@
           publish(chat);
         }
         chat.pending.sent=true;chat.pending.stage='opening-task';persist();stream(chat);
+        if(chat.appTask){
+          chat.notice=page?.truncated?{key:'partial'}:notice;
+          await sendToApp(chat,id,{request:payload(),tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId});
+          return;
+        }
         const reading=progressReader(chat,id);
         const result=await readOn(chat,id,await request({request:payload(),tabId:tab?.id,documentId:page?.documentId,chatId:chat.id,pageless:!page?.documentId,...reading},id),{tabId:tab?.id,...reading});
         if(!live())return;
@@ -892,6 +930,7 @@
           await finishTurn(chat);
           if(['TASK_PERMISSION_EXCEEDED','STALE_REVISION','TASK_MODEL_CHANGED'].includes(chat.notice?.error))refreshSettings(chat);
           if(revision?.failed)revision.retry();
+          if(chat.appTask&&chat.messages.at(-1)?.appSent)void syncFromCindy(chat);
         }
       }
     }
@@ -1002,7 +1041,7 @@
       }
       // A chat that is going away (deleted, its tab closed) does not wait for the answer.
       if(!notice){Promise.resolve(cancel(p.id)).catch(()=>{});settle(true);return;}
-      if(p.stopping)return;
+      if(p.stopping||chat.appTask)return;
       p.stopping=true;publish(chat);stream(chat);
       // Cindy taking the cancel is not yet a stopped run: Cindy is asked until the run has really ended.
       // The whole stop has one deadline, kept by its own timer; each wait uses only what is left of it.
@@ -1040,7 +1079,7 @@
     // and model a while; a chat already answering, or a Cindy that cannot, is left alone.
     const warmed=new Map();
     async function warm(chat,route){
-      if(!chat||chat.pending)return;
+      if(!chat||chat.pending||chat.appTask)return;
       const pick=selectedModel(chat),task=chat.syncTask;
       const cfg=await config().catch(()=>null);
       if(task!==chat.syncTask||pick!==selectedModel(chat)||chats.get(chat.id)!==chat)return;
@@ -1055,6 +1094,7 @@
       if(warmed.get(chat.id)===requestState&&(r?.ok!==true||r.warmed!==true))warmed.delete(chat.id);
     }
     async function continueInCindy(chat){
+      if(chat?.appTask){await openTask(chat.appTask,chat.tabId);return;}
       if(!chat?.messages.some(m=>m.role==='assistant')&&!chat?.pending)throw Error('NO_TASK');
       const r=await request({request:{op:'task',id:uuid(),text:'continue',source:{url:'',title:''}},chatId:chat.id,reveal:true},uuid());
       if(!r?.ok||typeof r.taskId!=='string')throw Error(r?.error||'OPEN_TASK_FAILED');
@@ -1064,13 +1104,20 @@
     }
     // What was asked in Cindy on this chat's task, and the agent's last words on it, join the chat in
     // time order, marked as said in Cindy. A turn read again updates its answer in place.
+    function settleAppRead(chat,r){
+      const failed=!r?.ok||!Array.isArray(r.turns)?r?.error||'APP_HISTORY_UNAVAILABLE':null,before=JSON.stringify([chat.appLoading,chat.notice]);
+      chat.appLoading=false;
+      if(failed)chat.notice={error:failed,appRead:true};
+      else if(chat.notice?.appRead)chat.notice=null;
+      if(JSON.stringify([chat.appLoading,chat.notice])!==before)publish(chat);
+    }
     async function syncFromCindy(chat,refreshUsage=false){
       if(!chat?.inCindy||chat.pending)return;
       if(chat.syncing){
         if(refreshUsage&&!chat.readingUsage)chat.refreshQueued=true;
         return;
       }
-      const status=refreshUsage||chat.usageAt==null||now()-chat.usageAt>=120000;
+      const status=!chat.appTask&&(refreshUsage||chat.usageAt==null||now()-chat.usageAt>=120000);
       const retry=!status&&chat.quotaRetries?.length>0&&now()>=chat.quotaRetries[0];
       chat.syncing=true;
       chat.readingUsage=status;
@@ -1081,7 +1128,9 @@
         const plain=canCheck&&!turn.worked&&!turn.steps?.length&&!turn.timeline?.length&&!turn.truncated&&turn.text&&turn.at>0;
         const context=JSON.stringify({cursor:chat.syncCursor||null,...(owner?{modelTask:owner}:{}),...(status?{status:true}:retry?{quota:true}:{}),
           ...(times?{timing:{task:owner,worked:turn.worked}}:plain?{timing:{task:owner,at:turn.at,length:turn.text.trim().length}}:{})});
-        const r=await request({request:{op:'task',id:uuid(),text:'sync',context,source:{url:'',title:''}},chatId:chat.id,sync:true},uuid());
+        const r=chat.appTask?await appRequest('app-sync',{task:chat.appTask,cursor:chat.syncCursor||null},chat.id).catch(error=>({ok:false,error:error?.message})):
+          await request({request:{op:'task',id:uuid(),text:'sync',context,source:{url:'',title:''}},chatId:chat.id,sync:true},uuid());
+        if(chat.appTask&&chats.get(chat.id)===chat&&!chat.pending)settleAppRead(chat,r);
         const marker=plain&&r?.ok&&r.busy===false&&typeof r.timedMarker==='string'&&r.timedMarker.length===64
           ?await globalThis.CindyLearning.answerMarker(turn.text).catch(()=>null):null;
         if(!r?.ok||!Array.isArray(r.turns)||chat.pending||chat.syncTask!==owner||chat.messages.at(-1)!==turn||chats.get(chat.id)!==chat)return;
@@ -1125,8 +1174,12 @@
           if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string'||!t.question.trim())continue;
           const at=num(t.at)||now(),{text:answer,truncated=false}=answerOf(t.answer),running=t.running===true,waiting=running&&t.waiting===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
           let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
+          const typed=asked?null:splitQuotes(str(t.question,QUESTION_MAX+QUOTE_MAX*MAX_QUOTES));
+          if(!asked&&chat.appTask){
+            asked=chat.messages.find(m=>m.appSent&&m.text===str(typed.text,QUESTION_MAX).trim()&&at>=m.at-SENT_CLOCK_SLACK_MS);
+            if(asked){asked.cindyId=t.id;asked.at=at;delete asked.appSent;changed=true;}
+          }
           if(!asked){
-            const typed=splitQuotes(str(t.question,QUESTION_MAX+QUOTE_MAX*MAX_QUOTES));
             asked={role:'user',text:str(typed.text,QUESTION_MAX),...(typed.quotes.length?{quotes:typed.quotes}:{}),cindyId:t.id,inCindy:true,at};
             noteAsk(chat,asked.text);
             const place=chat.messages.findIndex(m=>(m.at||0)>at);
@@ -1169,6 +1222,10 @@
       if(typeof m.uploadId==='string'&&/^[a-f0-9-]{36}$/.test(m.uploadId))
         post(client,{type:'imageResult',chatId:m.chatId,uploadId:m.uploadId,ok});
     }
+    async function archiveInApp(task){
+      const cfg=await config().catch(()=>null);
+      if(cfg?.features?.includes('app-tasks-v1'))await appRequest('app-archive',{task}).catch(()=>{});
+    }
     async function handle(client,m){
       await load();
       const chat=typeof m?.chatId==='string'?chats.get(m.chatId):null;
@@ -1193,7 +1250,7 @@
           return;
         }
         case 'pickModel':{
-          if(!chat||chat.id!==client.chatId||(!chat.messages.length&&!chat.syncTask))return;
+          if(!chat||chat.appTask||chat.id!==client.chatId||(!chat.messages.length&&!chat.syncTask))return;
           const route=modelRoute(m.route);
           if(!route||JSON.stringify(route)===JSON.stringify(chat.pickedRoute))return;
           chat.pickedRoute=route;
@@ -1202,7 +1259,7 @@
           return;
         }
         case 'changeSettings':{
-          if(!chat||chat.id!==client.chatId||chat.changing)return;
+          if(!chat||chat.appTask||chat.id!==client.chatId||chat.changing)return;
           const change=changeOf(m.change);
           if(m.cancel){chat.nextSettings=null;publish(chat);save();return;}
           if(!change)return;
@@ -1395,7 +1452,7 @@
         }
         case 'edit':{
           // Take the last question back to change it; its answer goes with it.
-          if(!chat||chat.pending)return;
+          if(!chat||chat.pending||chat.appTask)return;
           const last=chat.messages.at(-1),asked=last?.role==='assistant'?chat.messages.at(-2):last;
           if(asked?.role!=='user')return;
           chat.messages.splice(chat.messages.indexOf(asked));
@@ -1412,10 +1469,22 @@
         case 'detach':if(chat){chat.detached=m.detached===true;publish(chat);save();}return;
         case 'dismiss':if(chat){chat.notice=null;}return;
         case 'history':client.history=m.open===true;if(client.history)post(client,{type:'history',items:history()});return;
+        case 'appTasks':return listAppTasks(client,m);
+        case 'openApp':{
+          const taskId=taskIdOf(m.taskId);
+          if(!taskId||!m.tab||!Number.isInteger(m.tab.id))return;
+          let target=[...chats.values()].find(c=>c.syncTask===taskId);
+          if(!target){
+            target=appChat({taskId,title:m.title,project:m.project});
+            chats.set(target.id,target);
+          }
+          return handle(client,{type:'open',chatId:target.id,tab:m.tab});
+        }
         case 'open':{
           if(!chat||!m.tab||!Number.isInteger(m.tab.id))return;
           if(!samePage(chat.url,str(m.tab.url,8192))){chat.shots=chat.shots.filter(uploaded);chat.brief=false;chat.live=null;}
           chat.url=str(m.tab.url,8192);chat.favicon=favicon(m.tab)||chat.favicon;
+          if(chat.appTask){chat.title=str(m.tab.title,500);chat.site=hostOf(chat.url);}
           for(const [tabId,id] of tabChats)if(id===chat.id&&tabId!==m.tab.id)tabChats.delete(tabId);
           bind(m.tab,chat);client.chatId=chat.id;
           if(!refreshSettings(chat)){post(client,{type:'chat',chat:view(chat)});historyChanged();}
@@ -1426,7 +1495,10 @@
           if(!chat)return;
           // A deleted chat can come back for a few seconds, like the app's reversible archive.
           const updated=chat.updated;stop(chat,{notice:false});chats.delete(chat.id);chat.tabId=null;
-          clearTimeout(trashed.get(chat.id)?.timer);trashed.set(chat.id,{chat,updated,timer:setTimeout(()=>trashed.delete(chat.id),UNDO_MS)});
+          clearTimeout(trashed.get(chat.id)?.timer);trashed.set(chat.id,{chat,updated,timer:setTimeout(()=>{
+            trashed.delete(chat.id);
+            if(chat.syncTask&&!chat.appTask)void archiveInApp(chat.syncTask);
+          },UNDO_MS)});
           for(const [tabId,id] of tabChats)if(id===chat.id)tabChats.delete(tabId);
           for(const c of clients)if(c.chatId===chat.id){c.chatId=null;post(c,{type:'chat',chat:null,reset:true});}
           persist();historyChanged();return;
@@ -1495,7 +1567,7 @@
     // two minutes; the page's check spends it on the matching step.
     function needsApproval(tabId,step){
       const chat=waitingOn(tabId);
-      if(!chat||!APPROVABLE.has(step?.kind)||typeof step.token!=='string'||!step.token)return false;
+      if(!chat||chat.appTask||!APPROVABLE.has(step?.kind)||typeof step.token!=='string'||!step.token)return false;
       chat.approval={id:uuid(),kind:step.kind,label:str(step.label,80),site:str(step.site,200),tabId,token:step.token,at:now()};
       publish(chat);
       return true;

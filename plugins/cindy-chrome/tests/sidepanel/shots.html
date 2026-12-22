@@ -95,7 +95,7 @@ if(shotCase==='chat-long'){
   delete question.shots;
   question.text='帮我看看 https://example.org/docs 。'+('请按先后顺序整理修改记录，指出哪些改动会影响现有对话，以及出了问题怎么恢复。').repeat(8);
 }
-if(shotCase.startsWith('chat-')||shotCase==='view-history'){
+if(shotCase.startsWith('chat-')||shotCase.startsWith('view-history')){
   localStore.cindyChats=structuredClone(historyChats);
   if(shotCase.startsWith('chat-')){
     sessionStore.cindyChatTabs=[[1,'chat-main']];
@@ -120,12 +120,21 @@ const service=CindyChatService.create({
   },
   config:async()=>isDisconnected
     ? Promise.reject(Object.assign(Error('NATIVE_HOST_UNAVAILABLE'),{code:'NATIVE_HOST_UNAVAILABLE'}))
-    : ({ok:true,locale,userBubble:'default',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1','webpage-chat-quotes-v1','webpage-chat-state-v1','webpage-chat-scope-v1','webpage-chat-images-v1','learning-images-v1','webpage-chat-projects-v1']}),
+    : ({ok:true,locale,userBubble:'default',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-image-v1','learning-image-v1','webpage-chat-answer-v1','learning-answer-v1','webpage-chat-upload-v1','webpage-chat-sync-v1','webpage-chat-quotes-v1','webpage-chat-state-v1','webpage-chat-scope-v1','webpage-chat-images-v1','learning-images-v1','webpage-chat-projects-v1',...(shotCase==='view-history'?[]:['app-tasks-v1'])]}),
   capture:async tabId=>({base64:'/9j/'+'B'.repeat(200),thumb:sampleJpg,url:tabs[tabId].url}),
   cancel:id=>{live.get(id)?.({ok:false,error:'REQUEST_CANCELLED'});return {ok:true};},
   openTask:async()=>{},
   request:(message,id)=>{
     const r=message.request;
+    if(r.op==='task'&&r.text==='app-list')return Promise.resolve(shotCase==='view-history-error'?{ok:false,error:'APP_HISTORY_NOT_ALLOWED'}:{ok:true,cursor:'more',items:[
+      {id:'app-1',title:'梳理侧栏历史与 Cindy 任务的双向同步',updated:now-240_000,project:'/work/cindy-feige',projectName:'cindy-feige'},
+      {id:'app-2',title:'周末去哪儿徒步',updated:now-5_400_000},
+      {id:'app-3',title:'检查 Host 类型与门禁',updated:now-90_000_000,project:'/work/cindy-feige',projectName:'cindy-feige'},
+    ]});
+    if(r.op==='task'&&r.text==='app-sync')return Promise.resolve({ok:true,cursor:null,busy:false,chatTitle:'梳理侧栏历史与 Cindy 任务的双向同步',turns:[
+      {id:'q1',question:'侧栏现在看不到 Cindy 里的任务，要不要改？',answer:'建议打通，分两种视图：\n\n1. **当前项目**：选了哪个项目就列哪个项目的任务。\n2. **最近**：本机所有任务按时间排列。',at:now-300_000,answeredAt:now-250_000,worked:42000,
+        timeline:[{type:'step',kind:'read',detail:'chat-service.js',label:'读取 chat-service.js',status:'done',ms:400}]}]});
+    if(r.op==='conversation'&&JSON.parse(r.context||'{}').appTask)return Promise.resolve({ok:true,accepted:true,task:'app-1'});
     if(r.op==='task')return Promise.resolve({ok:true,taskId:'task-1',cursor:'c0'});
     if(r.op==='answer')return Promise.resolve({ok:true,answered:true});
     return new Promise(resolve=>{
@@ -293,9 +302,16 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
   }else if(shotCase==='menu-model'){
     doc.getElementById('model').click();
     await wait(300);
-  }else if(shotCase==='view-history'){
+  }else if(shotCase.startsWith('view-history')||shotCase==='view-app-task'){
     doc.getElementById('history').click();
     await wait(250);
+    if(shotCase==='view-app-task'){
+      [...doc.querySelectorAll('.history-row.from-app .history-open')][0].click();
+      await wait(250);
+      const box=doc.getElementById('question');box.value='和这个 PR 的做法对比一下';box.dispatchEvent(new Event('input'));
+      doc.getElementById('composer').requestSubmit();
+      await wait(250);
+    }
   }else if(shotCase==='menu-project'){
   localStore.cindyProject={id:'/Users/chengfei/Documents/github/cindy-feige',label:'cindy-feige'};
 }

@@ -21,6 +21,9 @@ const ALL_CASES = [
   'menu-project',
   'menu-model',
   'view-history',
+  'view-history-app',
+  'view-history-error',
+  'view-app-task',
   'view-settings',
   'compare-work',
 ];

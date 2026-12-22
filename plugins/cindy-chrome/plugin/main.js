@@ -282,7 +282,7 @@ function bundledExtensionVersion(){
   return bundledExtension;
 }
 async function getLearningService() {
-  if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js'),import('/chat-usage.js')]).then(([,module,adapter,usage])=>{
+  if(!learningService)learningService=Promise.all([import('/extension/learning-core.js'),import('/learning-service.js'),import('/translation-task.js'),import('/chat-usage.js'),import('/app-history.js')]).then(([,module,adapter,usage,apps])=>{
     const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
       // An agent at work (searching, running commands) needs longer than a translation; this still ends
       // well inside the time Cindy keeps a side panel request open.
@@ -308,6 +308,7 @@ async function getLearningService() {
     },
     subscriptions:access.subscriptions,
     projects:sidePanelProjects,
+    appHistory:apps.createAppHistory({call:cindy.host?.call?.bind(cindy.host),targets:cindy.targets,archive:cindy.tasks?.archive,locale:()=>hostLocale}),
     extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,
