@@ -24,8 +24,8 @@ it.each(['local', 'device'] as const)('projects the bound account on %s', async 
   const deviceId = source === 'device' ? 'other-computer' : null;
   const deps = ports({ readRoute: async () => ({ ...route, deviceId }) });
   const result = await readSessionQuota('task', deps, () => undefined);
-  expect(result).toMatchObject({ source, status: 'available', windows: [{ usedPercent: 25 }] });
-  expect(JSON.stringify(result)).not.toMatch(/private@example|other-computer|anthropic|sdk/);
+  expect(result).toMatchObject({ source, status: 'available', accountIdentity: 'private@example.invalid', windows: [{ usedPercent: 25 }] });
+  expect(JSON.stringify(result)).not.toMatch(/other-computer|anthropic|sdk/);
   expect(deps[source === 'local' ? 'readRemote' : 'readLocal']).not.toHaveBeenCalled();
 });
 

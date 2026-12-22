@@ -491,8 +491,10 @@
     const unit=source?.unit||source?.currency;
     const balance=Number.isFinite(source?.remaining)&&source.remaining>=0&&typeof unit==='string'&&/^[\w$¥€£]{1,15}$/.test(unit)?
       {remaining:source.remaining,unit,resetsAt:time(source.resetsAt)}:null;
+    const accountRaw=typeof raw.accountIdentity==='string'?raw.accountIdentity:typeof raw.account==='string'?raw.account:'';
+    const account=accountRaw.trim()&&accountRaw.length<=160&&!/[\p{Cc}\p{Cf}]/u.test(accountRaw)?accountRaw.trim():null;
     if(!windows.length&&!balance&&raw.status!=='unlimited')return null;
-    return {status:raw.status,windows:windows.slice(0,4),balance,updatedAt:time(raw.updatedAt)};
+    return {status:raw.status,windows:windows.slice(0,4),balance,updatedAt:time(raw.updatedAt),...(account?{account}:{})};
   }
   function recordedCosts(raw){
     if(!raw||!Array.isArray(raw.actual)||!Array.isArray(raw.estimated))return null;

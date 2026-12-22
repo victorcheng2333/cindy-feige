@@ -2,7 +2,7 @@
 (()=>{
   const id=Number(new URLSearchParams(location.search).get('tab'));
   const ownTab=Number.isSafeInteger(id)&&id>0?id:null;
-  const preferences=chrome.storage.local.get(['sidepanelModel','sidepanelModelMemory','cindyMenuLocale','cindyPrompts','cindyUserBubble']).catch(()=>null);
+  const preferences=chrome.storage.local.get(['sidepanelModel','sidepanelModelMemory','cindyMenuLocale','cindyPrompts','cindyUserBubble','cindyFontSize']).catch(()=>null);
   const key=ownTab&&chrome.storage.session?'cindyReadingPosition:'+ownTab:null;
   const position={key,read:key?chrome.storage.session.get(key).catch(()=>({})):Promise.resolve({})};
   const tabInfo=t=>t&&{id:t.id,url:t.url||'',title:t.title||'',favIconUrl:t.favIconUrl||''};

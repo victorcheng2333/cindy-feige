@@ -2,7 +2,7 @@
 (()=>{
   const zh={
     newChat:'新对话',usage:'对话统计',capacity:'上下文窗口',close:'关闭',
-    quota:'账号额度',leftLabel:'剩余',reset:'后重置',stale:'上次记录',unlimited:'不限额',task:'本任务',updated:'记录于',expired:'等待刷新',
+    quota:'账号额度',account:'订阅账号',source:'来源',leftLabel:'剩余',reset:'后重置',stale:'上次记录',unlimited:'不限额',task:'本任务',updated:'记录于',expired:'等待刷新',
     units:{day:'天',hour:'小时',minute:'分钟',second:'秒'},weekly:'每周',scoped:'模型专用',
     questions:n=>n+' 轮',questionCount:'可见提问',totalTurns:'提问轮次',statsShort:'统计',steps:'执行步骤',time:'已记录用时',tokens:'累计 Token',
     cost:'本对话费用',reference:'参考费用',mixed:'综合费用',model:'当前模型',used:'已占用',left:'剩余容量',window:'窗口容量',
@@ -14,7 +14,7 @@
   };
   const en={
     newChat:'New chat',usage:'Chat statistics',capacity:'Context window',close:'Close',
-    quota:'Account limits',leftLabel:'left',reset:'until reset',stale:'Last reported',unlimited:'Unlimited',task:'Task',updated:'As of',expired:'Awaiting refresh',
+    quota:'Account limits',account:'Account',source:'Source',leftLabel:'left',reset:'until reset',stale:'Last reported',unlimited:'Unlimited',task:'Task',updated:'As of',expired:'Awaiting refresh',
     units:{day:'d',hour:'h',minute:'m',second:'s'},weekly:'Weekly',scoped:'Model-specific',
     questions:n=>n+(n===1?' turn':' turns'),questionCount:'Visible questions',totalTurns:'Total turns',statsShort:'Stats',steps:'Steps',time:'Recorded work',tokens:'Total tokens',
     cost:'Chat cost',reference:'Reference cost',mixed:'Combined cost',model:'Current model',used:'Used',left:'Remaining',window:'Capacity',
@@ -67,6 +67,7 @@
     circle('var(--sp-border)');
     const fill=circle('currentColor');
     fill.setAttribute('stroke-linecap','round');fill.setAttribute('transform','rotate(-90 10 10)');
+    usage.hidden=true;
     usage.append(icon('stats',15),account,compactAccount,amount,priceLabel);context.append(ring,pct,capacityLabel);
     stats.append(usage,context);row.append(stats);
     const popup=el('section','chat-stat-panel');
@@ -100,110 +101,112 @@
         const reset=until?until+(t===zh?'':' ')+t.reset:'';
         const summary=w.windowMinutes===10080&&!w.scoped?(t===zh?'周':'7d'):name;
         return {name,stale,summary:summary+' '+remaining,value:expired?t.expired:value,percent:expired?null:w.remainingPercent,
-          note:expired?'':[stale?t.stale:'',reset].filter(Boolean).join(' · '),
+          note:expired?'':reset,
           short:expired||stale&&!until?'':[(until||name),value].join(' ')};
       });
       if(info.balance){
         const b=info.balance,value=b.remaining.toLocaleString(state.locale)+' '+b.unit;
         const stale=info.status==='stale'||!!b.resetsAt&&b.resetsAt<=now;
-        lines.push({name:t.quota,value,note:stale?t.stale:'',short:stale?'':value});
+        lines.push({name:t.quota,value,note:'',short:stale?'':value});
       }
       return lines;
     }
     function renderUsage(){
       clearTimeout(pulse);
       const {chat,t,total,price}=state,info=chat.usage;
-      const compact=accountLines(chat.quota,t).filter(l=>l.short).slice(0,2);
-      const lines=compact.map(l=>l.short);
-      const old=compact.some(l=>l.stale);
-      const status=(old?t.stale+' · ':'')+lines.join('  |  ');
-      if(account.textContent!==status)account.textContent=status;
-      const shortStatus=(old?(t===zh?'上次 ':'Last '):'')+compact.map(l=>l.summary||l.short).join(' · ');
-      if(compactAccount.textContent!==shortStatus)compactAccount.textContent=shortStatus;
-      usage.classList.toggle('with-account',!!status);
-      amount.textContent=info?.tokens!=null?short(info.tokens)+' Token'+(t===zh||info.tokens===1?'':'s'):chat.appTask&&info?.userTurns==null?t.statsShort:t.questions(total);
-      const valueOnly=info?.recordedCosts&&!info.recordedCosts.actual.length&&info.recordedCosts.estimated.length;
-      priceLabel.hidden=!price;pricePrefix.textContent=price?(valueOnly?t.taskValue:t.task)+' ':'';priceValue.textContent=price;
-      usage.setAttribute('aria-label',[t.usage,status,amount.textContent,price].filter(Boolean).join(' · '));
-      if(status&&!document.hidden&&!stats.hidden){
+      if(account.textContent)account.textContent='';
+      if(compactAccount.textContent)compactAccount.textContent='';
+      usage.classList.remove('with-account');
+      amount.hidden=true;amount.textContent='';
+      priceLabel.hidden=true;pricePrefix.textContent='';priceValue.textContent='';
+      const summary=info?.tokens!=null?short(info.tokens)+' Token'+(t===zh||info.tokens===1?'':'s'):chat.appTask&&info?.userTurns==null?'':t.questions(total);
+      usage.setAttribute('aria-label',[t.usage,summary,price].filter(Boolean).join(' · '));
+      if(current===context&&chat.quota&&!document.hidden&&!stats.hidden){
         const soon=chat.quota.windows.some(w=>w.resetsAt&&w.resetsAt>Date.now()&&w.resetsAt-Date.now()<=60000);
-        pulse=setTimeout(()=>{if(state){renderUsage();if(current===usage)draw();}},soon?1000:30000);
+        pulse=setTimeout(()=>{if(state&&current===context)draw();},soon?1000:30000);
       }
     }
     function draw(){
-      const {t,chat,total,capacity,percent,price,model,page}=state;
-      const active=current===usage;
+      const {t,chat,total,capacity,percent,price,model,provider,page}=state;
       const format=n=>Number.isFinite(n)?n.toLocaleString(state.locale):'—';
-      name.textContent=active?t.usage:t.capacity;
+      name.textContent=t.capacity;
       popup.setAttribute('aria-label',name.textContent);close.setAttribute('aria-label',t.close);
-      const add=(label,value)=>{
+      const add=(label,value,parent=body)=>{
         const line=el('div','stat-line');
-        line.append(el('span',null,label),el('span',null,String(value)));body.append(line);
+        line.append(el('span',null,label),el('span',null,String(value)));parent.append(line);
       };
       body.replaceChildren();
       const details=chat.usage;
-      if(active){
-        const lines=accountLines(chat.quota,t);
-        if(lines.length){
-          const block=el('div','stat-account');
-          const head=el('div','stat-section');
-          head.append(el('span',null,t.quota));
-          if(chat.quota.updatedAt){
-            const at=new Date(chat.quota.updatedAt);
-            const date=at.toLocaleTimeString(state.locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-            const currentDay=at.toDateString()===new Date().toDateString();
-            head.append(el('span',null,t.updated+' '+(currentDay?'':at.toLocaleDateString(state.locale)+' ')+date));
-          }
-          block.append(head);
-          for(const line of lines){
-            const item=el('div','stat-window');
-            const header=el('div','stat-line');
-            header.append(el('span',null,line.name),el('strong',null,line.value));
-            item.append(header);
-            if(Number.isFinite(line.percent)){
-              const track=el('div','context-track'),bar=el('div','context-fill');
-              track.dataset.level=line.percent<10?'high':line.percent<25?'medium':'normal';
-              bar.style.width=line.percent+'%';track.append(bar);item.append(track);
-            }
-            if(line.note)item.append(el('small',null,line.note));
-            block.append(item);
-          }
-          body.append(block);
-        }
-        let count=0,time=0;
-        for(const m of chat.messages){
-          if(m.role!=='assistant')continue;
-          count+=m.timeline?.length?m.timeline.reduce((n,i)=>n+(i.type==='step'?1:i.type==='more'?i.count:0),0):m.steps?.length||0;
-          if(Number.isFinite(m.worked))time+=m.worked;
-        }
-        add(details?.userTurns!=null?t.totalTurns:t.questionCount,total);add(t.steps,count);
-        if(time)add(t.time,duration(time));
-        add(t.tokens,format(details?.tokens));
-        if(details?.recordedCosts){
-          const {actual,estimated,total}=details.recordedCosts;
-          if(total&&actual.length&&estimated.length)add(t.mixed,price);
-          if(actual.length)add(t.paid,actual.map(m=>(m.approximate?'≈':'')+money(m)).join(' + '));
-          if(estimated.length)add(t.value,estimated.map(money).join(' + '));
-          const approximate=actual.some(m=>m.approximate)||total?.approximate;
-          body.append(el('p','stat-note',!price?t.unpriced:estimated.length?t.recorded:approximate?t.estimated:t.usageNote));
-        }else{
-          if(price)add(details.costBasis==='reference'?t.reference:details.costBasis==='mixed'?t.mixed:t.cost,price);
-          body.append(el('p','stat-note',price&&details.approximate?t.estimated:t.usageNote));
-        }
+      if(model)add(t.model,model);
+      const progress=el('div','context-track'),bar=el('div','context-fill');
+      bar.style.width=(percent??0)+'%';progress.append(bar);
+      progress.dataset.level=context.dataset.level;
+      body.append(progress);
+      add(t.used,percent==null?'—':format(details.contextTokens)+' · '+percent+'%');
+      add(t.window,format(capacity));
+      if(percent!=null)add(t.left,format(Math.max(0,capacity-details.contextTokens)));
+      body.append(el('p','stat-note',percent==null?t.unknown:t.contextNote));
+      add(t.active,page||t.none);
+      if(chat.tabs?.length)add(t.tabs,chat.tabs.length);
+      if(chat.quotes?.length||chat.live)add(t.quotes,(chat.quotes?.length||0)+(chat.live?1:0));
+      if(chat.shots?.length)add(t.pictures,chat.shots.length);
+
+      const usageBlock=el('div','stat-divider');
+      const usageHead=el('div','stat-section');
+      usageHead.append(el('span',null,t.usage));
+      usageBlock.append(usageHead);
+      let count=0,time=0;
+      for(const m of chat.messages){
+        if(m.role!=='assistant')continue;
+        count+=m.timeline?.length?m.timeline.reduce((n,i)=>n+(i.type==='step'?1:i.type==='more'?i.count:0),0):m.steps?.length||0;
+        if(Number.isFinite(m.worked))time+=m.worked;
+      }
+      add(details?.userTurns!=null?t.totalTurns:t.questionCount,total,usageBlock);
+      add(t.steps,count,usageBlock);
+      if(time)add(t.time,duration(time),usageBlock);
+      add(t.tokens,format(details?.tokens),usageBlock);
+      if(details?.recordedCosts){
+        const {actual,estimated,total:costTotal}=details.recordedCosts;
+        if(costTotal&&actual.length&&estimated.length)add(t.mixed,price,usageBlock);
+        if(actual.length)add(t.paid,actual.map(m=>(m.approximate?'≈':'')+money(m)).join(' + '),usageBlock);
+        if(estimated.length)add(t.value,estimated.map(money).join(' + '),usageBlock);
+        const approximate=actual.some(m=>m.approximate)||costTotal?.approximate;
+        usageBlock.append(el('p','stat-note',!price?t.unpriced:estimated.length?t.recorded:approximate?t.estimated:t.usageNote));
       }else{
-        if(model)add(t.model,model);
-        const progress=el('div','context-track'),bar=el('div','context-fill');
-        bar.style.width=(percent??0)+'%';progress.append(bar);
-        progress.dataset.level=context.dataset.level;
-        body.append(progress);
-        add(t.used,percent==null?'—':format(details.contextTokens)+' · '+percent+'%');
-        add(t.window,format(capacity));
-        if(percent!=null)add(t.left,format(Math.max(0,capacity-details.contextTokens)));
-        body.append(el('p','stat-note',percent==null?t.unknown:t.contextNote));
-        add(t.active,page||t.none);
-        if(chat.tabs?.length)add(t.tabs,chat.tabs.length);
-        if(chat.quotes?.length||chat.live)add(t.quotes,(chat.quotes?.length||0)+(chat.live?1:0));
-        if(chat.shots?.length)add(t.pictures,chat.shots.length);
+        if(price)add(details.costBasis==='reference'?t.reference:details.costBasis==='mixed'?t.mixed:t.cost,price,usageBlock);
+        usageBlock.append(el('p','stat-note',price&&details.approximate?t.estimated:t.usageNote));
+      }
+      body.append(usageBlock);
+
+      const lines=accountLines(chat.quota,t);
+      if(lines.length){
+        const block=el('div','stat-divider stat-account');
+        const head=el('div','stat-section');
+        head.append(el('span',null,t.quota));
+        if(chat.quota.updatedAt){
+          const at=new Date(chat.quota.updatedAt);
+          const date=at.toLocaleTimeString(state.locale,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+          const currentDay=at.toDateString()===new Date().toDateString();
+          head.append(el('span',null,t.updated+' '+(currentDay?'':at.toLocaleDateString(state.locale)+' ')+date));
+        }
+        block.append(head);
+        const accountLabel=chat.quota?.account||provider;
+        if(accountLabel)add(t.account,accountLabel,block);
+        if(chat.quota?.account&&provider)add(t.source,provider,block);
+        for(const line of lines){
+          const item=el('div','stat-window');
+          const header=el('div','stat-line');
+          header.append(el('span',null,line.name),el('strong',null,line.value));
+          item.append(header);
+          if(Number.isFinite(line.percent)){
+            const track=el('div','context-track'),barFill=el('div','context-fill');
+            track.dataset.level=line.percent<10?'high':line.percent<25?'medium':'normal';
+            barFill.style.width=line.percent+'%';track.append(barFill);item.append(track);
+          }
+          if(line.note)item.append(el('small',null,line.note));
+          block.append(item);
+        }
+        body.append(block);
       }
       link.hidden=!chat.canContinue;link.replaceChildren(icon('external',13),t.detail);
       popup.style.bottom=Math.max(8,innerHeight-current.getBoundingClientRect().top+6)+'px';
@@ -260,7 +263,7 @@
       else if(state)renderUsage();
     });
     addEventListener('resize',()=>{if(current)draw();});
-    function update({chat,locale,projects,model,modelWindow,page,visible}){
+    function update({chat,locale,projects,model,modelWindow,provider='',page,visible}){
       const t=locale==='zh-CN'?zh:en;
       const started=!!chat&&(!!chat.messages.length||!!chat.pending);
       if(!visible||!started||state?.chat.id!==chat?.id)hide();
@@ -284,7 +287,7 @@
       fill.setAttribute('stroke-dasharray',(percent||0)+' 100');
       fill.style.visibility=percent?'visible':'hidden';
       context.setAttribute('aria-label',t.capacity+' · '+(percent==null?(capacity?short(capacity):t.unknown):pct.textContent));
-      state={chat,locale,t,total,capacity,percent,price,model,page};
+      state={chat,locale,t,total,capacity,percent,price,model,provider,page};
       renderUsage();
       if(current)draw();
     }

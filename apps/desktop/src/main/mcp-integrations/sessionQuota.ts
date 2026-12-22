@@ -75,6 +75,7 @@ function subscriptionQuota(raw: unknown, provider: SubscriptionProvider, route: 
     source: route.deviceId ? 'device' : 'local',
     status: projected.windows.length ? projected.usageStatus : 'stale',
     updatedAt: projected.updatedAt,
+    ...(view.account.identity ? { accountIdentity: view.account.identity } : {}),
     windows: projected.windows.map(({ id, usedPercent, windowMinutes, resetsAt, updatedAt }) => ({
       kind: id.startsWith('weekly:') ? 'scoped' : id, usedPercent, windowMinutes,
       resetsAt: resetsAt === null ? null : resetsAt * 1000, updatedAt,

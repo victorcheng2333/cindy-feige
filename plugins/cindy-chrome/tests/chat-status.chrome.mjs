@@ -80,20 +80,19 @@ test('new and active chats place their project on opposite sides of the composer
   await page.waitForFunction(()=>document.title==='周末书店夜读会预算与流程核对');
   assert.deepEqual(await size(),empty);
   assert.equal(await position(),'below');
-  assert.match(await stats.textContent(),/840K/);
+  assert.equal(await stats.isVisible(),false);
   assert.equal(await ring.textContent(),'25%');
   assert.equal(await page.locator('#conversation-title').textContent(),await page.title());
   await page.waitForTimeout(420);
   assert.equal(await panel.isVisible(),false,'moving the footer underneath the send click must not open a card');
-  await stats.hover();
+  await ring.hover();
   await panel.waitFor();
   assert.match(await panel.innerText(),/840,000/);
   await panel.hover();
   await page.waitForTimeout(300);
   assert.equal(await panel.isVisible(),true);
   await page.mouse.move(2,2);await panel.waitFor({state:'hidden'});
-  await stats.hover();await panel.waitFor();
-  await ring.hover();
+  await ring.hover();await panel.waitFor();
   await page.waitForFunction(()=>document.querySelector('#session-details').getAttribute('aria-label')==='上下文窗口');
   await page.mouse.move(2,2);await panel.waitFor({state:'hidden'});
   for(const width of [320,380,660]){
@@ -105,17 +104,14 @@ test('new and active chats place their project on opposite sides of the composer
     await ring.click();await panel.waitFor();
     assert.match(await panel.innerText(),/12,500/);
     assert.match(await panel.innerText(),/37,500/);
+    assert.match(await panel.innerText(),/840,000/);
+    assert.match(await panel.innerText(),/参考费用/);
     const rect=await panel.boundingBox();
     assert.ok(rect.x>=0&&rect.x+rect.width<=width&&rect.y>=0);
     await capture('capacity-'+width);
     await page.keyboard.press('Escape');
     assert.equal(await panel.isVisible(),false);
   }
-  await stats.click();
-  assert.match(await panel.innerText(),/840,000/);
-  assert.match(await panel.innerText(),/参考费用/);
-  await capture('usage');
-  await page.keyboard.press('Escape');
   await worker.evaluate(()=>{self.usage={scope:'session-total',tokens:1500000,costUSD:1.24,costBasis:'actual'};
     self.quota={status:'available',updatedAt:Date.now(),windows:[
       {windowMinutes:300,remainingPercent:77,resetsAt:Date.now()+3.5*3600000},
@@ -127,9 +123,6 @@ test('new and active chats place their project on opposite sides of the composer
   await page.waitForFunction(()=>document.querySelector('.session-context span').textContent==='—');
   assert.match(await panel.innerText(),/90,000/);
   assert.doesNotMatch(await panel.innerText(),/12,500/);
-  await page.keyboard.press('Escape');
-  await stats.hover();
-  await panel.waitFor();
   assert.match(await panel.innerText(),/剩余 77%/);
   assert.match(await panel.innerText(),/5h\s*剩余 77%/);
   assert.match(await panel.innerText(),/每周\s*剩余 40%/);
@@ -140,32 +133,16 @@ test('new and active chats place their project on opposite sides of the composer
     self.quota.updatedAt=Date.now()-600000;
     self.panel.postMessage({type:'chatStatus',chatId:self.chat,quota:self.quota,usage:self.usage,chatTitle:'周末书店夜读会预算与流程核对'});
   });
-  await page.waitForFunction(()=>document.querySelector('.session-account').textContent.includes('上次记录'));
   assert.match(await panel.innerText(),/3小时后重置/);
-  assert.match(await stats.innerText(),/上次记录.*77%.*40%/);
-  await stats.press('Enter');
+  await page.keyboard.press('Escape');
+  await ring.press('Enter');
   await panel.waitFor();
   assert.equal(await panel.locator('.stat-heading button').evaluate(n=>document.activeElement===n),true);
   for(const width of [610,500,380,320]){
     await page.setViewportSize({width,height:580});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-    const bar=await stats.innerText();
-    assert.match(bar,/77%.*40%/s);
-    if(width<=500)assert.match(bar,/上次 5h 77% · 周 40%/);
-    if(width>=380)assert.match(bar,/\$1.24/);
-    const label=stats.locator(width>580?'.session-account':'.session-account-short');
-    assert.equal(await label.evaluate(node=>node.scrollWidth<=node.clientWidth+1),true,String(width));
+    assert.equal(await stats.isVisible(),false);
   }
-  await page.setViewportSize({width:660,height:730});
-  await worker.evaluate(()=>{
-    self.quota.windows[0].remainingPercent=100;
-    self.quota.windows[1].remainingPercent=49;
-    self.panel.postMessage({type:'chatStatus',chatId:self.chat,quota:self.quota,usage:self.usage,chatTitle:'周末书店夜读会预算与流程核对'});
-  });
-  await page.setViewportSize({width:440,height:660});
-  await page.waitForFunction(()=>document.querySelector('.session-account-short').textContent==='上次 5h 100% · 周 49%');
-  assert.equal(await page.locator('.session-account-short').evaluate(node=>node.scrollWidth<=node.clientWidth+1),true);
-  await capture('quota-440');
   await page.setViewportSize({width:660,height:730});
   const setCosts=async recordedCosts=>worker.evaluate(recordedCosts=>{
     self.usage={scope:'session-total',tokens:2213220,costUSD:1.29,costBasis:'mixed',approximate:true,recordedCosts};
@@ -174,7 +151,7 @@ test('new and active chats place their project on opposite sides of the composer
   const actual={amount:1.24,currency:'USD',approximate:false};
   await setCosts({actual:[actual],estimated:[],total:actual});
   await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('按量费用'));
-  assert.match(await stats.innerText(),/本任务\s*\$1\.24/);
+  assert.match(await panel.innerText(),/\$1\.24/);
   assert.match(await panel.innerText(),/2,213,220/);
   assert.doesNotMatch(await panel.innerText(),/1\.29/);
   assert.match(await panel.innerText(),/累计用量包含历次请求/);
@@ -182,19 +159,17 @@ test('new and active chats place their project on opposite sides of the composer
   await setCosts({actual:[metered],estimated:[],total:metered});
   await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('≈$1.24'));
   assert.match(await panel.innerText(),/费用为估算值/);
-  assert.match(await stats.innerText(),/≈\$1\.24/);
   const tiny={amount:0.002,currency:'USD',approximate:true};
   await setCosts({actual:[],estimated:[tiny],total:tiny});
-  await page.waitForFunction(()=>document.querySelector('.price-label').textContent.includes('本任务价值'));
-  assert.match(await stats.innerText(),/<\$0\.01/);
-  assert.match(await panel.innerText(),/订阅价值/);
+  await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('订阅价值'));
+  assert.match(await panel.innerText(),/<\$0\.01/);
   const other={amount:7,currency:'CNY',approximate:true};
   await setCosts({actual:[actual],estimated:[other],total:null});
-  await page.waitForFunction(()=>document.querySelector('.session-price').textContent.includes('$1.24 + ¥7.00'));
+  await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('¥7.00'));
   assert.match(await panel.innerText(),/¥7\.00/);
   assert.match(await panel.innerText(),/\$1\.24/);
   await setCosts({actual:[],estimated:[],total:null});
-  await page.waitForFunction(()=>document.querySelector('.session-price').hidden);
+  await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('暂时没有已记录的费用'));
   assert.equal(await panel.isVisible(),true);
   assert.doesNotMatch(await panel.innerText(),/1\.29/);
   assert.match(await panel.innerText(),/暂时没有已记录的费用/);
@@ -203,7 +178,6 @@ test('new and active chats place their project on opposite sides of the composer
     self.panel.postMessage({type:'chatStatus',chatId:self.chat,quota:self.quota,usage:self.usage,chatTitle:'周末书店夜读会预算与流程核对'});
   });
   await page.waitForFunction(()=>document.querySelector('#session-details').textContent.includes('等待刷新'));
-  assert.doesNotMatch(await stats.innerText(),/77%|100%/);
   await page.keyboard.press('Escape');
   await project.click();
   await page.locator('#menu').waitFor();

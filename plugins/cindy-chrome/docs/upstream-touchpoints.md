@@ -119,6 +119,7 @@
 | `maker-ipc/agentPrewarm.ts`、`localDb/ipc/createUserSession.ts`、`renderer/features/cc-agent/provisionalDraftTask.ts` | 跨电脑预热的判断改为从 `shared/agentDevicePrewarm.js` 导入 `isAgentDevicePrewarmEligible` |
 | `maker-ipc/pluginTaskCore.ts` | 现有任务用量返回同任务的上下文计数与容量。优先使用成对的实时快照，其次是保存的快照。模型切换中不提供旧占比。底栏用 `recordedCosts` 读取已记录的费用，旧接口的美元估值保持原口径。导出 `readPluginSessionDailyTokens`、`readPluginSessionMessageRows`、`recordedSessionCosts` 供 `sessionRuntimeUsageSummary.ts` 复用。 |
 | `maker-ipc/sessionControlService.ts`、`maker-ipc/register.ts`、`packages/lizi-mcps/src/xdt-helper/session_control.ts` | `get_session_runtime` 透出可选 `usage` 摘要（累计 Token、费用、上下文占用/窗口、总提问轮数），非活跃任务回退读数据库里的 `contextTokens`。 |
+| `mcp-integrations/sessionQuota.ts` | `readSessionQuota` 透出当前绑定订阅账号的 `accountIdentity`（邮箱），供个人侧栏详情卡片展示。 |
 | `shared/sessionUsageMoney.ts`、`main/usage/sessionEstimatedValue.ts` | 侧栏与 App 共用费用汇总和订阅估值逻辑。复用当前任务已有的消息查询，插件只收到分币种金额和估算标记。 |
 | `renderer/lib/statusBarCards.ts`、`renderer/lib/compactQuotaCountdown.ts` | Chrome 通过 `scripts/vendor-stream.ts` 复用底栏的悬停时序和额度倒计时。 |
 | `renderer/components/chat/autoFollowIntent.ts` | 侧栏引用桌面端的滚动方向判断、底部阈值和恢复跟随逻辑。上游修改后复测轻滚、内嵌滚动、长提问收起和新回复提示。 |

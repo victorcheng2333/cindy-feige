@@ -61,6 +61,8 @@ test('an explicit task quota wins and only its percentages and reset timestamps 
     {windowMinutes:300,remainingPercent:29,resetsAt:1830015310000,scoped:false},
     {windowMinutes:10080,remainingPercent:90,resetsAt:null,scoped:false},
   ]});
+  const withAccount=await createAccountUsage({call:async()=>response({status:'available',accountIdentity:'me@example.com',windows:[{windowMinutes:300,usedPercent:10}]})})(task);
+  assert.equal(withAccount.account,'me@example.com');
 });
 
 test('a provider fallback is limited to the task route, omits account ids and rejects a local result for a remote session',async()=>{
