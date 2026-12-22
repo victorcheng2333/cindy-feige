@@ -12,7 +12,7 @@
     TARGET_UNAVAILABLE:['This task can no longer be continued. It may have been archived or deleted in Cindy.','这个任务现在不能继续了，可能已在 Cindy 里归档或删除。'],
     APP_HISTORY_NOT_ALLOWED:['Cindy Chrome may not read your tasks yet. Allow it in Cindy, then try again.','Cindy Chrome 还不能读取你的任务，请在 Cindy 里允许后再试。'],
     APP_HISTORY_UNAVAILABLE:['Could not load tasks from Cindy. Try again.','没能从 Cindy 读取任务，请重试。'],
-    APP_TASK_ENGINE_UNSUPPORTED:['This Cindy version cannot move a task to Agy from here. Switch it in Cindy.','当前 Cindy 版本还不能在这里把任务换到 Agy，请到 Cindy 里切换。'],
+    APP_TASK_ENGINE_UNSUPPORTED:['This Cindy version cannot switch a task between Agy and other engines from here. Update Cindy, or switch it in Cindy.','当前 Cindy 版本还不能在这里让任务在 Agy 和其他引擎之间切换。请更新 Cindy，或到 Cindy 里切换。'],
     ROUTE_UNAVAILABLE:['This model cannot be used for the task right now. Pick another one.','这个模型暂时不能用于该任务，请换一个。'],
     TASK_MODEL_CHANGED:['The model changed in Cindy. Your message was not sent. Check the model and send again.','Cindy 里的模型已变化，消息未发送。核对模型后可以重新发送。'],
     STALE_REVISION:['Task settings changed. Reopen this chat to sync with Cindy.','任务设置已变化，请重新打开这段对话，同步 Cindy 的最新设置。'],

@@ -29,7 +29,8 @@ function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finishe
       }
       if(tool==='get_session_runtime')return runtime?payload(structuredClone(runtime)):refusal('PERMISSION_DENIED');
       if(tool==='set_session_runtime'){
-        if(args.harness&&!harnesses.includes(args.harness))return refusal('INVALID_ARGS');
+        // A Cindy without Agy support refuses to name it and to move a task away from it.
+        if(args.harness&&(!harnesses.includes(args.harness)||runtime.effective.harness==='antigravity'&&!harnesses.includes('antigravity')))return refusal('INVALID_ARGS');
         if(args.expected_generation!==runtime.generation)return refusal('CONFLICT');
         runtime.generation++;
         if(args.permission_mode)runtime.permission_mode=args.permission_mode;
@@ -126,7 +127,7 @@ test('a task reads back with the model and permissions it runs on, and without t
 });
 
 test('changing the model or permissions changes that task and reports what it will run on',async()=>{
-  const {history,calls}=host({runtime:agy()});
+  const {history,calls}=host({runtime:agy(),harnesses:['claude-code','codex','antigravity']});
   assert.deepEqual((await history.configure({taskId:'a',route:claude})).taskModel,claude);
   assert.deepEqual(calls.find(([tool])=>tool==='set_session_runtime')[1],
     {session_id:'a',expected_generation:3,provider_id:'anthropic',model:'claude-opus-5-6',effort:'high',fast:false,harness:'claude-code',provider_device_id:'local'});
@@ -137,11 +138,12 @@ test('changing the model or permissions changes that task and reports what it wi
   await assert.rejects(history.configure({taskId:'a'}),{code:'INVALID_INPUT'});
 });
 
-test('an older Cindy still changes models within Agy, and says so when it cannot switch to it',async()=>{
+test('an older Cindy still changes models within Agy, and says so when it cannot switch to or from it',async()=>{
   const route={agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-carbon',effort:'low',fastMode:false};
   assert.equal((await host({runtime:agy()}).history.configure({taskId:'a',route})).taskModel.model,'gemini-4-carbon');
   const onClaude={...agy(),effective:{...agy().effective,harness:'claude-code',model:'claude-opus-5-6',provider_id:'anthropic'}};
   await assert.rejects(host({runtime:structuredClone(onClaude)}).history.configure({taskId:'a',route}),{code:'APP_TASK_ENGINE_UNSUPPORTED'});
+  await assert.rejects(host({runtime:agy()}).history.configure({taskId:'a',route:claude}),{code:'APP_TASK_ENGINE_UNSUPPORTED'});
   const current=await host({runtime:onClaude,harnesses:['claude-code','antigravity']}).history.configure({taskId:'a',route});
   assert.equal(current.taskModel.agentKind,'antigravity');
 });

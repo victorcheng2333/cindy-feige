@@ -113,11 +113,14 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
       if(!harness)fail('INVALID_INPUT');
       const patch={provider_id:remote?remote[2]:route.providerId,model:route.model,
         ...(route.effort?{effort:route.effort}:{}),...(route.agentKind==='antigravity'?{}:{fast:route.fastMode})};
-      try{await apply(()=>({...patch,harness,provider_device_id:remote?remote[1]:'local'}));}
+      let from;
+      try{await apply(before=>{from=before.agentKind;return {...patch,harness,provider_device_id:remote?remote[1]:'local'};});}
       catch(error){
-        if(error.code!=='INVALID_ARGS'||route.agentKind!=='antigravity')throw error;
-        // A Cindy that cannot name this engine yet still changes models within it.
-        await apply(before=>before.agentKind==='antigravity'&&!remote?patch:fail('APP_TASK_ENGINE_UNSUPPORTED'));
+        const toAgy=route.agentKind==='antigravity',fromAgy=from==='antigravity';
+        if(error.code!=='INVALID_ARGS'||!toAgy&&!fromAgy)throw error;
+        // A Cindy that cannot move tasks to or from Agy yet still changes models within it.
+        if(!toAgy||!fromAgy||remote)fail('APP_TASK_ENGINE_UNSUPPORTED');
+        await apply(()=>patch);
       }
     }
     return shownRuntime(await runtimeOf(taskId));
