@@ -95,6 +95,12 @@ describe('mobile session composer desktop-first surface', () => {
     expect(resizeRow).toContain('resizeHandle={props.cardActive && !recording ?');
   });
 
+  it('lets the new-task branch control grow so short branch names stay readable', () => {
+    const source = readFileSync(resolve(process.cwd(), 'app/sessions/new.tsx'), 'utf8');
+    const controlStyle = source.match(/\n  worktreeControl: \{[^}]*\}/)?.[0] ?? '';
+    expect(controlStyle).toContain("maxWidth: '100%'");
+  });
+
   it('uses icon controls for attachment quick actions near the composer', () => {
     const source = readTextLf(resolve(process.cwd(), 'app/sessions/[sessionId].tsx'), 'utf8');
     const voiceStart = source.indexOf('const startVoiceRecording = useCallback(async () => {');

@@ -9507,7 +9507,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
     alignItems: 'stretch',
     flexDirection: 'row',
     height: 44,
-    maxWidth: '45%',
+    maxWidth: '100%',
     minWidth: 0,
     position: 'relative',
   },
