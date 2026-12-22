@@ -90,6 +90,8 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
   assert.deepEqual(await worker.evaluate(() => self.bindings()), bindings);
   const replacements = [];
   context.on('serviceworker', next => replacements.push(next));
+  const imported = join(extension, 'chat-service.js');
+  writeFileSync(imported, readFileSync(imported, 'utf8') + "\nself.importedCode = 'new';\n");
   writeFileSync(path, JSON.stringify({ ...manifest, version: '0.4.2' }));
   const check = async (elapsed = 0) => [
     await worker.evaluate(ms => { self.elapsed += ms; return self.checkUpdate(); }, elapsed), replacements.length,
@@ -105,6 +107,7 @@ test('Chrome defers updates on screen, reloads once when idle and restores the s
   const updated = await replacement;
   assert.equal(updated.url(), worker.url());
   assert.equal(await updated.evaluate(() => chrome.runtime.getManifest().version), '0.4.2');
+  assert.equal(await updated.evaluate(() => self.importedCode), 'new');
   assert.deepEqual(await updated.evaluate(() => self.bindings()), bindings);
   assert.deepEqual(await updated.evaluate(async () => {
     const { cindyChats } = await chrome.storage.local.get('cindyChats');

@@ -266,7 +266,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
       await active();
       return chatAnswer(r);
     }
-    if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&['app-list','app-sync','app-archive'].includes(req.text)){
+    if(req.op==='task'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')&&['app-list','app-sync','app-configure','app-archive'].includes(req.text)){
       if(!appHistory)throw Error('UPDATE_CINDY');
       const asked=JSON.parse(req.context||'{}');
       await active();
@@ -275,6 +275,11 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
         project:typeof asked.project==='string'?asked.project:'',
         query:typeof asked.query==='string'?asked.query:'',
         cursor:typeof asked.cursor==='string'?asked.cursor:null})};
+      if(req.text==='app-configure'){
+        const route=asked.route===undefined?null:core.chatModelRoute(asked.route);
+        if(asked.route!==undefined&&!route)throw Error('INVALID_INPUT');
+        return {ok:true,...await appHistory.configure({taskId:asked.task,route,permission:typeof asked.full==='boolean'?asked.full?'bypassPermissions':'auto':null})};
+      }
       if(req.text==='app-archive')return {ok:true,...await appHistory.archive({taskId:asked.task})};
       return {ok:true,...await appHistory.sync({taskId:asked.task,cursor:typeof asked.cursor==='string'?asked.cursor:null})};
     }

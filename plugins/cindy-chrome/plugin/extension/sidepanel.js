@@ -95,7 +95,7 @@
     queueShotMoved:'The screenshot belongs to a different page. The question is still queued.',
     editQueued:'Edit in input box',previewImage:'Preview image',closePreview:'Close preview',
     historyAll:'All chats',historyRecent:'Recent',historyProject:'This project',historyThisSite:'This site',historyLoading:'Loading tasks from Cindy…',historyMore:'Load more',historyRetry:'Try again',historyProjectEmpty:'No tasks in {{project}} yet.',
-    appKeeps:'Uses this task’s own model and permissions',appLoading:'Loading this task from Cindy…',appEmpty:'This task has no messages to show yet.',appSent:'Sent to Cindy. Waiting for a reply…',historyNoSiteMatch:'No chats on {{site}} yet.',
+    appKeeps:'Uses this task’s own model and permissions',appPermission:'This task’s own permission setting',appLoading:'Loading this task from Cindy…',appEmpty:'This task has no messages to show yet.',appSent:'Sent to Cindy. Waiting for a reply…',historyNoSiteMatch:'No chats on {{site}} yet.',
     sectionAppearance:'Appearance',sectionReading:'Translation & Subtitles',sectionTabs:'Tabs & Windows',sectionPrompts:'Quick Prompts',
     editPrompt:'Edit prompt',savePrompt:'Save',cancelEdit:'Cancel',
     connectGuideTitle:'Cindy is not connected',connectGuideBody:'Make sure Cindy is running with the Cindy Chrome plugin enabled.',
@@ -137,7 +137,7 @@
     queueShotMoved:'截图来自其他页面，问题仍在队列中。',
     editQueued:'放回输入框修改',previewImage:'查看大图',closePreview:'关闭预览',
     historyAll:'全部对话',historyRecent:'最近',historyProject:'当前项目',historyThisSite:'当前网站',historyLoading:'正在读取 Cindy 里的任务…',historyMore:'加载更多',historyRetry:'重试',historyProjectEmpty:'「{{project}}」还没有任务。',
-    appKeeps:'沿用原任务的模型和权限',appLoading:'正在从 Cindy 读取这个任务…',appEmpty:'这个任务还没有可显示的内容。',appSent:'已送达 Cindy，等待回复…',historyNoSiteMatch:'{{site}} 还没有历史对话。',
+    appKeeps:'沿用原任务的模型和权限',appPermission:'沿用这个任务自己的权限设置',appLoading:'正在从 Cindy 读取这个任务…',appEmpty:'这个任务还没有可显示的内容。',appSent:'已送达 Cindy，等待回复…',historyNoSiteMatch:'{{site}} 还没有历史对话。',
     sectionAppearance:'外观',sectionReading:'网页翻译与字幕',sectionTabs:'标签页与窗口',sectionPrompts:'快捷指令',
     editPrompt:'编辑指令',savePrompt:'保存',cancelEdit:'取消',
     connectGuideTitle:'尚未连接到 Cindy',connectGuideBody:'请确认 Cindy 客户端正在运行，并已开启 Cindy Chrome 插件。',
@@ -1993,19 +1993,23 @@
     $('question').focus();
   };
   var agentMode='auto';
+  // A Cindy task may run in a mode this panel does not offer; it is kept until the user picks another.
+  const ownPermission=()=>!!chat?.appPermission&&!['auto','bypassPermissions'].includes(chat.appPermission);
   function paintAct(){
     const b=$('act');if(!b)return;
-    const full=agentMode==='full',mode=full?copy.actFull:copy.actReview;
+    const full=agentMode==='full',own=ownPermission(),mode=own?copy.appPermission:full?copy.actFull:copy.actReview;
     b.hidden=false;
     b.replaceChildren(icon(full?'unlock':'sparkle',16));
-    b.classList.toggle('auto',full);b.setAttribute('aria-label',copy.actLabel.replace('{{mode}}',mode));b.title=full?copy.actFullHint:copy.actReviewHint;
+    b.classList.toggle('auto',full);b.setAttribute('aria-label',copy.actLabel.replace('{{mode}}',mode));b.title=own?copy.appPermission:full?copy.actFullHint:copy.actReviewHint;
   }
   function paintAppTask(){
-    const own=!!chat?.appTask;
+    const own=!!chat?.appTask,model=own&&!!chat.taskModel,permission=own&&!!chat.appPermission;
     let note=$('task-keeps');
     if(!note){note=el('span','task-keeps');note.id='task-keeps';$('model').before(note);}
-    note.hidden=!own;note.textContent=note.title=own?copy.appKeeps:'';
-    $('model').hidden=own;$('act').hidden=own;
+    note.hidden=!own||model;note.textContent=note.hidden?'':copy.appKeeps;
+    $('model').hidden=own&&!model;$('act').hidden=own&&!permission;
+    $('model').disabled=own&&!!chat.changing;
+    $('project').classList.toggle('locked',own);
     if(own){$('project').disabled=true;if(!project)$('project').hidden=true;}
   }
   function requestChange(change){
@@ -2034,9 +2038,9 @@
   $('act').onclick=()=>{
     if(menu.isOpen){menu.close();return;}
     slashOpen=false;
-    const full=agentMode==='full',mark=checked=>()=>checked?icon('check',13):el('span');
+    const full=agentMode==='full',auto=!full&&!ownPermission(),mark=checked=>()=>checked?icon('check',13):el('span');
     menu.show({active:full?1:0,trigger:$('act'),compact:true,items:[
-      {label:copy.actReview,hint:copy.actReviewHint,icon:()=>icon('sparkle',17),checked:!full,trailing:mark(!full),run:()=>{menu.close();setAgentMode('auto');$('question').focus();}},
+      {label:copy.actReview,hint:copy.actReviewHint,icon:()=>icon('sparkle',17),checked:auto,trailing:mark(auto),run:()=>{menu.close();setAgentMode('auto');$('question').focus();}},
       {label:copy.actFull,hint:copy.actFullHint,icon:()=>icon('unlock',17),checked:full,trailing:mark(full),run:()=>{menu.close();setAgentMode('full');$('question').focus();}},
     ]});
     $('question').focus();
@@ -2476,6 +2480,14 @@
     }
     picker?.paintTrigger();paintModelWarning();
   }
+  // A pick in a Cindy task changes that task; the panel's own choice for its chats stays as it was.
+  function pickTaskModel(cfg){
+    const route=routeFor(cfg);
+    if(!route||chat.changing)return;
+    setSelection(cfg,{remember:false});
+    chat.taskModel=route;taskSelection=true;
+    send({type:'pickModel',chatId:chat.id,route});
+  }
   // Like a new task in the app: without a pick of its own, the panel starts on the model you used last in Cindy.
   function pickLastUsed(){
     if(followDefault||(selection&&!autoPicked))return;
@@ -2498,7 +2510,7 @@
   }
   picker=globalThis.CindyModelPicker.create({
     trigger:$('model'),locale:()=>locale,data:()=>modelData,selected:()=>selection,
-    select:cfg=>setSelection(cfg),favorite,memory:memoryStore,configure:configureModels,subscriptions,
+    select:cfg=>chat?.appTask?pickTaskModel(cfg):setSelection(cfg),favorite,memory:memoryStore,configure:configureModels,subscriptions,
     status:{defaultLabel:()=>defaultModelName||copy.defaultModel,reload:()=>loadModels(),error:text=>setStatus(text,true),done:()=>$('question').focus()},
   });
   // The app refreshes its catalog every time the picker opens; so does the side panel.

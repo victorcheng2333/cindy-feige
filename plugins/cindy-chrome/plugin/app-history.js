@@ -3,6 +3,9 @@ import {createTimeline} from './translation-task.js';
 const PAGE=200,READ_PAGES=6,TURNS=20,LIST_PAGES=10,LIST_MAX=60,TEXT_MAX=120001,CONTEXT_MAX=32000;
 const WORKING=new Set(['provisioning','running','waiting-permission','waiting-answer']);
 const ROLES=['user','assistant','tool_use','tool_result','ask_user','plan_review'];
+const HARNESS={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity'};
+const harnessOf=agentKind=>Object.keys(HARNESS).find(name=>HARNESS[name]===agentKind);
+const REMOTE=/^remote~([^~]+)~(.+)$/s;
 const fail=code=>{throw Object.assign(Error(code),{code});};
 const codeOf=(error,fallback)=>typeof error?.code==='string'?error.code:/^[A-Z][A-Z_]+$/.test(error?.message||'')?error.message:fallback;
 export const validTaskId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(value);
@@ -83,10 +86,47 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
     return since?rows:rows.reverse();
   }
 
+  // What the task runs on next: a change waiting for the current turn to end counts already.
+  async function runtimeOf(taskId){
+    const value=await read('get_session_runtime',{session_id:taskId});
+    const profile=value.pending?.profile||value.effective||{},agentKind=HARNESS[profile.harness];
+    const device=typeof profile.provider_device_id==='string'&&profile.provider_device_id!=='local'?profile.provider_device_id:'';
+    return {generation:value.generation,agentKind,
+      ...(agentKind&&profile.model&&profile.provider_id?{taskModel:{agentKind,providerId:device?'remote~'+device+'~'+profile.provider_id:profile.provider_id,
+        model:profile.model,effort:profile.effort||'',fastMode:profile.fast===true||profile.fast==='ultrafast'?profile.fast:false}}:{}),
+      ...(typeof value.permission_mode==='string'?{permission:value.permission_mode}:{})};
+  }
+  const shownRuntime=({taskModel,permission})=>({...(taskModel?{taskModel}:{}),...(permission?{permission}:{})});
+
+  async function configure({taskId,route=null,permission=null}){
+    if(!validTaskId(taskId)||!route&&!permission)fail('INVALID_INPUT');
+    const apply=async patch=>{
+      for(let attempt=0;;attempt++){
+        const before=await runtimeOf(taskId);
+        try{return await read('set_session_runtime',{session_id:taskId,expected_generation:before.generation,...patch(before)});}
+        catch(error){if(error.code!=='CONFLICT'||attempt)throw error;}
+      }
+    };
+    if(permission)await apply(()=>({permission_mode:permission}));
+    if(route){
+      const harness=harnessOf(route.agentKind),remote=REMOTE.exec(route.providerId);
+      if(!harness)fail('INVALID_INPUT');
+      const patch={provider_id:remote?remote[2]:route.providerId,model:route.model,
+        ...(route.effort?{effort:route.effort}:{}),...(route.agentKind==='antigravity'?{}:{fast:route.fastMode})};
+      try{await apply(()=>({...patch,harness,provider_device_id:remote?remote[1]:'local'}));}
+      catch(error){
+        if(error.code!=='INVALID_ARGS'||route.agentKind!=='antigravity')throw error;
+        // A Cindy that cannot name this engine yet still changes models within it.
+        await apply(before=>before.agentKind==='antigravity'&&!remote?patch:fail('APP_TASK_ENGINE_UNSUPPORTED'));
+      }
+    }
+    return shownRuntime(await runtimeOf(taskId));
+  }
+
   async function sync({taskId,cursor=null}){
     if(!validTaskId(taskId))fail('INVALID_INPUT');
     const since=/^\d{10,16}$/.test(cursor||'')?Number(cursor):0;
-    const digest=await read('get_task_digest',{session_id:taskId});
+    const [digest,runtime]=await Promise.all([read('get_task_digest',{session_id:taskId}),runtimeOf(taskId).then(shownRuntime,()=>({}))]);
     const rows=await rowsSince(taskId,since);
     const turns=[];
     let turn=null;
@@ -119,7 +159,7 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
       return {...item,...(running?{running:true}:{}),...(running&&/^waiting-/.test(digest.phase)?{waiting:true}:{}),
         ...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
     });
-    return {turns:shown,cursor:latest?.at?String(latest.at):since?String(since):null,busy,
+    return {...runtime,turns:shown,cursor:latest?.at?String(latest.at):since?String(since):null,busy,
       ...(typeof digest.title==='string'&&digest.title.trim()?{chatTitle:digest.title.trim().slice(0,200)}:{})};
   }
 
@@ -140,5 +180,5 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
     try{await archive({taskId});return {archived:true};}
     catch(error){fail(codeOf(error,'APP_HISTORY_UNAVAILABLE'));}
   }
-  return {list,sync,send,archive:archiveTask};
+  return {list,sync,send,configure,archive:archiveTask};
 }

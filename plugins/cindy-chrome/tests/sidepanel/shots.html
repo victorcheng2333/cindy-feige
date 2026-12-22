@@ -131,7 +131,7 @@ const service=CindyChatService.create({
       {id:'app-2',title:'周末去哪儿徒步',updated:now-5_400_000},
       {id:'app-3',title:'检查 Host 类型与门禁',updated:now-90_000_000,project:'/work/cindy-feige',projectName:'cindy-feige'},
     ]});
-    if(r.op==='task'&&r.text==='app-sync')return Promise.resolve({ok:true,cursor:null,busy:false,chatTitle:'梳理侧栏历史与 Cindy 任务的双向同步',turns:[
+    if(r.op==='task'&&r.text==='app-sync')return Promise.resolve({ok:true,taskModel:{agentKind:'cc',providerId:'anthropic',model:'claude-opus-5-5',effort:'high',fastMode:false},permission:'bypassPermissions',cursor:null,busy:false,chatTitle:'梳理侧栏历史与 Cindy 任务的双向同步',turns:[
       {id:'q1',question:'侧栏现在看不到 Cindy 里的任务，要不要改？',answer:'建议打通，分两种视图：\n\n1. **当前项目**：选了哪个项目就列哪个项目的任务。\n2. **最近**：本机所有任务按时间排列。',at:now-300_000,answeredAt:now-250_000,worked:42000,
         timeline:[{type:'step',kind:'read',detail:'chat-service.js',label:'读取 chat-service.js',status:'done',ms:400}]}]});
     if(r.op==='conversation'&&JSON.parse(r.context||'{}').appTask)return Promise.resolve({ok:true,accepted:true,task:'app-1'});

@@ -433,7 +433,7 @@
         tabs:turn.tabs.length,
       };
     }
-    const view=chat=>chat&&{id:chat.id,chatTitle:chat.chatTitle||'',usage:chat.usage||null,quota:chat.quota||null,editAvailability:editAvailability(chat),...savedSettings(chat),taskModel:selectedModel(chat),changing:!!chat.changing,...(chat.confirmingMode?{confirmingMode:true}:{}),...(chat.checkingSettings?{checkingSettings:true}:{}),...(chat.inCindy?{inCindy:true}:{}),...(chat.appTask?{appTask:chat.appTask,...(chat.appLoading?{appLoading:true}:{})}:{}),...(chat.syncTask?{syncTask:chat.syncTask}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,favicon:chat.favicon,messages:chat.messages,draft:chat.draft,brief:!!chat.brief,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
+    const view=chat=>chat&&{id:chat.id,chatTitle:chat.chatTitle||'',usage:chat.usage||null,quota:chat.quota||null,editAvailability:editAvailability(chat),...savedSettings(chat),taskModel:selectedModel(chat),changing:!!chat.changing,...(chat.confirmingMode?{confirmingMode:true}:{}),...(chat.checkingSettings?{checkingSettings:true}:{}),...(chat.inCindy?{inCindy:true}:{}),...(chat.appTask?{appTask:chat.appTask,...(chat.appLoading?{appLoading:true}:{}),...(chat.appPermission?{appPermission:chat.appPermission}:{})}:{}),...(chat.syncTask?{syncTask:chat.syncTask}:{}),...(chat.sites?.length?{sites:chat.sites}:{}),...(widenOf(chat)?{widen:widenOf(chat)}:{}),url:chat.url,title:chat.title,site:chat.site,favicon:chat.favicon,messages:chat.messages,draft:chat.draft,brief:!!chat.brief,quotes:chat.quotes,live:chat.live||null,tabs:chat.tabs,queue:chat.queue.map(q=>({id:q.id,question:q.question,...(q.quotes?.length?{quotes:q.quotes}:{}),...(q.shots?.length?{shot:true}:{}),...(q.lostImages?{lostImages:q.lostImages}:{}),...(q.page?.url&&!samePage(q.page.url,chat.url)?{page:q.page}:{})})),...(chat.queuePaused&&chat.queue.length?{queuePaused:chat.queuePaused}:{}),restore:chat.restore,shots:chat.shots.map(s=>({id:s.id,...shotView(s)})),detached:chat.detached,notice:chat.notice,
       pending:chat.pending&&{id:chat.pending.id,opened:chat.pending.opened||0,text:chat.pending.text,stage:chat.pending.stage,...(chat.pending.stopping?{stopping:true}:{}),model:chat.pending.model,question:chat.pending.question,regenerate:chat.pending.regenerate,started:chat.pending.started,steps:chat.pending.steps,timeline:chat.pending.timeline,waiting:chat.pending.waiting,interaction:chat.pending.interaction,answering:chat.pending.answering,answered:chat.pending.answered},
       canContinue:!!chat.appTask||chat.messages.some(m=>m.role==='assistant'),...(chat.approval?{approval:{id:chat.approval.id,kind:chat.approval.kind,label:chat.approval.label,site:chat.approval.site,...(chat.approval.allowed?{allowed:true}:{})}}:{})};
     const post=(client,message)=>{try{client.port.postMessage(message);}catch{}};
@@ -546,6 +546,25 @@
         reply({ok:true,items:r.items.filter(item=>taskIdOf(item?.id)).map(item=>({id:item.id,title:str(item.title,200),updated:num(item.updated),
           ...(projectOf({id:item.project})?{project:item.project,projectName:str(item.projectName,200)}:{})})),cursor:typeof r.cursor==='string'?r.cursor:null});
       }catch(error){reply({ok:false,error:error?.message||'APP_HISTORY_UNAVAILABLE'});}
+    }
+    // The task's own model and permissions, as last read from Cindy.
+    function applyAppRuntime(chat,r){
+      if(!r?.taskModel&&!r?.permission)return false;
+      const model=modelRoute(r?.taskModel),permission=/^[A-Za-z]{1,40}$/.test(r?.permission||'')?r.permission:null;
+      const before=JSON.stringify([chat.taskModel||null,chat.appPermission||null]);
+      chat.taskModel=model;chat.appPermission=permission;
+      chat.settings={...chat.settings,full:permission==='bypassPermissions'};
+      return JSON.stringify([model,permission])!==before;
+    }
+    async function configureApp(chat,change){
+      if(chat.changing)return;
+      chat.changing=true;chat.appRevision=(chat.appRevision||0)+1;chat.notice=null;publish(chat);
+      try{
+        const r=await appRequest('app-configure',{task:chat.appTask,...change},chat.id);
+        if(!r?.ok)throw Error(r?.error||'CHAT_CHANGE_FAILED');
+        applyAppRuntime(chat,r);
+      }catch(error){chat.notice={error:error?.message||'CHAT_CHANGE_FAILED'};}
+      finally{chat.changing=false;chat.appRevision++;publish(chat);save();}
     }
     const NOT_DELIVERED=/^(UPDATE_CINDY|UPDATE_CINDY_CHROME|INVALID_INPUT|TARGET_UNAVAILABLE|TARGET_NOT_FOUND|TARGET_READ_ONLY|DELIVERY_REJECTED|PERMISSION_DENIED|RATE_LIMITED|SOURCE_EXPIRED|PAYLOAD_TOO_LARGE|NOT_READY|HOST_NOT_READY|INVALID_PARAMS|UNSUPPORTED_CAPABILITY|NATIVE_HOST_UNAVAILABLE|PAGE_CHANGED)$/;
     async function sendToApp(chat,id,message){
@@ -1088,12 +1107,13 @@
     }
     // What was asked in Cindy on this chat's task, and the agent's last words on it, join the chat in
     // time order, marked as said in Cindy. A turn read again updates its answer in place.
-    function settleAppRead(chat,r){
+    function settleAppRead(chat,r,revision){
       const failed=!r?.ok||!Array.isArray(r.turns)?r?.error||'APP_HISTORY_UNAVAILABLE':null,before=JSON.stringify([chat.appLoading,chat.notice]);
+      const changed=!failed&&!chat.changing&&revision===chat.appRevision&&applyAppRuntime(chat,r);
       chat.appLoading=false;
       if(failed)chat.notice={error:failed,appRead:true};
       else if(chat.notice?.appRead)chat.notice=null;
-      if(JSON.stringify([chat.appLoading,chat.notice])!==before)publish(chat);
+      if(changed||JSON.stringify([chat.appLoading,chat.notice])!==before)publish(chat);
     }
     async function syncFromCindy(chat,refreshUsage=false){
       if(!chat?.inCindy||chat.pending)return;
@@ -1112,9 +1132,10 @@
         const plain=canCheck&&!turn.worked&&!turn.steps?.length&&!turn.timeline?.length&&!turn.truncated&&turn.text&&turn.at>0;
         const context=JSON.stringify({cursor:chat.syncCursor||null,...(owner?{modelTask:owner}:{}),...(status?{status:true}:retry?{quota:true}:{}),
           ...(times?{timing:{task:owner,worked:turn.worked}}:plain?{timing:{task:owner,at:turn.at,length:turn.text.trim().length}}:{})});
+        const revision=chat.appRevision;
         const r=chat.appTask?await appRequest('app-sync',{task:chat.appTask,cursor:chat.syncCursor||null},chat.id).catch(error=>({ok:false,error:error?.message})):
           await request({request:{op:'task',id:uuid(),text:'sync',context,source:{url:'',title:''}},chatId:chat.id,sync:true},uuid());
-        if(chat.appTask&&chats.get(chat.id)===chat&&!chat.pending)settleAppRead(chat,r);
+        if(chat.appTask&&chats.get(chat.id)===chat&&!chat.pending)settleAppRead(chat,r,revision);
         const marker=plain&&r?.ok&&r.busy===false&&typeof r.timedMarker==='string'&&r.timedMarker.length===64
           ?await globalThis.CindyLearning.answerMarker(turn.text).catch(()=>null):null;
         if(!r?.ok||!Array.isArray(r.turns)||chat.pending||chat.syncTask!==owner||chat.messages.at(-1)!==turn||chats.get(chat.id)!==chat)return;
@@ -1234,8 +1255,9 @@
           return;
         }
         case 'pickModel':{
-          if(!chat||chat.appTask||chat.id!==client.chatId||(!chat.messages.length&&!chat.syncTask))return;
+          if(!chat||chat.id!==client.chatId||(!chat.messages.length&&!chat.syncTask))return;
           const route=modelRoute(m.route);
+          if(chat.appTask){if(route&&chat.taskModel)await configureApp(chat,{route});return;}
           if(!route||JSON.stringify(route)===JSON.stringify(chat.pickedRoute))return;
           chat.pickedRoute=route;
           warmed.delete(chat.id);save();
@@ -1243,8 +1265,9 @@
           return;
         }
         case 'changeSettings':{
-          if(!chat||chat.appTask||chat.id!==client.chatId||chat.changing)return;
+          if(!chat||chat.id!==client.chatId||chat.changing)return;
           const change=changeOf(m.change);
+          if(chat.appTask){if(change&&'full' in change&&chat.appPermission)await configureApp(chat,change);return;}
           if(m.cancel){chat.nextSettings=null;publish(chat);save();return;}
           if(!change)return;
           if('full' in change&&chat.settings.full===change.full&&!chat.nextSettings){

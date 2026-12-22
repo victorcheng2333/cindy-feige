@@ -11,7 +11,7 @@ const payload=value=>({content:[{type:'text',text:JSON.stringify({ok:true,...val
 const refusal=errorCode=>({isError:true,content:[{type:'text',text:JSON.stringify({ok:false,errorCode})}]});
 const uuid=()=>crypto.randomUUID();
 
-function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={}}={}){
+function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={},runtime=null,harnesses=['claude-code','codex','pi','acp']}={}){
   const calls=[],sent=[];
   return {calls,sent,history:createAppHistory({
     call:async(server,tool,args)=>{
@@ -26,6 +26,16 @@ function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finishe
       if(tool==='get_chat_history'){
         const rows=messages.filter(m=>!args.from||Date.parse(m.createdAt)>=Date.parse(args.from));
         return payload({messages:args.order==='desc'?rows.toReversed():rows,hasMore:false,nextCursor:null});
+      }
+      if(tool==='get_session_runtime')return runtime?payload(structuredClone(runtime)):refusal('PERMISSION_DENIED');
+      if(tool==='set_session_runtime'){
+        if(args.harness&&!harnesses.includes(args.harness))return refusal('INVALID_ARGS');
+        if(args.expected_generation!==runtime.generation)return refusal('CONFLICT');
+        runtime.generation++;
+        if(args.permission_mode)runtime.permission_mode=args.permission_mode;
+        if(args.model)runtime.pending={profile:{...runtime.effective,harness:args.harness||runtime.effective.harness,model:args.model,provider_id:args.provider_id,
+          provider_device_id:args.provider_device_id||'local',effort:args.effort||null,fast:args.fast??false}};
+        return payload({generation:runtime.generation});
       }
       throw Error('unexpected '+tool);
     },
@@ -105,6 +115,37 @@ test('a finished answer stays finished while the task starts on a question it ha
   assert.deepEqual(again.turns.filter(t=>t.running).map(t=>t.id),['q2']);
 });
 
+const agy=()=>({generation:3,permission_mode:'plan',pending:null,
+  effective:{harness:'antigravity',model:'gemini-4-neon',provider_id:'antigravity',provider_device_id:'local',effort:'high',fast:false}});
+const claude={agentKind:'cc',providerId:'anthropic',model:'claude-opus-5-6',effort:'high',fastMode:false};
+test('a task reads back with the model and permissions it runs on, and without them when Cindy does not allow it',async()=>{
+  const r=await host({messages,runtime:agy()}).history.sync({taskId:'a'});
+  assert.deepEqual([r.taskModel,r.permission],[{agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-neon',effort:'high',fastMode:false},'plan']);
+  const denied=await host({messages}).history.sync({taskId:'a'});
+  assert.deepEqual([denied.taskModel,denied.permission,denied.turns.length],[undefined,undefined,2]);
+});
+
+test('changing the model or permissions changes that task and reports what it will run on',async()=>{
+  const {history,calls}=host({runtime:agy()});
+  assert.deepEqual((await history.configure({taskId:'a',route:claude})).taskModel,claude);
+  assert.deepEqual(calls.find(([tool])=>tool==='set_session_runtime')[1],
+    {session_id:'a',expected_generation:3,provider_id:'anthropic',model:'claude-opus-5-6',effort:'high',fast:false,harness:'claude-code',provider_device_id:'local'});
+  assert.equal((await history.configure({taskId:'a',permission:'bypassPermissions'})).permission,'bypassPermissions');
+  const remote={...claude,providerId:'remote~mac-studio~anthropic'};
+  assert.deepEqual((await history.configure({taskId:'a',route:remote})).taskModel,remote);
+  assert.deepEqual([calls.at(-2)[1].provider_device_id,calls.at(-2)[1].provider_id],['mac-studio','anthropic']);
+  await assert.rejects(history.configure({taskId:'a'}),{code:'INVALID_INPUT'});
+});
+
+test('an older Cindy still changes models within Agy, and says so when it cannot switch to it',async()=>{
+  const route={agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-carbon',effort:'low',fastMode:false};
+  assert.equal((await host({runtime:agy()}).history.configure({taskId:'a',route})).taskModel.model,'gemini-4-carbon');
+  const onClaude={...agy(),effective:{...agy().effective,harness:'claude-code',model:'claude-opus-5-6',provider_id:'anthropic'}};
+  await assert.rejects(host({runtime:structuredClone(onClaude)}).history.configure({taskId:'a',route}),{code:'APP_TASK_ENGINE_UNSUPPORTED'});
+  const current=await host({runtime:onClaude,harnesses:['claude-code','antigravity']}).history.configure({taskId:'a',route});
+  assert.equal(current.taskModel.agentKind,'antigravity');
+});
+
 test('continuing a task queues the question with the page as context, under a stable key',async()=>{
   const {history,sent}=host(),requestId=uuid();
   const r=await history.send({taskId:'a',requestId,question:'Compare',context:'page',images:[{image:'/9j/',name:'image.jpg'}]});
@@ -126,11 +167,14 @@ test('page context stays within the limit, valid, and marked as untrusted',()=>{
 test('the plugin service offers the app history and sends without running a side panel model',async()=>{
   const seen=[];
   const service=createLearningService({core:CindyLearning,model:async()=>{throw Error('must not run');},library:async()=>({ok:true}),
-    appHistory:{list:async a=>({items:[],cursor:null,asked:a}),sync:async a=>({turns:[],cursor:null,busy:false,asked:a}),archive:async()=>({archived:true}),send:async a=>{seen.push(a);return {ok:true,accepted:true,task:a.taskId};}}});
+    appHistory:{list:async a=>({items:[],cursor:null,asked:a}),sync:async a=>({turns:[],cursor:null,busy:false,asked:a}),archive:async()=>({archived:true}),configure:async a=>a,send:async a=>{seen.push(a);return {ok:true,accepted:true,task:a.taskId};}}});
   const client=uuid(),view='page-chat:'+uuid(),source={url:'https://a.example/',title:'A'};
   assert.ok((await service.handle(client,{op:'config'})).features.includes('app-tasks-v1'));
   const listed=await service.handle(client,{op:'task',id:uuid(),text:'app-list',context:JSON.stringify({scope:'project',project:'/work/app'}),source:{url:'',title:''},view});
   assert.deepEqual(listed.asked,{scope:'project',project:'/work/app',query:'',cursor:null});
+  const set=await service.handle(client,{op:'task',id:uuid(),text:'app-configure',context:JSON.stringify({task:'a',route:claude,full:true}),source:{url:'',title:''},view});
+  assert.deepEqual([set.taskId,set.route,set.permission],['a',claude,'bypassPermissions']);
+  await assert.rejects(service.handle(client,{op:'task',id:uuid(),text:'app-configure',context:JSON.stringify({task:'a',route:{agentKind:'nope'}}),source:{url:'',title:''},view}));
   const id=uuid();
   const r=await service.handle(client,{op:'conversation',scenario:'webpage-chat',instruction:'Compare',text:'Page words',context:JSON.stringify({v:2,appTask:'a'}),source,view},undefined,undefined,{id});
   assert.equal(r.accepted,true);
@@ -187,6 +231,43 @@ test('an app task opens in the side panel, continues there, and never duplicates
   assert.deepEqual(p.opened,['task-a']);
   assert.deepEqual(service.history(),[]);
   assert.ok(p.requests.every(m=>!['settings','warm','sync'].includes(m.request.text)));
+});
+
+test('the side panel changes the task itself, keeps its own defaults, and ignores a read that started earlier',async()=>{
+  const gemini={agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-neon',effort:'high',fastMode:false};
+  let state={taskModel:gemini,permission:'auto'},hold=null,fails=null;
+  const configured=[];
+  const p=panel(async m=>{
+    if(m.request.text==='app-configure'){
+      if(fails)return {ok:false,error:fails};
+      const {task,route,full}=JSON.parse(m.request.context);configured.push([task,route?.model,full]);
+      state={taskModel:route||state.taskModel,permission:full===undefined?state.permission:full?'bypassPermissions':'auto'};
+      return {ok:true,...state};
+    }
+    const reply={ok:true,turns:[],cursor:null,busy:false,...state};
+    if(hold)await hold.promise;
+    return reply;
+  });
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  let chat=lastChat(p.posts);
+  assert.deepEqual([chat.taskModel,chat.appPermission,chat.settings.full],[gemini,'auto',false]);
+  hold=Promise.withResolvers();
+  receive({type:'sync',chatId:chat.id});await settle();
+  receive({type:'pickModel',chatId:chat.id,route:claude});await settle();
+  hold.resolve();hold=null;await settle();
+  assert.deepEqual(lastChat(p.posts).taskModel,claude);
+  receive({type:'changeSettings',chatId:chat.id,change:{full:true}});await settle();
+  chat=lastChat(p.posts);
+  assert.deepEqual([chat.appPermission,chat.settings.full,chat.changing],['bypassPermissions',true,false]);
+  assert.deepEqual(configured,[['task-a','claude-opus-5-6',undefined],['task-a',undefined,true]]);
+  assert.equal(p.local.cindyAgentMode,undefined);
+  receive({type:'changeSettings',chatId:chat.id,change:{project:{id:'/work/other',label:'other'}}});await settle();
+  assert.equal(configured.length,2);
+  fails='ROUTE_UNAVAILABLE';
+  receive({type:'pickModel',chatId:chat.id,route:gemini});await settle();
+  chat=lastChat(p.posts);
+  assert.deepEqual([chat.taskModel,chat.notice.error],[claude,'ROUTE_UNAVAILABLE']);
 });
 
 test('a refused question returns to the box; an unconfirmed one stays and is not resent',async()=>{

@@ -14,8 +14,10 @@ const storage=store=>({get:async k=>pick(store,k),set:async v=>{Object.assign(st
 let answerDelay=1500,oneImage=false,cancelFails=false,oldQuotes=false;
 const live=new Map();
 const appSends=[],appLists=[];let appFails=null,appTurns=[{id:'aq1',question:'梳理发布计划',answer:'已经整理成三步。',at:Date.now()-7200000,answeredAt:Date.now()-7100000}];
+let appRuntime={};const appChanges=[];
 function appReply(op,asked){
-  if(op!=='app-list')return {ok:true,turns:appTurns,cursor:null,busy:appTurns.at(-1).running===true,chatTitle:'发布计划'};
+  if(op==='app-configure'){appChanges.push(asked);appRuntime={taskModel:asked.route||appRuntime.taskModel,permission:asked.full===undefined?appRuntime.permission:asked.full?'bypassPermissions':'auto'};return {ok:true,...appRuntime};}
+  if(op!=='app-list')return {ok:true,...appRuntime,turns:appTurns,cursor:null,busy:appTurns.at(-1).running===true,chatTitle:'发布计划'};
   appLists.push(asked);
   if(appFails)return {ok:false,error:appFails};
   if(asked.cursor)return {ok:true,items:[{id:'app-3',title:'更早的任务',updated:Date.now()-9e8}],cursor:null};
@@ -1622,16 +1624,27 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       rowOf('发布计划').querySelector('.history-open').click();
       await until(()=>gd().getElementById('messages').textContent.includes('已经整理成三步'));
       check('opening a Cindy task shows its questions and answers',gd().getElementById('messages').textContent.includes('梳理发布计划')&&g$('history-view').hidden);
-      check('a Cindy task keeps its own model and permissions, and says so',g$('model').hidden&&g$('act').hidden&&!g$('task-keeps').hidden&&g$('task-keeps').textContent==='沿用原任务的模型和权限');
+      check('a Cindy task whose settings cannot be read says that it keeps them',g$('model').hidden&&g$('act').hidden&&!g$('task-keeps').hidden&&g$('task-keeps').textContent==='沿用原任务的模型和权限');
       check('a Cindy task offers no edit or regenerate',!gd().querySelector('#messages .turn-action'));
       check('its project stays visible but cannot be moved from here',!g$('project').hidden&&g$('project').disabled&&g$('project').textContent.includes('alpha'),g$('project').textContent);
       await type(g,'和这个网页对比一下');g$('composer').requestSubmit();await until(()=>appSends.length===1);await wait(60);
       const said=JSON.parse(appSends[0].request.context);
       check('continuing sends the question and the page to that same task',said.appTask==='app-1'&&appSends[0].request.text.includes('Release notes')&&!appSends[0].request.route&&!g$('question').value,JSON.stringify(said));
       check('a delivered question says so until Cindy shows it',gd().getElementById('messages').textContent.includes('已送达 Cindy'));
+      appRuntime={taskModel:{agentKind:'cc',providerId:'anthropic',model:'claude-opus-5-5',effort:'',fastMode:false},permission:'plan'};
       appTurns=[...appTurns,{id:'aq2',question:'和这个网页对比一下',answer:'两边一致。',at:Date.now(),answeredAt:Date.now()+1}];
       await until(()=>gd().getElementById('messages').textContent.includes('两边一致'),200);
       check('the answer arrives without repeating the question',gd().querySelectorAll('.turn.user').length===2&&!gd().getElementById('messages').textContent.includes('已送达 Cindy'),String(gd().querySelectorAll('.turn.user').length));
+      const ownModel=JSON.stringify([localStore.sidepanelModel,localStore.cindyAgentMode]);
+      await until(()=>!g$('model').hidden,200);
+      check('a Cindy task shows the model and permissions it runs on',g$('model').textContent.includes('Opus 5.5')&&!g$('act').hidden&&g$('act').title==='沿用这个任务自己的权限设置'&&g$('task-keeps').hidden,g$('model').textContent+g$('act').title);
+      g$('model').click();await until(()=>[...gd().querySelectorAll('.mp-row')].some(r=>r.textContent.includes('Sonnet 5.5')));
+      [...gd().querySelectorAll('.mp-row')].find(r=>r.textContent.includes('Sonnet 5.5')).click();
+      await until(()=>appChanges.length===1);await until(()=>g$('model').textContent.includes('Sonnet 5.5')&&!g$('model').disabled);
+      g$('act').click();await wait(30);[...gd().querySelectorAll('.menu-item')].at(-1).click();
+      await until(()=>appChanges.length===2);await until(()=>g$('act').classList.contains('auto'));
+      check('picking a model or permission changes that task and not the panel defaults',appChanges[0].task==='app-1'&&appChanges[0].route.model==='claude-sonnet-5-5'&&appChanges[1].full===true&&
+        JSON.stringify([localStore.sidepanelModel,localStore.cindyAgentMode])===ownModel,JSON.stringify([appChanges,ownModel,localStore.sidepanelModel,localStore.cindyAgentMode]));
       g$('history').click();await until(()=>rowOf('发布计划'));
       check('the open Cindy task is marked in history',rowOf('发布计划').classList.contains('current'));
       scopeTab('project').click();await until(()=>appLists.at(-1).project==='/work/alpha');await until(()=>rowOf('发布计划')&&!rowOf('随便聊聊'));

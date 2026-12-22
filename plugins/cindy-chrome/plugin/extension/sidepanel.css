@@ -453,8 +453,9 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 .history-scope-tab[hidden]{display:none}
 .task-keeps{flex:0 1 auto;min-width:0;margin-left:auto;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sp-tertiary);font-size:12px;line-height:20px}
 .in-cindy-running.app-sent{align-self:flex-end}
-.project-row:has(~.composer .task-keeps:not([hidden])) #project svg:last-child,.composer:has(.task-keeps:not([hidden]))~.project-row #project svg:last-child{display:none}
+#project.locked svg:last-child{display:none}
 .task-keeps[hidden],.model-trigger[hidden]{display:none}
+.model-trigger:disabled{opacity:.5;cursor:default}
 .history-delete{flex:none;margin-right:4px;opacity:0}
 .history-row:hover .history-delete,.history-delete:focus-visible{opacity:1}
 #history[aria-pressed=true]{background:var(--sp-hover);color:var(--sp-text)}

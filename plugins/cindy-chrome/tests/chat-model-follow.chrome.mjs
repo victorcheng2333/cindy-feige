@@ -12,15 +12,21 @@ function modelWorker(){
   const local={agentKind:'cc',providerId:'local',model:'local-standard',effort:'medium',fastMode:false};
   const remote={agentKind:'codex',providerId:'remote~deviceB~provider',model:'remote-code',effort:'high',fastMode:false};
   const task='task-on-laptop';
-  const log=self.log={models:[],questions:[],warm:[],settings:0,checks:[]};
+  const log=self.log={models:[],questions:[],warm:[],settings:0,checks:[],app:[]};
+  let app={taskModel:remote,permission:'bypassPermissions'};
   let current=remote,locked=self.deferred;
   self.change=which=>{current=which==='offline'?{...remote,providerId:'remote~offline~provider'}:which==='local'?local:remote;};
   self.resume=()=>{locked=false;self.release?.();};
   const service=CindyChatService.create({
     chrome,
-    config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-warm-v1','webpage-chat-settings-v1']}),
+    config:async()=>({ok:true,locale:'zh-CN',features:['webpage-chat-v1','webpage-chat-models-v1','webpage-chat-warm-v1','webpage-chat-settings-v1','app-tasks-v1']}),
     request:async m=>{
       const args=JSON.parse(m.request.context||'{}');
+      if(m.app){
+        if(m.request.text==='app-list')return {ok:true,items:[{id:'app-1',title:'发布计划',updated:Date.now()}],cursor:null};
+        if(m.request.text==='app-configure'){log.app.push(args);app={taskModel:args.route||app.taskModel,permission:args.full===undefined?app.permission:args.full?'bypassPermissions':'auto'};return {ok:true,...app};}
+        return {ok:true,...app,turns:[{id:'q1',question:'只回复好的',answer:'好的。',at:1000,answeredAt:2000}],cursor:'1000',busy:false,chatTitle:'发布计划'};
+      }
       if(m.settings){
         log.settings++;
         if(locked)await new Promise(resolve=>{self.release=resolve;});
@@ -178,5 +184,29 @@ test('a task route received while Enter is waiting never silently sends on a dif
   await input.press('Enter');
   assert.deepEqual(await worker.evaluate(()=>self.log.questions),[]);
   assert.equal(await input.inputValue(),'核对前保留');
+  assert.deepEqual(errors,[]);
+});
+
+test('a Cindy task opened from history shows the model and permissions it runs on and changes them there',{timeout:20000},async t=>{
+  const {page,worker,errors,model}=await openPanel(t);
+  await page.locator('#history').click();
+  await page.locator('.history-row.from-app .history-open').click();
+  await page.getByText('好的。',{exact:true}).waitFor();
+  const act=page.locator('#act');
+  await page.waitForFunction(()=>document.querySelector('#model').title.includes('远程代码'));
+  assert.equal(await page.locator('.task-keeps').isVisible(),false);
+  assert.match(await act.getAttribute('aria-label'),/Full/);
+  await act.click();
+  await page.locator('#menu [role=option]').filter({hasText:'Auto'}).click();
+  await page.waitForFunction(()=>document.querySelector('#act').getAttribute('aria-label').includes('Auto'));
+  await model.click();
+  await page.locator('.mp-engine-tab').filter({hasText:'Claude'}).click();
+  await page.locator('.mp-row').filter({hasText:'本机标准'}).first().click();
+  await page.waitForFunction(()=>document.querySelector('#model').title.includes('本机标准'));
+  const changes=await worker.evaluate(()=>self.log.app);
+  assert.equal(changes.length,2);
+  assert.equal(changes[0].full,false);
+  assert.equal(changes[1].route.providerId,'local');
+  assert.deepEqual(await worker.evaluate(()=>self.log.questions),[]);
   assert.deepEqual(errors,[]);
 });
