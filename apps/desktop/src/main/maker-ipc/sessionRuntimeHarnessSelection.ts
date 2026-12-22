@@ -114,7 +114,7 @@ export async function setSessionRuntimeHarness<Kind extends EngineKind>(
   const changingDevice = patch.agentDeviceId !== undefined;
   const revisingStagedOnly = !explicitHarness && !changingDevice;
   const invalidExplicitHarness = explicitHarness && (
-    !['claude-code', 'codex', 'pi', 'acp'].includes(patch.harness!)
+    !['claude-code', 'codex', 'pi', 'antigravity', 'acp'].includes(patch.harness!)
     || (patch.harness === 'acp'
       ? (patch.model !== undefined && !patch.model.trim())
       : !patch.model?.trim())
@@ -163,7 +163,6 @@ export async function setSessionRuntimeHarness<Kind extends EngineKind>(
         };
       }
       const base = staged ?? effective;
-      if (base.agentKind === 'antigravity') return { ok: false, errorCode: 'INVALID_ARGS', message: 'This harness change is unavailable' };
       const targetAgentDeviceId = patch.agentDeviceId === undefined ? base.agentDeviceId : patch.agentDeviceId;
       const deviceChanged = changingDevice && (targetAgentDeviceId ?? null) !== (base.agentDeviceId ?? null);
       const targetHarness: EngineKind = patch.harness ?? base.agentKind;
@@ -187,7 +186,7 @@ export async function setSessionRuntimeHarness<Kind extends EngineKind>(
           effort: patch.effort !== undefined ? patch.effort : (engineChanged ? null : base.effort),
           fastMode: patch.fastMode !== undefined
             ? patch.fastMode
-            : (targetHarness === 'acp' || engineChanged ? false : base.fastMode),
+            : (targetHarness === 'acp' || targetHarness === 'antigravity' || engineChanged ? false : base.fastMode),
         },
         { effort: patch.effort !== undefined, fast: patch.fastMode !== undefined },
       );

@@ -1156,4 +1156,45 @@ describe('runtime harness selection', () => {
       clearAllSessionRuntimeControlStates();
     }
   });
+
+  it('allows staging harness transitions to and from built-in antigravity with fastMode forced off', async () => {
+    const h = setup();
+    h.deps.resolve = vi.fn(async (profile) => ({
+      ...profile,
+      providerId: profile.providerId ?? (profile.agentKind === 'antigravity' ? 'antigravity' : 'openai'),
+    }));
+    const toAgy = await setSessionRuntimeHarness(h.deps, {
+      targetSessionId: 's1',
+      expectedGeneration: 4,
+      patch: { harness: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    });
+    expect(toAgy).toMatchObject({
+      ok: true,
+      status: 'deferred',
+      effectiveBoundary: 'next_send',
+      pendingMutation: {
+        profile: { agentKind: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity', effort: 'high', fastMode: false },
+      },
+    });
+
+    const fromAgy = setup();
+    fromAgy.effective.agentKind = 'antigravity';
+    fromAgy.effective.model = 'gemini-4-neon';
+    fromAgy.effective.providerId = 'antigravity';
+    const row = await fromAgy.switchDeps.getSessionRow('s1');
+    fromAgy.switchDeps.getSessionRow = vi.fn(async () => ({ ...row!, agentKind: 'antigravity', providerId: 'antigravity' }));
+    const switchedOut = await setSessionRuntimeHarness(fromAgy.deps, {
+      targetSessionId: 's1',
+      expectedGeneration: 4,
+      patch: { harness: 'claude-code', model: 'claude-opus-5-6', effort: 'high' },
+    });
+    expect(switchedOut).toMatchObject({
+      ok: true,
+      status: 'deferred',
+      effectiveBoundary: 'next_send',
+      pendingMutation: {
+        profile: { agentKind: 'claude-code', model: 'claude-opus-5-6', effort: 'high', fastMode: false },
+      },
+    });
+  });
 });

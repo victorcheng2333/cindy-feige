@@ -209,6 +209,15 @@ describe('cindy_helper session control tools', () => {
       patch: { harness: 'codex', model: 'gpt-6-astra', providerId: 'openai' } });
   });
 
+  it('accepts Agy as the target harness', async () => {
+    const { deps, registry } = setup();
+    await registry.call('set_session_runtime', {
+      session_id: 'target', harness: 'antigravity', model: 'gemini-4-neon', provider_id: 'antigravity', expected_generation: 1,
+    });
+    expect(deps.setSessionRuntime).toHaveBeenCalledWith({ targetSessionId: 'target', expectedGeneration: 1,
+      patch: { harness: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity' } });
+  });
+
   it.each([{ harness: 'codex' }, { harness: 'unknown', model: 'gpt-6-astra' }])('rejects invalid complete selection %j', async (patch) => {
     const { deps, registry } = setup();
     expect(parse(await registry.call('set_session_runtime', { ...patch, expected_generation: 1 }))).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });

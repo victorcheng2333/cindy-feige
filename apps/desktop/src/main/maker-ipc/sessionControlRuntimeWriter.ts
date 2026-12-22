@@ -179,6 +179,9 @@ export function createSessionControlRuntimeWriter<Kind extends EngineKind = Agen
             fastMode: false,
           };
         }
+        if (profile.agentKind === 'antigravity' && profile.fastMode !== false) {
+          throwIpcError('INVALID_PARAMS', 'Fast is unavailable for Antigravity');
+        }
         const builtinProfile: SessionRuntimeProfile = {
           ...(profile.agentDeviceId !== undefined ? { agentDeviceId: profile.agentDeviceId } : {}),
           agentKind: profile.agentKind,
