@@ -431,7 +431,7 @@ export function interactionOf(value){
   if(value.kind==='plan'&&typeof value.plan==='string')return {ref,kind:'plan',plan:cut(value.plan,4000),truncated:value.truncated===true||Array.from(value.plan).length>4000,allowHere:value.allowHere===true};
   return {ref,kind:'other',title:typeof value.title==='string'?cut(value.title,400):null};
 }
-export function createTranslationTask({tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
+export function createTranslationTask({targets=null,followUpBehavior=null,tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
   const tasks=withHostCodes(hostTasks);
   // A page screenshot rides with its question's send only; it is never written to the saved state.
   const pendingImages=new Map();
@@ -453,6 +453,15 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
   // Words the agent said; a record Cindy keeps between turns (an object with no text) says nothing.
   const saidText=content=>{if(typeof content==='string'&&/^\s*\{/.test(content)){try{const v=JSON.parse(content);if(v&&typeof v==='object'&&!Array.isArray(v))return typeof v.text==='string'?v.text:'';}catch{}}return textOf(content);};
   const SYNC_PAGES=10,SYNC_TURNS=20,SYNC_TEXT_MAX=120001,SYNC_QUIET_MS=10*60*1000,SENT_KEEP=100,SENT_MARKS=20;
+  // A message the side panel put into a running turn names the question that turn answers, so it is
+  // read as part of that turn. Its first line also marks it as the panel's own for the read-back.
+  const steerContext=(header,runRequest,quotes)=>header+'\n'+JSON.stringify({steer:runRequest,...(quotes.length?{quotes}:{})});
+  const steeredInto=(content,runRequest)=>{
+    if(!runRequest)return false;
+    const context=userText(content).split(/\n\n\[Plugin context\]\n/)[1]||'';
+    if(!/^(?:Webpage question|网页问答请求)\n/.test(context))return false;
+    try{return JSON.parse(context.split('\n')[1]).steer===runRequest;}catch{return false;}
+  };
   const textMark=text=>{let h=5381;for(const ch of text)h=(Math.imul(h,33)^ch.codePointAt(0))>>>0;return h.toString(36)+':'+text.length;};
   const textOf=content=>typeof content==='string'?content:Array.isArray(content)?content.filter(x=>x?.type==='text').map(x=>x.text||'').join(''):content&&typeof content==='object'?JSON.stringify(content):'';
   const zh=()=>locale().startsWith('zh');
@@ -1041,7 +1050,10 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
               }
             }
           }
-          else if(work.ownTurn)work.laterTurn=true;
+          else if(work.ownTurn){
+            if(steeredInto(item.content,entry.pending?.requestId||entry.lastRequestId))continue;
+            work.laterTurn=true;
+          }
         }
         if(work.laterTurn||!(item.createdAt>=run.acceptedAt))continue;
         const outcome=work.timeline.add(item,work.ownTurn?work.collect:undefined);
@@ -1311,6 +1323,32 @@ export function createTranslationTask({tasks:hostTasks,load,save,kind='translati
     }catch(e){
       throw Object.assign(Error(e.code||(/^[A-Z][A-Z_]+$/.test(e.message||'')?e.message:'TASK_TRANSLATION_ERROR')),{detail:e?.detail||detailOf(e)});
     }
+  };
+  // A follow-up typed while a side panel question is being answered goes into that turn, when the user
+  // set Cindy to do so. Anything else is left to the side panel's own queue.
+  run.steer=async args=>{
+    const no={steered:false};
+    if(typeof targets?.send!=='function'||typeof targets.cancel!=='function')return no;
+    const preferred=typeof followUpBehavior==='function'?await Promise.resolve(followUpBehavior()).catch(()=>'queue'):'queue';
+    if((preferred==='steer')===(args.alternate===true))return no;
+    const caps=await capabilities(),key=keyFor(args,caps),s=await state(),entry=key&&s.entries[key],pending=entry?.pending;
+    // Cindy takes messages only for tasks it shows in its task list.
+    if(!pending?.runId||pending.requestId!==args.runRequestId||pending.cancelRequested||!(entry.quiet||entry.shown))return no;
+    const live=await tasks.getRun({runId:pending.runId}).catch(()=>null);
+    if(live?.status!=='running'||live.waitingForUser===true)return no;
+    const requestKey='chrome-steer-'+args.id;
+    let result;
+    try{
+      result=await targets.send({target:{kind:'task',id:entry.taskId},requestKey,text:args.question,delivery:'steer',
+        context:steerContext(zh()?'网页问答请求':'Webpage question',pending.requestId,Array.isArray(args.quotes)?args.quotes:[])});
+    }catch(e){
+      const code=e?.code||e?.message;
+      return {...no,...(code==='DELIVERY_UNCERTAIN'?{uncertain:true}:{})};
+    }
+    if(result?.accepted===true&&result.delivery==='steer')return {steered:true};
+    // This turn could not take it and Cindy queued it: take it back, so it waits in the side panel.
+    try{await targets.cancel({requestKey});}catch{return {...no,uncertain:true};}
+    return no;
   };
   // Shows a side panel chat's background task in the app so the conversation can continue there.
   // The side panel answers what a chat's run waits for: deny or answer at once, allow through Cindy.

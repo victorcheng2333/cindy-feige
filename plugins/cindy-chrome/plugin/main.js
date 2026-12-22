@@ -293,7 +293,8 @@ async function getLearningService() {
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
     const accountUsage=usage.createAccountUsage({call:cindy.host?.call?.bind(cindy.host)});
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{accountUsage,leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
+    const followUpBehavior=()=>fetch('/app-context').then(r=>r.json()).then(r=>r?.context?.followUpBehavior==='steer'?'steer':'queue').catch(()=>'queue');
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{accountUsage,targets:cindy.targets,followUpBehavior,leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);
@@ -310,7 +311,7 @@ async function getLearningService() {
     subscriptions:access.subscriptions,
     projects:sidePanelProjects,
     appHistory:apps.createAppHistory({call:cindy.host?.call?.bind(cindy.host),targets:cindy.targets,archive:cindy.tasks?.archive,accountUsage,
-      followUpBehavior:()=>fetch('/app-context').then(r=>r.json()).then(r=>r?.context?.followUpBehavior==='steer'?'steer':'queue').catch(()=>'queue'),
+      followUpBehavior,
       locale:()=>hostLocale}),
     extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
@@ -320,6 +321,7 @@ async function getLearningService() {
     answerChat:args=>chat.answer(args),mediaChat:args=>chat.media(args),callChat:args=>chat.call(args),
     warmChat:args=>chat.prewarm(args.route?{...args,route:decodeRoute(args.route)}:args),
     resumeChat:(args,options)=>chat.resume(args,options),
+    steerChat:args=>chat.steer(args),
     userBubble:()=>fetch('/app-context').then(r=>r.json()).then(r=>typeof r.context?.userBubble==='string'?r.context.userBubble:'default')
   });});
   return learningService;

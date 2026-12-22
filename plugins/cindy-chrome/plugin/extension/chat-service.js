@@ -754,6 +754,31 @@
       if(canRecap(last.failed)&&last.requestId)return {recapFor:last.requestId};
       return last.failed==='TASK_FAILED'?{continueReading:previous.text}:null;
     }
+    // Held in the queue while Cindy is asked to take it into the running turn, so it is never lost.
+    async function steer(chat,running,asked,waiting,alternate){
+      chat.steering=waiting.id;waiting.steering=true;chat.queue.push(waiting);publish(chat);
+      const cfg=await config().catch(()=>null);
+      const r=cfg?.features?.includes('webpage-chat-steer-v1')
+        ?await appRequest('steer',{run:running.id,id:waiting.id,question:waiting.question,quotes:waiting.quotes,...(alternate?{alternate:true}:{})},chat.id).catch(()=>null)
+        :null;
+      chat.steering=null;delete waiting.steering;
+      const at=chat.queue.indexOf(waiting);
+      // Removed or taken back to the box while Cindy was asked.
+      if(at<0){publish(chat);save();return;}
+      if(r?.ok&&(r.steered||r.uncertain)){
+        chat.queue.splice(at,1);
+        if(r.steered){
+          noteAsk(chat,waiting.question);
+          asked.steers=[...(asked.steers||[]),{text:waiting.question,...(waiting.quotes.length?{quotes:waiting.quotes}:{}),at:now()}];
+        }else{chat.draft=chat.draft||waiting.question;chat.restore=uuid();chat.notice={error:'DELIVERY_UNCERTAIN'};}
+      }
+      publish(chat);save();
+      // The answer ended while Cindy was asked: what still waits goes now.
+      if(!chat.pending&&chat.queue.includes(waiting)&&!chat.queuePaused&&!chat.notice?.error){
+        chat.queue.splice(chat.queue.indexOf(waiting),1);
+        await ask({chatId:chat.id,question:waiting.question,route:waiting.route,modelName:waiting.modelName,queued:waiting});
+      }
+    }
     async function ask(m,revision=null){
       const chat=chats.get(m.chatId);if(!chat)return;
       if(chat.appTask&&(m.regenerate||m.resume||m.approved||m.recapFor!==undefined||revision))return;
@@ -780,10 +805,16 @@
         // It is about the page the user is looking at now; if the tab moves on before its turn, it waits.
         // A queue that had emptied starts afresh, not paused.
         if(!chat.queue.length)chat.queuePaused=null;
-        chat.queue.push({id:uuid(),question,quotes:boxQuotes(chat),tabs:chat.tabs,shots:chat.shots,route:m.route,modelName:m.modelName,...(chat.url?{page:pageInfo(chat)}:{})});
+        const waiting={id:uuid(),question,quotes:boxQuotes(chat),tabs:chat.tabs,shots:chat.shots,route:m.route,modelName:m.modelName,...(chat.url?{page:pageInfo(chat)}:{})};
+        const asked=chat.messages.findLast(x=>x.role==='user'),running=chat.pending;
+        // Only words and quotes can join the running turn, on the same page, and ahead of nothing in line.
+        const join=running.sent&&!running.stopping&&!chat.appTask&&chat.inCindy!==false&&asked&&!chat.queue.length&&!chat.steering&&
+          !waiting.tabs.length&&!waiting.shots.length&&(!asked.page?.url||!chat.url||samePage(asked.page.url,chat.url));
         chat.quotes=[];chat.live=null;chat.tabs=[];chat.shots=[];chat.brief=false;
         if(!m.keepDraft){chat.draft='';chat.draftClearedAt=now();}
-        publish(chat);save();return;
+        if(!join){chat.queue.push(waiting);publish(chat);save();return;}
+        await steer(chat,running,asked,waiting,m.alternateDelivery===true);
+        return;
       }
       const last=chat.messages.at(-1),regenerate=m.regenerate===true&&last?.role==='assistant'&&chat.messages.at(-2)?.role==='user';
       // An answer is regenerated only on the page its question was asked on.
@@ -1029,6 +1060,8 @@
       const allowed=chat.approval?.allowed?chat.approval:null;
       let next=allowed||chat.queuePaused||chat.notice?.error?null:chat.queue[0]||null;
       if(next&&next.page?.url&&chat.url&&!samePage(next.page.url,chat.url)){chat.queuePaused='pageChanged';next=null;}
+      // One still being offered to the finished turn is sent by steer() once that settles.
+      if(next?.steering)next=null;
       if(next&&!allowed)chat.queue.shift();
       publish(chat);save();
       if(allowed)Promise.resolve(decide(chat,{id:allowed.id,decision:'allow',...allowed.allowed})).catch(()=>{});

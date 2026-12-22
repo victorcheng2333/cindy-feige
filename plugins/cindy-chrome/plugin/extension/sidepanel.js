@@ -988,6 +988,11 @@
         if(item.appSent&&item.appDelivery==='steer')actions.append(el('span','tag app-delivery steer',copy.appSteerTag));
         else if(item.appSent&&item.appQueued)actions.append(el('span','tag app-delivery queued',item.appQueuePos?copy.appQueuedAt.replace('{{n}}',item.appQueuePos):copy.appQueuedTag));
         row.append(p,actions);
+        for(const added of item.steers||[]){
+          const extra=el('div','message user');extra.append(el('div','user-text',added.text));
+          const tags=el('div','turn-actions');tags.append(copyButton(added.text),el('span','tag app-delivery steer',copy.appSteerTag));
+          row.append(extra,tags);
+        }
         if(item.appSent){
           const note=item.appDelivery==='steer'?copy.appSteered:item.appSteerFallback?copy.appSteerFallback:item.appQueueConsuming?copy.appQueueConsuming:item.appQueued?copy.appQueuedNote:copy.appSent;
           row.append(el('div','in-cindy-running app-sent'+(item.appQueued?' app-queued-note':''),note));
