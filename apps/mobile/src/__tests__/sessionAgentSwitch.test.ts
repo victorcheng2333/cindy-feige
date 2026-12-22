@@ -37,6 +37,7 @@ describe('mobile session Agent switch contract', () => {
       .toEqual(['codex', 'antigravity']);
     expect(canSwitchSessionToAntigravity(task, null)).toBe(false);
     expect(canSwitchSessionToAntigravity({ ...task, agentDeviceId: 'borrowed' }, caps)).toBe(true);
+    expect(canSwitchSessionToAntigravity({ ...task, source: 'side-chat' }, caps)).toBe(true);
     expect(canSwitchSessionToAntigravity({ ...task, remoteHostId: 'ssh' }, caps)).toBe(false);
     expect(sessionSwitchAgentKinds(available, 'codex')).toEqual(['codex']);
   });

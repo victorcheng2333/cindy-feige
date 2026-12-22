@@ -1120,7 +1120,7 @@ export async function performSessionAgentSwitch(
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity tasks do not support provider groups');
     }
     const changesHarness = row.agentKind !== targetAgentKind;
-    if (changesHarness && (row.orcaRemoteLead || (row.source && row.source !== 'desktop' && row.source !== 'scheduler' && row.source !== 'plugin' && row.source !== 'bot'))) {
+    if (changesHarness && (row.orcaRemoteLead || (row.source && row.source !== 'desktop' && row.source !== 'side-chat' && row.source !== 'scheduler' && row.source !== 'plugin' && row.source !== 'bot'))) {
       throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity handoff supports ordinary tasks only');
     }
     if (targetAgentKind === 'antigravity' && normalizedProviderId && !isBuiltinAgyProviderId(normalizedProviderId)) {

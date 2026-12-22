@@ -380,6 +380,16 @@ describe('switching a task onto a plugin engine', () => {
     expect(toBuiltin.pendingSwitches.get('s1')).toMatchObject({
       targetAgentKind: 'pi', providerId: 'xd', model: 'glm-5',
     });
+
+    const agyToPlugin = makeDeps(makeRow({
+      source: 'side-chat', agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon',
+    }));
+    await performSessionAgentSwitch(agyToPlugin.deps, {
+      sessionId: 's1', targetAgentKind: 'acp', model: 'deepseek-v4', providerId: ENGINE,
+    });
+    expect(agyToPlugin.pendingSwitches.get('s1')).toMatchObject({
+      targetAgentKind: 'acp', providerId: ENGINE, model: 'deepseek-v4',
+    });
   });
 
   it.each([

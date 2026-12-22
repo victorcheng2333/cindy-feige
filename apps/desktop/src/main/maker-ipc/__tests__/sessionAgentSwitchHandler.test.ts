@@ -116,6 +116,48 @@ describe('Antigravity model selection', () => {
     expect(deps.setPendingHandoff).toHaveBeenCalled();
   });
 
+  it('allows a side-chat session to switch out of agy and back into agy', async () => {
+    const outOfAgy = makeDeps({
+      getSessionRow: async () => makeRow({
+        source: 'side-chat',
+        agentKind: 'antigravity',
+        providerId: 'antigravity',
+        model: 'gemini-4-neon',
+        permissionMode: 'auto',
+      }),
+    });
+    await expect(performSessionAgentSwitch(outOfAgy.deps, {
+      sessionId: 's1',
+      targetAgentKind: 'codex',
+      model: 'gpt-5.5',
+      providerId: 'openai',
+    })).resolves.toMatchObject({ switched: true, agentKind: 'codex', model: 'gpt-5.5' });
+    expect(outOfAgy.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({
+      agentKind: 'codex',
+      model: 'gpt-5.5',
+      providerId: 'openai',
+      sdkSessionId: null,
+    }));
+    expect(outOfAgy.deps.setPendingHandoff).toHaveBeenCalled();
+
+    const intoAgy = makeDeps({
+      getSessionRow: async () => makeRow({ source: 'side-chat', agentKind: 'cc', permissionMode: 'ask' }),
+    });
+    await expect(performSessionAgentSwitch(intoAgy.deps, selection)).resolves.toMatchObject({
+      switched: true,
+      agentKind: 'antigravity',
+      model: 'gemini-3.8-flash',
+    });
+    expect(intoAgy.deps.applyAgentSwitchToDb).toHaveBeenCalledWith('s1', expect.objectContaining({
+      agentKind: 'antigravity',
+      providerId: 'antigravity',
+      sdkSessionId: null,
+      permissionMode: 'auto',
+      fastMode: false,
+    }));
+    expect(intoAgy.deps.setPendingHandoff).toHaveBeenCalled();
+  });
+
   it('hands a plugin background task, such as a browser side panel chat, to agy; other non-desktop sources stay refused', async () => {
     const plugin = makeDeps({ getSessionRow: async () => makeRow({ source: 'plugin', permissionMode: 'bypassPermissions' }) });
     await expect(performSessionAgentSwitch(plugin.deps, selection)).resolves.toMatchObject({ switched: true });

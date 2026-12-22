@@ -13,5 +13,5 @@ export function canHandOffToTaskComputerOnlyEngine(task: {
   source?: string | null;
 }): boolean {
   return !task.remoteHostId && !task.orcaRole && !task.orcaRemoteLead
-    && (!task.source || task.source === 'desktop');
+    && (!task.source || task.source === 'desktop' || task.source === 'side-chat');
 }
