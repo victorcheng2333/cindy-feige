@@ -1211,6 +1211,7 @@
     const said=code.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,'');
     return locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?'':said;
   }
+  const INLINE_STEP_ERRORS=new Set(['CONFIRMATION_REQUIRED','REVIEW_REQUIRED','STEP_HALTED','PAGE_OUT_OF_SCOPE','PAGE_LEASE_ENDED']);
   function workItem(item){
     if(item.type==='text'){const note=el('li','work-note');note.append(markdown(item.text));return note;}
     if(item.type==='more')return el('li','work-more',copy.moreSteps.replace('{{n}}',item.count));
@@ -1240,7 +1241,8 @@
     const hasError=status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED';
     const errorText=hasError?visibleStepError(item):'';
     if(errorText){
-      const reason=el('div','work-error',errorText);
+      const inlineError=INLINE_STEP_ERRORS.has(item.error);
+      const reason=el('div','work-error'+(inlineError?'':' work-error-folded'),errorText);
       if(item.error&&!Object.hasOwn(copy.stepErrors,item.error)&&!Object.hasOwn(toolErrorCopy,item.error))reason.title=item.error;
       row.append(reason);
     }
@@ -1415,20 +1417,18 @@
     if(!hasSteps||!draw)body?.remove();
     if(hasSteps&&draw){
       const overview=rhythm.overview(box,items);
-      const timed=!box.classList.contains('live')&&items.some(item=>item.phaseMs||item.beforeMs);
       if(body){
         const focused=body.firstElementChild.contains(document.activeElement);
         body.firstElementChild.replaceWith(overview);
-        if(timed)body.lastElementChild.replaceWith(recordedWork(items,box.dataset.workKey));
-        else workList(items,false,body.lastElementChild);
+        workList(items,false,body.lastElementChild);
         if(focused)overview.querySelector('button')?.focus({preventScroll:true});
       }else{
         const content=el('div','work-body');
-        content.append(overview,timed?recordedWork(items,box.dataset.workKey):workList(items));
+        content.append(overview,workList(items));
         box.append(content);
       }
       overview.hidden=!items.some(item=>item.type==='step'||item.type==='more')||
-        timed&&items.filter(item=>item.type==='step').length===1&&!items.some(item=>item.status==='failed');
+        items.filter(item=>item.type==='step').length===1&&!items.some(item=>item.status==='failed');
     }
   }
   // While the run goes on, its latest narration and the last few steps after it stay in view below the

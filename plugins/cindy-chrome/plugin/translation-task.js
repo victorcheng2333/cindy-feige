@@ -119,32 +119,42 @@ function visibleTaskModel(task){
 export const WAIT_FOR_USER_MAX=30*60*1000;
 const TIMELINE_TEXT_MAX=600,TIMELINE_TEXT_TOTAL=4000,TIMELINE_ERROR_MAX=160,TIMELINE_THINK_MAX=300,TIMELINE_MS_MAX=3_600_000;
 export const TIMELINE_KINDS=[...new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS])];
-const BROWSER_ACTIONS={snapshot:'page',read:'page',readResult:'page',navigate:'open',open:'open',tabs:'tabs',focus:'tabs',close:'close',screenshot:'shot',pdf:'shot',upload:'upload'};
+const BROWSER_ACTIONS={snapshot:'page',read:'page',readResult:'page',extract:'page',navigate:'open',open:'open',tabs:'tabs',focus:'tabs',close:'close',screenshot:'shot',pdf:'shot',upload:'upload'};
 const ACT_KINDS={click:'click',clickCoords:'click',type:'type',fill:'type',press:'key',select:'choose',hover:'hover',drag:'drag',scroll:'scroll',wait:'wait',close:'close'};
 const legacyKind=kind=>STEP_KINDS.includes(kind)?kind:'browse';
 // One browser call can hold several steps (batch); each is named by what it does to the page.
-function browserCalls(tool,input){
+function browserCalls(tool,input,locale='en'){
   const inner=typeof input.name==='string'?input.name:tool;
   if(/^(list_tools|status)$/.test(inner))return [];
   const given=input.args&&typeof input.args==='object'?input.args:input;
   const action=typeof given.action==='string'?given.action:inner.replace(/^browser_/,'');
   // Each shown step keeps its place in the batch, so its outcome is read from the same place.
-  if(action==='batch')return (Array.isArray(given.steps)?given.steps:[]).slice(0,20).flatMap((step,index)=>step&&typeof step==='object'?browserCall(step).map(call=>({...call,index})):[]);
-  return browserCall({...given,action});
+  if(action==='batch')return (Array.isArray(given.steps)?given.steps:[]).slice(0,20).flatMap((step,index)=>step&&typeof step==='object'?browserCall(step,locale).map(call=>({...call,index})):[]);
+  return browserCall({...given,action},locale);
 }
-function browserCall(call){
+function browserCall(call,locale='en'){
+  const zh=locale.startsWith('zh');
   const action=typeof call.action==='string'?call.action:'';
   if(/^(status|doctor|profiles|start|stop|list_tools)$/.test(action))return [];
   const request=call.request&&typeof call.request==='object'?call.request:call;
   if(action==='act'||ACT_KINDS[action]){
-    const kind=ACT_KINDS[request.kind||action]||'browse';
+    const reqKind=request.kind||action;
+    if(reqKind==='evaluate'){
+      return [{kind:'page',ref:null,url:typeof call.url==='string'?call.url:'',detail:'',label:zh?'读取页面数据':'Read page data'}];
+    }
+    const kind=ACT_KINDS[reqKind]||'browse';
     // Option values are the page's own words; one that looks like an address or an account is left out.
     const values=(Array.isArray(request.values)?request.values:[]).filter(v=>typeof v==='string'&&v.length<=40&&!/@|\d{6,}/.test(v));
     const detail=kind==='key'?oneLine(request.key,40):kind==='choose'?oneLine(values.join(', '),80):kind==='wait'?oneLine(request.text||request.selector,80):oneLine(request.selector,80);
-    return [{kind,ref:typeof request.ref==='string'?request.ref:null,detail}];
+    return [{kind,ref:typeof request.ref==='string'?request.ref:null,detail,...(kind==='browse'&&reqKind?{label:(zh?'调用 cindy-browser · ':'cindy-browser · ')+oneLine(reqKind.replace(/_/g,' '),40)}:{})}];
   }
+  if(action==='requests')return [{kind:'browse',ref:null,url:'',detail:'',label:zh?'查看页面请求':'Check page requests'}];
+  if(action==='responseBody')return [{kind:'browse',ref:null,url:'',detail:'',label:zh?'读取接口响应':'Read response body'}];
   const kind=BROWSER_ACTIONS[action]||'browse';
-  return [{kind,ref:null,url:typeof call.url==='string'?call.url:Array.isArray(call.urls)&&typeof call.urls[0]==='string'?call.urls[0]:'',detail:kind==='browse'?oneLine(action.replace(/_/g,' '),60):pageAddress(call.url)||(kind==='page'?oneLine(call.selector,80):'')}];
+  const addr=pageAddress(call.url);
+  return [{kind,ref:null,url:typeof call.url==='string'?call.url:Array.isArray(call.urls)&&typeof call.urls[0]==='string'?call.urls[0]:'',
+    detail:kind==='browse'?oneLine(action.replace(/_/g,' '),60):addr||(kind==='page'?oneLine(call.selector,80):''),
+    ...(kind==='browse'&&action?{label:(zh?'调用 cindy-browser · ':'cindy-browser · ')+oneLine(action.replace(/_/g,' '),40)}:{})}];
 }
 // A site as Cindy names it: the host, without a leading www, m or mobile.
 const siteOfUrl=value=>{
@@ -349,7 +359,7 @@ export function createTimeline(locale='en'){
             const action=input.args?.action||input.action;
             if(server==='cindy_browser'&&action==='status'){
               calls=[{kind:'browse',ref:null,detail:'status',label:locale.startsWith('zh')?'检查浏览器连接':'Check browser connection'}];
-            }else calls=browserCalls(tool,input);
+            }else calls=browserCalls(tool,input,locale);
           }else{
             const step=toolStep(raw,value?.input);
             const hostLabel=typeof hostWork?.label==='string'?oneLine(hostWork.label,240):'';

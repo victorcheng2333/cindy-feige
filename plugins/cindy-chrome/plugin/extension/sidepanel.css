@@ -656,7 +656,7 @@ footer{position:relative}
 .work-phase .work-steps{margin:2px 0 0 10px}
 .work-overview,.work-rhythm-counts{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
 .work-overview{margin:0 0 4px 22px;min-height:24px;color:var(--sp-secondary)}
-.work-overview-failed{min-height:24px;padding:0 5px;margin-left:-5px;color:var(--sp-danger);font-weight:500;border-radius:999px}
+.work-overview-failed{min-height:24px;padding:0 5px;margin-left:-5px;color:var(--sp-secondary);font-weight:500;border-radius:999px}
 .work-overview-failed:hover{background:var(--sp-hover)}
 .work-steps{position:relative;margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
 /* As in the app, the rail joins one step's dot to the next with a gap around each dot; narration breaks it. */
@@ -673,8 +673,8 @@ footer{position:relative}
 .work-step[data-expanded] .work-text:has(.work-file){white-space:pre-wrap}
 .work-step[data-expandable]:hover{background:color-mix(in srgb,var(--sp-chip) 65%,transparent)}
 .work-step::before{content:'';position:absolute;left:5px;top:10.5px;width:5px;height:5px;border-radius:50%;background:var(--sp-secondary-mid);opacity:.6}
-.work-step[data-status=running]::before{background:var(--sp-text);opacity:1}
-.work-step[data-status=failed]::before{background:color-mix(in srgb,var(--sp-danger) 68%,var(--sp-secondary));opacity:.85}
+.work-step[data-status=running]::before{background:var(--sp-secondary);opacity:1;animation:cindy-sparkle 1.4s ease-in-out infinite}
+.work-step[data-status=failed]::before{background:var(--sp-tertiary);opacity:.9}
 .work-step[data-status=waiting]::before{background:var(--sp-warning);opacity:1}
 .work-held{font-size:12px;line-height:16px;color:var(--sp-warning);margin-top:1px}
 .work-step[data-status=unknown]::before{background:var(--sp-surface);box-shadow:inset 0 0 0 1.5px var(--sp-secondary-mid);opacity:1}
@@ -683,9 +683,9 @@ footer{position:relative}
 .work-line{display:flex;gap:6px;min-width:0;white-space:nowrap}
 .work-step[data-expanded] .work-line{white-space:normal;flex-wrap:wrap}
 .work-verb{flex:none;color:var(--sp-secondary-mid)}
-.work-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--sp-secondary-mid);font-weight:500}
+.work-detail{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--sp-secondary-mid)}
 .work-text{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--sp-secondary-mid)}
-.work-step[data-status=running] .work-text,.work-step[data-status=running] .work-verb,.work-step[data-status=running] .work-detail{color:var(--sp-text);font-weight:500}
+.work-step[data-status=running] .work-text,.work-step[data-status=running] .work-verb,.work-step[data-status=running] .work-detail{color:var(--sp-secondary)}
 .work-step[data-empty="1"]::before{background:var(--sp-surface);box-shadow:inset 0 0 0 1px var(--sp-tertiary);opacity:.85}
 .work-step[data-empty="1"] .work-line{opacity:.72}
 .work-step[data-kind=page] .work-detail{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -696,8 +696,9 @@ footer{position:relative}
 .work-think-text.expandable,.work-note-think.expandable{cursor:pointer}
 .work-think-text.expanded,.work-note.work-note-think.expanded{display:block;-webkit-line-clamp:unset;overflow:visible;color:var(--sp-secondary)}
 .work-note.work-note-think{font-style:italic;color:var(--sp-tertiary);font-size:13px;line-height:20px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.work-error{margin:1px 0 2px;font-size:12px;line-height:17px;color:color-mix(in srgb,var(--sp-danger) 72%,var(--sp-secondary));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.work-step[data-expanded] .work-error{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.work-error{margin:1px 0 2px;font-size:12px;line-height:17px;color:var(--sp-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.work-error-folded{display:none}
+.work-step[data-expanded] .work-error{display:block;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
 .work-times{flex:none;font-size:12px;color:var(--sp-tertiary);font-variant-numeric:tabular-nums}
 .work-note{position:relative;margin:4px 0;padding-left:22px;color:var(--sp-secondary)}
 .work-note .md{font-size:13px;line-height:20px}
@@ -705,7 +706,8 @@ footer{position:relative}
 .work-more{position:relative;padding:1px 0 1px 22px;font-size:12px;color:var(--sp-tertiary)}
 .work-tail{margin:0 0 8px;font-size:14px;line-height:22px;color:var(--sp-secondary-mid)}
 .work-tail>.work-note{padding-left:0;margin:0 0 5px}
-.work-tail>.work-note .md,.work-body .work-note .md{font-size:15px;line-height:24px;color:var(--sp-body)}
+.work-tail>.work-note .md{font-size:15px;line-height:24px;color:var(--sp-body)}
+.work-body .work-note .md{font-size:13px;line-height:20px;color:var(--sp-secondary)}
 .work-tail>.work-note .md p+p,.work-body .work-note .md p+p{margin-top:8px}
 .work-tail>.work-note:last-child{margin-bottom:0}
 .waiting{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:8px 10px 8px 12px;border:1px solid var(--sp-border);border-radius:12px;background:var(--sp-elevated);color:var(--sp-text);font-size:13px;line-height:20px}

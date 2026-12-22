@@ -281,15 +281,11 @@ test('desktop work presentation flows end-to-end through plugin, relay validatio
   assert.match(workSummary, /已工作 12s/, `expected Cindy-timestamp duration 12s, got: ${workSummary}`);
 
   await panel.locator('details.work summary').first().click();
-  const phases=panel.locator('details.work .work-phase > details');
-  assert.deepEqual(await phases.locator('summary .work-label').allTextContents(),['已工作 2s','已工作 10s']);
+  assert.equal(await panel.locator('details.work .work-phase > details').count(),0);
   assert.equal(await panel.locator('details.work .work-note').count(),1);
-  assert.equal(await panel.locator('details.work[open] .work-step').count(),0);
-  await phases.first().locator('summary').click();
-  assert.equal(await phases.first().locator('.work-step').count(),2);
+  assert.equal(await panel.locator('details.work[open] .work-step').count(),5);
   await panel.locator('details.work .work-rhythm-cluster').last().click();
-  assert.equal(await phases.last().evaluate(n=>n.open),true);
-  assert.equal(await phases.last().locator('.work-step').first().evaluate(n=>n===document.activeElement),true);
+  assert.equal(await panel.locator('details.work[open] .work-step').nth(2).evaluate(n=>n===document.activeElement),true);
   await panel.waitForSelector('details.work[open] .work-step', { timeout: 5000 });
 
   const steps = await panel.evaluate(() =>
@@ -361,14 +357,8 @@ test('desktop work presentation flows end-to-end through plugin, relay validatio
   assert.ok(!fullDom.includes('SECRET_TOKEN'), 'raw command line never leaks into sidepanel DOM');
   assert.ok(relayState.progress.some(p => p.timeline?.some(item => item.type === 'step' && item.label === '读取 WorkGroupBlock.tsx')));
   assert.equal(relayState.result?.worked, 12_000);
-  await phases.first().locator('summary').click();
-  await panel.waitForFunction(async()=>{
-    const key='cindyReadingPosition:'+new URLSearchParams(location.search).get('tab');
-    return (await chrome.storage.session.get(key))[key]?.some(v=>v.phases?.some(([,indices])=>indices.length===1&&indices[0]===3));
-  },undefined,{timeout:3500});
   await panel.reload();
-  await phases.last().locator('.work-step').first().waitFor({state:'visible',timeout:5000});
-  assert.deepEqual(await phases.evaluateAll(nodes=>nodes.map(n=>n.open)),[false,true]);
-  assert.equal(await phases.last().locator('.work-step').count(),3);
+  await panel.locator('details.work[open] .work-step').first().waitFor({state:'visible',timeout:5000});
+  assert.equal(await panel.locator('details.work[open] .work-step').count(),5);
   assert.equal(await panel.locator('details.work .work-note').count(),1);
 });
