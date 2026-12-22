@@ -15,6 +15,9 @@ const mock = vi.hoisted(() => ({
   action: undefined as { onPress(): void } | undefined,
 }));
 
+vi.mock('@/session/FileBrowserSegmentedControl', () => ({ FileBrowserSegmentedControl: () => null }));
+vi.mock('@/widgets/quotaAccounts/QuotaAccountsPanel', () => ({ QuotaAccountsPanel: () => null }));
+vi.mock('@/widgets/quotaAccounts/preference', () => ({ LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS: false }));
 vi.mock('@/recap/RecapTicket', () => ({ RecapTicket: () => null }));
 vi.mock('react-native', () => ({
   AppState: {

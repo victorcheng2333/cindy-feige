@@ -17,6 +17,9 @@ const auth = vi.hoisted(() => ({
   accountGeneration: 1,
   user: { id: 'user-a', membershipKind: 'personal' },
 }));
+vi.mock('@/session/FileBrowserSegmentedControl', () => ({ FileBrowserSegmentedControl: () => null }));
+vi.mock('@/widgets/quotaAccounts/QuotaAccountsPanel', () => ({ QuotaAccountsPanel: () => null }));
+vi.mock('@/widgets/quotaAccounts/preference', () => ({ LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS: false }));
 vi.mock('@/recap/RecapTicket', () => ({ RecapTicket: () => null }));
 vi.mock('@/auth/AuthContext', () => ({ useAuth: () => auth }));
 

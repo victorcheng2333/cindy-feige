@@ -99,6 +99,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       const query = queryIndex < 0 ? '' : pathAndQuery.slice(queryIndex + 1);
       let requestedDeviceId: string | null = null;
       let fallbackDeviceId: string | null = null;
+      let view: string | null = null;
       for (const pair of query.split('&')) {
         if (!pair) continue;
         const equalsIndex = pair.indexOf('=');
@@ -108,13 +109,19 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
           const key = decodeURIComponent(rawKey);
           const value = decodeURIComponent(rawValue);
           if (!/^[A-Za-z0-9._:-]{1,128}$/.test(value)) continue;
-          if (key === 'deviceId') requestedDeviceId = value;
+          if (key === 'view') view = value === 'quota' || value === 'usage' ? value : null;
+          else if (key === 'deviceId') requestedDeviceId = value;
           else if (key === 'device' && !fallbackDeviceId) fallbackDeviceId = value;
         } catch {
         }
       }
       const targetDeviceId = requestedDeviceId ?? fallbackDeviceId;
-      return targetDeviceId ? `/usage?deviceId=${encodeURIComponent(targetDeviceId)}` : '/usage';
+      const params = [
+        ...(targetDeviceId ? [`deviceId=${encodeURIComponent(targetDeviceId)}`] : []),
+        ...(view ? [`view=${view}`] : []),
+        ...(view && !initial ? [`viewRequestKey=${Date.now()}`] : []),
+      ];
+      return params.length ? `/usage?${params.join('&')}` : '/usage';
     }
     const device = /^(?:(?:cindy|cindycn|cindydev):\/\/|\/)devices\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (device) return '/devices/manage/' + device[1];

@@ -59,13 +59,14 @@ struct UsageProvider<Configuration: UsageWidgetConfiguration>: AppIntentTimeline
   }
 }
 
-private func openUsageURL(computerID: String? = nil) -> URL? {
+private func openUsageURL(computerID: String? = nil, view: String) -> URL? {
   guard let scheme = Bundle.main.object(forInfoDictionaryKey: "CindyURLScheme") as? String else { return nil }
   var components = URLComponents()
   components.scheme = scheme
   components.host = "usage"
+  components.queryItems = [URLQueryItem(name: "view", value: view)]
   if let computerID, !computerID.isEmpty, computerID != ComputerEntity.autoID {
-    components.queryItems = [URLQueryItem(name: "deviceId", value: computerID)]
+    components.queryItems?.append(URLQueryItem(name: "deviceId", value: computerID))
   }
   return components.url
 }
@@ -82,7 +83,7 @@ struct QuotaWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: "CindyQuotaWidget", intent: QuotaWidgetIntent.self, provider: UsageProvider()) { entry in
       UsageWidgetRoot(entry: entry, quota: true)
-        .widgetURL(openUsageURL(computerID: entry.computerID))
+        .widgetURL(openUsageURL(computerID: entry.computerID, view: "quota"))
     }
     .configurationDisplayName(WidgetText.text("quotaName"))
     .description(WidgetText.text("quotaDescription"))
@@ -95,7 +96,7 @@ struct DailyUsageWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(kind: "CindyDailyUsageWidget", intent: SelectComputerIntent.self, provider: UsageProvider()) { entry in
       UsageWidgetRoot(entry: entry, quota: false)
-        .widgetURL(openUsageURL(computerID: entry.computerID))
+        .widgetURL(openUsageURL(computerID: entry.computerID, view: "usage"))
     }
     .configurationDisplayName(WidgetText.text("usageName"))
     .description(WidgetText.text("usageDescription"))

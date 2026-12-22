@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./money-display": "./src/moneyDisplay.ts",
+    "./subscription-quota-accounts": "./src/subscriptionQuotaAccounts.ts",
     "./orca-saved-teams": "./src/orcaSavedTeams.ts",
     "./plugin-market-categories": "./src/pluginMarketCategories.ts",
     "./model-route": "./src/modelRoute.ts",

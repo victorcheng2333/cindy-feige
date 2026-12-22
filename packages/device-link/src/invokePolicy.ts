@@ -199,6 +199,8 @@ export const MOBILE_INVOKE_TIMEOUT_OVERRIDES_MS: Record<string, number> = {
   'maker:worker:idle': 65_000,
   'maker:worker:switch-focus': 65_000,
   'maker:send': 30_000,
+  'maker:subscription-accounts': 30_000,
+  'maker:usage:antigravity-subscription': 30_000,
   'maker:usage:codex-rate-limit-reset': 30_000,
   'maker:usage:codex-rate-limits': 30_000,
 };

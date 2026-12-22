@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Stack, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { AppState, Platform, Pressable, RefreshControl, ScrollView, StyleSheet } from 'react-native';
+import { AppState, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { ChevronDown } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,10 @@ import {
   usageStateForDevice,
   usageWidgetsSupported,
 } from '@/widgets/usageWidgetSync';
+import { LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS } from '@/widgets/quotaAccounts/preference';
+import { QuotaAccountsPanel } from '@/widgets/quotaAccounts/QuotaAccountsPanel';
+import { useQuotaAccounts } from '@/widgets/quotaAccounts/useQuotaAccounts';
+import { FileBrowserSegmentedControl } from '@/session/FileBrowserSegmentedControl';
 import { UsageWidgetGuide } from '@/widgets/UsageWidgetGuide';
 import { Text } from '@/components/AppText';
 import { MainWindowEmptyState } from '@/components/MobilePrimitives';
@@ -73,8 +77,9 @@ export default function UsageScreen() {
   const { initialized, isAuthenticated, accountGeneration, user } = useAuth();
   const router = useRouter();
   const navigation = useNavigation();
-  const params = useLocalSearchParams<{ deviceId?: string | string[] }>();
+  const params = useLocalSearchParams<{ deviceId?: string | string[]; view?: string | string[]; viewRequestKey?: string }>();
   const requestedDeviceId = Array.isArray(params.deviceId) ? params.deviceId[0] : params.deviceId;
+  const requestedView = (Array.isArray(params.view) ? params.view[0] : params.view) === 'usage' ? 'usage' : 'quota';
   const screenFocused = useIsFocused();
   const { invoke, readDeviceList, status } = useDeviceLink();
   const userId = user?.id ?? null;
@@ -194,11 +199,25 @@ export default function UsageScreen() {
     };
   }, [isAuthenticated, accountGeneration, userId, status, screenFocused, appActive, runRefresh]);
 
+  const [tab, setTab] = useState<'quota' | 'usage'>(requestedView);
+  useEffect(() => {
+    setTab(requestedView);
+  }, [requestedView, params.viewRequestKey]);
+  const showQuotaAccounts = LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS && tab === 'quota';
+  const quotaAccounts = useQuotaAccounts(showQuotaAccounts && screenFocused && appActive);
+  const [pullingQuota, setPullingQuota] = useState(false);
+  const refreshAllQuota = quotaAccounts.refreshAll;
   const [recapRefresh, setRecapRefresh] = useState(0);
   const handlePullRefresh = useCallback(() => {
     setRecapRefresh(n => n + 1);
-    void runRefresh(true);
-  }, [runRefresh]);
+    if (showQuotaAccounts) {
+      setPullingQuota(true);
+      void refreshAllQuota().finally(() => {
+        if (mountedRef.current) setPullingQuota(false);
+      });
+    }
+    void runRefresh(!showQuotaAccounts);
+  }, [refreshAllQuota, runRefresh, showQuotaAccounts]);
 
   const allView = useMemo(() => scope === 'all' ? buildAllComputersUsageView(store) : null, [store, scope]);
   const rawStates = store?.rawStates ?? store?.states;
@@ -237,10 +256,11 @@ export default function UsageScreen() {
     label: t('devices.widgetGuideAction'), onPress: () => setGuideVisible(true), testID: 'usage.widgetGuide',
   } : undefined;
 
+  const section = !LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS ? 'all' : showQuotaAccounts ? 'quota' : 'usage';
   const renderBody = () => {
     if (allView) {
       if (allView.snapshotCount > 0) {
-        return <AllComputersUsageDashboard view={allView} />;
+        return <AllComputersUsageDashboard view={allView} section={section} />;
       }
       if (allView.outdatedDevices.length > 0 && allView.waitingDevices.length === 0) {
         return (
@@ -260,7 +280,7 @@ export default function UsageScreen() {
       );
     }
     if (singleState?.kind === 'snapshot') {
-      return <UsageDashboard key={singleId} snapshot={singleState.snapshot} name={singleName} />;
+      return <UsageDashboard key={singleId} snapshot={singleState.snapshot} name={singleName} section={section} />;
     }
     if (singleState?.kind === 'update-desktop') {
       return (
@@ -280,6 +300,16 @@ export default function UsageScreen() {
     );
   };
 
+  const computerView = <>
+    {showScopeSwitcher
+      ? <UsageComputerMenu computers={computers} scope={scope} autoName={autoName} onSelect={setSelectedScope} />
+      : singleName && singleState?.kind === 'snapshot'
+        ? <Text style={[styles.computerName, { color: colors.textPrimary }]} numberOfLines={1}>{singleName}</Text>
+        : null}
+    {!showQuotaAccounts && <RecapTicket device={typeof scope === 'object' ? scope.deviceId : undefined} refresh={recapRefresh} />}
+    {renderBody()}
+  </>;
+
   return (
     <SafeAreaView edges={simpleScrollScreenSafeAreaEdges()} style={{ flex: 1, backgroundColor: colors.surface }}>
       <SimpleStackHeader scrollEdge title={title} onBack={() => goBackGuarded(router)}
@@ -296,19 +326,29 @@ export default function UsageScreen() {
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
-            refreshing={refreshing}
+            refreshing={refreshing || pullingQuota}
             onRefresh={handlePullRefresh}
             tintColor={colors.textSecondary}
           />
         }
       >
-        {showScopeSwitcher
-          ? <UsageComputerMenu computers={computers} scope={scope} autoName={autoName} onSelect={setSelectedScope} />
-          : singleName && singleState?.kind === 'snapshot'
-            ? <Text style={[styles.computerName, { color: colors.textPrimary }]} numberOfLines={1}>{singleName}</Text>
-            : null}
-        <RecapTicket device={typeof scope === 'object' ? scope.deviceId : undefined} refresh={recapRefresh} />
-        {renderBody()}
+        {LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS && (
+          <FileBrowserSegmentedControl<'quota' | 'usage'>
+            accessibilityLabel={title}
+            onChange={setTab}
+            options={[
+              { value: 'quota', label: t('devices.quotaTab'), testID: 'usage.tab.quota' },
+              { value: 'usage', label: t('devices.usageTab'), testID: 'usage.tab.usage' },
+            ]}
+            testID="usage.tabs"
+            value={tab}
+          />
+        )}
+        {showQuotaAccounts ? (
+          <QuotaAccountsPanel state={quotaAccounts.state} onRefreshAccount={(id) => void quotaAccounts.refreshOne(id)}>
+            <View style={styles.others}>{computerView}</View>
+          </QuotaAccountsPanel>
+        ) : computerView}
       </ScrollView>
       {canShowWidgetGuide && <UsageWidgetGuide visible={guideVisible} instructions={instructions}
         lockScreenHint={Platform.OS === 'ios' ? t('devices.widgetGuideLockIOS') : undefined} onClose={() => setGuideVisible(false)} />}
@@ -321,6 +361,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.lg,
   },
+  others: { gap: spacing.lg },
   menu: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: -spacing.sm },
   trigger: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   computerName: { ...textStyles.body, fontWeight: fontWeight.semibold, flexShrink: 1 },

@@ -94,6 +94,12 @@
   `apps/desktop/src/renderer/features/cc-agent/sidebar/TaskInboxSectionList.tsx`（`TASK_INBOX_SECTIONS` /
   `TASK_INBOX_PENDING_PREVIEW_LIMIT`）与 `TaskInbox.tsx`，手机端在 `apps/mobile/src/session/homeSections.ts`
   （`MOBILE_INBOX_PENDING_PREVIEW_LIMIT` / `sliceInboxPendingRows`）与 `HomeSurface.tsx`。
+- **手机「用量概览」分「额度」「用量」两页**：默认「额度」页，按账号去重显示所有在线电脑上的 Claude / Antigravity / Codex 额度；
+  Token 图表、年度回顾和电脑切换在「用量」页，其他来源与智能路由收在「额度」页底部。开关是
+  `apps/mobile/src/widgets/quotaAccounts/preference.ts` 的 `LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS`，上游原布局保留。
+  解析与去重在 `packages/maker-shared/src/subscriptionQuotaAccounts.ts`，与 iOS 猫猫共用。
+  iOS 小组件链接带 `view`：「订阅余量」进「额度」，「每日用量」进「用量」。
+  同步上游后跑 `quotaAccounts`、`usageQuotaTabs`、`nativeIntent`、`usageWidgetPlugin` 四个手机端测试验证。
 
 ## 七、飞书里的任务链接
 

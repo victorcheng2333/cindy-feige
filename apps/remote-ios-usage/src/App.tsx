@@ -13,7 +13,13 @@ import {
   useColorScheme,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { poolPercent } from "./antigravityQuota";
+import {
+  brandTitle,
+  formatPercent,
+  rowLabel,
+  sortedWindows,
+  subtitleOf,
+} from "../../../packages/maker-shared/src/subscriptionQuotaAccounts";
 import { BrandMark } from "./BrandMarks";
 import {
   Remote,
@@ -87,74 +93,6 @@ function buildDemoAccounts(): Account[] {
   ];
 }
 
-function brandTitle(service: Account["service"]): string {
-  if (service === "Claude") return "Claude";
-  if (service === "Antigravity") return "Antigravity";
-  return "Codex";
-}
-
-function periodShort(minutes: number | null): string {
-  if (minutes === 10080) return "7d";
-  if (minutes === 300) return "5h";
-  if (minutes === null) return "周期";
-  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
-  if (minutes % 60 === 0) return `${minutes / 60}h`;
-  return `${minutes}m`;
-}
-
-function agyGroupShort(group: string): string {
-  if (group === "Gemini Models") return "Gemini";
-  if (group === "Claude and GPT models") return "Claude/GPT";
-  return group;
-}
-
-function rowLabel(a: Account, q: Quota): string {
-  const period = periodShort(q.minutes);
-  if (a.service === "Antigravity") {
-    const group = q.label ? agyGroupShort(q.label) : "";
-    return group ? `${group} · ${period}` : period;
-  }
-  if (q.label) return `${period} · ${q.label}`;
-  return period;
-}
-
-function sortedWindows(a: Account): Quota[] {
-  if (a.service === "Antigravity") {
-    const groupRank = (label?: string) => {
-      const lower = (label ?? "").toLowerCase();
-      if (lower.includes("gemini")) return 0;
-      if (lower.includes("claude")) return 1;
-      return 2;
-    };
-    return [...a.windows].sort(
-      (left, right) =>
-        groupRank(left.label) - groupRank(right.label) ||
-        (left.label ?? "").localeCompare(right.label ?? "") ||
-        (left.minutes ?? Infinity) - (right.minutes ?? Infinity),
-    );
-  }
-  return [...a.windows].sort((left, right) => {
-    const leftScoped = left.label ? 1 : 0;
-    const rightScoped = right.label ? 1 : 0;
-    return (
-      leftScoped - rightScoped ||
-      (left.minutes ?? Infinity) - (right.minutes ?? Infinity) ||
-      (left.label ?? "").localeCompare(right.label ?? "")
-    );
-  });
-}
-
-function formatPercent(a: Account, remaining: number): string {
-  const clamped = Math.max(0, Math.min(100, remaining));
-  if (
-    a.service === "Antigravity" &&
-    Math.abs(clamped - Math.round(clamped)) >= 0.05
-  ) {
-    return `${poolPercent(clamped)}%`;
-  }
-  return `${Math.round(clamped)}%`;
-}
-
 function resetShort(q: Quota, now: number): string {
   if (q.reset !== null && q.reset * 1000 <= now) return "待刷新";
   if (q.reset === null) return "";
@@ -167,24 +105,6 @@ function resetShort(q: Quota, now: number): string {
   if (days >= 1) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
   if (hours >= 1) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
   return `${mins}m`;
-}
-
-function subtitleOf(a: Account): string {
-  const email = a.identity?.trim();
-  if (email) return email;
-  const generic = new Set(["Claude", "Codex", "ChatGPT", "Antigravity", "Agy"]);
-  const name = a.name.trim();
-  if (!name || generic.has(name)) return "";
-  for (const prefix of [
-    "Claude · ",
-    "Codex · ",
-    "ChatGPT · ",
-    "Antigravity · ",
-    "Agy · ",
-  ]) {
-    if (name.startsWith(prefix)) return name.slice(prefix.length).trim();
-  }
-  return name;
 }
 
 function formatClock(ms: number): string {

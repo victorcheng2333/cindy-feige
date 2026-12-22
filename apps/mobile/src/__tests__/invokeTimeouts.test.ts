@@ -32,6 +32,8 @@ describe("resolveMobileInvokeTimeoutMs", () => {
     expect(resolveMobileInvokeTimeoutMs('maker:get-context-usage')).toBe(30_000);
     expect(resolveMobileInvokeTimeoutMs('maker:usage:codex-rate-limits')).toBe(30_000);
     expect(resolveMobileInvokeTimeoutMs('maker:usage:codex-rate-limit-reset')).toBe(30_000);
+    expect(resolveMobileInvokeTimeoutMs('maker:subscription-accounts')).toBe(30_000);
+    expect(resolveMobileInvokeTimeoutMs('maker:usage:antigravity-subscription')).toBe(30_000);
     expect(resolveMobileInvokeTimeoutMs('maker:send')).toBe(30_000);
     expect(resolveMobileInvokeTimeoutMs('maker:regenerate-title')).toBe(30_000);
     expect(resolveMobileInvokeTimeoutMs('maker:create-session'))

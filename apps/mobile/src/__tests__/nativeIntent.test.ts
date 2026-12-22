@@ -79,6 +79,9 @@ describe('mobile native deep-link redirects', () => {
       expect(redirectSystemPath({ path: `${scheme}://usage?deviceId=mac-1`, initial })).toBe('/usage?deviceId=mac-1');
       expect(redirectSystemPath({ path: `${scheme}://usage?device=mac-2`, initial })).toBe('/usage?deviceId=mac-2');
       expect(redirectSystemPath({ path: `${scheme}://usage?deviceId=bad%20id`, initial })).toBe('/usage');
+      expect(redirectSystemPath({ path: `${scheme}://usage?view=usage&deviceId=mac-1`, initial })).toMatch(initial ? /^\/usage\?deviceId=mac-1&view=usage$/ : /^\/usage\?deviceId=mac-1&view=usage&viewRequestKey=\d+$/);
+      expect(redirectSystemPath({ path: `${scheme}://usage?view=quota`, initial })).toMatch(initial ? /^\/usage\?view=quota$/ : /^\/usage\?view=quota&viewRequestKey=\d+$/);
+      expect(redirectSystemPath({ path: `${scheme}://usage?view=other`, initial })).toBe('/usage');
     }
     expect(redirectSystemPath({ path: '/usage?deviceId=mac-1', initial })).toBe('/usage?deviceId=mac-1');
     expect(redirectSystemPath({ path: 'evil://usage', initial })).toBe('evil://usage');

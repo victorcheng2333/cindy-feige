@@ -324,7 +324,9 @@ function QuotaBrowser({ snapshot, accounts, stale }: {
   </>;
 }
 
-export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: string }) {
+export type UsageDashboardSection = 'all' | 'quota' | 'usage';
+
+export function UsageDashboard({ snapshot, name, section = 'all' }: { snapshot: Snapshot; name?: string; section?: UsageDashboardSection }) {
   const { t, i18n } = useTranslation();
   const s = useThemedStyles(styles);
   const { user } = useAuth();
@@ -336,13 +338,13 @@ export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: 
   const hasQuota = accounts.length > 0 || displaySnapshot.routing?.scopes.some(scope =>
     scope.sources.some(source => source.kind === 'subscription'));
   return <View style={{ gap: spacing.lg }}>
-    {hasQuota && <View style={s.card}>
+    {section !== 'usage' && hasQuota && <View style={s.card}>
       <View style={s.between}><Text style={s.section}>{t('devices.usagePlans')}</Text>
         {staleNotice && <Text style={s.stale} numberOfLines={1}>{staleNotice}</Text>}</View>
       <QuotaBrowser snapshot={displaySnapshot} accounts={accounts} stale={!!staleNotice} />
     </View>}
-    <UsageTokenCard snapshot={displaySnapshot} name={name} />
-    {sources.filter(source => source.kind === 'balance' && (source.value != null || source.label != null)).map(source => (
+    {section !== 'quota' && <UsageTokenCard snapshot={displaySnapshot} name={name} />}
+    {section !== 'usage' && sources.filter(source => source.kind === 'balance' && (source.value != null || source.label != null)).map(source => (
       <View style={s.between} key={source.id}>
         <Text style={s.meta}>{user?.membershipKind === 'org' ? t('devices.usageBudget') : source.detail?.title || source.name}</Text>
         <Text style={s.meta}>{source.value ?? source.label}</Text>
@@ -355,9 +357,11 @@ export function UsageDashboard({ snapshot, name }: { snapshot: Snapshot; name?: 
 export function AllComputersUsageDashboard({
   store,
   view: providedView,
+  section: visibleSection = 'all',
 }: {
   store?: UsageWidgetStore | null;
   view?: AllComputersUsageView;
+  section?: UsageDashboardSection;
 }) {
   const { t, i18n } = useTranslation();
   const s = useThemedStyles(styles);
@@ -368,9 +372,9 @@ export function AllComputersUsageDashboard({
   );
   const now = useStaleClock(view.planSections.length > 0);
   if (view.snapshotCount === 0) return null;
-  const showPlansCard = view.planSections.length > 0
+  const showPlansCard = visibleSection !== 'usage' && (view.planSections.length > 0
     || view.outdatedDevices.length > 0
-    || view.waitingDevices.length > 0;
+    || view.waitingDevices.length > 0);
   const staleFallback = (updatedMs: number) =>
     t('session.menu.usage.lastUpdated', { time: new Date(updatedMs).toLocaleString(i18n.language) });
   return <View style={{ gap: spacing.lg }} testID="usage.all.dashboard">
@@ -405,8 +409,8 @@ export function AllComputersUsageDashboard({
         </View>
       )}
     </View>}
-    {view.tokenCard && <UsageTokenCard snapshot={view.tokenCard.snapshot} name={view.tokenCard.deviceName} />}
-    {view.balances.map((item) => {
+    {visibleSection !== 'quota' && view.tokenCard && <UsageTokenCard snapshot={view.tokenCard.snapshot} name={view.tokenCard.deviceName} />}
+    {visibleSection !== 'usage' && view.balances.map((item) => {
       const baseTitle = user?.membershipKind === 'org'
         ? t('devices.usageBudget')
         : (item.source.detail?.title || item.source.name);

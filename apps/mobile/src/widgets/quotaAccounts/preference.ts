@@ -1,0 +1,1 @@
+export const LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS = true;
