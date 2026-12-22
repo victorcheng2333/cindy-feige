@@ -1,6 +1,6 @@
 [package]
 name = "quota-cat-rust"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "猫猫：独立的 macOS 远程订阅额度菜单栏应用 (Rust / Tauri 版)"
 license = "Apache-2.0"

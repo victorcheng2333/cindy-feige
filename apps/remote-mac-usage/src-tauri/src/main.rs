@@ -178,8 +178,12 @@ fn request_quit(app: &AppHandle) {
 fn publish_snapshot(app: &AppHandle, snapshot: Snapshot) {
     let _ = app.emit("cat:state", snapshot.clone());
     let tooltip = if snapshot.signed_in {
-        let online_count = snapshot.devices.iter().filter(|d| d.online).count();
-        format!("猫猫 · {online_count} 台电脑在线")
+        let count = snapshot.accounts.len();
+        if count > 0 {
+            format!("猫猫 · {count} 个订阅账号")
+        } else {
+            "猫猫 · 订阅额度".to_string()
+        }
     } else {
         "猫猫 · 远程订阅额度".to_string()
     };
@@ -526,8 +530,8 @@ fn main() {
                     let _ = w.set_icon(icon);
                 }
                 let bg = match w.theme().unwrap_or(Theme::Light) {
-                    Theme::Dark => Color(0x1f, 0x1f, 0x1e, 0xff),
-                    _ => Color(0xf8, 0xf8, 0xf6, 0xff),
+                    Theme::Dark => Color(0x17, 0x17, 0x16, 0xff),
+                    _ => Color(0xf5, 0xf4, 0xef, 0xff),
                 };
                 let _ = w.set_background_color(Some(bg));
 
@@ -569,8 +573,8 @@ fn main() {
                     WindowEvent::ThemeChanged(theme) => {
                         if let Some(win) = win_handle.get_webview_window("main") {
                             let next_bg = match theme {
-                                Theme::Dark => Color(0x1f, 0x1f, 0x1e, 0xff),
-                                _ => Color(0xf8, 0xf8, 0xf6, 0xff),
+                                Theme::Dark => Color(0x17, 0x17, 0x16, 0xff),
+                                _ => Color(0xf5, 0xf4, 0xef, 0xff),
                             };
                             let _ = win.set_background_color(Some(next_bg));
                         }

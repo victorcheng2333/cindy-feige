@@ -1,9 +1,8 @@
-import { poolPercent } from "./antigravityQuota";
 import React, { useEffect, useRef, useState } from "react";
 import * as Haptics from "expo-haptics";
 import {
-  AppState,
   ActivityIndicator,
+  AppState,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,44 +13,188 @@ import {
   useColorScheme,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { Remote, type Account, type Device, type Quota } from "./remote";
+import { poolPercent } from "./antigravityQuota";
+import { BrandMark } from "./BrandMarks";
+import {
+  Remote,
+  isCurrentQuota,
+  type Account,
+  type Quota,
+} from "./remote";
 import { loginSso } from "./sso";
-import { EdgeBackGesture } from "./EdgeBackGesture";
-import type { SsoOrgDiscovery } from "../../../packages/auth-client/src/index";
-import type { LoginOutcome } from "../../../packages/auth-client/src/index";
-const demoDevice: Device = {
-  deviceId: "demo",
-  name: "我的 MacBook",
-  online: true,
-  remoteControlEnabled: true,
-  platform: "darwin",
-};
-const demoAccounts: Account[] = [
-  {
-    id: "a",
-    service: "Claude",
-    name: "Claude 工作账号",
-    plan: "Max",
-    windows: [
-      { minutes: 300, left: 68, reset: Date.now() / 1000 + 7200 },
-      { minutes: 10080, left: 42, reset: Date.now() / 1000 + 172800 },
-    ],
-    updated: Date.now(),
-    failed: false,
-  },
-  {
-    id: "b",
-    service: "ChatGPT",
-    name: "OpenAI 个人账号",
-    plan: "Pro",
-    windows: [
-      { minutes: 300, left: 22, reset: Date.now() / 1000 + 10800 },
-      { minutes: 10080, left: 76, reset: Date.now() / 1000 + 259200 },
-    ],
-    updated: Date.now(),
-    failed: false,
-  },
-];
+import type {
+  LoginOutcome,
+  SsoOrgDiscovery,
+} from "../../../packages/auth-client/src/index";
+
+function buildDemoAccounts(): Account[] {
+  const now = Date.now();
+  const reset = (hours: number) => now / 1000 + hours * 3600;
+  return [
+    {
+      id: "claude:email:work@example.com",
+      providerId: "anthropic",
+      poolAccountId: "default",
+      service: "Claude",
+      name: "Claude",
+      plan: "Max 20×",
+      identity: "work@example.com",
+      windows: [
+        { minutes: 300, left: 100, reset: null },
+        { minutes: 10080, left: 68, reset: reset(51) },
+        { minutes: 10080, left: 84, reset: reset(51), label: "Sonnet" },
+      ],
+      updated: now,
+      failed: false,
+    },
+    {
+      id: "agy:email:victor@gmail.com",
+      providerId: "antigravity",
+      poolAccountId: "default",
+      service: "Antigravity",
+      name: "Antigravity",
+      plan: "Google AI Ultra",
+      identity: "victor@gmail.com",
+      windows: [
+        { minutes: 300, left: 99, reset: reset(4.4), label: "Gemini Models" },
+        { minutes: 10080, left: 58, reset: reset(114), label: "Gemini Models" },
+        { minutes: 300, left: 100, reset: null, label: "Claude and GPT models" },
+        {
+          minutes: 10080,
+          left: 50,
+          reset: reset(153),
+          label: "Claude and GPT models",
+        },
+      ],
+      updated: now,
+      failed: false,
+    },
+    {
+      id: "codex:email:personal@example.com",
+      providerId: "openai",
+      poolAccountId: "default",
+      service: "ChatGPT",
+      name: "Codex",
+      plan: "Pro",
+      identity: "personal@example.com",
+      windows: [
+        { minutes: 300, left: 26, reset: reset(3.1) },
+        { minutes: 10080, left: 76, reset: reset(141) },
+      ],
+      updated: now,
+      failed: false,
+    },
+  ];
+}
+
+function brandTitle(service: Account["service"]): string {
+  if (service === "Claude") return "Claude";
+  if (service === "Antigravity") return "Antigravity";
+  return "Codex";
+}
+
+function periodShort(minutes: number | null): string {
+  if (minutes === 10080) return "7d";
+  if (minutes === 300) return "5h";
+  if (minutes === null) return "周期";
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+function agyGroupShort(group: string): string {
+  if (group === "Gemini Models") return "Gemini";
+  if (group === "Claude and GPT models") return "Claude/GPT";
+  return group;
+}
+
+function rowLabel(a: Account, q: Quota): string {
+  const period = periodShort(q.minutes);
+  if (a.service === "Antigravity") {
+    const group = q.label ? agyGroupShort(q.label) : "";
+    return group ? `${group} · ${period}` : period;
+  }
+  if (q.label) return `${period} · ${q.label}`;
+  return period;
+}
+
+function sortedWindows(a: Account): Quota[] {
+  if (a.service === "Antigravity") {
+    const groupRank = (label?: string) => {
+      const lower = (label ?? "").toLowerCase();
+      if (lower.includes("gemini")) return 0;
+      if (lower.includes("claude")) return 1;
+      return 2;
+    };
+    return [...a.windows].sort(
+      (left, right) =>
+        groupRank(left.label) - groupRank(right.label) ||
+        (left.label ?? "").localeCompare(right.label ?? "") ||
+        (left.minutes ?? Infinity) - (right.minutes ?? Infinity),
+    );
+  }
+  return [...a.windows].sort((left, right) => {
+    const leftScoped = left.label ? 1 : 0;
+    const rightScoped = right.label ? 1 : 0;
+    return (
+      leftScoped - rightScoped ||
+      (left.minutes ?? Infinity) - (right.minutes ?? Infinity) ||
+      (left.label ?? "").localeCompare(right.label ?? "")
+    );
+  });
+}
+
+function formatPercent(a: Account, remaining: number): string {
+  const clamped = Math.max(0, Math.min(100, remaining));
+  if (
+    a.service === "Antigravity" &&
+    Math.abs(clamped - Math.round(clamped)) >= 0.05
+  ) {
+    return `${poolPercent(clamped)}%`;
+  }
+  return `${Math.round(clamped)}%`;
+}
+
+function resetShort(q: Quota, now: number): string {
+  if (q.reset !== null && q.reset * 1000 <= now) return "待刷新";
+  if (q.reset === null) return "";
+  const remainMs = q.reset * 1000 - now;
+  if (remainMs < 60_000) return "<1m";
+  const totalMinutes = Math.ceil(remainMs / 60_000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const mins = totalMinutes % 60;
+  if (days >= 1) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours >= 1) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  return `${mins}m`;
+}
+
+function subtitleOf(a: Account): string {
+  const email = a.identity?.trim();
+  if (email) return email;
+  const generic = new Set(["Claude", "Codex", "ChatGPT", "Antigravity", "Agy"]);
+  const name = a.name.trim();
+  if (!name || generic.has(name)) return "";
+  for (const prefix of [
+    "Claude · ",
+    "Codex · ",
+    "ChatGPT · ",
+    "Antigravity · ",
+    "Agy · ",
+  ]) {
+    if (name.startsWith(prefix)) return name.slice(prefix.length).trim();
+  }
+  return name;
+}
+
+function formatClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -59,45 +202,64 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
 function UsageApp() {
   const dark = useColorScheme() === "dark";
   const c = dark
     ? {
-        bg: "#121212",
-        card: "#1e1e1e",
-        text: "#ededed",
-        muted: "#bdbdbd",
-        line: "#383838",
-        track: "#303030",
-        accent: "#d97757",
+        bg: "#171716",
+        card: "#232321",
+        text: "#f2f1ec",
+        label: "#e3e2dc",
+        muted: "#a6a49d",
+        line: "#343431",
+        track: "#353532",
+        bar: "#6ea2aa",
+        barLow: "#df885e",
+        danger: "#e87c7c",
+        inverse: "#171716",
       }
     : {
-        bg: "#f9f9f6",
-        card: "#fffffc",
-        text: "#0f0f0f",
-        muted: "#5e5d59",
-        line: "#d9d8d0",
-        track: "#e8e6dc",
-        accent: "#a8472a",
+        bg: "#f5f4ef",
+        card: "#ffffff",
+        text: "#1f1f1d",
+        label: "#32312e",
+        muted: "#62615c",
+        line: "#e4e2da",
+        track: "#ebe9e3",
+        bar: "#47757d",
+        barLow: "#c66a3d",
+        danger: "#a83232",
+        inverse: "#ffffff",
       };
-  const [remote, setRemote] = useState<Remote | null>(null),
-    [signed, setSigned] = useState(false),
-    [demo, setDemo] = useState(false),
-    [devices, setDevices] = useState<Device[]>([]),
-    [device, setDevice] = useState<Device | null>(null),
-    [accounts, setAccounts] = useState<Account[]>([]),
-    [selected, setSelected] = useState<Account | null>(null),
-    [identifier, setIdentifier] = useState(""),
-    [code, setCode] = useState(""),
-    [sent, setSent] = useState(false),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [outcome, setOutcome] = useState<LoginOutcome | null>(null);
+
+  const [remote, setRemote] = useState<Remote | null>(null);
+  const [signed, setSigned] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [onlineDevices, setOnlineDevices] = useState<number | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [refreshingIds, setRefreshingIds] = useState<string[]>([]);
+  const [identifier, setIdentifier] = useState("");
+  const [code, setCode] = useState("");
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [outcome, setOutcome] = useState<LoginOutcome | null>(null);
   const [restoring, setRestoring] = useState(true);
   const [pulling, setPulling] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const [org, setOrg] = useState("xd");
+  const [ssoChoices, setSsoChoices] = useState<SsoOrgDiscovery | null>(null);
+  const ssoAbort = useRef<AbortController | null>(null);
+  const epoch = useRef(0);
+  const reading = useRef<number | null>(null);
+  const cooldown = useRef(0);
+
+  useEffect(() => () => ssoAbort.current?.abort(), []);
+
   useEffect(() => {
-    if (!device) return;
+    if (!signed && !demo) return;
     setNow(Date.now());
     const timer = setInterval(() => {
       if (AppState.currentState === "active") setNow(Date.now());
@@ -105,46 +267,25 @@ function UsageApp() {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") setNow(Date.now());
     });
-    return () => { clearInterval(timer); subscription.remove(); };
-  }, [device]);
-  useEffect(() => setPulling(false), [device, selected, signed]);
-  const [restoreHint, setRestoreHint] = useState("正在恢复登录");
-  const [restoreNotice, setRestoreNotice] = useState("");
-  const [org, setOrg] = useState("xd");
-  const [ssoChoices, setSsoChoices] = useState<SsoOrgDiscovery | null>(null);
-  const ssoAbort = useRef<AbortController | null>(null);
-  useEffect(() => () => ssoAbort.current?.abort(), []);
-  const epoch = useRef(0),
-    reading = useRef<number | null>(null),
-    cooldown = useRef(0);
+    return () => {
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [signed, demo]);
+
+  useEffect(() => setPulling(false), [signed, demo]);
+
   useEffect(() => {
     let live = true;
     void Remote.create()
-      .then(async (r) => {
-        let list: Device[] = [], target: Device | null = null, warning = "";
-        if (!live) { r.disconnect(); return; }
-        if (r.tokens) {
-          try {
-            const lastDeviceId = await r.readLastDevice();
-            if (!live) { r.disconnect(); return; }
-            if (lastDeviceId) {
-              setRestoreHint("正在恢复上次查看的电脑");
-              list = await r.devices();
-              target = list.find(d => d.deviceId === lastDeviceId && d.online && d.remoteControlEnabled) ?? null;
-              if (!target) warning = "上次查看的电脑当前不可用，请从列表选择。";
-            }
-          } catch {
-            warning = "暂时无法恢复上次查看的电脑，已回到设备首页。";
-          }
+      .then((r) => {
+        if (!live) {
+          r.disconnect();
+          return;
         }
-        if (live) {
-          setRemote(r);
-          setSigned(!!r.tokens);
-          setDevices(r.tokens ? list : []);
-          setDevice(r.tokens ? target : null);
-          setRestoreNotice(warning);
-          setRestoring(false);
-        } else r.disconnect();
+        setRemote(r);
+        setSigned(!!r.tokens);
+        setRestoring(false);
       })
       .catch(() => {
         if (live) {
@@ -156,7 +297,9 @@ function UsageApp() {
       live = false;
     };
   }, []);
+
   useEffect(() => () => remote?.disconnect(), [remote]);
+
   const run = async (fn: () => Promise<void>) => {
     const g = epoch.current;
     setBusy(true);
@@ -168,33 +311,34 @@ function UsageApp() {
         setError(e instanceof Error ? e.message : "读取失败，请重试");
         if (signed && remote && !remote.tokens) {
           setSigned(false);
-          setDevices([]);
-          setDevice(null);
           setAccounts([]);
-          setSelected(null);
+          setOnlineDevices(null);
+          setUpdatedAt(null);
         }
       }
     } finally {
       if (g === epoch.current) setBusy(false);
     }
   };
+
   const accept = async (o: LoginOutcome) => {
     if (o.status === "ok") {
       await remote!.saveSession(o);
       setOutcome(null);
       setCode("");
       setSigned(true);
-      setDevices(await remote!.devices());
     } else if (
       o.status === "select_account" ||
       o.status === "sso_verification_required"
-    )
+    ) {
       setOutcome(o);
-    else
+    } else {
       throw Error(
         "此账号需要额外验证，当前版本暂不支持，请使用已绑定的手机号或邮箱。",
       );
+    }
   };
+
   const startSso = async (connectionId: string) => {
     if (!remote) throw Error("正在初始化，请稍后");
     ssoAbort.current?.abort();
@@ -203,30 +347,67 @@ function UsageApp() {
     const generation = epoch.current;
     try {
       const result = await loginSso(remote.auth, connectionId, abort.signal);
-      if (!abort.signal.aborted && generation === epoch.current)
+      if (!abort.signal.aborted && generation === epoch.current) {
         await accept(result);
+      }
     } finally {
       if (ssoAbort.current === abort) ssoAbort.current = null;
     }
   };
+
   const refresh = async () => {
     const g = epoch.current;
     if (reading.current === g || demo || !remote) return;
     reading.current = g;
     try {
       await run(async () => {
-        if (device) {
-          const data = await remote.usage(device.deviceId);
-          if (g === epoch.current) setAccounts(data);
-        } else {
-          const list = await remote.devices();
-          if (g === epoch.current) setDevices(list);
+        const result = await remote.usageAll((partial) => {
+          if (g === epoch.current) {
+            setAccounts(partial);
+          }
+        });
+        if (g === epoch.current) {
+          setAccounts(result.accounts);
+          setOnlineDevices(result.onlineDevices);
+          setUpdatedAt(Date.now());
         }
       });
     } finally {
       if (reading.current === g) reading.current = null;
     }
   };
+
+  const refreshOne = async (accountId: string) => {
+    if (refreshingIds.includes(accountId)) return;
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (demo) {
+      setRefreshingIds((prev) => [...prev, accountId]);
+      setTimeout(() => {
+        setRefreshingIds((prev) => prev.filter((id) => id !== accountId));
+      }, 350);
+      return;
+    }
+    if (!remote) return;
+    const g = epoch.current;
+    setRefreshingIds((prev) => [...prev, accountId]);
+    setError("");
+    try {
+      const next = await remote.refreshAccount(accountId);
+      if (g === epoch.current) {
+        setAccounts(next);
+        setUpdatedAt(Date.now());
+      }
+    } catch (e) {
+      if (g === epoch.current) {
+        setError(e instanceof Error ? e.message : "刷新失败，请重试");
+      }
+    } finally {
+      if (g === epoch.current) {
+        setRefreshingIds((prev) => prev.filter((id) => id !== accountId));
+      }
+    }
+  };
+
   useEffect(() => {
     if (!signed || demo) return;
     void refresh();
@@ -240,19 +421,21 @@ function UsageApp() {
       clearInterval(timer);
       subscription.remove();
     };
-  }, [device, demo, remote, signed]);
+  }, [demo, remote, signed]);
+
   const clearLoginView = () => {
     setSigned(false);
     setDemo(false);
-    setDevice(null);
-    setSelected(null);
-    setDevices([]);
     setAccounts([]);
+    setOnlineDevices(null);
+    setUpdatedAt(null);
+    setRefreshingIds([]);
     setOutcome(null);
     setSent(false);
     setCode("");
-    setRestoreNotice("");
+    setError("");
   };
+
   const logout = () => {
     epoch.current++;
     ssoAbort.current?.abort();
@@ -261,147 +444,185 @@ function UsageApp() {
       clearLoginView();
     });
   };
-  const navigateToDevice = async (next: Device | null) => {
-    const g = ++epoch.current;
-    setBusy(true);
-    setError("");
-    setRestoreNotice("");
-    try {
-      if (!demo) {
-        if (!remote) throw Error("正在初始化，请稍后");
-        await remote.rememberDevice(next?.deviceId ?? null);
-      }
-      if (g !== epoch.current) return;
-      setSelected(null);
-      setAccounts(demo && next ? demoAccounts : []);
-      setDevice(next);
-    } catch {
-      if (g === epoch.current) setError("无法保存上次查看的设备，请重试。");
-    } finally {
-      if (g === epoch.current) setBusy(false);
-    }
-  };
-  const leave = () => {
-    if (device && !selected) { void navigateToDevice(null); return; }
-    epoch.current++;
-    setBusy(false);
-    setError("");
-    if (selected) setSelected(null);
-    else if (demo) clearLoginView();
-  };
-  const label = (q: Pick<Quota, "minutes" | "label">) =>
-    `${q.label ? q.label + " · " : ""}${q.minutes === 10080 ? "周额度" : q.minutes === 300 ? "5 小时额度" : q.minutes === null ? "周期未知" : q.minutes % 60 === 0 ? `${q.minutes / 60} 小时` : `${q.minutes} 分钟`}`;
-  const valid = (q?: Quota) => q && (!q.reset || q.reset * 1000 > now);
-  const resetText = (q?: Quota) => {
-    if (!q) return "暂无额度数据";
-    if (!q.reset) return "重置时间未知";
-    const at = new Date(q.reset * 1000).toLocaleString("zh-CN", {
-      month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
-    });
-    const remaining = q.reset * 1000 - now;
-    if (remaining <= 0) return `${at} 重置 · 等待刷新`;
-    const minutes = Math.ceil(remaining / 60000);
-    const days = Math.floor(minutes / 1440);
-    const hours = Math.floor(minutes % 1440 / 60);
-    const mins = minutes % 60;
-    const duration = remaining < 60000 ? "不到 1 分钟"
-      : [days && `${days} 天`, hours && `${hours} 小时`, mins && `${mins} 分钟`].filter(Boolean).join(" ");
-    return `${at} 重置\n还剩 ${duration}`;
-  };
-  const txt = (s: string, style: any = {}) => (
-    <Text style={[{ color: c.text, fontSize: 16, lineHeight: 24 }, style]}>
+
+  const txt = (s: string, style: any = {}, extraProps: any = {}) => (
+    <Text
+      style={[{ color: c.text, fontSize: 15, lineHeight: 21 }, style]}
+      {...extraProps}
+    >
       {s}
     </Text>
   );
-  const button = (title: string, onPress: () => void, primary = false) => (
+
+  const pillButton = (title: string, onPress: () => void, primary = false) => (
     <Pressable
       accessibilityRole="button"
       disabled={busy}
       onPress={onPress}
       style={({ pressed }) => [
-        styles.button,
+        styles.pillButton,
         {
           backgroundColor: primary ? c.text : c.card,
-          borderColor: c.line,
-          opacity: pressed || busy ? 0.5 : 1,
+          borderColor: primary ? c.text : c.line,
+          opacity: pressed || busy ? 0.55 : 1,
         },
       ]}
     >
-      {txt(title, { color: primary ? c.bg : c.text, fontWeight: "500" })}
+      {txt(title, {
+        color: primary ? c.inverse : c.text,
+        fontWeight: "500",
+        fontSize: 14,
+      })}
     </Pressable>
   );
-  const current = selected ? accounts.find((a) => a.id === selected.id) : null;
-  const quota = (minutes: number, a: Account) => {
-    const q = a.windows.find((w) => w.minutes === minutes && !w.label);
+
+  const renderCard = (a: Account) => {
+    const title = brandTitle(a.service);
+    const subtitle = subtitleOf(a);
+    const isRefreshing = refreshingIds.includes(a.id);
+    const windows = sortedWindows(a);
     return (
-      <View key={minutes} style={{ flex: 1, gap: 12 }}>
-        {txt(label({ minutes }), { color: c.muted, fontSize: 13 })}
-        <View style={{ flexDirection: "row", alignItems: "baseline" }}>
-          {txt(valid(q) ? Math.round(q!.left).toString() : "—", {
-            fontSize: 36,
-            lineHeight: 44,
-            fontWeight: "500",
-            fontVariant: ["tabular-nums"],
-          })}
-          {valid(q) ? txt("%", { color: c.muted, fontSize: 16 }) : null}
+      <View
+        key={a.id}
+        style={[
+          styles.card,
+          {
+            backgroundColor: c.card,
+            borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+          },
+        ]}
+      >
+        <View style={styles.cardHeader}>
+          <View style={styles.cardTitleGroup}>
+            <BrandMark service={a.service} color={c.text} size={17} />
+            {txt(title, {
+              fontSize: 16,
+              lineHeight: 22,
+              fontWeight: "600",
+              letterSpacing: -0.2,
+            })}
+            {a.plan
+              ? txt(a.plan, {
+                  fontSize: 13.5,
+                  lineHeight: 19,
+                  color: c.muted,
+                })
+              : null}
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`刷新 ${title}${subtitle ? ` (${subtitle})` : ""} 额度`}
+            disabled={isRefreshing}
+            onPress={() => void refreshOne(a.id)}
+            hitSlop={8}
+            style={({ pressed }) => [
+              styles.cardRefreshBtn,
+              { opacity: pressed || isRefreshing ? 0.45 : 1 },
+            ]}
+          >
+            {isRefreshing ? (
+              <ActivityIndicator size="small" color={c.muted} />
+            ) : (
+              txt("↻", { fontSize: 17, lineHeight: 20, color: c.muted })
+            )}
+          </Pressable>
         </View>
-        <View
-          style={{
-            height: 5,
-            borderRadius: 8,
-            backgroundColor: c.track,
-            overflow: "hidden",
-          }}
-        >
-          {valid(q) ? (
-            <View
-              style={{
-                height: 5,
-                width: `${q!.left}%`,
-                backgroundColor: q!.left <= 25 ? c.accent : c.muted,
-              }}
-            />
-          ) : null}
-        </View>
-        {txt(resetText(q), { fontSize: 12, color: c.muted })}
+        {subtitle
+          ? txt(
+              subtitle,
+              {
+                marginTop: 2,
+                marginLeft: 25,
+                fontSize: 12.5,
+                lineHeight: 17,
+                color: c.muted,
+              },
+              { numberOfLines: 1, ellipsizeMode: "middle" },
+            )
+          : null}
+        {windows.length ? (
+          <View style={styles.quotaList}>
+            {windows.map((q, index) => {
+              const valid = !a.failed && isCurrentQuota(q, now);
+              const remaining = valid ? Math.max(0, Math.min(100, q.left)) : 0;
+              const pctText = valid ? formatPercent(a, remaining) : "—";
+              const resetText = resetShort(q, now);
+              const exhausted = valid && remaining <= 0;
+              const low = valid && remaining > 0 && remaining <= 20;
+              const fillColor = exhausted
+                ? c.danger
+                : low
+                  ? c.barLow
+                  : c.bar;
+              const pctColor = !valid
+                ? c.muted
+                : exhausted
+                  ? c.danger
+                  : c.text;
+              return (
+                <View
+                  key={`${q.label ?? "base"}-${q.minutes ?? "x"}-${index}`}
+                  style={styles.quotaRow}
+                >
+                  {txt(
+                    rowLabel(a, q),
+                    {
+                      flex: 1,
+                      fontSize: 14.5,
+                      lineHeight: 20,
+                      color: c.label,
+                    },
+                    { numberOfLines: 1 },
+                  )}
+                  {resetText
+                    ? txt(resetText, {
+                        fontSize: 12.5,
+                        lineHeight: 18,
+                        color: c.muted,
+                        fontVariant: ["tabular-nums"],
+                        marginRight: 2,
+                      })
+                    : null}
+                  <View
+                    style={[styles.quotaTrack, { backgroundColor: c.track }]}
+                  >
+                    {valid && remaining > 0 ? (
+                      <View
+                        style={[
+                          styles.quotaFill,
+                          { width: `${remaining}%`, backgroundColor: fillColor },
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                  {txt(pctText, {
+                    width: 50,
+                    textAlign: "right",
+                    fontSize: 14.5,
+                    lineHeight: 20,
+                    fontWeight: "500",
+                    color: pctColor,
+                    fontVariant: ["tabular-nums"],
+                  })}
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          txt(a.error || "暂未读到额度，可点击右上角刷新。", {
+            marginTop: 12,
+            fontSize: 13,
+            color: c.muted,
+          })
+        )}
+        {windows.length && a.error
+          ? txt(a.error, { marginTop: 10, fontSize: 12, color: c.muted })
+          : null}
       </View>
     );
   };
-  const agyGroups = (a: Account) => {
-    const groups = new Map<string, Quota[]>();
-    for (const window of a.windows) {
-      if (!window.label) continue;
-      const own = groups.get(window.label) ?? [];
-      own.push(window);
-      groups.set(window.label, own);
-    }
-    return <View style={{ gap: 16 }}>
-      {a.error ? txt(a.error, { color: c.muted, fontSize: 13 }) : null}
-      {[...groups].map(([group, windows]) => (
-        <View key={group} style={{ gap: 8 }}>
-          {txt(group === "Gemini Models" ? "Gemini 模型" : group === "Claude and GPT models" ? "Claude／GPT 模型" : group,
-            { fontWeight: "600" })}
-          <View style={{ flexDirection: "row", gap: 12 }}>
-            {windows.sort((left, right) => (left.minutes ?? 0) - (right.minutes ?? 0)).map((window) => {
-              const usable = !a.failed && valid(window);
-              const heading = window.minutes === 300 ? "5 小时" : "每周";
-              return <View key={window.minutes} style={{ flex: 1, minWidth: 0, gap: 6 }}>
-                {txt(`${heading} · 剩余`, { color: c.muted, fontSize: 13 })}
-                {txt(usable ? `${poolPercent(window.left)}%` : "—",
-                  { fontSize: 29, lineHeight: 39, fontWeight: "500", fontVariant: ["tabular-nums"] })}
-                <View style={{ height: 5, borderRadius: 8, backgroundColor: c.track, overflow: "hidden" }}>
-                  {usable ? <View style={{ height: 5, width: `${window.left}%`, backgroundColor: window.left <= 25 ? c.accent : c.muted }} /> : null}
-                </View>
-                {txt(resetText(window), { fontSize: 12, color: c.muted })}
-                {usable ? txt(`已用 ${poolPercent(100 - window.left)}%`, { fontSize: 12, color: c.muted }) : null}
-              </View>;
-            })}
-          </View>
-        </View>
-      ))}
-    </View>;
-  };
-  if (restoring)
+
+  if (restoring) {
     return (
       <SafeAreaView
         style={{
@@ -409,25 +630,23 @@ function UsageApp() {
           backgroundColor: c.bg,
           justifyContent: "center",
           alignItems: "center",
-          gap: 16,
+          gap: 14,
         }}
       >
         <ActivityIndicator color={c.muted} />
-        {txt(restoreHint, { color: c.muted })}
+        {txt("正在恢复登录", { color: c.muted, fontSize: 14 })}
       </SafeAreaView>
     );
+  }
+
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      <EdgeBackGesture
-        enabled={!!device}
-        routeKey={`${device?.deviceId ?? "home"}:${selected?.id ?? "list"}`}
-        onBack={leave}
-      >
-        <ScrollView
-          contentContainerStyle={styles.page}
-          keyboardShouldPersistTaps="handled"
-          alwaysBounceVertical={!!device}
-          refreshControl={device && !demo ? (
+      <ScrollView
+        contentContainerStyle={styles.page}
+        keyboardShouldPersistTaps="handled"
+        alwaysBounceVertical={signed || demo}
+        refreshControl={
+          signed && !demo ? (
             <RefreshControl
               refreshing={pulling}
               tintColor={c.muted}
@@ -436,60 +655,207 @@ function UsageApp() {
                 if (busy || reading.current === epoch.current) return;
                 const generation = epoch.current;
                 setPulling(true);
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                void Haptics.impactAsync(
+                  Haptics.ImpactFeedbackStyle.Light,
+                ).catch(() => {});
                 void refresh().finally(() => {
                   if (generation === epoch.current) setPulling(false);
                 });
               }}
             />
-          ) : undefined}
-        >
-          <View style={styles.nav}>
-            {device || selected
-              ? button("‹ 返回", leave)
-              : demo
-                ? button("退出演示", leave)
-                : !signed
-                  ? txt("猫猫", { fontWeight: "600" })
-                  : null}
-            {signed && !demo && !device && !selected
-              ? button("退出登录", logout)
-              : null}
-            {signed || demo
-              ? button("刷新", () => void refresh())
-              : txt("中国大陆", { fontSize: 12, color: c.muted })}
-          </View>
-          {demo
-            ? txt("演示模式 · 以下数据为虚构", {
-                fontSize: 13,
-                color: c.accent,
-              })
-            : null}
-          {txt(
-            !signed && !demo
-              ? "用量，一目了然。"
-              : current
-                ? current.name
-                : device
-                  ? device.name
-                  : "你的电脑",
-            { fontSize: 28, lineHeight: 36, fontWeight: "600" },
-          )}
-          {txt(
-            !signed && !demo
-              ? "连接 Cindy，在手机查看订阅的剩余配额。"
-              : device
-                ? "查看各个账号的剩余额度与重置时间。"
-                : "选择一台电脑，查看它连接的订阅账号。",
-            { fontSize: 15, color: c.muted },
-          )}
-          {error || restoreNotice ? txt(error || restoreNotice, { fontSize: 13, color: c.accent }) : null}
-          {busy && !pulling ? <ActivityIndicator color={c.muted} /> : null}
-          {!signed && !demo ? (
-            <View style={{ gap: 14, marginTop: 18 }}>
+          ) : undefined
+        }
+      >
+        {signed || demo ? (
+          <>
+            <View style={styles.topbar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="刷新全部额度"
+                disabled={busy}
+                onPress={() => {
+                  if (demo) {
+                    setAccounts(buildDemoAccounts());
+                    setUpdatedAt(Date.now());
+                    return;
+                  }
+                  void refresh();
+                }}
+                style={({ pressed }) => [
+                  styles.circleBtn,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.06)",
+                    opacity: pressed || busy ? 0.55 : 1,
+                  },
+                ]}
+              >
+                {busy && !pulling ? (
+                  <ActivityIndicator size="small" color={c.muted} />
+                ) : (
+                  txt("↻", { fontSize: 18, lineHeight: 20, color: c.text })
+                )}
+              </Pressable>
+              {txt("额度", {
+                fontSize: 17,
+                lineHeight: 22,
+                fontWeight: "600",
+                textAlign: "center",
+              })}
+              <Pressable
+                accessibilityRole="button"
+                disabled={busy}
+                onPress={demo ? clearLoginView : logout}
+                style={({ pressed }) => [
+                  styles.topPillBtn,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.06)",
+                    opacity: pressed || busy ? 0.55 : 1,
+                  },
+                ]}
+              >
+                {txt(demo ? "退出演示" : "退出登录", {
+                  fontSize: 13.5,
+                  lineHeight: 18,
+                  fontWeight: "500",
+                  color: c.text,
+                })}
+              </Pressable>
+            </View>
+
+            {demo ? (
+              <View
+                style={[
+                  styles.banner,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+                  },
+                ]}
+              >
+                {txt("演示模式 · 以下数据均为虚构", {
+                  fontSize: 12.5,
+                  color: c.muted,
+                })}
+              </View>
+            ) : null}
+
+            {error ? (
+              <View
+                style={[
+                  styles.banner,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+                  },
+                ]}
+              >
+                {txt(error, { fontSize: 13, color: c.danger })}
+              </View>
+            ) : null}
+
+            {accounts.length ? (
+              <View style={styles.cardList}>{accounts.map(renderCard)}</View>
+            ) : (
+              <View
+                style={[
+                  styles.emptyCard,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+                  },
+                ]}
+              >
+                {txt(
+                  busy
+                    ? "正在读取订阅额度…"
+                    : onlineDevices === 0
+                      ? "当前没有在线电脑"
+                      : "还没有可显示的订阅账号",
+                  {
+                    fontSize: 15.5,
+                    fontWeight: "500",
+                    textAlign: "center",
+                  },
+                )}
+                {txt(
+                  busy
+                    ? "正在汇总在线电脑上的 Claude、Antigravity 与 Codex 账号。"
+                    : onlineDevices === 0
+                      ? "在电脑上打开 Cindy 并开启远程连接后，这里的订阅额度会自动显示。"
+                      : "在在线电脑的 Cindy 中登录 Claude、Antigravity 或 Codex 后会自动出现。",
+                  {
+                    marginTop: 6,
+                    fontSize: 13,
+                    color: c.muted,
+                    textAlign: "center",
+                  },
+                )}
+              </View>
+            )}
+
+            <View style={styles.footer}>
+              {txt(
+                busy
+                  ? "正在刷新…"
+                  : updatedAt
+                    ? `更新于 ${formatClock(updatedAt)}`
+                    : "下拉刷新额度",
+                { fontSize: 12, color: c.muted },
+              )}
+            </View>
+          </>
+        ) : (
+          <View style={styles.loginWrap}>
+            <View style={styles.loginHeader}>
+              {txt("猫猫", { fontSize: 14, color: c.muted, fontWeight: "600" })}
+              {txt("额度，抬眼就看到。", {
+                fontSize: 26,
+                lineHeight: 34,
+                fontWeight: "600",
+                textAlign: "center",
+                marginTop: 8,
+              })}
+              {txt("按账号自动汇总，轻松看清剩余额度。", {
+                fontSize: 14,
+                color: c.muted,
+                textAlign: "center",
+                marginTop: 6,
+              })}
+            </View>
+
+            {error ? (
+              <View
+                style={[
+                  styles.banner,
+                  {
+                    backgroundColor: c.card,
+                    borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+                  },
+                ]}
+              >
+                {txt(error, { fontSize: 13, color: c.danger })}
+              </View>
+            ) : null}
+
+            <View
+              style={[
+                styles.card,
+                {
+                  backgroundColor: c.card,
+                  borderColor: dark ? c.line : "rgba(24,24,22,0.04)",
+                  gap: 12,
+                },
+              ]}
+            >
               {!outcome ? (
                 <>
-                  {txt("企业 SSO", { fontWeight: "500" })}
+                  {txt("企业 SSO", {
+                    fontSize: 13,
+                    color: c.muted,
+                    fontWeight: "500",
+                  })}
                   <TextInput
                     accessibilityLabel="企业标识"
                     placeholder="企业标识或域名"
@@ -507,12 +873,12 @@ function UsageApp() {
                       {
                         color: c.text,
                         borderColor: c.line,
-                        backgroundColor: c.card,
+                        backgroundColor: c.bg,
                       },
                     ]}
                   />
-                  {button(
-                    "使用企业 SSO 登录",
+                  {pillButton(
+                    busy ? "正在连接…" : "使用企业 SSO 登录",
                     () =>
                       void run(async () => {
                         if (!remote) throw Error("正在初始化，请稍后");
@@ -520,17 +886,18 @@ function UsageApp() {
                         const discovery = await remote.auth.discoverSsoOrg(
                           org.trim(),
                         );
-                        if (discovery.connections.length === 1)
-                          await startSso(discovery.connections[0].connectionId);
-                        else setSsoChoices(discovery);
+                        if (discovery.connections.length === 1) {
+                          await startSso(discovery.connections[0]!.connectionId);
+                        } else {
+                          setSsoChoices(discovery);
+                        }
                       }),
                     true,
                   )}
                   {ssoChoices?.connections.map((connection) => (
                     <View key={connection.connectionId}>
-                      {button(
-                        connection.connectionName,
-                        () => void run(() => startSso(connection.connectionId)),
+                      {pillButton(connection.connectionName, () =>
+                        void run(() => startSso(connection.connectionId)),
                       )}
                     </View>
                   ))}
@@ -538,14 +905,22 @@ function UsageApp() {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => ssoAbort.current?.abort()}
-                      style={styles.button}
+                      style={styles.pillButton}
                     >
-                      {txt("取消 SSO 登录")}
+                      {txt("取消 SSO 登录", { fontSize: 14 })}
                     </Pressable>
                   ) : null}
+                  <View
+                    style={{
+                      height: 1,
+                      backgroundColor: c.line,
+                      marginVertical: 4,
+                    }}
+                  />
                   {txt("或使用手机号 / 邮箱", { color: c.muted, fontSize: 13 })}
                 </>
               ) : null}
+
               {outcome?.status === "sso_verification_required" ? (
                 <>
                   {txt(`请输入发送到 ${outcome.targetMasked} 的验证码`)}
@@ -559,20 +934,18 @@ function UsageApp() {
                       {
                         color: c.text,
                         borderColor: c.line,
-                        backgroundColor: c.card,
+                        backgroundColor: c.bg,
                       },
                     ]}
                   />
-                  {button(
-                    "获取验证码",
-                    () =>
-                      void run(() =>
-                        remote!.auth.requestSsoVerificationCode(
-                          outcome.verificationTicket,
-                        ),
+                  {pillButton("获取验证码", () =>
+                    void run(() =>
+                      remote!.auth.requestSsoVerificationCode(
+                        outcome.verificationTicket,
                       ),
+                    ),
                   )}
-                  {button(
+                  {pillButton(
                     "完成验证",
                     () =>
                       void run(async () =>
@@ -586,21 +959,19 @@ function UsageApp() {
                     true,
                   )}
                 </>
-              ) : null}
-
-              {outcome?.status === "select_account" ? (
-                outcome.accounts.map((a) =>
-                  button(
-                    a.displayName || a.id,
-                    () =>
+              ) : outcome?.status === "select_account" ? (
+                outcome.accounts.map((a) => (
+                  <View key={a.id}>
+                    {pillButton(a.displayName || a.id, () =>
                       void run(() =>
                         remote!.auth
                           .selectAccount(outcome.loginTicket, a.id)
                           .then(accept),
                       ),
-                  ),
-                )
-              ) : outcome?.status === "sso_verification_required" ? null : (
+                    )}
+                  </View>
+                ))
+              ) : (
                 <>
                   <TextInput
                     accessibilityLabel="手机号或邮箱"
@@ -619,7 +990,7 @@ function UsageApp() {
                       {
                         color: c.text,
                         borderColor: c.line,
-                        backgroundColor: c.card,
+                        backgroundColor: c.bg,
                       },
                     ]}
                   />
@@ -637,12 +1008,12 @@ function UsageApp() {
                         {
                           color: c.text,
                           borderColor: c.line,
-                          backgroundColor: c.card,
+                          backgroundColor: c.bg,
                         },
                       ]}
                     />
                   ) : null}
-                  {button(
+                  {pillButton(
                     sent ? "登录并连接" : "获取验证码",
                     () =>
                       void run(async () => {
@@ -659,8 +1030,9 @@ function UsageApp() {
                             ),
                           );
                         } else {
-                          if (Date.now() < cooldown.current)
+                          if (Date.now() < cooldown.current) {
                             throw Error("请稍后再获取验证码");
+                          }
                           await remote.auth.requestCode(kind, value);
                           cooldown.current = Date.now() + 60000;
                           setSent(true);
@@ -670,195 +1042,157 @@ function UsageApp() {
                   )}
                 </>
               )}
-              {button("先看看界面", () => {
+
+              {pillButton("先看看界面", () => {
                 setDemo(true);
-                setDevices([
-                  demoDevice,
-                  {
-                    ...demoDevice,
-                    deviceId: "offline-demo",
-                    name: "办公室 Mac",
-                    online: false,
-                  },
-                ]);
+                setAccounts(buildDemoAccounts());
+                setOnlineDevices(2);
+                setUpdatedAt(Date.now());
                 setError("");
               })}
               {txt(
-                "订阅凭证留在电脑。登录状态保存在 iOS 钥匙串中，下次打开自动恢复。",
-                { fontSize: 13, color: c.muted },
+                "订阅凭证留在电脑。登录状态加密保存在 iOS 钥匙串中，下次打开自动恢复。",
+                { fontSize: 12.5, color: c.muted, lineHeight: 19 },
               )}
             </View>
-          ) : !device ? (
-            <View style={{ gap: 12, marginTop: 12 }}>
-              {devices.map((d) => (
-                <Pressable
-                  key={d.deviceId}
-                  accessibilityRole="button"
-                  disabled={!d.online || !d.remoteControlEnabled}
-                  accessibilityState={{
-                    disabled: !d.online || !d.remoteControlEnabled,
-                  }}
-                  onPress={() => void navigateToDevice(d)}
-                  style={[
-                    styles.card,
-                    {
-                      backgroundColor: d.online ? c.card : c.track,
-                      borderColor: c.line,
-                    },
-                  ]}
-                >
-                  <View style={styles.nav}>
-                    {txt(d.name, {
-                      fontWeight: d.online ? "500" : "400",
-                      fontSize: 18,
-                      color: d.online ? c.text : c.muted,
-                    })}
-                    {txt("›", { color: c.muted, fontSize: 26 })}
-                  </View>
-                  {txt(
-                    !d.online
-                      ? "离线"
-                      : !d.remoteControlEnabled
-                        ? "尚未允许远程连接"
-                        : "在线 · 可查看",
-                    { color: c.muted, fontSize: 13 },
-                  )}
-                </Pressable>
-              ))}
-              {!busy && !devices.length
-                ? txt(
-                    "还没有可显示的电脑。请在电脑端登录同一账号并开启远程连接。",
-                    { color: c.muted },
-                  )
-                : null}
-            </View>
-          ) : current ? (
-            <View style={{ gap: 14 }}>
-              {current.identity && !current.name.includes(current.identity)
-                ? txt(current.identity, { fontSize: 13, color: c.muted })
-                : null}
-              {current.service !== "Antigravity" && current.error
-                ? txt(current.error, { fontSize: 13, color: c.accent })
-                : null}
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: c.card, borderColor: c.line },
-                ]}
-              >
-                {current.service === "Antigravity" ? agyGroups(current) : <View style={{ flexDirection: "row", gap: 30 }}>
-                  {quota(300, current)}
-                  {quota(10080, current)}
-                </View>}
-              </View>
-              {current.service === "Antigravity" ? null : current.windows.map((q, i) => (
-                <View
-                  key={i}
-                  style={[
-                    styles.card,
-                    { backgroundColor: c.card, borderColor: c.line },
-                  ]}
-                >
-                  {txt(label(q), { fontWeight: "500" })}
-                  {txt(
-                    valid(q) ? `剩余 ${Math.round(q.left)}%` : "等待新配额",
-                    {
-                      fontSize: 22,
-                      lineHeight: 30,
-                    },
-                  )}
-                  {txt(
-                    resetText(q),
-                    { color: c.muted, fontSize: 13 },
-                  )}
-                </View>
-              ))}
-            </View>
-          ) : (
-            <View style={{ gap: 14, marginTop: 12 }}>
-              {accounts.map((a) => (
-                <Pressable
-                  key={a.id}
-                  accessibilityRole="button"
-                  onPress={() => setSelected(a)}
-                  style={[
-                    styles.card,
-                    { backgroundColor: c.card, borderColor: c.line },
-                  ]}
-                >
-                  <View style={[styles.nav, { alignItems: "flex-start" }]}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      {txt(a.name, { fontSize: 18, fontWeight: "500" })}
-                      {a.identity && !a.name.includes(a.identity)
-                        ? txt(a.identity, { fontSize: 12, color: c.muted })
-                        : null}
-                    </View>
-                    {txt(`${a.service}${a.plan ? " · " + a.plan : ""}`, {
-                      fontSize: 13,
-                      color: c.muted,
-                    })}
-                  </View>
-                  {a.service === "Antigravity" ? <View style={{ marginVertical: 16 }}>{agyGroups(a)}</View> : <View
-                    style={{ flexDirection: "row", gap: 30, marginVertical: 16 }}>
-                    {quota(300, a)}
-                    {quota(10080, a)}
-                  </View>}
-                  {txt(
-                    a.failed
-                      ? a.error || "暂未获取用量"
-                      : a.updated
-                        ? `更新于 ${new Date(a.updated).toLocaleTimeString()}  ›`
-                        : "更新时间未知  ›",
-                    { fontSize: 12, color: a.failed && a.error ? c.accent : c.muted },
-                  )}
-                </Pressable>
-              ))}
-              {!busy && !accounts.length
-                ? txt("暂无 Claude / ChatGPT / Agy 订阅账号，或尚未读取到数据。", {
-                    color: c.muted,
-                  })
-                : null}
-              {txt("同一订阅账号在多台电脑共享配额，不应相加。", {
-                fontSize: 13,
-                color: c.muted,
-              })}
-            </View>
-          )}
-        </ScrollView>
-      </EdgeBackGesture>
+            {txt("猫猫 iOS · 中国大陆版", {
+              fontSize: 12,
+              color: c.muted,
+              textAlign: "center",
+              marginTop: 14,
+            })}
+          </View>
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
+
 const styles = StyleSheet.create({
   page: {
-    padding: 24,
-    gap: 16,
-    paddingBottom: 48,
-    maxWidth: 620,
-    width: "100%",
-    alignSelf: "center",
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 32,
   },
-  nav: {
+  topbar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    marginBottom: 14,
+  },
+  circleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#181816",
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  topPillBtn: {
+    minHeight: 38,
+    paddingHorizontal: 14,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#181816",
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  banner: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  cardList: {
     gap: 12,
   },
-  card: { borderWidth: 1, borderRadius: 12, padding: 20, gap: 8 },
-  button: {
-    minHeight: 44,
+  card: {
+    borderRadius: 20,
     borderWidth: 1,
-    borderRadius: 999,
     paddingHorizontal: 18,
-    paddingVertical: 10,
+    paddingVertical: 16,
+    shadowColor: "#181816",
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 1 },
+  },
+  cardHeader: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  cardTitleGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 8,
+    flex: 1,
+  },
+  cardRefreshBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quotaList: {
+    marginTop: 14,
+    gap: 11,
+  },
+  quotaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  quotaTrack: {
+    width: 72,
+    height: 5,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  quotaFill: {
+    height: 5,
+    borderRadius: 999,
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 28,
+  },
+  footer: {
+    marginTop: 18,
+    alignItems: "center",
+  },
+  loginWrap: {
+    paddingTop: 16,
+  },
+  loginHeader: {
+    alignItems: "center",
+    marginBottom: 20,
   },
   input: {
     borderWidth: 1,
-    borderRadius: 8,
-    padding: 16,
-    fontSize: 16,
-    lineHeight: 22,
-    minHeight: 52,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+  },
+  pillButton: {
+    borderWidth: 1,
+    borderRadius: 999,
+    minHeight: 42,
+    paddingHorizontal: 18,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

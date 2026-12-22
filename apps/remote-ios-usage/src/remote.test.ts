@@ -536,12 +536,160 @@ it("splits custom subscription pools like claude-68 into separate account cards 
   expect(accounts.map((a) => ({ id: a.id, name: a.name, identity: a.identity, plan: a.plan, left: a.windows[0]?.left }))).toEqual([
     { id: "claude-68:acct-1", name: "Claude-68 · first@example.com", identity: "first@example.com", plan: "Max 20×", left: 80 },
     { id: "claude-68:acct-2", name: "Claude-68 · 二号机", identity: "second@example.com", plan: "Ultra", left: 30 },
-    { id: "antigravity:g1", name: "Agy · g1@gmail.com", identity: "g1@gmail.com", plan: "", left: 80 },
-    { id: "antigravity:g2", name: "Agy · g2@gmail.com", identity: "g2@gmail.com", plan: "", left: 50 },
+    { id: "antigravity:g1", name: "Antigravity · g1@gmail.com", identity: "g1@gmail.com", plan: "", left: 80 },
+    { id: "antigravity:g2", name: "Antigravity · g2@gmail.com", identity: "g2@gmail.com", plan: "", left: 50 },
   ]);
   expect(
     invoke.mock.calls.some((c) =>
       ["maker:usage:claude-subscription", "maker:usage:antigravity-subscription"].includes(c[1].channel),
     ),
   ).toBe(false);
+});
+
+it("deduplicates accounts across computers and supports single-card refresh with old-Cindy fallback", async () => {
+  const { r, invoke } = make();
+  r.devices = vi.fn(async () => [
+    { deviceId: "m5", name: "M5", online: true, remoteControlEnabled: true, platform: "darwin" },
+    { deviceId: "imac", name: "iMac", online: true, remoteControlEnabled: true, platform: "darwin" },
+  ]);
+  let claudeUsed = 20;
+  let failForcedOnce = true;
+  invoke.mockImplementation(async (device, request) => {
+    if (request.channel === "maker:provider:list") {
+      return {
+        ok: true,
+        result: {
+          providers: [
+            { id: "anthropic", name: "Claude", connected: true, auth: { method: "oauth", native: "claude" } },
+            { id: "openai", name: "Codex", connected: true, auth: { method: "oauth", native: "codex" } },
+          ],
+        },
+      };
+    }
+    if (request.channel === "maker:subscription-accounts") {
+      const arg = request.args[0];
+      if (arg.refreshUsageAccountId && failForcedOnce) {
+        failForcedOnce = false;
+        return { ok: false, error: { code: "INVALID_PARAMS", message: "old cindy" } };
+      }
+      if (device === "m5" && arg.providerId === "anthropic") {
+        return {
+          ok: true,
+          result: {
+            providerId: "anthropic",
+            configured: true,
+            accounts: [
+              {
+                id: "default",
+                identity: "work@example.com",
+                plan: "max",
+                planTier: "max_20x",
+                status: "ready",
+                usage: {
+                  claude: {
+                    updatedAt: 2_000_000,
+                    fiveHour: { utilization: claudeUsed, resetsAt: 4_000_000_000 },
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      if (device === "imac" && arg.providerId === "anthropic") {
+        return {
+          ok: true,
+          result: {
+            providerId: "anthropic",
+            configured: true,
+            accounts: [
+              {
+                id: "default",
+                identity: "WORK@example.com",
+                status: "ready",
+                usage: {
+                  claude: {
+                    updatedAt: 1_000_000,
+                    fiveHour: { utilization: 80, resetsAt: 4_000_000_000 },
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      if (device === "m5" && arg.providerId === "antigravity") {
+        return {
+          ok: true,
+          result: {
+            providerId: "antigravity",
+            configured: true,
+            accounts: [
+              {
+                id: "acct-1",
+                identity: "feicheng@gmail.com",
+                plan: "Google AI Pro",
+                status: "ready",
+                usage: {
+                  plugin: {
+                    updatedAt: 2_000_000,
+                    windows: [
+                      { label: "Gemini Models · 7d", remainingPercent: 99.6, windowMinutes: 10080, resetsAt: 4_102_444_800_000 },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        };
+      }
+      return { ok: false, error: { code: "CHANNEL_NOT_ALLOWED", message: "old" } };
+    }
+    if (request.channel === "maker:usage:antigravity-subscription") {
+      return {
+        ok: true,
+        result: {
+          providerId: "antigravity",
+          connected: true,
+          status: "ready",
+          snapshot: {
+            fetchedAtMs: 1_000_000,
+            windows: [
+              { group: "Gemini Models", minutes: 10080, remaining: 99.6, resetsAtMs: 4_102_444_830_000 },
+            ],
+          },
+        },
+      };
+    }
+    return {
+      ok: true,
+      result: {
+        providerId: "openai",
+        account: { email: "dev@example.com", accountId: "ws-1", planType: "pro" },
+        rateLimits: {
+          updatedAt: device === "m5" ? 2_000_000 : 1_000_000,
+          primary: { usedPercent: device === "m5" ? 30 : 90, windowMinutes: 300, resetsAt: 4_000_000_000 },
+        },
+      },
+    };
+  });
+
+  const all = await r.usageAll();
+  expect(all.onlineDevices).toBe(2);
+  expect(all.accounts.map((a) => [a.service, a.identity, a.windows[0]?.left])).toEqual([
+    ["Claude", "work@example.com", 80],
+    ["Antigravity", "feicheng@gmail.com", 99.6],
+    ["ChatGPT", "dev@example.com", 70],
+  ]);
+
+  claudeUsed = 45;
+  const refreshed = await r.refreshAccount(all.accounts[0]!.id);
+  expect(refreshed[0]!.windows[0]!.left).toBe(55);
+  expect(
+    invoke.mock.calls.some(
+      (c) =>
+        c[1].channel === "maker:subscription-accounts" &&
+        c[1].args[0]?.refreshUsageAccountId === "default",
+    ),
+  ).toBe(true);
 });

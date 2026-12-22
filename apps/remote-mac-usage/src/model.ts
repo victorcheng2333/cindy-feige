@@ -3,7 +3,8 @@ import { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from '../../.
 
 export interface Quota { minutes: number | null; remaining: number; resetsAt: number | null; label?: string }
 export interface Account {
-  id: string; providerId: string; name: string; service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
+  id: string; providerId: string; poolAccountId?: string; accountKey?: string; name: string;
+  service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
   windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string; identity?: string;
 }
 export interface ProviderEntry { id: string; name: string; service: Account['service']; accounts?: string[] }
@@ -18,11 +19,13 @@ export type LoginView =
   | { kind: 'verification'; target: string };
 export interface Snapshot {
   signedIn: boolean; busy: boolean; error: string | null; login: LoginView;
+  accounts?: Account[]; refreshingAccountIds?: string[];
   devices: Device[]; updatedAt: number | null; demo: boolean; selectedDeviceIds: string[]; deviceOrder: string[];
   disabledProviders: string[];
 }
 export type Command =
   | { kind: 'state' | 'refresh' | 'cancel' | 'logout' | 'hide' | 'quit' }
+  | { kind: 'refresh-account'; id: string }
   | { kind: 'sso'; org: string }
   | { kind: 'select-devices' | 'reorder-devices'; deviceIds: string[] }
   | { kind: 'set-provider-enabled'; providerId: string; enabled: boolean }
@@ -74,17 +77,55 @@ export function subscriptionProviders(raw: unknown): Record<string, unknown>[] {
       ['anthropic', 'openai'].includes(String(p.id)) ||
       ['anthropic', 'openai'].includes(String(p.subscriptionAccountPool ?? p.subscriptionPool ?? ''))));
 }
+export function isAntigravityProviderId(id: string): boolean {
+  return id === 'antigravity' || /^antigravity-[a-z0-9]{8}$/.test(id);
+}
+export function antigravityProviders(raw: unknown): Record<string, unknown>[] {
+  const providers = record(raw).providers;
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(providers)) {
+    for (const value of providers) {
+      const p = record(value);
+      const id = typeof p.id === 'string' ? p.id : '';
+      if (!isAntigravityProviderId(id)) continue;
+      if (p.connected === true && !p.removed && !p.suspended && !p.subscriptionPoolAlias && !seen.has(id)) {
+        seen.add(id);
+        out.push(p);
+      }
+    }
+  }
+  if (!seen.has('antigravity')) out.unshift({ id: 'antigravity' });
+  return out;
+}
 export function emptyAccount(p: Record<string, unknown>): Account {
-  if (p.id === 'antigravity') return { id: 'antigravity', providerId: 'antigravity', name: 'Agy', service: 'Antigravity', plan: '', windows: [], updatedAt: null, failed: false };
+  const id = typeof p.id === 'string' ? p.id : '';
+  if (isAntigravityProviderId(id)) return { id, providerId: id, name: 'Antigravity', service: 'Antigravity', plan: '', windows: [], updatedAt: null, failed: false };
   const poolKind = p.subscriptionAccountPool ?? p.subscriptionPool;
-  const openai = record(p.auth).native === 'codex' || p.id === 'openai' || poolKind === 'openai';
-  return { id: String(p.id), providerId: String(p.id), name: text(p.name, openai ? 'ChatGPT' : 'Claude'), service: openai ? 'ChatGPT' : 'Claude',
+  const openai = record(p.auth).native === 'codex' || id === 'openai' || poolKind === 'openai';
+  return { id, providerId: id, name: text(p.name, openai ? 'Codex' : 'Claude'), service: openai ? 'ChatGPT' : 'Claude',
     plan: '', windows: [], updatedAt: null, failed: false };
+}
+export function providerIdentity(p: Record<string, unknown>): string | undefined {
+  for (const key of ['subscriptionAccount', 'openAiAccount']) {
+    const id = text(record(p[key]).identity).trim();
+    if (id) return id;
+  }
+  return undefined;
+}
+export function providerAccountKey(p: Record<string, unknown>): string | undefined {
+  const key = text(record(p.openAiAccount).accountKey).trim();
+  return key || undefined;
 }
 export function parseAccount(p: Record<string, unknown>, payload: unknown): Account {
   const a = emptyAccount(p), raw = record(payload);
   if (a.service === 'Antigravity') {
-    if (raw.providerId !== 'antigravity') throw Error('Antigravity account mismatch');
+    if (raw.providerId !== a.providerId && !(a.providerId === 'antigravity' && raw.providerId === 'antigravity'))
+      throw Error('Antigravity account mismatch');
+    const id = text(raw.identity).trim();
+    if (id) a.identity = id;
+    const plan = text(raw.plan).trim();
+    if (plan) a.plan = plan.slice(0, 80);
     if (raw.status === 'ready') {
       const snapshot = record(raw.snapshot);
       a.updatedAt = timestamp(snapshot.fetchedAtMs);
@@ -100,7 +141,7 @@ export function parseAccount(p: Record<string, unknown>, payload: unknown): Acco
         a.windows.push({ minutes, label: group, remaining: w.remaining, resetsAt: reset === null ? null : reset / 1000 });
       }
     }
-    return a.windows.length ? a : { ...a, failed: true, error: '暂未读到 agy 额度，请确认远端 CLI 已登录且能联网。' };
+    return a.windows.length ? a : { ...a, failed: true, error: '暂未读到 Antigravity 额度，请确认远端 CLI 已登录且能联网。' };
   }
   const builtin = a.service === 'Claude' ? 'anthropic' : 'openai';
   if ((raw.providerId !== undefined && raw.providerId !== a.id) || (a.id !== builtin && raw.providerId !== a.id))
@@ -112,6 +153,10 @@ export function parseAccount(p: Record<string, unknown>, payload: unknown): Acco
   if (a.service === 'Claude') {
     a.plan = formatClaudeSubscriptionPlanLabel(raw.subscriptionType, raw.planTier, raw.planDisplayName) ?? '';
     a.updatedAt = timestamp(raw.updatedAt);
+    const fp = text(raw.accountFingerprint).trim();
+    if (fp && !fp.startsWith('home:')) a.accountKey = fp;
+    const pid = providerIdentity(p);
+    if (pid) a.identity = pid;
     for (const [key, minutes] of [['fiveHour', 300], ['sevenDay', 10080]] as const) {
       const w = record(raw[key]); add(w.utilization, minutes, w.resetsAt);
     }
@@ -122,7 +167,13 @@ export function parseAccount(p: Record<string, unknown>, payload: unknown): Acco
     const selected = selectCodexUsageForModel({ fallback: record(raw.rateLimits),
       byLimitId: raw.rateLimitsByLimitId && typeof raw.rateLimitsByLimitId === 'object' ? raw.rateLimitsByLimitId as Record<string, object> : undefined });
     const bucket = record(selected);
-    a.plan = formatCodexPlanLabel(record(raw.account).planType) ?? '';
+    const acc = record(raw.account);
+    a.plan = formatCodexPlanLabel(acc.planType) ?? '';
+    const email = text(acc.email).trim() || providerIdentity(p) || '';
+    if (email) a.identity = email;
+    const rawAccountId = text(acc.accountId).trim();
+    const key = providerAccountKey(p) || rawAccountId;
+    if (key) a.accountKey = key;
     a.updatedAt = timestamp(bucket.updatedAt);
     for (const key of ['primary', 'secondary']) {
       const w = record(bucket[key]);
@@ -144,7 +195,7 @@ export function missingResetText(q: Quota): string {
 export function validateCommand(value: unknown): Command {
   const c = record(value), kind = c.kind;
   if (typeof kind !== 'string') throw Error('操作格式不正确');
-  const fields: Record<string, string[]> = { state: [], refresh: [], cancel: [], logout: [], hide: [], quit: [], sso: ['org'],
+  const fields: Record<string, string[]> = { state: [], refresh: [], 'refresh-account': ['id'], cancel: [], logout: [], hide: [], quit: [], sso: ['org'],
     connection: ['id'], account: ['id'], 'send-code': ['identifier'], 'verify-code': ['identifier', 'code'],
     'sso-send-code': [], 'sso-verify': ['code'], 'select-devices': ['deviceIds'], 'reorder-devices': ['deviceIds'],
     'set-provider-enabled': ['providerId', 'enabled'] };
@@ -210,6 +261,121 @@ export function visibleAccounts(device: Device, disabledProviders: readonly stri
   return device.accounts.filter(account => !disabled.has(account.providerId ?? account.id));
 }
 
+export function rawAccountKey(deviceId: string, account: Account): string {
+  const email = account.identity?.trim().toLowerCase() ?? '';
+  const key = account.accountKey?.trim() ?? '';
+  const crossKey = key && !key.startsWith('home:') ? key : '';
+  if (account.service === 'Claude') {
+    if (email) return `claude:email:${email}`;
+    if (crossKey) return `claude:key:${crossKey}`;
+    return `claude:raw:${deviceId}:${account.id}`;
+  }
+  if (account.service === 'ChatGPT') {
+    if (crossKey) return `codex:key:${crossKey}`;
+    if (email) return `codex:email:${email}`;
+    return `codex:raw:${deviceId}:${account.id}`;
+  }
+  if (email) return `agy:email:${email}`;
+  if (crossKey) return `agy:key:${crossKey}`;
+  return `agy:raw:${deviceId}:${account.id}`;
+}
+function windowsMatchSameAccount(raw: Account, identified: Account, now: number): boolean {
+  if (raw.service !== identified.service) return false;
+  const dated = (acc: Account) => acc.windows.filter(w => w.resetsAt !== null && currentQuota(w, now));
+  const left = dated(raw), right = dated(identified);
+  if (!left.length || !right.length) return false;
+  const weeklyLeft = left.filter(w => w.minutes === 10080);
+  const weeklyRight = right.filter(w => w.minutes === 10080);
+  const source = weeklyLeft.length && weeklyRight.length ? weeklyLeft : left;
+  let matched = 0;
+  for (const w of source) {
+    const sameSlot = right.filter(o => o.minutes === w.minutes && o.label === w.label);
+    if (!sameSlot.length) continue;
+    const fits = sameSlot.some(o =>
+      w.resetsAt !== null && o.resetsAt !== null
+      && Math.abs(w.resetsAt - o.resetsAt) <= 180
+      && Math.abs(w.remaining - o.remaining) <= 3,
+    );
+    if (!fits) return false;
+    matched++;
+  }
+  return matched > 0;
+}
+function isRawCanonicalKey(key: string): boolean {
+  return key.startsWith('claude:raw:') || key.startsWith('codex:raw:') || key.startsWith('agy:raw:');
+}
+export function deduplicateAccounts(devices: readonly Device[], now = Date.now()): Account[] {
+  const codexKeysByEmail = new Map<string, Set<string>>();
+  for (const dev of devices) {
+    if (!dev.online || !dev.remoteControlEnabled) continue;
+    for (const acc of dev.accounts) {
+      if (acc.service !== 'ChatGPT') continue;
+      const email = acc.identity?.trim().toLowerCase();
+      const key = acc.accountKey?.trim();
+      if (email && key) {
+        const set = codexKeysByEmail.get(email) ?? new Set<string>();
+        set.add(`codex:key:${key}`);
+        codexKeysByEmail.set(email, set);
+      }
+    }
+  }
+  const groups = new Map<string, { deviceId: string; account: Account }[]>();
+  for (const dev of devices) {
+    if (!dev.online || !dev.remoteControlEnabled) continue;
+    for (const acc of dev.accounts) {
+      let key = rawAccountKey(dev.deviceId, acc);
+      if (key.startsWith('codex:email:')) {
+        const keys = codexKeysByEmail.get(key.slice('codex:email:'.length));
+        if (keys?.size === 1) key = [...keys][0]!;
+      }
+      const list = groups.get(key) ?? [];
+      list.push({ deviceId: dev.deviceId, account: acc });
+      groups.set(key, list);
+    }
+  }
+  const rawKeys = [...groups.keys()].filter(isRawCanonicalKey);
+  const identifiedKeys = [...groups.keys()].filter(k => !isRawCanonicalKey(k));
+  for (const rawKey of rawKeys) {
+    const rawItems = groups.get(rawKey);
+    const sample = rawItems?.[0]?.account;
+    if (!sample) continue;
+    const matches = identifiedKeys.filter(idKey =>
+      groups.get(idKey)?.some(cand => windowsMatchSameAccount(sample, cand.account, now)),
+    );
+    if (matches.length === 1) {
+      groups.get(matches[0]!)!.push(...rawItems!);
+      groups.delete(rawKey);
+    }
+  }
+  const rankAccount = (a: Account) => {
+    const hasLive = !a.failed && a.windows.some(w => currentQuota(w, now)) ? 1 : 0;
+    const hasAny = !a.failed && a.windows.length > 0 ? 1 : 0;
+    const notFailed = a.failed ? 0 : 1;
+    return [hasLive, hasAny, notFailed, a.updatedAt ?? -1, a.windows.length] as const;
+  };
+  const compareRank = (left: readonly number[], right: readonly number[]) => {
+    for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return right[i]! - left[i]!;
+    return 0;
+  };
+  const merged: Account[] = [];
+  for (const [canonical, items] of groups) {
+    items.sort((a, b) => compareRank(rankAccount(a.account), rankAccount(b.account))
+      || a.deviceId.localeCompare(b.deviceId) || a.account.providerId.localeCompare(b.account.providerId));
+    const winner: Account = { ...items[0]!.account, id: canonical };
+    for (const { account: cand } of items.slice(1)) {
+      if (!winner.identity && cand.identity) winner.identity = cand.identity;
+      if (!winner.plan && cand.plan) winner.plan = cand.plan;
+      if (!winner.accountKey && cand.accountKey) winner.accountKey = cand.accountKey;
+      if (!winner.poolAccountId && cand.poolAccountId) winner.poolAccountId = cand.poolAccountId;
+    }
+    merged.push(winner);
+  }
+  const serviceRank: Record<Account['service'], number> = { Claude: 0, Antigravity: 1, ChatGPT: 2 };
+  return merged.sort((a, b) => serviceRank[a.service] - serviceRank[b.service]
+    || (a.identity ?? '').toLowerCase().localeCompare((b.identity ?? '').toLowerCase())
+    || a.name.localeCompare(b.name)
+    || a.id.localeCompare(b.id));
+}
 export function poolPercent(value: number): string {
   const bounded = Math.max(0, Math.min(100, value));
   if (bounded > 0 && bounded < 0.1) return '<0.1';

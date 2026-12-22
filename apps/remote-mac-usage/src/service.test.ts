@@ -264,26 +264,18 @@ it('reports the viewer with its computer name within the device name cap', () =>
 
 describe('provider switches', () => {
   const openai = { id: 'openai', name: 'ChatGPT', connected: true, auth: { native: 'codex', method: 'oauth' } };
-  it('stops reading a switched-off provider, remembers it, and reads it again when switched back on', async () => {
+  it('reads all online computers and deduplicates accounts regardless of legacy disabled providers', async () => {
     const h = harness();
     h.link.invoke.mockImplementation(async (_id, request) => ({ ok: true as const,
       result: request.channel === 'maker:provider:list' ? { providers: [provider(), openai] }
-        : request.channel === 'maker:usage:codex-rate-limits' ? { providerId: 'openai', rateLimits: { primary: { usedPercent: 20, windowMinutes: 300 } } } : quota }));
+        : request.channel === 'maker:usage:codex-rate-limits'
+          ? { providerId: 'openai', account: { email: 'dev@example.com', accountId: 'ws-1', planType: 'pro' }, rateLimits: { primary: { usedPercent: 20, windowMinutes: 300 } } }
+          : { ...quota, accountFingerprint: 'v2:claude-work' } }));
     await h.service.restore(); await h.service.refresh();
-    await h.service.command({ kind: 'set-provider-enabled', providerId: 'openai', enabled: false });
-    expect(h.service.snapshot().devices[0].accounts.map(a => a.service)).toEqual(['Claude']);
-    expect(await h.store.loadView()).toMatchObject({ disabledProviders: ['openai'] });
-    h.link.invoke.mockClear(); await h.service.refresh();
-    const channels = h.link.invoke.mock.calls.map(c => c[1].channel);
-    expect(channels).not.toContain('maker:usage:codex-rate-limits');
-    expect(h.service.snapshot().devices[0].providers.map(p => p.id)).toEqual(['anthropic', 'openai']);
-    await h.service.command({ kind: 'set-provider-enabled', providerId: 'anthropic', enabled: false });
-    expect(h.service.snapshot().disabledProviders).toEqual(['openai']);
-    const next = harness(); next.store.loadView.mockResolvedValueOnce(await h.store.loadView());
-    await next.service.restore(); expect(next.service.snapshot().disabledProviders).toEqual(['openai']);
-    await h.service.command({ kind: 'set-provider-enabled', providerId: 'openai', enabled: true }); await h.service.refresh();
     expect(h.service.snapshot().devices[0].accounts.map(a => a.service)).toEqual(['Claude', 'ChatGPT']);
-    h.service.dispose(); next.service.dispose();
+    expect(h.service.snapshot().accounts?.map(a => a.service)).toEqual(['Claude', 'ChatGPT']);
+    expect(h.service.snapshot().accounts?.[1]?.identity).toBe('dev@example.com');
+    h.service.dispose();
   });
   it('lists each provider once across computers and keeps at least one switched on', () => {
     const base = { online: true, remoteControlEnabled: true, platform: 'darwin', accounts: [], error: null, checkedAt: null };
@@ -321,26 +313,24 @@ describe('provider switches', () => {
     expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: 'openai', enabled: 'false' })).toThrow();
     expect(() => validateCommand({ kind: 'set-provider-enabled', providerId: ' ', enabled: true })).toThrow();
   });
-  it('skips unselected computers, reuses healthy peer links, and reopens once on stale link error', async () => {
+  it('reads all online computers, reuses healthy peer links, and reopens once on stale link error', async () => {
     const h = harness();
     h.store.loadView.mockResolvedValue({ ownerId: tokens.membership.id, deviceIds: ['a'], deviceOrder: [], disabledProviders: [] });
     await h.service.restore();
     await h.service.refresh();
-    expect(h.link.openLink).toHaveBeenCalledTimes(1);
-    expect(h.link.openLink).toHaveBeenCalledWith('a', expect.anything(), 15000);
-    expect(h.service.snapshot().devices[1].checkedAt).toBeNull();
+    expect(h.link.openLink).toHaveBeenCalledTimes(2);
+    expect(h.service.snapshot().devices[0].checkedAt).not.toBeNull();
+    expect(h.service.snapshot().devices[1].checkedAt).not.toBeNull();
 
     await h.service.refresh();
-    expect(h.link.openLink).toHaveBeenCalledTimes(1);
+    expect(h.link.openLink).toHaveBeenCalledTimes(2);
 
     h.link.invoke.mockResolvedValueOnce({ ok: false, error: { code: 'LINK_NOT_OPEN', message: 'closed' } } as never);
     await h.service.refresh();
     expect(h.link.closeLink).toHaveBeenCalledWith('a', 'user');
-    expect(h.link.openLink).toHaveBeenCalledTimes(2);
+    expect(h.link.openLink).toHaveBeenCalledTimes(3);
     expect(h.service.snapshot().devices[0].error).toBeNull();
-
-    await h.service.command({ kind: 'select-devices', deviceIds: ['a', 'b'] });
-    await vi.waitFor(() => expect(h.service.snapshot().devices[1].checkedAt).not.toBeNull());
+    expect(validateCommand({ kind: 'refresh-account', id: 'claude:email:a@b.com' })).toEqual({ kind: 'refresh-account', id: 'claude:email:a@b.com' });
     h.service.dispose();
   });
 });

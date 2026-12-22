@@ -19,13 +19,14 @@ let window: BrowserWindow | null = null, tray: Tray | null = null, service: Usag
 let ready = false, quitting = false, timer: ReturnType<typeof setInterval> | null = null;
 let wasSignedIn = false;
 const url = 'quota-cat://app/index.html';
-const background = () => nativeTheme.shouldUseDarkColors ? '#1f1f1e' : '#f8f8f6';
+const background = () => nativeTheme.shouldUseDarkColors ? '#171716' : '#f5f4ef';
 function state(): Snapshot { return demo ? demoSnapshot() : service!.snapshot(); }
 function publish(snapshot: Snapshot) {
   const justSignedIn = snapshot.signedIn && !wasSignedIn;
   wasSignedIn = snapshot.signedIn;
   if (window && !window.isDestroyed()) window.webContents.send('cat:state', snapshot);
-  tray?.setToolTip(snapshot.signedIn ? `猫猫 · ${snapshot.devices.filter(d => d.online).length} 台电脑在线` : '猫猫 · 远程订阅额度');
+  const count = snapshot.accounts?.length ?? 0;
+  tray?.setToolTip(snapshot.signedIn ? (count > 0 ? `猫猫 · ${count} 个订阅账号` : '猫猫 · 订阅额度') : '猫猫 · 远程订阅额度');
   if (justSignedIn && ready && window) { window.show(); window.focus(); }
 }
 function show(anchored = false) {

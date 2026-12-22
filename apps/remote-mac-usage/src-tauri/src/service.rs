@@ -3,8 +3,10 @@ use crate::device_link::{
     DeviceLinkSession, InvokeOutcome, TokenProvider, WsDeviceLinkClient, CAPABILITY_BACKGROUND_LINK_V1,
 };
 use crate::model::{
-    attach_account_labels, empty_account, now_ms, parse_account, parse_devices, parse_pool_members, provider_identity, reads_subscription_pool,
-    subscription_providers, Account, Command, LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot,
+    antigravity_providers, attach_account_labels, deduplicate_accounts, empty_account, now_ms,
+    parse_account, parse_devices, parse_pool_members, provider_account_key, provider_identity,
+    reads_subscription_pool, resolved_account_keys, subscription_providers, Account, Command,
+    LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot,
 };
 use crate::storage::{AuthTokenPair, SavedView, SessionStore};
 use futures_util::future::join_all;
@@ -374,23 +376,14 @@ impl UsageService {
                     d
                 })
                 .collect();
-            let selected: HashSet<&str> = guard
-                .snapshot
-                .selected_device_ids
-                .iter()
-                .map(String::as_str)
-                .collect();
             let targets = guard
                 .snapshot
                 .devices
                 .iter()
-                .filter(|d| {
-                    d.online
-                        && d.remote_control_enabled
-                        && (selected.is_empty() || selected.contains(d.device_id.as_str()))
-                })
+                .filter(|d| d.online && d.remote_control_enabled)
                 .map(|d| d.device_id.clone())
                 .collect();
+            guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
             let snap = guard.snapshot.clone();
             drop(guard);
             self.emit_snapshot(snap);
@@ -440,11 +433,8 @@ impl UsageService {
             message: String,
         }
 
-        let outcome: Result<(Vec<Account>, bool, Vec<ProviderEntry>, bool), String> = async {
+        let outcome: Result<(Vec<Account>, bool, Vec<ProviderEntry>), String> = async {
             self.check_epoch(epoch).await?;
-            let disabled: HashSet<String> =
-                self.inner.lock().await.snapshot.disabled_providers.iter().cloned().collect();
-            let agy_enabled = !disabled.contains(ANTIGRAVITY_PROVIDER_ID);
             let ensure_background_link = |force_reopen: bool| {
                 let svc = self.clone();
                 let link = link.clone();
@@ -512,38 +502,55 @@ impl UsageService {
             let providers = subscription_providers(&raw_providers)?;
             let entries: Vec<ProviderEntry> =
                 providers.iter().map(|p| ProviderEntry::of(&empty_account(p))).collect();
-            let providers: Vec<_> = providers
-                .into_iter()
-                .filter(|p| !disabled.contains(&empty_account(p).provider_id))
-                .collect();
+            let agy_providers = antigravity_providers(&raw_providers);
 
-            let agy = Map::from_iter([("id".to_string(), json!(ANTIGRAVITY_PROVIDER_ID))]);
-            let agy_base = empty_account(&agy);
-            let agy_task = async {
-                if !agy_enabled {
-                    return (None, None, None);
-                }
-                let agy_members = match invoke_read(
+            let mut agy_tasks: Vec<Pin<Box<dyn Future<Output = (Vec<Account>, bool)> + Send + '_>>> =
+                Vec::with_capacity(agy_providers.len());
+            for agy in agy_providers {
+                let agy_base = empty_account(&agy);
+                let agy_id = agy_base.provider_id.clone();
+                let pool_fut = invoke_read(
                     SUBSCRIPTION_ACCOUNTS_CHANNEL,
-                    vec![json!({ "action": "read", "providerId": ANTIGRAVITY_PROVIDER_ID })],
-                )
-                .await
-                {
-                    Ok(pool) => parse_pool_members(&agy, &pool, now_ms()),
-                    Err(_) => None,
+                    vec![json!({ "action": "read", "providerId": agy_id })],
+                );
+                let legacy_args = if agy_id == ANTIGRAVITY_PROVIDER_ID {
+                    Vec::new()
+                } else {
+                    vec![json!(agy_id)]
                 };
-                let (agy_pool, agy_single) = split_pool(agy_members);
-                if agy_pool.is_some() {
-                    return (agy_pool, None, None);
-                }
-                if let Some(ready_single) = ready_single_pool_account(&agy_base, agy_single.as_ref()) {
-                    return (Some(vec![ready_single]), None, None);
-                }
-                let legacy = invoke_read("maker:usage:antigravity-subscription", Vec::new()).await;
-                (None, agy_single, Some(legacy))
-            };
+                agy_tasks.push(Box::pin(async move {
+                    let agy_members = match pool_fut.await {
+                        Ok(pool) => parse_pool_members(&agy, &pool, now_ms()),
+                        Err(_) => None,
+                    };
+                    let (agy_pool, agy_single) = split_pool(agy_members);
+                    if let Some(members) = agy_pool {
+                        let failed = members.iter().all(|a| a.failed);
+                        return (members, failed);
+                    }
+                    if let Some(ready_single) = ready_single_pool_account(&agy_base, agy_single.as_ref()) {
+                        return (vec![ready_single], false);
+                    }
+                    let legacy = invoke_read("maker:usage:antigravity-subscription", legacy_args).await;
+                    let legacy_failed = legacy
+                        .as_ref()
+                        .err()
+                        .is_some_and(|err| err.code.as_deref() != Some("CHANNEL_NOT_ALLOWED"));
+                    if let Ok(payload) = legacy {
+                        if payload.get("providerId").and_then(Value::as_str) == Some(agy_id.as_str())
+                            && payload.get("connected").and_then(Value::as_bool) == Some(true)
+                        {
+                            if let Ok(account) = parse_account(&agy, &payload, now_ms()) {
+                                let failed = account.failed;
+                                return (vec![with_pool_details(account, agy_single)], failed);
+                            }
+                        }
+                    }
+                    (Vec::new(), legacy_failed)
+                }));
+            }
 
-            let mut accounts = Vec::with_capacity(providers.len() + 1);
+            let mut accounts = Vec::with_capacity(providers.len() + 2);
             let mut tasks: Vec<Pin<Box<dyn Future<Output = Vec<Account>> + Send + '_>>> =
                 Vec::with_capacity(providers.len());
 
@@ -583,6 +590,9 @@ impl UsageService {
                             if ready_single.identity.is_none() {
                                 ready_single.identity = provider_identity(&p);
                             }
+                            if ready_single.account_key.is_none() {
+                                ready_single.account_key = provider_account_key(&p);
+                            }
                             return vec![ready_single];
                         }
                         single = one;
@@ -601,39 +611,38 @@ impl UsageService {
                     if account.identity.is_none() {
                         account.identity = provider_identity(&p);
                     }
+                    if account.account_key.is_none() {
+                        account.account_key = provider_account_key(&p);
+                    }
                     vec![account]
                 }));
             }
 
-            let (provider_groups, (agy_pool, agy_single, antigravity_read)) =
-                tokio::join!(join_all(tasks), agy_task);
+            let (provider_groups, agy_results) = tokio::join!(join_all(tasks), join_all(agy_tasks));
             for group in provider_groups {
                 accounts.extend(group);
             }
             let mut agy_refresh_failed = false;
-            if let Some(members) = agy_pool {
-                agy_refresh_failed = members.iter().all(|account| account.failed);
-                accounts.extend(members);
-            } else if let Some(antigravity_read) = antigravity_read {
-                agy_refresh_failed = antigravity_read.as_ref().err()
-                    .is_some_and(|err| err.code.as_deref() != Some("CHANNEL_NOT_ALLOWED"));
-                if let Ok(payload) = antigravity_read {
-                    if payload.get("providerId").and_then(Value::as_str) == Some("antigravity") &&
-                        payload.get("connected").and_then(Value::as_bool) == Some(true) {
-                        if let Ok(account) = parse_account(&agy, &payload, now_ms()) {
-                            agy_refresh_failed = account.failed;
-                            accounts.push(with_pool_details(account, agy_single));
-                        }
-                    }
+            let mut any_agy_succeeded = false;
+            for (group, failed) in agy_results {
+                if !group.is_empty() && !failed {
+                    any_agy_succeeded = true;
                 }
+                if failed {
+                    agy_refresh_failed = true;
+                }
+                accounts.extend(group);
+            }
+            if any_agy_succeeded {
+                agy_refresh_failed = false;
             }
             self.check_epoch(epoch).await?;
             accounts.sort_by_key(|a| match a.service {
                 ServiceKind::Claude => 0,
-                ServiceKind::ChatGPT => 1,
-                ServiceKind::Antigravity => 2,
+                ServiceKind::Antigravity => 1,
+                ServiceKind::ChatGPT => 2,
             });
-            Ok((accounts, agy_refresh_failed, entries, agy_enabled))
+            Ok((accounts, agy_refresh_failed, entries))
         }
         .await;
 
@@ -642,7 +651,6 @@ impl UsageService {
             if guard.epoch != epoch {
                 return;
             }
-            let disabled_now: HashSet<String> = guard.snapshot.disabled_providers.iter().cloned().collect();
             if let Some(dev) = guard
                 .snapshot
                 .devices
@@ -650,7 +658,7 @@ impl UsageService {
                 .find(|d| d.device_id == device_id)
             {
                 match outcome {
-                    Ok((mut accounts, agy_refresh_failed, mut entries, agy_enabled)) => {
+                    Ok((mut accounts, agy_refresh_failed, mut entries)) => {
                         if agy_refresh_failed {
                             let previous: Vec<Account> = dev.accounts.iter().filter(|a| {
                                 a.service == ServiceKind::Antigravity && !a.failed && !a.windows.is_empty()
@@ -663,17 +671,14 @@ impl UsageService {
                                 }
                             }
                         }
-                        let had_agy = dev.providers.iter().any(|p| p.id == ANTIGRAVITY_PROVIDER_ID);
-                        let has_agy = accounts.iter().any(|a| a.service == ServiceKind::Antigravity);
-                        if has_agy || (!agy_enabled && had_agy) {
+                        if accounts.iter().any(|a| a.service == ServiceKind::Antigravity) {
                             entries.push(ProviderEntry {
                                 id: ANTIGRAVITY_PROVIDER_ID.to_string(),
-                                name: "Agy".to_string(),
+                                name: "Antigravity".to_string(),
                                 service: ServiceKind::Antigravity,
                                 accounts: Vec::new(),
                             });
                         }
-                        accounts.retain(|a| !disabled_now.contains(&a.provider_id));
                         attach_account_labels(&mut entries, &accounts, &dev.providers);
                         dev.accounts = accounts;
                         dev.providers = entries;
@@ -689,11 +694,296 @@ impl UsageService {
                     }
                 }
             }
+            guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
             Some(guard.snapshot.clone())
         };
         if let Some(snap) = maybe_snap {
             self.emit_snapshot(snap);
         }
+    }
+
+    pub async fn refresh_account(self: &Arc<Self>, account_id: String) {
+        let (epoch, candidates) = {
+            let mut guard = self.inner.lock().await;
+            if guard.tokens.is_none() || guard.logout_running {
+                return;
+            }
+            if guard.snapshot.refreshing_account_ids.contains(&account_id) {
+                return;
+            }
+            let key_map = resolved_account_keys(&guard.snapshot.devices);
+            let mut sources: Vec<(String, Account)> = Vec::new();
+            for dev in &guard.snapshot.devices {
+                if !dev.online || !dev.remote_control_enabled {
+                    continue;
+                }
+                for acc in &dev.accounts {
+                    if key_map.get(&(dev.device_id.clone(), acc.id.clone())).map(String::as_str)
+                        == Some(account_id.as_str())
+                    {
+                        sources.push((dev.device_id.clone(), acc.clone()));
+                    }
+                }
+            }
+            if sources.is_empty() {
+                drop(guard);
+                self.refresh().await;
+                return;
+            }
+            sources.sort_by(|(dev_a, a), (dev_b, b)| {
+                u8::from(!b.failed)
+                    .cmp(&u8::from(!a.failed))
+                    .then_with(|| u8::from(b.pool_account_id.is_some()).cmp(&u8::from(a.pool_account_id.is_some())))
+                    .then_with(|| (b.updated_at.unwrap_or(0.0) as i64).cmp(&(a.updated_at.unwrap_or(0.0) as i64)))
+                    .then_with(|| dev_a.cmp(dev_b))
+            });
+            guard.snapshot.refreshing_account_ids.push(account_id.clone());
+            guard.snapshot.error = None;
+            let epoch = guard.epoch;
+            let snap = guard.snapshot.clone();
+            drop(guard);
+            self.emit_snapshot(snap);
+            (epoch, sources)
+        };
+
+        let link_res = self.connect_link(epoch).await;
+        if let Ok(link) = link_res {
+            for (device_id, source) in candidates {
+                if self.check_epoch(epoch).await.is_err() {
+                    break;
+                }
+                if self.refresh_single_account_on_device(epoch, link.clone(), &device_id, &source).await {
+                    break;
+                }
+            }
+        }
+
+        let maybe_snap = {
+            let mut guard = self.inner.lock().await;
+            if guard.epoch == epoch {
+                guard.snapshot.refreshing_account_ids.retain(|id| id != &account_id);
+                guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
+                guard.snapshot.updated_at = Some(now_ms());
+                Some(guard.snapshot.clone())
+            } else {
+                None
+            }
+        };
+        if let Some(snap) = maybe_snap {
+            self.emit_snapshot(snap);
+        }
+    }
+
+    async fn refresh_single_account_on_device(
+        self: &Arc<Self>,
+        epoch: u64,
+        link: Arc<dyn DeviceLinkSession>,
+        device_id: &str,
+        source: &Account,
+    ) -> bool {
+        let ensure_open = |force_reopen: bool| {
+            let svc = self.clone();
+            let link = link.clone();
+            let target = device_id.to_string();
+            async move {
+                svc.check_epoch(epoch).await?;
+                if force_reopen {
+                    link.close_link(&target, "user");
+                }
+                let accepted = link.open_link(&target, Duration::from_secs(15)).await?;
+                svc.check_epoch(epoch).await?;
+                if !accepted
+                    .capabilities
+                    .iter()
+                    .any(|c| c == CAPABILITY_BACKGROUND_LINK_V1)
+                {
+                    link.close_link(&target, "user");
+                    return Err("unsupported".to_string());
+                }
+                Ok(())
+            }
+        };
+        if ensure_open(false).await.is_err() {
+            return false;
+        }
+        let invoke = |channel: &'static str, args: Vec<Value>| {
+            let svc = self.clone();
+            let link = link.clone();
+            let target = device_id.to_string();
+            async move {
+                svc.check_epoch(epoch).await.map_err(|_| None)?;
+                let first = link.invoke(&target, channel, args.clone(), Duration::from_secs(15)).await;
+                let res = match first {
+                    Ok(InvokeOutcome::Ok(val)) => Ok(val),
+                    Ok(InvokeOutcome::Err { code, .. }) if is_retryable_link_error(Some(&code), "") => {
+                        if ensure_open(true).await.is_err() {
+                            return Err(Some(code));
+                        }
+                        match link.invoke(&target, channel, args, Duration::from_secs(15)).await {
+                            Ok(InvokeOutcome::Ok(val)) => Ok(val),
+                            Ok(InvokeOutcome::Err { code, .. }) => Err(Some(code)),
+                            Err(_) => Err(None),
+                        }
+                    }
+                    Ok(InvokeOutcome::Err { code, .. }) => Err(Some(code)),
+                    Err(_) => {
+                        if ensure_open(true).await.is_err() {
+                            return Err(None);
+                        }
+                        match link.invoke(&target, channel, args, Duration::from_secs(15)).await {
+                            Ok(InvokeOutcome::Ok(val)) => Ok(val),
+                            Ok(InvokeOutcome::Err { code, .. }) => Err(Some(code)),
+                            Err(_) => Err(None),
+                        }
+                    }
+                };
+                svc.check_epoch(epoch).await.map_err(|_| None)?;
+                res
+            }
+        };
+
+        let mut provider_stub = Map::new();
+        provider_stub.insert("id".to_string(), json!(source.provider_id));
+        provider_stub.insert("name".to_string(), json!(match source.service {
+            ServiceKind::Claude => "Claude",
+            ServiceKind::ChatGPT => "Codex",
+            ServiceKind::Antigravity => "Antigravity",
+        }));
+        match source.service {
+            ServiceKind::Claude => {
+                provider_stub.insert("auth".to_string(), json!({ "method": "oauth", "native": "claude" }));
+            }
+            ServiceKind::ChatGPT => {
+                provider_stub.insert("auth".to_string(), json!({ "method": "oauth", "native": "codex" }));
+            }
+            ServiceKind::Antigravity => {}
+        }
+
+        if let Some(pool_acc_id) = source.pool_account_id.as_deref() {
+            let forced = invoke(
+                SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                vec![json!({
+                    "action": "read",
+                    "providerId": source.provider_id,
+                    "refreshUsageAccountId": pool_acc_id
+                })],
+            )
+            .await;
+            let pool_val = match forced {
+                Ok(val) => Ok(val),
+                Err(_) => invoke(
+                    SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                    vec![json!({ "action": "read", "providerId": source.provider_id })],
+                )
+                .await,
+            };
+            if let Ok(pool_json) = pool_val {
+                if let Some(members) = parse_pool_members(&provider_stub, &pool_json, now_ms()) {
+                    let mut guard = self.inner.lock().await;
+                    if guard.epoch != epoch {
+                        return false;
+                    }
+                    if let Some(dev) = guard.snapshot.devices.iter_mut().find(|d| d.device_id == device_id) {
+                        let prev_by_pool: HashMap<String, Account> = dev
+                            .accounts
+                            .iter()
+                            .filter(|a| a.provider_id == source.provider_id)
+                            .filter_map(|a| a.pool_account_id.clone().map(|pid| (pid, a.clone())))
+                            .collect();
+                        let updated_members: Vec<Account> = members
+                            .into_iter()
+                            .map(|mut m| {
+                                if let Some(prev) = m.pool_account_id.as_ref().and_then(|pid| prev_by_pool.get(pid)) {
+                                    if m.identity.is_none() {
+                                        m.identity = prev.identity.clone();
+                                    }
+                                    if m.account_key.is_none() {
+                                        m.account_key = prev.account_key.clone();
+                                    }
+                                    if m.plan.is_empty() && !prev.plan.is_empty() {
+                                        m.plan = prev.plan.clone();
+                                    }
+                                }
+                                m
+                            })
+                            .collect();
+                        dev.accounts.retain(|a| a.provider_id != source.provider_id);
+                        dev.accounts.extend(updated_members);
+                        dev.checked_at = Some(now_ms());
+                        dev.error = None;
+                    }
+                    return true;
+                }
+            }
+        }
+
+        let refreshed = match source.service {
+            ServiceKind::Claude => {
+                let args = if source.provider_id == "anthropic" {
+                    vec![json!("anthropic"), json!(true), json!(DEFAULT_ACCOUNT_USAGE_SCOPE)]
+                } else {
+                    vec![json!(source.provider_id), json!(true)]
+                };
+                invoke("maker:usage:claude-subscription", args)
+                    .await
+                    .ok()
+                    .and_then(|payload| parse_account(&provider_stub, &payload, now_ms()).ok())
+            }
+            ServiceKind::ChatGPT => {
+                let args = if source.provider_id == "openai" {
+                    vec![json!("openai"), json!(DEFAULT_ACCOUNT_USAGE_SCOPE)]
+                } else {
+                    vec![json!(source.provider_id)]
+                };
+                invoke("maker:usage:codex-rate-limits", args)
+                    .await
+                    .ok()
+                    .and_then(|payload| parse_account(&provider_stub, &payload, now_ms()).ok())
+            }
+            ServiceKind::Antigravity => {
+                let args = if source.provider_id == ANTIGRAVITY_PROVIDER_ID {
+                    Vec::new()
+                } else {
+                    vec![json!(source.provider_id)]
+                };
+                invoke("maker:usage:antigravity-subscription", args)
+                    .await
+                    .ok()
+                    .and_then(|payload| parse_account(&provider_stub, &payload, now_ms()).ok())
+            }
+        };
+
+        let Some(mut next_acc) = refreshed else {
+            return false;
+        };
+        if next_acc.identity.is_none() {
+            next_acc.identity = source.identity.clone();
+        }
+        if next_acc.account_key.is_none() {
+            next_acc.account_key = source.account_key.clone();
+        }
+        if next_acc.plan.is_empty() && !source.plan.is_empty() {
+            next_acc.plan = source.plan.clone();
+        }
+        if next_acc.pool_account_id.is_none() {
+            next_acc.pool_account_id = source.pool_account_id.clone();
+        }
+        next_acc.id = source.id.clone();
+
+        let mut guard = self.inner.lock().await;
+        if guard.epoch != epoch {
+            return false;
+        }
+        if let Some(dev) = guard.snapshot.devices.iter_mut().find(|d| d.device_id == device_id) {
+            if let Some(slot) = dev.accounts.iter_mut().find(|a| a.id == source.id) {
+                *slot = next_acc;
+            } else {
+                dev.accounts.push(next_acc);
+            }
+            dev.checked_at = Some(now_ms());
+            dev.error = None;
+        }
+        true
     }
 
     pub async fn logout(&self) -> Result<(), String> {
@@ -712,6 +1002,8 @@ impl UsageService {
             guard.pending_login = None;
             guard.code_sent_to = None;
             guard.snapshot.devices.clear();
+            guard.snapshot.accounts.clear();
+            guard.snapshot.refreshing_account_ids.clear();
             guard.snapshot.updated_at = None;
         }
 
@@ -826,6 +1118,10 @@ impl UsageService {
         }
         if cmd == Command::Refresh {
             self.refresh().await;
+            return self.snapshot().await;
+        }
+        if let Command::RefreshAccount { id } = cmd {
+            self.refresh_account(id).await;
             return self.snapshot().await;
         }
         if let Command::SelectDevices { ref device_ids } | Command::ReorderDevices { ref device_ids } = cmd {
@@ -1240,6 +1536,12 @@ fn with_pool_details(mut account: Account, member: Option<Account>) -> Account {
     if let Some(member) = member {
         if account.identity.is_none() {
             account.identity = member.identity;
+        }
+        if account.account_key.is_none() {
+            account.account_key = member.account_key;
+        }
+        if account.pool_account_id.is_none() {
+            account.pool_account_id = member.pool_account_id;
         }
         if !member.plan.is_empty() {
             account.plan = member.plan;

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CODEX_DEFAULT_LIMIT_BUCKET: &str = "__default__";
@@ -29,6 +31,10 @@ pub enum ServiceKind {
 pub struct Account {
     pub id: String,
     pub provider_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_key: Option<String>,
     pub name: String,
     pub service: ServiceKind,
     pub plan: String,
@@ -122,6 +128,10 @@ pub struct Snapshot {
     pub busy: bool,
     pub error: Option<String>,
     pub login: LoginView,
+    #[serde(default)]
+    pub accounts: Vec<Account>,
+    #[serde(default)]
+    pub refreshing_account_ids: Vec<String>,
     pub devices: Vec<Device>,
     pub updated_at: Option<f64>,
     pub demo: bool,
@@ -137,6 +147,8 @@ impl Snapshot {
             busy: false,
             error: None,
             login: LoginView::Idle,
+            accounts: Vec::new(),
+            refreshing_account_ids: Vec::new(),
             devices: Vec::new(),
             updated_at: None,
             demo: false,
@@ -151,6 +163,7 @@ impl Snapshot {
 pub enum Command {
     State,
     Refresh,
+    RefreshAccount { id: String },
     Cancel,
     Logout,
     Hide,
@@ -283,6 +296,45 @@ pub fn subscription_providers(raw: &Value) -> Result<Vec<Map<String, Value>>, St
     Ok(out)
 }
 
+pub fn is_antigravity_provider_id(id: &str) -> bool {
+    if id == "antigravity" {
+        return true;
+    }
+    let Some(suffix) = id.strip_prefix("antigravity-") else {
+        return false;
+    };
+    suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+pub fn antigravity_providers(raw: &Value) -> Vec<Map<String, Value>> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(providers) = raw
+        .as_object()
+        .and_then(|o| o.get("providers"))
+        .and_then(Value::as_array)
+    {
+        for value in providers {
+            let Some(p) = value.as_object() else { continue };
+            let Some(id) = p.get("id").and_then(Value::as_str) else { continue };
+            if !is_antigravity_provider_id(id) {
+                continue;
+            }
+            let connected = p.get("connected").and_then(Value::as_bool) == Some(true);
+            let removed = p.get("removed").and_then(Value::as_bool).unwrap_or(false);
+            let suspended = p.get("suspended").and_then(Value::as_bool).unwrap_or(false);
+            let alias = p.get("subscriptionPoolAlias").and_then(Value::as_bool).unwrap_or(false);
+            if connected && !removed && !suspended && !alias && seen.insert(id.to_string()) {
+                out.push(p.clone());
+            }
+        }
+    }
+    if seen.insert("antigravity".to_string()) {
+        out.insert(0, Map::from_iter([("id".to_string(), Value::String("antigravity".to_string()))]));
+    }
+    out
+}
+
 pub fn empty_account(p: &Map<String, Value>) -> Account {
     let native = p
         .get("auth")
@@ -294,11 +346,13 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if id == "antigravity" {
+    if is_antigravity_provider_id(&id) {
         return Account {
             provider_id: id.clone(),
             id,
-            name: "Agy".to_string(),
+            pool_account_id: None,
+            account_key: None,
+            name: "Antigravity".to_string(),
             service: ServiceKind::Antigravity,
             plan: String::new(),
             windows: Vec::new(),
@@ -316,7 +370,9 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
     Account {
         provider_id: id.clone(),
         id,
-        name: bounded_text(p.get("name"), if openai { "ChatGPT" } else { "Claude" }),
+        pool_account_id: None,
+        account_key: None,
+        name: bounded_text(p.get("name"), if openai { "Codex" } else { "Claude" }),
         service: if openai {
             ServiceKind::ChatGPT
         } else {
@@ -428,13 +484,41 @@ pub fn select_codex_usage_for_model(
     None
 }
 
+pub fn codex_account_display_key(email: &str, workspace_id: &str) -> Option<String> {
+    let trimmed_email = email.trim().to_lowercase();
+    let trimmed_workspace = workspace_id.trim();
+    if trimmed_email.is_empty() || trimmed_workspace.is_empty() {
+        return None;
+    }
+    let payload = serde_json::to_string(&["openai", trimmed_email.as_str(), trimmed_workspace]).ok()?;
+    let digest = Sha256::digest(payload.as_bytes());
+    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn provider_account_key(p: &Map<String, Value>) -> Option<String> {
+    p.get("openAiAccount")
+        .and_then(|v| v.get("accountKey"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+        .map(|k| k.chars().take(200).collect())
+}
+
 pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -> Result<Account, String> {
     let mut a = empty_account(p);
     let empty_map = Map::new();
     let raw = payload.as_object().unwrap_or(&empty_map);
     if a.service == ServiceKind::Antigravity {
-        if raw.get("providerId").and_then(Value::as_str) != Some("antigravity") {
+        let expected = a.provider_id.as_str();
+        let actual = raw.get("providerId").and_then(Value::as_str);
+        if actual != Some(expected) && !(expected == "antigravity" && actual == Some("antigravity")) {
             return Err("Antigravity account mismatch".to_string());
+        }
+        if let Some(id) = raw.get("identity").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            a.identity = Some(id.chars().take(200).collect());
+        }
+        if let Some(plan) = raw.get("plan").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            a.plan = plan.chars().take(80).collect();
         }
         if raw.get("status").and_then(Value::as_str) == Some("ready") {
             let snapshot = raw.get("snapshot").and_then(Value::as_object).unwrap_or(&empty_map);
@@ -456,7 +540,7 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
         }
         if a.windows.is_empty() {
             a.failed = true;
-            a.error = Some("暂未读到 Agy 额度，请确认远端 CLI 已登录且能联网。".to_string());
+            a.error = Some("暂未读到 Antigravity 额度，请确认远端 CLI 已登录且能联网。".to_string());
         }
         return Ok(a);
     }
@@ -493,6 +577,14 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
                 raw.get("planDisplayName").and_then(Value::as_str),
             ).unwrap_or_default();
             a.updated_at = positive_timestamp(raw.get("updatedAt"));
+            if let Some(fp) = raw
+                .get("accountFingerprint")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|fp| !fp.is_empty() && !fp.starts_with("home:"))
+            {
+                a.account_key = Some(fp.chars().take(200).collect());
+            }
             for (key, minutes) in [("fiveHour", 300_i64), ("sevenDay", 10080_i64)] {
                 if let Some(w) = raw.get(key).and_then(Value::as_object) {
                     add(w.get("utilization"), Some(minutes), w.get("resetsAt"), None);
@@ -515,11 +607,29 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
                 None,
                 current_ms,
             );
-            a.plan = raw
-                .get("account")
-                .and_then(Value::as_object)
+            let acc_obj = raw.get("account").and_then(Value::as_object);
+            a.plan = acc_obj
                 .and_then(|acc| format_codex_plan(acc.get("planType").and_then(Value::as_str)))
                 .unwrap_or_default();
+            let raw_email = acc_obj
+                .and_then(|acc| acc.get("email"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+                .map(|e| e.chars().take(200).collect::<String>());
+            let raw_account_id = acc_obj
+                .and_then(|acc| acc.get("accountId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            a.identity = raw_email.or_else(|| provider_identity(p));
+            a.account_key = provider_account_key(p)
+                .or_else(|| {
+                    let email = a.identity.as_deref()?;
+                    let acct_id = raw_account_id?;
+                    codex_account_display_key(email, acct_id)
+                })
+                .or_else(|| raw_account_id.map(|id| id.chars().take(200).collect()));
             if let Some(bucket) = selected {
                 a.updated_at = positive_timestamp(bucket.get("updatedAt"));
                 for key in ["primary", "secondary"] {
@@ -689,6 +799,15 @@ fn pool_member_account(
     };
     let mut account = read.unwrap_or_else(|| base.clone());
     account.id = format!("{}:{}", base.id, account_id);
+    account.pool_account_id = Some(account_id.to_string());
+    if let Some(key) = member
+        .get("accountKey")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|k| !k.is_empty() && !k.starts_with("home:"))
+    {
+        account.account_key = Some(key.chars().take(200).collect());
+    }
     account.name = match text("label").or_else(|| text("identity")) {
         Some(who) => format!("{} · {}", base.name, who),
         None => base.name.clone(),
@@ -810,6 +929,12 @@ pub fn validate_command(value: &Value) -> Result<Command, String> {
             ensure_only_keys(obj, &[])?;
             Ok(Command::Refresh)
         }
+        "refresh-account" => {
+            ensure_only_keys(obj, &["id"])?;
+            Ok(Command::RefreshAccount {
+                id: require_valid_string(obj, "id")?,
+            })
+        }
         "cancel" => {
             ensure_only_keys(obj, &[])?;
             Ok(Command::Cancel)
@@ -908,20 +1033,345 @@ pub fn tray_window_position(tray: IntRect, work_area: IntRect, size: (i32, i32))
     (x, y)
 }
 
+pub fn raw_account_key(device_id: &str, account: &Account) -> String {
+    let email = account
+        .identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let key = account
+        .account_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with("home:"));
+    match account.service {
+        ServiceKind::Claude => {
+            if let Some(email) = email {
+                format!("claude:email:{email}")
+            } else if let Some(key) = key {
+                format!("claude:key:{key}")
+            } else {
+                format!("claude:raw:{device_id}:{}", account.id)
+            }
+        }
+        ServiceKind::ChatGPT => {
+            if let Some(key) = key {
+                format!("codex:key:{key}")
+            } else if let Some(email) = email {
+                format!("codex:email:{email}")
+            } else {
+                format!("codex:raw:{device_id}:{}", account.id)
+            }
+        }
+        ServiceKind::Antigravity => {
+            if let Some(email) = email {
+                format!("agy:email:{email}")
+            } else if let Some(key) = key {
+                format!("agy:key:{key}")
+            } else {
+                format!("agy:raw:{device_id}:{}", account.id)
+            }
+        }
+    }
+}
+
+pub fn resolved_account_keys(devices: &[Device]) -> HashMap<(String, String), String> {
+    let mut codex_keys_by_email: HashMap<String, HashSet<String>> = HashMap::new();
+    for dev in devices {
+        if !dev.online || !dev.remote_control_enabled {
+            continue;
+        }
+        for acc in &dev.accounts {
+            if acc.service == ServiceKind::ChatGPT {
+                if let (Some(email), Some(key)) = (
+                    acc.identity.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                    acc.account_key.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+                ) {
+                    codex_keys_by_email
+                        .entry(email.to_lowercase())
+                        .or_default()
+                        .insert(format!("codex:key:{key}"));
+                }
+            }
+        }
+    }
+    let mut resolved = HashMap::new();
+    for dev in devices {
+        if !dev.online || !dev.remote_control_enabled {
+            continue;
+        }
+        for acc in &dev.accounts {
+            let mut key = raw_account_key(&dev.device_id, acc);
+            if let Some(email) = key.strip_prefix("codex:email:") {
+                if let Some(keys) = codex_keys_by_email.get(email) {
+                    if keys.len() == 1 {
+                        if let Some(sole) = keys.iter().next() {
+                            key = sole.clone();
+                        }
+                    }
+                }
+            }
+            resolved.insert((dev.device_id.clone(), acc.id.clone()), key);
+        }
+    }
+    resolved
+}
+
+fn account_rank_tuple(account: &Account, current_ms: f64) -> (u8, u8, u8, i64, usize) {
+    let has_live = !account.failed && account.windows.iter().any(|w| current_quota(Some(w), current_ms));
+    let has_any = !account.failed && !account.windows.is_empty();
+    let not_failed = !account.failed;
+    let updated = account.updated_at.map(|t| t as i64).unwrap_or(-1);
+    (
+        u8::from(has_live),
+        u8::from(has_any),
+        u8::from(not_failed),
+        updated,
+        account.windows.len(),
+    )
+}
+
+fn dated_windows<'a>(acc: &'a Account, current_ms: f64) -> Vec<&'a Quota> {
+    acc.windows
+        .iter()
+        .filter(|w| w.resets_at.is_some() && current_quota(Some(w), current_ms))
+        .collect()
+}
+
+fn windows_match_same_account(raw: &Account, identified: &Account, current_ms: f64) -> bool {
+    if raw.service != identified.service {
+        return false;
+    }
+    const RESET_TOLERANCE_SECS: f64 = 180.0;
+    const USAGE_TOLERANCE: f64 = 3.0;
+    let left = dated_windows(raw, current_ms);
+    let right = dated_windows(identified, current_ms);
+    if left.is_empty() || right.is_empty() {
+        return false;
+    }
+    let weekly_left: Vec<&&Quota> = left.iter().filter(|w| w.minutes == Some(10080)).collect();
+    let weekly_right: Vec<&&Quota> = right.iter().filter(|w| w.minutes == Some(10080)).collect();
+    let pairs_source: Vec<&Quota> = if !weekly_left.is_empty() && !weekly_right.is_empty() {
+        weekly_left.into_iter().copied().collect()
+    } else {
+        left
+    };
+    let mut matched = 0usize;
+    for w in &pairs_source {
+        let same_slot: Vec<&&Quota> = right
+            .iter()
+            .filter(|o| o.minutes == w.minutes && o.label == w.label)
+            .collect();
+        if same_slot.is_empty() {
+            continue;
+        }
+        let fits = same_slot.iter().any(|o| {
+            let (Some(ra), Some(rb)) = (w.resets_at, o.resets_at) else {
+                return false;
+            };
+            (ra - rb).abs() <= RESET_TOLERANCE_SECS && (w.remaining - o.remaining).abs() <= USAGE_TOLERANCE
+        });
+        if !fits {
+            return false;
+        }
+        matched += 1;
+    }
+    matched > 0
+}
+
+fn is_raw_canonical_key(key: &str) -> bool {
+    key.starts_with("claude:raw:") || key.starts_with("codex:raw:") || key.starts_with("agy:raw:")
+}
+
+pub fn deduplicate_accounts(devices: &[Device], current_ms: f64) -> Vec<Account> {
+    let key_map = resolved_account_keys(devices);
+    let mut groups: BTreeMap<String, Vec<(&str, &Account)>> = BTreeMap::new();
+    for dev in devices {
+        if !dev.online || !dev.remote_control_enabled {
+            continue;
+        }
+        for acc in &dev.accounts {
+            if let Some(canonical) = key_map.get(&(dev.device_id.clone(), acc.id.clone())) {
+                groups
+                    .entry(canonical.clone())
+                    .or_default()
+                    .push((dev.device_id.as_str(), acc));
+            }
+        }
+    }
+
+    let raw_keys: Vec<String> = groups
+        .keys()
+        .filter(|k| is_raw_canonical_key(k))
+        .cloned()
+        .collect();
+    let identified_keys: Vec<String> = groups
+        .keys()
+        .filter(|k| !is_raw_canonical_key(k))
+        .cloned()
+        .collect();
+    for raw_key in raw_keys {
+        let Some(raw_items) = groups.get(&raw_key) else {
+            continue;
+        };
+        let Some((_, sample)) = raw_items.first() else {
+            continue;
+        };
+        let matches: Vec<&String> = identified_keys
+            .iter()
+            .filter(|id_key| {
+                groups
+                    .get(*id_key)
+                    .is_some_and(|items| items.iter().any(|(_, cand)| windows_match_same_account(sample, cand, current_ms)))
+            })
+            .collect();
+        if matches.len() == 1 {
+            let target_key = matches[0].clone();
+            if let Some(moved) = groups.remove(&raw_key) {
+                groups.entry(target_key).or_default().extend(moved);
+            }
+        }
+    }
+
+    let mut merged: Vec<Account> = Vec::with_capacity(groups.len());
+    for (canonical, mut items) in groups {
+        items.sort_by(|(dev_a, a), (dev_b, b)| {
+            account_rank_tuple(b, current_ms)
+                .cmp(&account_rank_tuple(a, current_ms))
+                .then_with(|| dev_a.cmp(dev_b))
+                .then_with(|| a.provider_id.cmp(&b.provider_id))
+        });
+        let Some((_, best)) = items.first() else {
+            continue;
+        };
+        let mut winner = (*best).clone();
+        winner.id = canonical;
+        for (_, candidate) in items.iter().skip(1) {
+            if winner.identity.is_none() && candidate.identity.is_some() {
+                winner.identity = candidate.identity.clone();
+            }
+            if winner.plan.is_empty() && !candidate.plan.is_empty() {
+                winner.plan = candidate.plan.clone();
+            }
+            if winner.account_key.is_none() && candidate.account_key.is_some() {
+                winner.account_key = candidate.account_key.clone();
+            }
+            if winner.pool_account_id.is_none() && candidate.pool_account_id.is_some() {
+                winner.pool_account_id = candidate.pool_account_id.clone();
+            }
+        }
+        merged.push(winner);
+    }
+
+    merged.sort_by(|a, b| {
+        let rank = |s: ServiceKind| match s {
+            ServiceKind::Claude => 0u8,
+            ServiceKind::Antigravity => 1u8,
+            ServiceKind::ChatGPT => 2u8,
+        };
+        rank(a.service)
+            .cmp(&rank(b.service))
+            .then_with(|| {
+                let id_a = a.identity.as_deref().unwrap_or("").to_lowercase();
+                let id_b = b.identity.as_deref().unwrap_or("").to_lowercase();
+                id_a.cmp(&id_b)
+            })
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    merged
+}
+
 pub fn demo_snapshot() -> Snapshot {
     let now = now_ms();
     let reset = |hours: f64| now / 1000.0 + hours * 3600.0;
+    let claude = Account {
+        id: "anthropic".to_string(),
+        provider_id: "anthropic".to_string(),
+        pool_account_id: Some("default".to_string()),
+        account_key: None,
+        name: "Claude".to_string(),
+        service: ServiceKind::Claude,
+        plan: "Max 20×".to_string(),
+        updated_at: Some(now),
+        failed: false,
+        error: None,
+        identity: Some("work@example.com".to_string()),
+        windows: vec![
+            Quota {
+                minutes: Some(300),
+                remaining: 100.0,
+                resets_at: None,
+                label: None,
+            },
+            Quota {
+                minutes: Some(10080),
+                remaining: 68.0,
+                resets_at: Some(reset(51.0)),
+                label: None,
+            },
+            Quota {
+                minutes: Some(10080),
+                remaining: 84.0,
+                resets_at: Some(reset(51.0)),
+                label: Some("Sonnet".to_string()),
+            },
+        ],
+    };
     let agy = Account {
-        id: "antigravity".into(), provider_id: "antigravity".into(), name: "Agy".into(), service: ServiceKind::Antigravity,
-        plan: String::new(), updated_at: Some(now), failed: false, error: None, identity: None,
+        id: "antigravity:default".into(),
+        provider_id: "antigravity".into(),
+        pool_account_id: Some("default".into()),
+        account_key: None,
+        name: "Antigravity".into(),
+        service: ServiceKind::Antigravity,
+        plan: "AI Ultra".into(),
+        updated_at: Some(now),
+        failed: false,
+        error: None,
+        identity: Some("victor@gmail.com".into()),
         windows: [
-            ("Gemini Models", 300, 92.0, 3.0),
-            ("Gemini Models", 10080, 72.0, 112.0),
-            ("Claude and GPT models", 300, 100.0, 4.0),
-            ("Claude and GPT models", 10080, 100.0, 118.0),
-        ].into_iter().map(|(group, minutes, remaining, hours)| Quota {
-            minutes: Some(minutes), remaining, resets_at: Some(reset(hours)), label: Some(group.into()),
-        }).collect(),
+            ("Gemini Models", 300, 99.0, 4.4),
+            ("Gemini Models", 10080, 58.0, 114.0),
+            ("Claude and GPT models", 300, 100.0, 0.0),
+            ("Claude and GPT models", 10080, 50.0, 153.0),
+        ]
+        .into_iter()
+        .map(|(group, minutes, remaining, hours)| Quota {
+            minutes: Some(minutes),
+            remaining,
+            resets_at: if hours > 0.0 { Some(reset(hours)) } else { None },
+            label: Some(group.into()),
+        })
+        .collect(),
+    };
+    let codex = Account {
+        id: "openai".to_string(),
+        provider_id: "openai".to_string(),
+        pool_account_id: Some("default".to_string()),
+        account_key: codex_account_display_key("personal@example.com", "ws-demo"),
+        name: "Codex".to_string(),
+        service: ServiceKind::ChatGPT,
+        plan: "Pro".to_string(),
+        updated_at: Some(now),
+        failed: false,
+        error: None,
+        identity: Some("personal@example.com".to_string()),
+        windows: vec![
+            Quota {
+                minutes: Some(300),
+                remaining: 26.0,
+                resets_at: Some(reset(3.1)),
+                label: None,
+            },
+            Quota {
+                minutes: Some(10080),
+                remaining: 76.0,
+                resets_at: Some(reset(141.0)),
+                label: None,
+            },
+        ],
     };
     let mut snapshot = Snapshot {
         signed_in: true,
@@ -929,6 +1379,8 @@ pub fn demo_snapshot() -> Snapshot {
         error: None,
         demo: true,
         login: LoginView::Idle,
+        accounts: Vec::new(),
+        refreshing_account_ids: Vec::new(),
         updated_at: Some(now),
         selected_device_ids: Vec::new(),
         device_order: Vec::new(),
@@ -943,76 +1395,21 @@ pub fn demo_snapshot() -> Snapshot {
                 error: None,
                 checked_at: Some(now),
                 providers: Vec::new(),
-                accounts: vec![
-                    Account {
-                        id: "anthropic".to_string(),
-                        provider_id: "anthropic".to_string(),
-                        name: "Claude 工作账号".to_string(),
-                        service: ServiceKind::Claude,
-                        plan: "Max 20×".to_string(),
-                        updated_at: Some(now),
-                        failed: false,
-                        error: None,
-                        identity: Some("work@example.com".to_string()),
-                        windows: vec![
-                            Quota {
-                                minutes: Some(300),
-                                remaining: 68.0,
-                                resets_at: Some(reset(2.3)),
-                                label: None,
-                            },
-                            Quota {
-                                minutes: Some(10080),
-                                remaining: 42.0,
-                                resets_at: Some(reset(51.0)),
-                                label: None,
-                            },
-                            Quota {
-                                minutes: Some(10080),
-                                remaining: 73.0,
-                                resets_at: Some(reset(51.0)),
-                                label: Some("Sonnet".to_string()),
-                            },
-                        ],
-                    },
-                    Account {
-                        id: "openai".to_string(),
-                        provider_id: "openai".to_string(),
-                        name: "ChatGPT 个人账号".to_string(),
-                        service: ServiceKind::ChatGPT,
-                        plan: "Pro".to_string(),
-                        updated_at: Some(now),
-                        failed: false,
-                        error: None,
-                        identity: None,
-                        windows: vec![
-                            Quota {
-                                minutes: Some(300),
-                                remaining: 22.0,
-                                resets_at: Some(reset(3.1)),
-                                label: None,
-                            },
-                            Quota {
-                                minutes: Some(10080),
-                                remaining: 76.0,
-                                resets_at: Some(reset(74.0)),
-                                label: None,
-                            },
-                        ],
-                    },
-                    agy,
-                ],
+                accounts: vec![claude.clone(), agy, codex],
             },
             Device {
                 device_id: "demo-studio".to_string(),
                 name: "办公室 Mac Studio".to_string(),
                 platform: "darwin".to_string(),
-                online: false,
+                online: true,
                 remote_control_enabled: true,
                 error: None,
-                checked_at: None,
-                accounts: Vec::new(),
+                checked_at: Some(now - 60_000.0),
                 providers: Vec::new(),
+                accounts: vec![Account {
+                    updated_at: Some(now - 60_000.0),
+                    ..claude
+                }],
             },
         ],
     };
@@ -1021,5 +1418,6 @@ pub fn demo_snapshot() -> Snapshot {
         attach_account_labels(&mut entries, &device.accounts, &[]);
         device.providers = entries;
     }
+    snapshot.accounts = deduplicate_accounts(&snapshot.devices, now);
     snapshot
 }

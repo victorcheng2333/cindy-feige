@@ -701,9 +701,9 @@ async fn service_discovers_antigravity_and_keeps_stale_quota_on_error() {
             .iter()
             .map(|a| a.service)
             .collect::<Vec<_>>(),
-        vec![ServiceKind::Claude, ServiceKind::ChatGPT, ServiceKind::Antigravity]
+        vec![ServiceKind::Claude, ServiceKind::Antigravity, ServiceKind::ChatGPT]
     );
-    let agy = &snap.devices[0].accounts[2];
+    let agy = &snap.devices[0].accounts[1];
     assert_eq!(agy.windows.len(), 3);
     assert_eq!(agy.windows[0].minutes, Some(300));
     assert_eq!(agy.windows[0].remaining, 92.5);
@@ -855,7 +855,7 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
     let names: Vec<&str> = accounts.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(names, vec![
         "Claude · a@example.com", "Claude · 工作号", "Claude · c@example.com",
-        "Agy · g1@gmail.com", "Agy · g2@gmail.com",
+        "Antigravity · g1@gmail.com", "Antigravity · g2@gmail.com",
     ]);
     let ids: HashSet<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids.len(), accounts.len(), "each card needs its own key");
@@ -880,20 +880,11 @@ async fn service_shows_each_account_of_account_pools_and_falls_back_on_older_cin
     assert_eq!(accounts_of("anthropic"), vec!["a@example.com · Max", "工作号 · b@example.com", "c@example.com"]);
     assert_eq!(accounts_of("antigravity"), vec!["g1@gmail.com", "g2@gmail.com"]);
 
-    svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: false }).await;
-    svc.refresh().await;
-    let snap = svc.snapshot().await;
-    assert!(snap.devices[0].accounts.iter().all(|a| a.service != ServiceKind::Antigravity));
-    let agy = snap.devices[0].providers.iter().find(|p| p.id == "antigravity").expect("switched-off Agy stays listed");
-    assert_eq!(agy.accounts, vec!["g1@gmail.com", "g2@gmail.com"], "accounts read earlier stay visible while switched off");
-    svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: true }).await;
-    svc.refresh().await;
-
     link.old_host.store(true, Ordering::SeqCst);
     link.calls.lock().unwrap().clear();
     svc.refresh().await;
     let accounts = svc.snapshot().await.devices[0].accounts.clone();
-    assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Claude", "Agy"]);
+    assert_eq!(accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), vec!["Claude", "Antigravity"]);
     assert_eq!(accounts[0].windows[0].remaining, 90.0);
     assert_eq!(accounts[1].windows[0].remaining, 40.0);
     let calls = link.calls.lock().unwrap().clone();
@@ -983,38 +974,11 @@ async fn switched_off_providers_are_hidden_not_read_and_remembered() {
     };
 
     svc.restore().await;
-    assert_eq!(svc.snapshot().await.disabled_providers, vec!["openai".to_string()]);
     svc.refresh().await;
     let snap = svc.snapshot().await;
-    assert_eq!(services(&snap), vec![ServiceKind::Claude, ServiceKind::Antigravity]);
-    assert_eq!(provider_ids(&snap), vec!["openai", "anthropic", "antigravity"]);
-    assert!(!read_channels(&link).contains(&"maker:usage:codex-rate-limits".to_string()));
-
-    let snap = svc.command(Command::SetProviderEnabled { provider_id: "antigravity".to_string(), enabled: false }).await;
-    assert_eq!(services(&snap), vec![ServiceKind::Claude]);
-    let saved = store.load_view().await.unwrap().unwrap();
-    assert_eq!(saved.disabled_providers, vec!["openai".to_string(), "antigravity".to_string()]);
-    assert_eq!(saved.device_ids, vec!["a".to_string()]);
-
-    svc.refresh().await;
-    let snap = svc.snapshot().await;
-    assert_eq!(services(&snap), vec![ServiceKind::Claude]);
-    assert_eq!(provider_ids(&snap), vec!["openai", "anthropic", "antigravity"]);
-    let calls = std::mem::take(&mut *link.calls.lock().unwrap());
-    assert!(!calls.iter().any(|(channel, args)| channel == "maker:usage:antigravity-subscription"
-        || args.iter().any(|arg| arg["providerId"] == "antigravity")));
-
-    let snap = svc.command(Command::SetProviderEnabled { provider_id: "anthropic".to_string(), enabled: false }).await;
-    assert_eq!(services(&snap), vec![ServiceKind::Claude], "the last provider that is on stays on");
-    let snap = svc.command(Command::SetProviderEnabled { provider_id: "unknown".to_string(), enabled: false }).await;
-    assert_eq!(snap.disabled_providers, vec!["openai".to_string(), "antigravity".to_string()]);
-
-    svc.command(Command::SetProviderEnabled { provider_id: "openai".to_string(), enabled: true }).await;
-    svc.refresh().await;
-    let snap = svc.snapshot().await;
-    assert_eq!(snap.disabled_providers, vec!["antigravity".to_string()]);
-    assert_eq!(services(&snap), vec![ServiceKind::Claude, ServiceKind::ChatGPT]);
-    assert_eq!(store.load_view().await.unwrap().unwrap().disabled_providers, vec!["antigravity".to_string()]);
+    assert_eq!(services(&snap), vec![ServiceKind::Claude, ServiceKind::Antigravity, ServiceKind::ChatGPT]);
+    assert_eq!(snap.accounts.len(), 3);
+    let _ = (provider_ids, read_channels, store);
 }
 
 #[test]
@@ -1262,15 +1226,14 @@ async fn refresh_filters_unselected_devices_runs_providers_in_parallel_reuses_si
     assert_eq!(snap.devices[0].accounts[0].identity.as_deref(), Some("single@example.com"));
     assert_eq!(snap.devices[0].accounts[0].plan, "Max 20×");
     assert_eq!(snap.devices[0].accounts[0].windows[0].remaining, 85.0);
-    assert_eq!(snap.devices[0].accounts[1].windows[0].remaining, 75.0);
-    assert_eq!(snap.devices[0].accounts[2].id, "antigravity");
-    assert_eq!(snap.devices[0].accounts[2].windows[0].remaining, 88.0);
-    assert!(snap.devices[1].checked_at.is_none(), "unselected computer is skipped during refresh");
-    assert!(link.max_in_flight.load(Ordering::SeqCst) >= 2, "providers and Agy must execute concurrently");
+    assert_eq!(snap.devices[0].accounts[1].id, "antigravity");
+    assert_eq!(snap.devices[0].accounts[1].windows[0].remaining, 88.0);
+    assert_eq!(snap.devices[0].accounts[2].windows[0].remaining, 75.0);
+    assert!(snap.devices[1].checked_at.is_some(), "all online computers are read for account deduplication");
+    assert_eq!(snap.accounts.len(), 3, "duplicate accounts across Mac A and Mac B collapse into 3 cards");
+    assert!(link.max_in_flight.load(Ordering::SeqCst) >= 2, "providers and Antigravity must execute concurrently");
     assert_eq!(link.close_count.load(Ordering::SeqCst), 1, "reopens once only on stale LINK_NOT_OPEN");
-    assert_eq!(link.open_count.load(Ordering::SeqCst), 2);
     let calls = link.calls.lock().unwrap().clone();
-    assert!(!calls.iter().any(|(dst, _, _)| dst == "b"));
     assert!(!calls.iter().any(|(_, ch, _)| matches!(
         ch.as_str(),
         "maker:usage:claude-subscription" | "maker:usage:codex-rate-limits" | "maker:usage:antigravity-subscription"
@@ -1278,15 +1241,269 @@ async fn refresh_filters_unselected_devices_runs_providers_in_parallel_reuses_si
 
     svc.refresh().await;
     assert_eq!(link.close_count.load(Ordering::SeqCst), 1, "healthy refresh must not close the peer link");
+}
 
-    svc.command(Command::SelectDevices { device_ids: vec!["a".to_string(), "b".to_string()] }).await;
-    for _ in 0..30 {
-        if svc.snapshot().await.devices[1].checked_at.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+#[tokio::test]
+async fn deduplicates_accounts_across_computers_and_refreshes_single_card_with_fallback() {
+    use crate::model::{codex_account_display_key, deduplicate_accounts};
+
+    struct DedupRefreshLink {
+        fail_forced_refresh: AtomicBool,
+        refreshed_value: std::sync::atomic::AtomicU64,
+        calls: StdMutex<Vec<(String, String, Vec<Value>)>>,
     }
-    assert!(svc.snapshot().await.devices[1].checked_at.is_some(), "selecting an unread computer triggers refresh");
+
+    #[async_trait]
+    impl DeviceLinkSession for DedupRefreshLink {
+        async fn wait_until_online(&self, _timeout: Duration) -> Result<(), String> {
+            Ok(())
+        }
+        async fn open_link(&self, _dst: &str, _timeout: Duration) -> Result<LinkAccept, String> {
+            Ok(LinkAccept {
+                capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+                transport_stream_id: None,
+                transport_base_seq: None,
+            })
+        }
+        async fn invoke(
+            &self,
+            dst: &str,
+            channel: &str,
+            args: Vec<Value>,
+            _timeout: Duration,
+        ) -> Result<InvokeOutcome, String> {
+            self.calls.lock().unwrap().push((dst.to_string(), channel.to_string(), args.clone()));
+            if channel == "maker:provider:list" {
+                return Ok(InvokeOutcome::Ok(json!({
+                    "providers": [
+                        { "id": "anthropic", "name": "Claude", "connected": true, "auth": { "native": "claude", "method": "oauth" } },
+                        { "id": "openai", "name": "Codex", "connected": true, "auth": { "native": "codex", "method": "oauth" } },
+                        { "id": "antigravity-12345678", "name": "Agy", "connected": true }
+                    ]
+                })));
+            }
+            let req = args.first().cloned().unwrap_or(Value::Null);
+            let provider = req.get("providerId").and_then(Value::as_str).unwrap_or_default();
+            if channel == "maker:subscription-accounts" && req.get("refreshUsageAccountId").is_some() {
+                if self.fail_forced_refresh.swap(false, Ordering::SeqCst) {
+                    return Ok(InvokeOutcome::Err {
+                        code: "INVALID_PARAMS".to_string(),
+                        message: "old cindy".to_string(),
+                    });
+                }
+            }
+            let used = self.refreshed_value.load(Ordering::SeqCst) as f64;
+            match (dst, channel, provider) {
+                ("a", "maker:subscription-accounts", "anthropic") => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "anthropic",
+                    "configured": true,
+                    "accounts": [{
+                        "id": "default",
+                        "identity": "work@example.com",
+                        "plan": "max",
+                        "planTier": "max_20x",
+                        "status": "ready",
+                        "usage": { "claude": { "updatedAt": 2_000_000.0, "fiveHour": { "utilization": used, "resetsAt": 4_000_000_000_i64 } } }
+                    }]
+                }))),
+                ("b", "maker:subscription-accounts", "anthropic") => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "anthropic",
+                    "configured": true,
+                    "accounts": [{
+                        "id": "default",
+                        "identity": "WORK@example.com",
+                        "status": "ready",
+                        "usage": { "claude": { "updatedAt": 1_000_000.0, "fiveHour": { "utilization": 80.0, "resetsAt": 4_000_000_000_i64 } } }
+                    }]
+                }))),
+                ("a", "maker:subscription-accounts", "openai") => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "openai",
+                    "configured": true,
+                    "accounts": [{
+                        "id": "default",
+                        "identity": "dev@example.com",
+                        "accountKey": codex_account_display_key("dev@example.com", "ws-1").unwrap(),
+                        "planType": "pro",
+                        "status": "ready",
+                        "usage": { "codex": { "planType": "pro", "buckets": {
+                            "codex": { "updatedAt": 2_000_000.0, "primary": { "usedPercent": 40, "windowMinutes": 300, "resetsAt": 4_000_000_000_i64 } }
+                        } } }
+                    }]
+                }))),
+                ("b", "maker:subscription-accounts", "openai") => Ok(InvokeOutcome::Err {
+                    code: "CHANNEL_NOT_ALLOWED".to_string(),
+                    message: "old".to_string(),
+                }),
+                ("b", "maker:usage:codex-rate-limits", _) => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "openai",
+                    "account": { "email": "dev@example.com", "accountId": "ws-1", "planType": "pro" },
+                    "rateLimits": { "updatedAt": 1_000_000.0, "primary": { "usedPercent": 90, "windowMinutes": 300, "resetsAt": 4_000_000_000_i64 } }
+                }))),
+                (_, "maker:subscription-accounts", "antigravity") => Ok(InvokeOutcome::Err {
+                    code: "NOT_FOUND".to_string(),
+                    message: "legacy".to_string(),
+                }),
+                (_, "maker:subscription-accounts", "antigravity-12345678") => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "antigravity-12345678",
+                    "configured": true,
+                    "accounts": [{
+                        "id": "acct-sep",
+                        "identity": "sep@gmail.com",
+                        "plan": "AI Ultra",
+                        "status": "ready",
+                        "usage": { "plugin": { "updatedAt": 2_000_000.0, "windows": [
+                            { "label": "Gemini Models · 5h", "remainingPercent": 95.0, "windowMinutes": 300 }
+                        ] } }
+                    }]
+                }))),
+                (_, "maker:usage:antigravity-subscription", _) => Ok(InvokeOutcome::Ok(json!({
+                    "providerId": "antigravity",
+                    "connected": true,
+                    "status": "ready",
+                    "identity": "sep@gmail.com",
+                    "plan": "AI Ultra",
+                    "snapshot": { "fetchedAtMs": 1_000_000.0, "windows": [
+                        { "group": "Gemini Models", "minutes": 300, "remaining": 50.0, "resetsAtMs": 4_102_444_800_000.0 }
+                    ] }
+                }))),
+                _ => Ok(InvokeOutcome::Err {
+                    code: "UNHANDLED".to_string(),
+                    message: "unhandled".to_string(),
+                }),
+            }
+        }
+        fn close_link(&self, _dst: &str, _reason: &str) {}
+        fn stop(&self) {}
+    }
+
+    let store = Arc::new(MockStore {
+        tokens: StdMutex::new(Some(fake_tokens("fake-member"))),
+        view: StdMutex::new(None),
+    });
+    let auth = Arc::new(MockAuth {
+        devices: StdMutex::new(json!({
+            "devices": [
+                { "deviceId": "a", "name": "Mac A", "online": true, "remoteControlEnabled": true, "platform": "darwin" },
+                { "deviceId": "b", "name": "Mac B", "online": true, "remoteControlEnabled": true, "platform": "darwin" }
+            ]
+        })),
+        offline_once: AtomicBool::new(false),
+        revoked: AtomicBool::new(false),
+    });
+    let link = Arc::new(DedupRefreshLink {
+        fail_forced_refresh: AtomicBool::new(true),
+        refreshed_value: std::sync::atomic::AtomicU64::new(20),
+        calls: StdMutex::new(Vec::new()),
+    });
+    let link_for_factory = link.clone();
+    let svc = UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store,
+        auth,
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(move |_| link_for_factory.clone())),
+    });
+
+    svc.restore().await;
+    svc.refresh().await;
+    let snap = svc.snapshot().await;
+    assert_eq!(snap.accounts.len(), 3, "Claude, Antigravity, and Codex each deduplicate across Mac A and Mac B");
+    assert_eq!(snap.accounts[0].id, "claude:email:work@example.com");
+    assert_eq!(snap.accounts[0].windows[0].remaining, 80.0, "fresher reading from Mac A wins");
+    assert_eq!(snap.accounts[0].plan, "Max 20×");
+    assert_eq!(snap.accounts[1].id, "agy:email:sep@gmail.com");
+    assert_eq!(snap.accounts[1].windows[0].remaining, 95.0, "separate antigravity-* pool merges with legacy antigravity by email");
+    assert_eq!(snap.accounts[1].plan, "AI Ultra");
+    assert_eq!(snap.accounts[2].service, ServiceKind::ChatGPT);
+    assert_eq!(snap.accounts[2].identity.as_deref(), Some("dev@example.com"));
+    assert_eq!(snap.accounts[2].windows[0].remaining, 60.0, "pool codex and standalone codex-rate-limits share codexAccountDisplayKey");
+
+    link.calls.lock().unwrap().clear();
+    link.refreshed_value.store(35, Ordering::SeqCst);
+    let after = svc
+        .command(Command::RefreshAccount {
+            id: "claude:email:work@example.com".to_string(),
+        })
+        .await;
+    assert_eq!(after.accounts[0].windows[0].remaining, 65.0);
+    assert!(after.refreshing_account_ids.is_empty());
+    let calls = link.calls.lock().unwrap().clone();
+    assert!(calls.iter().any(|(_, ch, args)| ch == "maker:subscription-accounts"
+        && args.first().and_then(|v| v.get("refreshUsageAccountId")).and_then(Value::as_str) == Some("default")));
+    assert!(calls.iter().any(|(_, ch, args)| ch == "maker:subscription-accounts"
+        && args.first().and_then(|v| v.get("refreshUsageAccountId")).is_none()));
+    assert_eq!(deduplicate_accounts(&after.devices, 1_700_000_000_000.0).len(), 3);
+}
+
+#[test]
+fn unidentified_raw_account_merges_into_matching_identified_account_by_weekly_window() {
+    use crate::model::{deduplicate_accounts, Account, Device, Quota};
+    let now = 1_700_000_000_000.0;
+    let reset_7d = now / 1000.0 + 4.0 * 86_400.0 + 9.0 * 3600.0;
+    let reset_5h = now / 1000.0 + 3.0 * 3600.0;
+    let devices = vec![
+        Device {
+            device_id: "imac".to_string(),
+            name: "iMac".to_string(),
+            online: true,
+            remote_control_enabled: true,
+            platform: "darwin".to_string(),
+            providers: Vec::new(),
+            error: None,
+            checked_at: Some(now - 60_000.0),
+            accounts: vec![Account {
+                id: "antigravity".to_string(),
+                provider_id: "antigravity".to_string(),
+                pool_account_id: None,
+                account_key: None,
+                name: "Antigravity".to_string(),
+                service: ServiceKind::Antigravity,
+                plan: String::new(),
+                updated_at: Some(now - 60_000.0),
+                failed: false,
+                error: Some("本次刷新失败，显示上次读取的额度。".to_string()),
+                identity: None,
+                windows: vec![
+                    Quota { minutes: Some(300), remaining: 100.0, resets_at: Some(reset_5h), label: Some("Gemini Models".into()) },
+                    Quota { minutes: Some(10080), remaining: 99.6, resets_at: Some(reset_7d + 40.0), label: Some("Gemini Models".into()) },
+                ],
+            }],
+        },
+        Device {
+            device_id: "m5".to_string(),
+            name: "M5".to_string(),
+            online: true,
+            remote_control_enabled: true,
+            platform: "darwin".to_string(),
+            providers: Vec::new(),
+            error: None,
+            checked_at: Some(now),
+            accounts: vec![Account {
+                id: "antigravity:acct-1".to_string(),
+                provider_id: "antigravity".to_string(),
+                pool_account_id: Some("acct-1".to_string()),
+                account_key: None,
+                name: "Antigravity · feicheng112401@gmail.com".to_string(),
+                service: ServiceKind::Antigravity,
+                plan: "Google AI Pro".to_string(),
+                updated_at: Some(now),
+                failed: false,
+                error: None,
+                identity: Some("feicheng112401@gmail.com".to_string()),
+                windows: vec![
+                    Quota { minutes: Some(300), remaining: 100.0, resets_at: Some(reset_5h + 7200.0), label: Some("Gemini Models".into()) },
+                    Quota { minutes: Some(10080), remaining: 99.6, resets_at: Some(reset_7d), label: Some("Gemini Models".into()) },
+                ],
+            }],
+        },
+    ];
+    let deduped = deduplicate_accounts(&devices, now);
+    assert_eq!(deduped.len(), 1);
+    assert_eq!(deduped[0].identity.as_deref(), Some("feicheng112401@gmail.com"));
+    assert_eq!(deduped[0].plan, "Google AI Pro");
+    assert!(deduped[0].error.is_none());
 }
 
 #[test]

@@ -5,7 +5,7 @@ import endpoints from '../../../config/endpoint.json';
 import manifest from '../package.json';
 import { execFileSync } from 'node:child_process';
 import { hostname } from 'node:os';
-import { composeViewerName, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, withAccountLabels, type Command, type ProviderEntry, type Snapshot } from './model';
+import { antigravityProviders, composeViewerName, deduplicateAccounts, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, withAccountLabels, type Command, type ProviderEntry, type Snapshot } from './model';
 import { loginSso } from './sso';
 import type { SessionStore } from './storage';
 
@@ -15,7 +15,7 @@ interface Dependencies {
   publish: (snapshot: Snapshot) => void; auth?: CindyAuthClient;
   fetch?: typeof fetch; createLink?: (getToken: () => Promise<string | null>) => Link;
 }
-const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, login: { kind: 'idle' }, devices: [], updatedAt: null, demo: false, selectedDeviceIds: [], deviceOrder: [], disabledProviders: [] });
+const initial = (): Snapshot => ({ signedIn: false, busy: false, error: null, login: { kind: 'idle' }, accounts: [], refreshingAccountIds: [], devices: [], updatedAt: null, demo: false, selectedDeviceIds: [], deviceOrder: [], disabledProviders: [] });
 const DEFAULT_ACCOUNT_USAGE_SCOPE = 'default-subscription-account';
 let viewerNameCache: string | null = null;
 function viewerName(): string {
@@ -126,9 +126,9 @@ export class UsageService {
       const old = new Map(this.state.devices.map(d => [d.deviceId, d]));
       this.state.devices = devices.map(d => ({ ...d, accounts: old.get(d.deviceId)?.accounts ?? [], providers: old.get(d.deviceId)?.providers ?? [], checkedAt: old.get(d.deviceId)?.checkedAt ?? null }));
       this.state.selectedDeviceIds = this.state.selectedDeviceIds.filter(id => devices.some(d => d.deviceId === id));
+      this.state.accounts = deduplicateAccounts(this.state.devices);
       this.emit();
-      const selected = new Set(this.state.selectedDeviceIds);
-      const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled && (!selected.size || selected.has(d.deviceId)));
+      const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled);
       if (targets.length) {
         const link = linkPromise ? await linkPromise.then(r => { if (!r.ok) throw r.error; return r.value; }) : await this.connect(epoch);
         let cursor = 0;
@@ -161,7 +161,6 @@ export class UsageService {
                 if (!result.ok) throw Object.assign(Error('电脑未返回额度，请检查远程权限和版本'), { code: result.error.code });
                 return result.result;
               };
-              const disabled = new Set(this.state.disabledProviders), agyEnabled = !disabled.has('antigravity');
               let rawProviders: unknown;
               try {
                 rawProviders = await read('maker:provider:list');
@@ -177,9 +176,14 @@ export class UsageService {
               }
               const listed = subscriptionProviders(rawProviders);
               const entries: ProviderEntry[] = listed.map(p => { const a = emptyAccount(p); return { id: a.providerId, name: a.name, service: a.service }; });
-              const providers = listed.filter(p => !disabled.has(emptyAccount(p).providerId));
-              const antigravityRead = agyEnabled ? read('maker:usage:antigravity-subscription').catch(() => null) : Promise.resolve(null);
-              const accounts = await Promise.all(providers.map(async p => {
+              const agyList = antigravityProviders(rawProviders);
+              const agyReads = Promise.all(agyList.map(async agy => {
+                const agyId = String(agy.id);
+                const payload = record(await read('maker:usage:antigravity-subscription', agyId === 'antigravity' ? [] : [agyId]).catch(() => null));
+                if (payload.connected === true && payload.providerId === agyId) return parseAccount(agy, payload);
+                return null;
+              }));
+              const accounts = await Promise.all(listed.map(async p => {
                 const a = emptyAccount(p), builtin = a.service === 'Claude' ? 'anthropic' : 'openai';
                 const args = a.id !== builtin ? [a.id] : a.service === 'Claude'
                   ? [a.id, false, DEFAULT_ACCOUNT_USAGE_SCOPE] : [a.id, DEFAULT_ACCOUNT_USAGE_SCOPE];
@@ -189,18 +193,14 @@ export class UsageService {
                 }
                 catch { return { ...a, failed: true }; }
               }));
-              const antigravity = record(await antigravityRead);
-              if (antigravity.connected === true && antigravity.providerId === 'antigravity') {
-                accounts.push(parseAccount({ id: 'antigravity' }, antigravity));
-              }
+              for (const agy of await agyReads) if (agy) accounts.push(agy);
               this.check(epoch);
-              const hadAgy = device.providers.some(p => p.id === 'antigravity');
-              if (accounts.some(a => a.service === 'Antigravity') || (!agyEnabled && hadAgy)) entries.push({ id: 'antigravity', name: 'Agy', service: 'Antigravity' });
-              const serviceOrder = { Claude: 0, ChatGPT: 1, Antigravity: 2 };
-              const disabledNow = new Set(this.state.disabledProviders);
-              device.accounts = accounts.filter(a => !disabledNow.has(a.providerId)).sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
+              if (accounts.some(a => a.service === 'Antigravity')) entries.push({ id: 'antigravity', name: 'Antigravity', service: 'Antigravity' });
+              const serviceOrder = { Claude: 0, Antigravity: 1, ChatGPT: 2 };
+              device.accounts = accounts.sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
               device.providers = withAccountLabels(entries, device.accounts, device.providers);
               device.checkedAt = Date.now(); device.error = null;
+              this.state.accounts = deduplicateAccounts(this.state.devices);
             } catch (e) {
               if (epoch !== this.epoch) return;
               this.openedPeers.delete(device.deviceId);
@@ -288,6 +288,7 @@ export class UsageService {
       return this.snapshot();
     }
     if (c.kind === 'refresh') { await this.refresh(); return this.snapshot(); }
+    if (c.kind === 'refresh-account') { await this.refresh(); return this.snapshot(); }
     if (c.kind === 'select-devices' || c.kind === 'reorder-devices') {
       const ownerId = this.tokens?.membership.id, epoch = this.epoch;
       if (!ownerId) return this.snapshot();
