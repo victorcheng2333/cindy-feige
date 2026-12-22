@@ -962,7 +962,12 @@ export class Remote {
     await this.openPeer(link, device, generation, false);
     const read = async (channel: string, args: unknown[] = []) => {
       if (generation !== this.generation) throw Error("连接已结束");
-      const result = await link.invoke(device, { channel, args }, 15000);
+      const timeoutMs =
+        channel === "maker:usage:antigravity-subscription" ||
+        channel === SUBSCRIPTION_ACCOUNTS_CHANNEL
+          ? 25000
+          : 15000;
+      const result = await link.invoke(device, { channel, args }, timeoutMs);
       if (generation !== this.generation) throw Error("连接已结束");
       if (!result.ok)
         throw Object.assign(
@@ -1288,7 +1293,12 @@ export class Remote {
     }
     const invoke = async (channel: string, args: unknown[] = []) => {
       if (generation !== this.generation) throw Error("连接已结束");
-      const first = await link.invoke(deviceId, { channel, args }, 15000);
+      const timeoutMs =
+        channel === "maker:usage:antigravity-subscription" ||
+        channel === SUBSCRIPTION_ACCOUNTS_CHANNEL
+          ? 25000
+          : 15000;
+      const first = await link.invoke(deviceId, { channel, args }, timeoutMs);
       if (first.ok) return first.result;
       const code: string | undefined = first.error?.code;
       if (
@@ -1298,7 +1308,7 @@ export class Remote {
       ) {
         this.openedDevices.delete(deviceId);
         await this.openPeer(link, deviceId, generation, true);
-        const retry = await link.invoke(deviceId, { channel, args }, 15000);
+        const retry = await link.invoke(deviceId, { channel, args }, timeoutMs);
         if (retry.ok) return retry.result;
         throw Object.assign(Error("refresh failed"), { code: retry.error?.code });
       }

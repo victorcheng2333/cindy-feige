@@ -468,8 +468,15 @@ impl UsageService {
                         code: None,
                         message,
                     })?;
+                    let timeout = if channel == "maker:usage:antigravity-subscription"
+                        || channel == SUBSCRIPTION_ACCOUNTS_CHANNEL
+                    {
+                        Duration::from_secs(25)
+                    } else {
+                        Duration::from_secs(15)
+                    };
                     let res = link
-                        .invoke(&target, channel, args, Duration::from_secs(15))
+                        .invoke(&target, channel, args, timeout)
                         .await
                         .map_err(|message| InvokeReadErr {
                             code: None,
@@ -812,14 +819,21 @@ impl UsageService {
             let target = device_id.to_string();
             async move {
                 svc.check_epoch(epoch).await.map_err(|_| None)?;
-                let first = link.invoke(&target, channel, args.clone(), Duration::from_secs(15)).await;
+                let timeout = if channel == "maker:usage:antigravity-subscription"
+                    || channel == SUBSCRIPTION_ACCOUNTS_CHANNEL
+                {
+                    Duration::from_secs(25)
+                } else {
+                    Duration::from_secs(15)
+                };
+                let first = link.invoke(&target, channel, args.clone(), timeout).await;
                 let res = match first {
                     Ok(InvokeOutcome::Ok(val)) => Ok(val),
                     Ok(InvokeOutcome::Err { code, .. }) if is_retryable_link_error(Some(&code), "") => {
                         if ensure_open(true).await.is_err() {
                             return Err(Some(code));
                         }
-                        match link.invoke(&target, channel, args, Duration::from_secs(15)).await {
+                        match link.invoke(&target, channel, args, timeout).await {
                             Ok(InvokeOutcome::Ok(val)) => Ok(val),
                             Ok(InvokeOutcome::Err { code, .. }) => Err(Some(code)),
                             Err(_) => Err(None),

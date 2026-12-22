@@ -158,7 +158,7 @@ function quotaRow(a: Account, q: Quota, now: number): string {
   const reset = resetInfo(q, now);
   const tone = !valid ? 'stale' : remaining <= 0 ? 'exhausted' : remaining <= 20 ? 'low' : 'healthy';
   return `<div class="quota-row ${tone}">`
-    + `<span class="quota-label" title="${escape(label)}">${escape(label)}</span>`
+    + `<span class="quota-label">${escape(label)}</span>`
     + `<span class="quota-reset" title="${escape(reset.tip)}">${escape(reset.short)}</span>`
     + `<progress class="quota-bar" max="100" value="${valid ? Number(remaining.toFixed(1)) : 0}" aria-label="${escape(label)} 剩余 ${escape(pctText)}"></progress>`
     + `<span class="quota-pct">${escape(pctText)}</span>`
