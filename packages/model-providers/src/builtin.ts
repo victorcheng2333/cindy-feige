@@ -1,4 +1,5 @@
 import { appendPiProviderPresets } from './piProviderPresets.js';
+import { withForkRegistrySupplement } from './forkRegistrySupplement.js';
 import { expandPresetModels } from './presetModels.js';
 import { projectProviderMediaModels } from './providerMediaModels.js';
 import catalogJson from '../catalog/providers.json' with { type: 'json' };
@@ -10,6 +11,7 @@ import type { Catalog, CatalogModel, Provider } from './types.js';
 
 const catalogFile = catalogJson as unknown as Catalog;
 const bundledModelRegistry = modelRegistryJson as unknown as ModelRegistry;
+Object.assign(bundledModelRegistry, withForkRegistrySupplement(bundledModelRegistry));
 
 export function withVerifiedStaticWindows(provider: Provider): Provider {
   const models: Provider['models'] = {};

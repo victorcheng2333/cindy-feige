@@ -1,3 +1,4 @@
+import { withForkRegistrySupplement } from './forkRegistrySupplement.js';
 import { expandPresetModels } from './presetModels.js';
 import { projectProviderMediaModels } from './providerMediaModels.js';
 import { mimoPresetName } from './mimoPresentation.js';
@@ -742,7 +743,7 @@ export function parseCatalog(input: string | unknown): Catalog {
   if ((catalog as { modelRegistry?: unknown }).modelRegistry !== undefined) {
     const registry = parseModelRegistry((catalog as { modelRegistry: unknown }).modelRegistry);
     assert(registry.ok, registry.ok ? '' : registry.error);
-    catalog.modelRegistry = registry.value;
+    catalog.modelRegistry = withForkRegistrySupplement(registry.value);
   }
   for (const provider of catalog.providers) {
     for (const field of ['imageModels', 'videoModels', 'audioModels', 'embeddingModels'] as const)

@@ -86,6 +86,9 @@
 - **电脑组的组员也单独列出**：模型列表、设置页与应用远程模型目录里，组那一项照常显示，组里的电脑与分享也各自单独列出，
   直接选组员就固定在那台运行、不经组分配。改在 `apps/desktop/src/shared/remoteProviderGroups.ts` 与
   `apps/mobile/src/session/remoteProviderGroups.ts`，它们返回空的 `hidden` / `memberOf`。
+- **官方目录未收录的 Claude 型号由 fork 补价**：`packages/model-providers/src/forkRegistrySupplement.ts` 给在线目录和内置目录
+  补上 Opus 5.6、Sonnet 5.6 的条目与官方价格（含 1 小时缓存写入价），接入点在 `builtin.ts` 与 `catalog.ts` 的 `parseCatalog`。
+  目录里已有同一型号时自动以官方条目为准；上游内置目录收录后即可删掉对应项。
 - **冷启动不弹额度不足通知**：菜单栏面板启动后 3 分钟内只记录额度状态、不发「额度不足」系统通知（刚启动时数据未就绪会被误判成
   「由够用变不足」）；之后真的变成不足时照常通知。改在 `apps/desktop/src/main/quota-overview/panelController.ts` 的
   `STARTUP_LOW_ALERT_QUIET_MS`。
