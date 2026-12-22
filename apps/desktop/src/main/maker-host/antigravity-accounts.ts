@@ -662,6 +662,14 @@ export function agySourceIdentity(providerId: string): string | undefined {
   return ids[0] === 'default' ? host?.ownEmail() : agyAccountEmail(ids[0]!);
 }
 
+export function agySourcePlan(providerId: string): string | undefined {
+  const ids = sourceAccountIds(providerId);
+  if (ids.length !== 1) return undefined;
+  const raw = ids[0] === 'default' ? host?.ownTier() : currentDiscovery(ids[0]!)?.tierName;
+  const trimmed = raw?.trim();
+  return trimmed || undefined;
+}
+
 const QUOTA_FRESH_MS = 10 * 60_000;
 const QUOTA_FORCE_MIN_AGE_MS = 30_000;
 const QUOTA_RETRY_MS = 60_000;
@@ -831,6 +839,7 @@ export async function readAgyTaskUsage(providerId: string, sessionId: string): P
 export async function readAgyAccountUsage(providerId: string): Promise<AntigravitySubscriptionUsageRead> {
   const valid = isAgyAccountProviderId(providerId);
   const identity = valid ? agyAccountIdentity(resolveAgySourceAccountId(providerId)) : undefined;
+  const plan = valid ? agySourcePlan(providerId) : undefined;
   const snapshot = valid ? await readAgySourceQuota(providerId) : null;
   const connected = !!snapshot;
   return {
@@ -839,6 +848,7 @@ export async function readAgyAccountUsage(providerId: string): Promise<Antigravi
     status: connected ? 'ready' : 'unavailable',
     snapshot: connected ? snapshot : null,
     ...(identity ? { identity } : {}),
+    ...(plan ? { plan } : {}),
   };
 }
 

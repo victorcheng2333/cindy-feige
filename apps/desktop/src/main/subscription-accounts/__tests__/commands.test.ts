@@ -7,4 +7,14 @@ describe('parseSubscriptionAccountCommand', () => {
       action: 'place', providerId, accountId: 'default', target: null,
     });
   });
+
+  it.each(['anthropic', 'openai', 'antigravity', 'anthropic-12345678'] as const)(
+    'accepts refreshUsageAccountId when usage refresh is allowed for %s and rejects otherwise',
+    providerId => {
+      const request = { action: 'read', providerId, refreshUsageAccountId: 'default' };
+      expect(() => parseSubscriptionAccountCommand(request, false)).toThrow();
+      expect(parseSubscriptionAccountCommand(request, false, true)).toEqual(request);
+      expect(parseSubscriptionAccountCommand(request, true)).toEqual(request);
+    },
+  );
 });

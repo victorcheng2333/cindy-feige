@@ -1,4 +1,4 @@
-import { agySourceIdentity, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
+import { agySourceIdentity, agySourcePlan, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
 import { registerJPushPeer } from './jpush.js';
 import { admitMobileBoundByokSelection, projectMobileBoundByokCatalog } from '../maker-ipc/mobileBoundByok.js';
 import { captureMemberWrite } from './memberWriteFence.js';
@@ -166,6 +166,7 @@ export const {
   readAgyAccountUsage,
   readAgyTaskUsage,
   agySourceIdentity,
+  agySourcePlan,
   executeTaskTags: (...args) => executeTaskTags(...args),
   TASK_TAG_CHANNEL,
   requestFilePeer: (...args) => requestFilePeer(...args),

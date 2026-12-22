@@ -16,6 +16,7 @@ export interface AntigravitySubscriptionUsageRead {
   status: 'ready' | 'unavailable';
   snapshot: AntigravityQuotaSnapshot | null;
   identity?: string;
+  plan?: string;
 }
 
 export function matchAntigravityQuotaGroup(groupName: string, modelId?: string | null): boolean {

@@ -82,7 +82,11 @@ export function parseSubscriptionSessionAccountQuery(
   };
 }
 
-export function parseSubscriptionAccountCommand(raw: unknown, localSettings = false): SubscriptionAccountCommand {
+export function parseSubscriptionAccountCommand(
+  raw: unknown,
+  localSettings = false,
+  allowUsageRefresh = localSettings,
+): SubscriptionAccountCommand {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throwIpcError('INVALID_PARAMS', 'Invalid account command');
   const value = raw as Record<string, unknown>;
@@ -100,7 +104,11 @@ export function parseSubscriptionAccountCommand(raw: unknown, localSettings = fa
   }
   if (value.action === 'read') {
     if (value.refreshUsageAccountId !== undefined) {
-      if (!localSettings || !isAccountEngineProviderIdShape(providerId) || !accountIdValid(value.refreshUsageAccountId))
+      if (
+        !allowUsageRefresh
+        || (!isAccountEngineProviderIdShape(providerId) && !isSubscriptionPoolProviderIdShape(providerId))
+        || !accountIdValid(value.refreshUsageAccountId)
+      )
         throwIpcError('INVALID_PARAMS', 'Invalid account usage refresh');
       return { action: 'read', providerId, refreshUsageAccountId: value.refreshUsageAccountId };
     }

@@ -3248,8 +3248,9 @@ export function readSubscriptionPool(
   previewDefault = false,
   taskId?: string,
   nativeSessionId?: string,
+  refreshUsageAccountId?: string,
 ): Promise<SubscriptionPoolView> {
-  return readSubscriptionPoolView(providerId, previewDefault, taskId, false, nativeSessionId);
+  return readSubscriptionPoolView(providerId, previewDefault, taskId, false, nativeSessionId, refreshUsageAccountId);
 }
 
 async function readSubscriptionPoolView(
@@ -3258,6 +3259,7 @@ async function readSubscriptionPoolView(
   taskId?: string,
   forceUsage = false,
   nativeSessionId?: string,
+  refreshUsageAccountId?: string,
 ): Promise<SubscriptionPoolView> {
   const state = currentRuntime();
   const ref = resolveSubscriptionPoolProvider(providerId);
@@ -3285,7 +3287,13 @@ async function readSubscriptionPoolView(
           )
             .then((auth) => ({ auth, at: Date.now() }))
             .catch(() => ({ auth: { authenticated: false }, unavailable: true, at: Date.now() }))
-        : await snapshot(state, provider, account.id, forceUsage, forceUsage);
+        : await snapshot(
+            state,
+            provider,
+            account.id,
+            forceUsage || (refreshUsageAccountId !== undefined && account.id === refreshUsageAccountId),
+            forceUsage || (refreshUsageAccountId !== undefined && account.id === refreshUsageAccountId),
+          );
       const usage = providerGroupMemberUsageState(
         info.usage ?? {},
         undefined,
@@ -4513,7 +4521,7 @@ export async function runSubscriptionAccountCommand(
   }
   const provider = ref.kind;
   const owned = ref.providerId;
-  if (command.action === 'read') return readSubscriptionPool(owned, false, command.taskId);
+  if (command.action === 'read') return readSubscriptionPool(owned, false, command.taskId, undefined, command.refreshUsageAccountId);
   if (command.action === 'preview') return readSubscriptionPool(provider, true);
   if (command.action === 'reorder') {
     const members = () => [

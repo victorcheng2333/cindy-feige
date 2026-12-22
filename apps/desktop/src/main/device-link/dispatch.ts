@@ -4,7 +4,7 @@ import { captureTemplatePeer, templateCreateChannel } from '../maker-ipc/schedul
 import { MCP_APPS_INVOKE, MCP_APP_VIEW_PACKAGE_CAPABILITY, isMcpAppFileInvoke, isMcpAppPackageInvoke } from '@cindy/maker-shared/mcp-apps';
 import { viewPackageReplyGuard, viewPackagesEnabled } from '../mcp-apps/viewPackage.js';
 import { createHash } from 'node:crypto';
-import type { agySourceIdentity, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
+import type { agySourceIdentity, agySourcePlan, readAgyAccountUsage, readAgyTaskUsage } from '../maker-host/antigravity-accounts.js';
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared';
 import { isOrcaWorkerActivityPayload } from '../agent-island/sessionActivityRelay.js';
 import {
@@ -484,6 +484,7 @@ export interface InboundDispatchPorts {
   readAgyAccountUsage?: typeof readAgyAccountUsage;
   readAgyTaskUsage?: typeof readAgyTaskUsage;
   agySourceIdentity?: typeof agySourceIdentity;
+  agySourcePlan?: typeof agySourcePlan;
   executeTaskTags: typeof executeTaskTags;
   TASK_TAG_CHANNEL: typeof TASK_TAG_CHANNEL;
   requestFilePeer?: typeof requestFilePeer;
@@ -599,6 +600,7 @@ export function createInboundDispatch(ports: InboundDispatchPorts) {
     readAgyAccountUsage = async (providerId: string) => ({ providerId, connected: false, status: 'unavailable' as const, snapshot: null }),
     readAgyTaskUsage = async (providerId: string) => ({ providerId, connected: false, status: 'unavailable' as const, snapshot: null }),
     agySourceIdentity = () => undefined,
+    agySourcePlan = () => undefined,
     executeTaskTags,
     TASK_TAG_CHANNEL,
     requestFilePeer = unavailable('requestFilePeer'),
@@ -7730,11 +7732,13 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
     const snapshot = await readAntigravityQuota();
     const connected = antigravityQuotaAvailable();
     const identity = agySourceIdentity('antigravity');
+    const plan = agySourcePlan('antigravity');
     return { ok: true, result: {
       providerId: 'antigravity', connected,
       status: connected && snapshot ? 'ready' : 'unavailable',
       snapshot: connected ? snapshot : null,
       ...(identity ? { identity } : {}),
+      ...(plan ? { plan } : {}),
     } };
   }
   if (payload.channel === 'maker:usage:zhipu-coding-plan') {

@@ -182,7 +182,7 @@ export function registerSubscriptionAccountsIpc(): void {
         throwIpcError('SUBSCRIPTION_ACCOUNT_FAILED', 'Could not verify the selected subscription login');
       }
     }
-    const command = parseSubscriptionAccountCommand(raw, !context);
+    const command = parseSubscriptionAccountCommand(raw, !context, !context || isOwnComputerContext(context));
     if (context && 'secret' in command && command.secret !== undefined)
       throwIpcError('PERMISSION_DENIED', 'Enter the key on the computer that has the plugin');
     try {

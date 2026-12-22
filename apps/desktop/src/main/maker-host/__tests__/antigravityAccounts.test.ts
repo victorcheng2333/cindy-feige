@@ -13,6 +13,7 @@ const fixture = vi.hoisted(() => ({
   logEmail: vi.fn(),
   probeCatalog: vi.fn(),
   ownEmail: undefined as string | undefined,
+  ownTier: undefined as string | undefined,
   ownConnected: false,
 }));
 vi.mock('@cindy/maker-core', async (importOriginal) => ({
@@ -124,6 +125,7 @@ beforeEach(async () => {
   fixture.generation = 1;
   fixture.files.clear();
   fixture.ownEmail = undefined;
+  fixture.ownTier = undefined;
   fixture.ownConnected = false;
   for (const mock of [fixture.signedIn, fixture.accountCommand, fixture.logEmail, fixture.probeCatalog, onChanged, signInOwn]) mock.mockReset();
   fixture.probeCatalog.mockResolvedValue(CATALOG);
@@ -138,7 +140,7 @@ beforeEach(async () => {
     enrich: capabilities => ({ capabilities, runtimeVerifiedContextModels: new Set() }),
     classifyFailure: () => 'upstream',
     ownEmail: () => fixture.ownEmail,
-    ownTier: () => undefined,
+    ownTier: () => fixture.ownTier,
     ownModels: () => (fixture.ownConnected ? CATALOG : undefined),
     readOwnConnection: async () => fixture.ownConnected,
     ownFailure: () => null,
@@ -452,5 +454,14 @@ describe('models, identity and usage', () => {
 
     const defaultUsage = await accounts.readAgyTaskUsage('antigravity', 'sess-default');
     expect(defaultUsage.identity).toBe('own@example.com');
+  });
+
+  it('returns the tier name from agySourcePlan only for a single-account Agy source', async () => {
+    fixture.ownConnected = true;
+    fixture.ownEmail = 'own@example.com';
+    fixture.ownTier = 'AI Ultra';
+    expect(accounts.agySourcePlan('antigravity')).toBe('AI Ultra');
+    await addAccount('second@example.com');
+    expect(accounts.agySourcePlan('antigravity')).toBeUndefined();
   });
 });
