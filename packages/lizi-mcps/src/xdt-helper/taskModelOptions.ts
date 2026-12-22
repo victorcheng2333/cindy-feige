@@ -33,10 +33,6 @@ export function taskModelOptions(catalog: Catalog, device: string, location = 'l
     for (const entry of models ?? []) {
       if (!validModelId(entry.id) || !entry.providers?.length) continue;
       const select = { ...target, provider_device_id, agent_kind, model: entry.id };
-      if (!local || provider_device_id !== 'local') {
-        yield { select, source: '目标位置解析，不能指定连接' };
-        continue;
-      }
       for (const provider of entry.providers) {
         if (!validId(provider.id)) continue;
         const access = provider.access?.kind;
@@ -60,7 +56,7 @@ export function taskModelOptions(catalog: Catalog, device: string, location = 'l
     }
   }
   const streams = [groups(true), groups(false), builtin('codex', catalog.codex),
-    builtin('claude-code', catalog.claude_code), builtin('pi', catalog.pi), plugins()];
+    builtin('claude-code', catalog.claude_code), builtin('pi', catalog.pi), builtin('antigravity', catalog.antigravity), plugins()];
   const choices: Choice[] = [];
   let remaining = 3000;
   let more = false;

@@ -43,7 +43,7 @@ export interface RemoteSessionHandoffRequest {
 export type RemoteSessionHandoffResult =
   | ({
       ok: true;
-      agentKind: 'claude-code' | 'codex' | 'pi' | 'acp';
+      agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity' | 'acp';
       wakeKind: 'resumed' | 'already-active' | 'queued' | 'created' | 'steered';
       targetTitle: string | null;
       targetLastUserSendAt: string | null;
@@ -108,7 +108,7 @@ const TARGET_REJECTIONS = new Set<string>([
   'PROVIDER_ROUTE_UNAVAILABLE',
   'PERMISSION_DENIED',
 ]);
-const AGENT_KINDS = new Set(['claude-code', 'codex', 'pi', 'acp']);
+const AGENT_KINDS = new Set(['claude-code', 'codex', 'pi', 'antigravity', 'acp']);
 const WAKE_KINDS = new Set(['resumed', 'already-active', 'queued', 'steered']);
 const STEER_FALLBACK_REASONS = new Set<SessionHandoffSteerFallbackReason>([
   'STEER_UNSUPPORTED',
@@ -245,7 +245,7 @@ export function createRemoteSessionHandoff(deps: {
       if (!support.ok) return capabilityProbeFailure(support.error.code, support.error.message);
       const capability = support.result as {
         taskActionVersion?: unknown; plainRequestBody?: unknown; ordinaryCreateVersion?: unknown;
-        ordinaryCreatePluginEngine?: unknown; ordinaryCreateModelGroup?: unknown;
+        ordinaryCreatePluginEngine?: unknown; ordinaryCreateAntigravity?: unknown; ordinaryCreateProviderId?: unknown; ordinaryCreateModelGroup?: unknown;
         ordinaryCreateAutoTitle?: unknown; pluginCaller?: unknown;
         ordinaryCreateBaseRef?: unknown; silentDelivery?: unknown; steerDelivery?: unknown;
         taskActionLease?: unknown;
@@ -254,8 +254,12 @@ export function createRemoteSessionHandoff(deps: {
         return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'The other computer must support task-action authorization before a message can be sent.' };
       if (creation && capability.ordinaryCreateVersion !== 1)
         return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'Update the destination computer to support ordinary task creation. No task was created.' };
-      if (creation && (creation.agentKind === 'acp' || creation.providerId !== undefined) && capability.ordinaryCreatePluginEngine !== 1)
+      if (creation && creation.agentKind === 'acp' && capability.ordinaryCreatePluginEngine !== 1)
         return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'Update the destination computer to support plugin-engine task creation. No task was created.' };
+      if (creation && creation.agentKind === 'antigravity' && capability.ordinaryCreateAntigravity !== 1)
+        return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'Update the destination computer to support Antigravity task creation. No task was created.' };
+      if (creation && creation.agentKind !== 'acp' && creation.providerId !== undefined && capability.ordinaryCreateProviderId !== 1)
+        return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'Update the destination computer to support provider_id for new tasks. No task was created.' };
       if (creation?.modelGroup !== undefined && capability.ordinaryCreateModelGroup !== 1)
         return { ok: false, errorCode: 'REMOTE_UNSUPPORTED', message: 'Update the destination computer to support custom routes / model_group for new tasks. No task was created.' };
       if (creation?.baseRef !== undefined && capability.ordinaryCreateBaseRef !== 1)

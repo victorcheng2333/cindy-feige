@@ -6,7 +6,7 @@ export const remoteSessionCreationSchema = z.object({
   workingDir: z.string().trim().min(1).max(4096).optional(),
   useWorktree: z.boolean().optional(),
   baseRef: z.string().trim().min(1).max(1024).optional(),
-  agentKind: z.enum(['claude-code', 'codex', 'pi', 'acp']).optional(),
+  agentKind: z.enum(['claude-code', 'codex', 'pi', 'antigravity', 'acp']).optional(),
   model: z.string().min(1).max(512).optional(),
   modelGroup: z.string().trim().min(1).max(64).optional(),
   providerId: z.string().trim().min(1).max(256).optional(),
@@ -24,7 +24,7 @@ export function creationOperation(input: RemoteSessionCreation): string {
 
 export interface RemoteSessionCreated {
   targetSessionId: string;
-  agentKind: 'claude-code' | 'codex' | 'pi' | 'acp';
+  agentKind: 'claude-code' | 'codex' | 'pi' | 'antigravity' | 'acp';
   targetTitle: string | null;
   projectDir: string | null;
   workspaceKind: 'project' | 'dialogue';

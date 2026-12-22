@@ -24,6 +24,7 @@ import { getModelGroupStartBridge } from '../../../desktop/src/main/model-groups
 import { readModelGroupsConfig } from '../../../desktop/src/main/model-groups/store.js';
 import { readHostModelVisibility } from '../ipc-bindings/model-visibility.js';
 import { visibleDiscoveryProviders, buildLocalProviderRoutingContext, deviceAvailableModelCatalog } from '../../../desktop/src/main/maker-ipc/orcaProviderRoutingContext.js';
+import { pluginEngineKeyFromProviderId } from '../../../desktop/src/shared/pluginEngines.js';
 import { listPluginEngineViews, pluginEngineDescriptors } from '../../../desktop/src/main/maker-ipc/pluginEnginesIpc.js';
 import { withSendToSessionLock } from '../../../desktop/src/main/maker-ipc/sendToSessionLock.js';
 import { withSessionPermissionChange } from '../../../desktop/src/main/maker-ipc/sessionPermissionChange.js';
@@ -271,7 +272,9 @@ export function createHostSessionHandoff(ports: {
     validateDirectory: validateHandoffWorkingDir,
     ...(ports.modelGroupStart ? { modelGroupStart: ports.modelGroupStart, localOnlyModelGroup: true } : {}),
     resolveExecution: async input => {
-      if (input.agentKind === 'acp' || input.providerId !== undefined)
+      if (input.agentKind === 'antigravity')
+        throw Object.assign(new Error('Antigravity is not supported on headless host'), { code: 'UNSUPPORTED_CAPABILITY' });
+      if (input.agentKind === 'acp' || (input.providerId !== undefined && pluginEngineKeyFromProviderId(input.providerId)))
         throw Object.assign(new Error('Plugin engines are not supported on this Host'), { code: 'UNSUPPORTED_CAPABILITY' });
       if (input.agentDeviceId && !ports.isSelfDeviceId(input.agentDeviceId))
         throw Object.assign(new Error('This Host runs tasks locally'), { code: 'PROVIDER_ROUTE_UNAVAILABLE' });

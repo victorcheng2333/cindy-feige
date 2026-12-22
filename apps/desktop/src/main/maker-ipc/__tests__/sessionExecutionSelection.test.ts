@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createSessionExecutionResolver, type SessionExecutionResolverDeps } from '../sessionExecutionSelection';
+import { createSessionExecutionResolver, resolveSessionExecutionSelection, type SessionExecutionResolverDeps } from '../sessionExecutionSelection';
 import {
   createGhostAgentTurnRunner,
   createLocalGhostSessionAdmission,
@@ -195,6 +195,36 @@ describe('ordinary Session model selection', () => {
     const { resolve } = setup({ captureOwner: () => () => { if (changed) throw Error('owner changed'); },
       readProviderRouting: async () => { changed = true; return routing; } });
     await expect(resolve({})).rejects.toThrow('owner changed');
+  });
+  it('honors explicit providerId even when locationChanged is true', () => {
+    const remoteRouting = {
+      availability: {
+        codex: [],
+        pi: [],
+        'claude-code': [
+          { id: 'claude-68', name: 'Claude-68', models: ['claude-opus-5-6'], effortMetaByModel: { 'claude-opus-5-6': { efforts: ['high'], defaultEffort: 'high' } } },
+          { id: 'claude-ug', name: 'Claude-UG', models: ['claude-opus-5-6'], effortMetaByModel: { 'claude-opus-5-6': { efforts: ['high'], defaultEffort: 'high' } } },
+        ],
+      },
+      resolveDefaultProviderIdForModel: () => 'claude-68',
+    };
+    const resolved = resolveSessionExecutionSelection({
+      selection: { agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-ug', effort: 'high' },
+      availableAgents: ['claude-code'],
+      availableModels: [{ id: 'claude-opus-5-6', efforts: ['high'], defaultEffort: 'high' }],
+      providerRouting: remoteRouting,
+      hasCindyAiApiKey: true,
+      locationChanged: true,
+    });
+    expect(resolved).toMatchObject({ agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-ug', effort: 'high' });
+    expect(() => resolveSessionExecutionSelection({
+      selection: { agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'missing-provider', effort: 'high' },
+      availableAgents: ['claude-code'],
+      availableModels: [{ id: 'claude-opus-5-6', efforts: ['high'], defaultEffort: 'high' }],
+      providerRouting: remoteRouting,
+      hasCindyAiApiKey: true,
+      locationChanged: true,
+    })).toThrow(/missing-provider/);
   });
 });
 

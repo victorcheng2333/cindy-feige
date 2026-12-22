@@ -2482,6 +2482,7 @@ test('headless dispatcher serves multiple clients and enforces owner and per-dev
       const support = await handoff([{ action: 'task-action-capability' }]);
       assert.equal(support.ok, true, JSON.stringify(support));
       assert.equal(support.result.ordinaryCreateVersion, 1);
+      assert.equal(support.result.ordinaryCreateProviderId, 1);
       assert.equal(support.result.ordinaryCreatePluginEngine, undefined);
       assert.equal(support.result.projectCatalogVersion, 1);
       assert.equal(support.result.taskActionVersion, 1);

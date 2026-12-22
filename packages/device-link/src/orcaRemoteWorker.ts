@@ -115,7 +115,8 @@ export function parseOrcaRemoteWorkerBridgeRequest(raw: unknown): OrcaRemoteWork
 export interface OrcaRemoteWorkerModelsRequest {
   snapshotOnly?: true;
   omitLocations?: true;
-  agent?: OrcaRemoteWorkerAgentKind;
+  includeAntigravity?: true;
+  agent?: OrcaRemoteWorkerAgentKind | 'antigravity';
   agentDeviceId?: string | null;
 }
 
@@ -127,6 +128,7 @@ export interface OrcaRemoteWorkerModelsResult {
   codex?: OrcaRemoteWorkerModel[];
   claude_code?: OrcaRemoteWorkerModel[];
   pi?: OrcaRemoteWorkerModel[];
+  antigravity?: OrcaRemoteWorkerModel[];
   pluginEngineCatalogUnavailable?: true;
   pluginEngines?: Array<{
     providerId: string;
@@ -319,17 +321,23 @@ function parseAgentDeviceId(value: unknown): string | null {
 
 export function parseOrcaRemoteWorkerModelsRequest(raw: unknown): OrcaRemoteWorkerModelsRequest {
   if (!isRecord(raw)) throw new Error('[INVALID_PARAMS] models request must be an object');
-  if (raw.agent !== undefined && !ORCA_REMOTE_WORKER_AGENT_KINDS.includes(raw.agent as OrcaRemoteWorkerAgentKind)) {
+  if (
+    raw.agent !== undefined
+    && raw.agent !== 'antigravity'
+    && !ORCA_REMOTE_WORKER_AGENT_KINDS.includes(raw.agent as OrcaRemoteWorkerAgentKind)
+  ) {
     throw new Error('[INVALID_PARAMS] invalid Agent kind');
   }
   if ((raw.snapshotOnly !== undefined && raw.snapshotOnly !== true)
-    || (raw.omitLocations !== undefined && raw.omitLocations !== true)) {
+    || (raw.omitLocations !== undefined && raw.omitLocations !== true)
+    || (raw.includeAntigravity !== undefined && raw.includeAntigravity !== true)) {
     throw new Error('[INVALID_PARAMS] invalid model discovery options');
   }
   return {
     ...(raw.snapshotOnly === true ? { snapshotOnly: true } : {}),
     ...(raw.omitLocations === true ? { omitLocations: true } : {}),
-    ...(raw.agent !== undefined ? { agent: raw.agent as OrcaRemoteWorkerAgentKind } : {}),
+    ...(raw.includeAntigravity === true ? { includeAntigravity: true } : {}),
+    ...(raw.agent !== undefined ? { agent: raw.agent as OrcaRemoteWorkerAgentKind | 'antigravity' } : {}),
     ...(raw.agentDeviceId !== undefined ? { agentDeviceId: parseAgentDeviceId(raw.agentDeviceId) } : {}),
   };
 }

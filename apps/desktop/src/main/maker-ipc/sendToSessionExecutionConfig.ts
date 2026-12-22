@@ -1,5 +1,6 @@
 import type { AgentKind, Effort, EngineKind } from '@cindy/maker-core';
 import { isSharedTaskPeer, parseProviderSharePeer } from '@cindy/device-link';
+import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import { resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
 
 import {
@@ -253,9 +254,11 @@ export function resolveSendToSessionExecutionConfig(params: {
     };
   }
 
-  const supportsFast = route.provider.fastModels
-    ? route.provider.fastModels.includes(model)
-    : modelCapabilities.supportsFastMode === true;
+  const supportsFast = agentKind === 'antigravity'
+    ? false
+    : route.provider.fastModels
+      ? route.provider.fastModels.includes(model)
+      : modelCapabilities.supportsFastMode === true;
   const supportsUltrafast = agentKind === 'codex'
     && route.provider.ultrafastModels?.includes(model) === true;
   if (overrides.fastMode && (!supportsFast || (overrides.fastMode === 'ultrafast' && !supportsUltrafast))) {
@@ -581,6 +584,29 @@ export async function resolveSendToSessionCreateRoute(
     return resolved.ok ? { ok: true, agentDeviceId, config: resolved.config } : resolved;
   }
 
+  if (targetAgentKind === 'antigravity') {
+    if (params.sourceIsSsh) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_ARGS',
+        message: 'Antigravity 不能在 SSH 工作区里运行。',
+      };
+    }
+    if (agentDeviceId && (isSharedTaskPeer(agentDeviceId) || Boolean(parseProviderSharePeer(agentDeviceId)) || isProviderShareAgentDeviceId(agentDeviceId))) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_ARGS',
+        message: 'Antigravity 仅支持本机和同账号自己的电脑，不支持共享供应商。',
+      };
+    }
+    if (overrides.fastMode) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_ARGS',
+        message: 'fast mode is not supported by antigravity',
+      };
+    }
+  }
   if (overrides.providerId !== undefined && pluginEngineKeyFromProviderId(overrides.providerId)) {
     return {
       ok: false,
@@ -588,10 +614,16 @@ export async function resolveSendToSessionCreateRoute(
       message: `provider_id "${overrides.providerId}" 是插件引擎，使用它时请同时传 agent_kind="acp"。`,
     };
   }
-  if (overrides.providerId !== undefined && (agentDeviceId !== null || params.sourceIsSsh)) {
-    return { ok: false, errorCode: 'INVALID_ARGS', message: 'provider_id 仅支持本机供应商连接。' };
+  if (overrides.providerId !== undefined && params.sourceIsSsh) {
+    return { ok: false, errorCode: 'INVALID_ARGS', message: 'SSH 任务不支持指定 provider_id。' };
   }
-  if (!locationChanged && !hasOverrides) return { ok: true, agentDeviceId, config: params.source };
+  if (!locationChanged && !hasOverrides) {
+    return {
+      ok: true,
+      agentDeviceId,
+      config: targetAgentKind === 'antigravity' ? { ...params.source, fastMode: false } : params.source,
+    };
+  }
 
   const agentKind: AgentKind = targetAgentKind;
   let routing: SendToSessionRoutingSnapshot;

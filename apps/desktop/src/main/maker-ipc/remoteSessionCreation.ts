@@ -1,11 +1,13 @@
-import type { AgentKind } from '@cindy/maker-core';
+import { isAntigravityPermissionMode, type AgentKind } from '@cindy/maker-core';
 import { isSharedTaskPeer, parseProviderSharePeer } from '@cindy/device-link';
+import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
+import { assertAntigravityTaskCreationAllowed } from '../localDb/ipc/antigravityTaskCreation.js';
 import type { openSession, OpenedSessionRow } from '../localDb/sessionOpening.js';
 import type { TaskActionDeliveryGuard } from './taskActionAuthorization.js';
 import type { RemoteSessionCreation, RemoteSessionCreated } from '../../shared/remoteSessionCreation.js';
 import { resolveSessionExecutionSelection, type SessionExecutionSelection } from './sessionExecutionSelection.js';
 import { resolveSendToSessionPluginEngineConfig } from './sendToSessionExecutionConfig.js';
-import type { PluginEngineView } from '../../shared/pluginEngines.js';
+import { pluginEngineKeyFromProviderId, type PluginEngineView } from '../../shared/pluginEngines.js';
 import type { SessionCreatedBy } from '../../shared/sessionOrigin.js';
 import type { HandoffWorkingDirValidation } from './handoffWorkingDir.js';
 import { runCancellableHandoffWorktree } from './handoffWorktree.js';
@@ -78,13 +80,44 @@ export function createRemoteSessionExecutionResolver(deps: {
         ...(resolved.config.permissionMode ? { permissionMode: resolved.config.permissionMode } : {}),
       };
     }
-    if (input.providerId !== undefined) {
-      throw Object.assign(new Error('provider_id 仅用于插件引擎(agent_kind="acp")的远程新建。'), { code: 'INVALID_ARGS' });
+    if (input.providerId !== undefined && pluginEngineKeyFromProviderId(input.providerId)) {
+      throw Object.assign(
+        new Error(`provider_id "${input.providerId}" 是插件引擎，使用它时请同时传 agent_kind="acp"。`),
+        { code: 'INVALID_ARGS' },
+      );
     }
-    if (!deviceId) return deps.resolveLocal(input);
+    if (input.agentKind === 'antigravity') {
+      if (deviceId && (isSharedTaskPeer(deviceId) || Boolean(parseProviderSharePeer(deviceId)) || isProviderShareAgentDeviceId(deviceId))) {
+        throw Object.assign(new Error('Antigravity 仅支持本机和同账号自己的电脑，不支持共享供应商。'), { code: 'INVALID_ARGS' });
+      }
+      if (input.fast) {
+        throw Object.assign(new Error('fast mode is not supported by antigravity'), { code: 'INVALID_ARGS' });
+      }
+      assertAntigravityTaskCreationAllowed({ agentDeviceId: deviceId });
+    }
+    if (!deviceId) {
+      const localExecution = await deps.resolveLocal(input);
+      if (localExecution.agentKind === 'antigravity') {
+        if (input.fast) {
+          throw Object.assign(new Error('fast mode is not supported by antigravity'), { code: 'INVALID_ARGS' });
+        }
+        assertAntigravityTaskCreationAllowed({ agentDeviceId: null });
+        return { ...localExecution, fastMode: false };
+      }
+      return localExecution;
+    }
     const defaults = deps.readDefault();
-    const agentKind = input.agentKind ?? (defaults?.agentKind === 'antigravity' ? undefined : defaults?.agentKind);
+    const agentKind = input.agentKind ?? defaults?.agentKind;
     if (!agentKind) throw new Error('Select an agent for the remote provider');
+    if (agentKind === 'antigravity') {
+      if (isSharedTaskPeer(deviceId) || Boolean(parseProviderSharePeer(deviceId)) || isProviderShareAgentDeviceId(deviceId)) {
+        throw Object.assign(new Error('Antigravity 仅支持本机和同账号自己的电脑，不支持共享供应商。'), { code: 'INVALID_ARGS' });
+      }
+      if (input.fast) {
+        throw Object.assign(new Error('fast mode is not supported by antigravity'), { code: 'INVALID_ARGS' });
+      }
+      assertAntigravityTaskCreationAllowed({ agentDeviceId: deviceId });
+    }
     let routing: Awaited<ReturnType<typeof deps.readRemoteRouting>>;
     try { routing = await deps.readRemoteRouting(deviceId, agentKind); }
     catch (error) {
@@ -92,15 +125,18 @@ export function createRemoteSessionExecutionResolver(deps: {
         { code: 'PROVIDER_ROUTE_UNAVAILABLE' });
     }
     const selected = resolveSessionExecutionSelection({
-      selection: { agentKind, model: input.model, effort: input.effort, fastMode: input.fast },
+      selection: { agentKind, model: input.model, providerId: input.providerId, effort: input.effort, fastMode: agentKind === 'antigravity' ? false : input.fast },
       source: defaults ? { ...defaults, providerId: undefined } : undefined,
       availableAgents: [agentKind], availableModels: routing.remoteCodexModels ?? [], providerRouting: routing,
       hasCindyAiApiKey: true, locationChanged: true,
     });
-    if (selected.agentKind === 'antigravity') throw new Error('Antigravity is available for local desktop tasks.');
-    return { ...selected, agentKind: selected.agentKind,
+    return {
+      ...selected,
+      agentKind: selected.agentKind,
+      fastMode: selected.agentKind === 'antigravity' ? false : selected.fastMode,
       providerId: selected.providerId ?? routing.resolveDefaultProviderIdForModel(agentKind, selected.model),
-      agentDeviceId: deviceId };
+      agentDeviceId: deviceId,
+    };
   };
 }
 
@@ -266,6 +302,13 @@ export function createRemoteSessionOpener(deps: {
           }
           return cancelledFailure();
         }
+        if (execution.agentKind === 'antigravity') {
+          assertAntigravityTaskCreationAllowed({ agentDeviceId: execution.agentDeviceId ?? null });
+        }
+        const rawPermissionMode = execution.permissionMode ?? input.permissionMode;
+        const permissionMode = execution.agentKind === 'antigravity' && !isAntigravityPermissionMode(rawPermissionMode)
+          ? 'auto'
+          : rawPermissionMode;
         const { row } = await deps.openSession({ id, assertCurrent: assertOwner,
           ...(useAsyncWorktree ? { deferGitInit: true } : {}),
           body: {
@@ -276,8 +319,8 @@ export function createRemoteSessionOpener(deps: {
             agentKind: execution.agentKind === 'claude-code' ? 'cc' : execution.agentKind,
             model: execution.model, providerId: execution.providerId,
             agentDeviceId: execution.agentDeviceId ?? null,
-            effort: execution.effort ?? '', fastMode: execution.fastMode,
-            permissionMode: execution.permissionMode ?? input.permissionMode,
+            effort: execution.effort ?? '', fastMode: execution.agentKind === 'antigravity' ? false : execution.fastMode,
+            permissionMode,
             ...(options?.createdBySession ? { createdBySession: options.createdBySession } : {}),
           },
         }, async (row, assertCurrent) => {

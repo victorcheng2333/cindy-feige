@@ -274,7 +274,8 @@ import { runSubscriptionUsageRequest } from './subscriptionUsageRemote.js';
 import { isSessionProjectMutedSync } from '../projectNotificationMuteStore.js';
 import { createDesktopCompleteSessionsHandler, createDesktopOpenSessionHandler } from './sessionInboxControl.desktop.js';
 import { createRemoteSessionsPatcher, createRemoteSessionsSnoozeSetter, createRemoteSessionsStatusSetter, remoteSessionMutationFailure } from './sessionStatusRemote.js';
-import { DeviceLinkError, DL_SESSION_HANDOFF_CHANNEL } from '@cindy/device-link';
+import { DeviceLinkError, DL_SESSION_HANDOFF_CHANNEL, isSharedTaskPeer, parseProviderSharePeer } from '@cindy/device-link';
+import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
 import { createAiVirtualDisplayToolCallbacks } from './aiVirtualDisplayCallbacks.js';
 import { createDesktopTeammateManagementCallbacks } from './teammateManagement.js';
 
@@ -2082,7 +2083,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           if (!service || !current()) return denied;
           const result = await service.listAvailableModels({
             callerSessionId: id, executionDeviceId: device, agentDeviceId: provider === 'local' ? null : provider,
-            snapshotOnly: true, omitLocations: true,
+            snapshotOnly: true, omitLocations: true, includeAntigravity: true,
           });
           await assertCurrent();
           group?.assertCurrent();
@@ -2097,14 +2098,14 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           const svc = tryGetOrcaCollabService();
           if (!svc) return { ok: false, errorCode: 'HOST_NOT_READY', message: 'Model catalog is not ready' };
           const { overview, ...request } = params;
-          if (!overview) return svc.listAvailableModels(request);
+          if (!overview) return svc.listAvailableModels({ ...request, includeAntigravity: true });
           const canRead = () => id && !getPluginHostToolCaller() && !isSessionSharedTaskActive(id)
             && !isSharedGuestTurnActive(id) && isActiveInputAccountScoped(id)
             && readChannelToolScope({ sessionId: id, sessionInstanceId: getTaskActionSession(id)?.instanceId })?.requesterIsOwner !== false;
           const caller = id && await getSessionRowSnapshotStrict(id);
           if (!id || !caller || caller.status !== 'active' || caller.source === 'plugin' || caller.source === 'plugin-page'
             || caller.source === 'shared' || caller.remoteHostId || !canRead()) return { ok: false, errorCode: 'PERMISSION_DENIED', message: 'Account data unavailable' };
-          const result = await svc.listAvailableModels({ ...request, snapshotOnly: true });
+          const result = await svc.listAvailableModels({ ...request, snapshotOnly: true, includeAntigravity: true });
           if (!result.ok) return result;
           await assertCurrent();
           const selfDeviceId = getDeviceId();
@@ -2133,7 +2134,6 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
               const moved = movedTo ? { movedTo: movedReceipt(movedTo) } : {};
               if (!outcome.ok) return { ...outcome, ...moved };
               if (outcome.wakeKind === 'created') return { ok: false, errorCode: 'DELIVERY_UNKNOWN', message: 'Unexpected creation receipt for an existing task.', ...moved };
-              if (outcome.agentKind === 'antigravity') return { ok: false, errorCode: 'UNSUPPORTED_CAPABILITY', message: 'Antigravity tasks do not support remote session handoff.', ...moved };
               await reportGroupTaskResumed(dispatcherSessionId, movedTo ?? { deviceId, sessionId },
                 outcome.targetTitle || normalizeAutoTitle(message), silent);
               return { ...outcome, agentKind: outcome.agentKind, wakeKind: outcome.wakeKind, ...moved };
@@ -2194,8 +2194,16 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
               message: 'model_group 不能与 agent_kind / model / provider_id / provider_device_id 同时提供。',
             };
           }
-          if (providerId !== undefined && agentKind !== 'acp')
-            return { ok: false, errorCode: 'INVALID_ARGS', message: 'provider_id 仅支持本机供应商连接；远程新建任务时仅用于插件引擎(agent_kind="acp")。' };
+          if (providerId !== undefined && agentKind !== 'acp' && pluginEngineKeyFromProviderId(providerId))
+            return { ok: false, errorCode: 'INVALID_ARGS', message: `provider_id "${providerId}" 是插件引擎，使用它时请同时传 agent_kind="acp"。` };
+          if (agentKind === 'antigravity') {
+            if (fast) {
+              return { ok: false, errorCode: 'INVALID_ARGS', message: 'fast mode is not supported by antigravity' };
+            }
+            if (agentDeviceId && (isSharedTaskPeer(agentDeviceId) || Boolean(parseProviderSharePeer(agentDeviceId)) || isProviderShareAgentDeviceId(agentDeviceId))) {
+              return { ok: false, errorCode: 'INVALID_ARGS', message: 'Antigravity 仅支持本机和同账号自己的电脑，不支持共享供应商。' };
+            }
+          }
           if (agentKind === 'acp') {
             if (!providerId || !pluginEngineKeyFromProviderId(providerId)) {
               return {
@@ -2226,7 +2234,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
               return { title: title?.trim() || undefined, projectDir, workingDir,
                 useWorktree, ...(baseRef !== undefined ? { baseRef } : {}),
                 ...(modelGroup !== undefined ? { modelGroup } : {}),
-                agentKind, ...(agentKind === 'acp' && providerId ? { providerId } : {}), model, effort, fast, agentDeviceId,
+                agentKind, ...(providerId !== undefined ? { providerId } : {}), model, effort, fast, agentDeviceId,
                 permissionMode: permissionModeOrAsk(source.permissionMode) };
             },
           });

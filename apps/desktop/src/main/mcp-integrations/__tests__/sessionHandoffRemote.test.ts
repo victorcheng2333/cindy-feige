@@ -797,6 +797,109 @@ describe('cross-device send_to_session sender', () => {
     expect(newInvoke).toHaveBeenCalledTimes(2);
   });
 
+  it('gates remote creation with builtin providerId on ordinaryCreateProviderId capability', async () => {
+    const oldInvoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+      if ((args[0] as { action?: string }).action === 'task-action-capability') {
+        return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: 1, ordinaryCreatePluginEngine: 1 } };
+      }
+      throw new Error('old peer should not receive create with builtin providerId');
+    });
+    const oldSend = createRemoteSessionHandoff({ invoke: oldInvoke, captureAccess: () => () => {} });
+    expect(await oldSend({ deviceId: 'old-mac', sessionId: 'new-1' }, {
+      message: '用 Claude-UG 执行',
+      sender: async () => ({ sessionId: 'me' }),
+      create: async () => ({
+        permissionMode: 'ask',
+        agentKind: 'claude-code',
+        model: 'claude-opus-5-6',
+        providerId: 'claude-ug',
+        agentDeviceId: 'm3air',
+      }),
+    })).toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(oldInvoke).toHaveBeenCalledTimes(1);
+
+    const newInvoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+      const req = args[0] as { action?: string; create?: { providerId?: string; agentDeviceId?: string | null }; taskActionReceipt?: string };
+      if (req.action === 'task-action-capability') {
+        return { ok: true, result: { taskActionVersion: 1, ordinaryCreateVersion: 1, ordinaryCreateProviderId: 1 } };
+      }
+      issued.push(req.taskActionReceipt!);
+      expect(req.create?.providerId).toBe('claude-ug');
+      expect(req.create?.agentDeviceId).toBe('m3air');
+      return {
+        ok: true,
+        result: { ...accepted, targetSessionId: 'new-2', wakeKind: 'created', agentKind: 'claude-code', providerId: 'claude-ug', agentDeviceId: 'm3air' },
+      };
+    });
+    const newSend = createRemoteSessionHandoff({ invoke: newInvoke, captureAccess: () => () => {} });
+    expect(await newSend({ deviceId: 'new-mac', sessionId: 'new-2' }, {
+      message: '用 Claude-UG 执行',
+      sender: async () => ({ sessionId: 'me' }),
+      create: async () => ({
+        permissionMode: 'ask',
+        agentKind: 'claude-code',
+        model: 'claude-opus-5-6',
+        providerId: 'claude-ug',
+        agentDeviceId: 'm3air',
+      }),
+    })).toMatchObject({ ok: true, wakeKind: 'created', providerId: 'claude-ug', agentDeviceId: 'm3air' });
+    expect(newInvoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('gates remote antigravity creation on ordinaryCreateAntigravity and accepts antigravity follow-up replies', async () => {
+    const create = {
+      permissionMode: 'auto' as const,
+      agentKind: 'antigravity' as const,
+      model: 'gemini-4-neon',
+      effort: 'high' as const,
+    };
+    let supportsAgy = false;
+    const invoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
+      const wire = args[0] as { action?: string; taskActionReceipt: string };
+      if (wire.action === 'task-action-capability') {
+        return {
+          ok: true,
+          result: {
+            taskActionVersion: 1,
+            ordinaryCreateVersion: 1,
+            ...(supportsAgy ? { ordinaryCreateAntigravity: 1 } : {}),
+          },
+        };
+      }
+      issued.push(wire.taskActionReceipt);
+      return {
+        ok: true,
+        result: {
+          ok: true,
+          agentKind: 'antigravity',
+          wakeKind: wire.action === 'create' ? 'created' : 'queued',
+          targetSessionId: 'new-agy-id',
+          model: 'gemini-4-neon',
+          providerId: 'antigravity',
+          effort: 'high',
+          fastMode: false,
+          workingDir: '/remote/project',
+          targetTitle: 'Agy task',
+          targetLastUserSendAt: null,
+        },
+      };
+    });
+    const send = createRemoteSessionHandoff({ invoke, captureAccess: () => () => {} });
+    expect(await send({ deviceId: 'mbp', sessionId: 'new-agy-id' }, {
+      message: 'Run in Agy', sender: async () => ({ sessionId: 'me' }), create: async () => create,
+    })).toMatchObject({ ok: false, errorCode: 'REMOTE_UNSUPPORTED' });
+    expect(invoke).toHaveBeenCalledOnce();
+
+    supportsAgy = true;
+    expect(await send({ deviceId: 'mbp', sessionId: 'new-agy-id' }, {
+      message: 'Run in Agy', sender: async () => ({ sessionId: 'me' }), create: async () => create,
+    })).toMatchObject({ ok: true, wakeKind: 'created', agentKind: 'antigravity', model: 'gemini-4-neon' });
+
+    expect(await send({ deviceId: 'mbp', sessionId: 'existing-agy' }, {
+      message: 'Follow up', sender: async () => ({ sessionId: 'me' }),
+    })).toMatchObject({ ok: true, wakeKind: 'queued', agentKind: 'antigravity' });
+  });
+
   it('forwards delivery="steer" when steerDelivery=1 is advertised and degrades safely to queue on older peers', async () => {
     const newInvoke = vi.fn(async (_device: string, _channel: string, args: unknown[]): Promise<InvokeResultPayload> => {
       const req = args[0] as { action?: string; delivery?: string; taskActionReceipt?: string };

@@ -13302,7 +13302,15 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
       };
       checkShare();
-      const result = await orcaCollabServiceHolder?.listAvailableModels({ ...request, agentDeviceId: request.agentDeviceId ?? null });
+      if (request.agent === 'antigravity' && !isSameAccountTaskController()) {
+        throwIpcError('UNSUPPORTED_CAPABILITY', 'Antigravity is available for local desktop tasks on your own computers.');
+      }
+      const includeAntigravity = Boolean((request.includeAntigravity || request.agent === 'antigravity') && isSameAccountTaskController());
+      const result = await orcaCollabServiceHolder?.listAvailableModels({
+        ...request,
+        agentDeviceId: request.agentDeviceId ?? null,
+        ...(includeAntigravity ? { includeAntigravity: true } : {}),
+      });
       checkShare();
       if (!result?.ok) throw new Error(`[${result?.errorCode ?? 'HOST_NOT_READY'}] ${result?.message ?? 'Worker model service is not ready'}`);
       for (const location of result.locations ?? []) {
@@ -16286,6 +16294,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             const provisionedSessionId = randomUUID();
             await assertTaskActionCurrent();
             if (callerSignal?.aborted) return cancelledResult();
+            const baseAsyncPermissionMode = inherited.permissionMode ?? 'bypassPermissions';
+            const asyncPermissionMode = inherited.agentKind === 'antigravity' && !isAntigravityPermissionMode(baseAsyncPermissionMode)
+              ? (sourcePlugin ? 'default' : 'auto')
+              : baseAsyncPermissionMode;
             const { row: openedRow } = await openSession({
               id: provisionedSessionId,
               source: creationSource,
@@ -16296,8 +16308,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
                 model: inherited.model,
                 providerId: inherited.providerId,
                 effort: inherited.effort,
-                fastMode: (inherited.fastMode ?? false),
-                permissionMode: inherited.permissionMode ?? 'bypassPermissions',
+                fastMode: inherited.agentKind === 'antigravity' ? false : (inherited.fastMode ?? false),
+                permissionMode: asyncPermissionMode,
                 workspaceKind: inherited.workspaceKind,
                 projectDir: inherited.projectDir,
                 workingDir: asyncWorktreePreflight.workingDir,
@@ -16543,6 +16555,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         const titleOwner = getCurrentDbClientSnapshot();
         const newTitle = title?.trim() || normalizeAutoTitle(message);
+        const baseCreatePermissionMode = inherited.permissionMode ?? 'bypassPermissions';
+        const createPermissionMode = inherited.agentKind === 'antigravity' && !isAntigravityPermissionMode(baseCreatePermissionMode)
+          ? (sourcePlugin ? 'default' : 'auto')
+          : baseCreatePermissionMode;
         const createOpts = buildCreateOptsWithStderr({
           creationSource,
           ...(handoffWorktree ? { id: handoffWorktree.sessionId } : {}),
@@ -16553,10 +16569,10 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
           workingDir: handoffWorktree ? handoffWorktree.meta.path : inherited.workingDir,
           model: inherited.model,
           effort: inherited.effort as CreateOpts['effort'],
-          fastMode: (inherited.fastMode ?? false),
+          fastMode: inherited.agentKind === 'antigravity' ? false : (inherited.fastMode ?? false),
           providerId: inherited.providerId,
           title: newTitle,
-          permissionMode: inherited.permissionMode ?? 'bypassPermissions',
+          permissionMode: createPermissionMode,
           ...(inheritedAgentDeviceId ? { agentDeviceId: inheritedAgentDeviceId } : {}),
         });
         await assertTaskActionCurrent();
@@ -17667,6 +17683,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
   registerSessionHandoffIpc({
     movedTask: movedTaskRejection,
     supportsPluginEngineCreate: true,
+    supportsAntigravityCreate: true,
     supportsModelGroupCreate: true,
     supportsAsyncWorktreeCreate: true,
     refineTitle: (id, subject, initial) => { void refineCreatedTaskTitle(id, subject, { initialTitle: initial }); },
@@ -17757,8 +17774,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       resolveExecution: createRemoteSessionExecutionResolver({
         isSelfDeviceId: id => id === getSelfDeviceId(),
         resolveLocal: async input => {
-          const execution = await resolveSessionExecution({ agentKind: input.agentKind, model: input.model, effort: input.effort, fastMode: input.fast });
-          if (execution.agentKind === 'antigravity') throw Object.assign(new Error('Antigravity is available for local desktop tasks.'), { code: 'INVALID_ARGS' });
+          const execution = await resolveSessionExecution({ agentKind: input.agentKind, model: input.model, providerId: input.providerId, effort: input.effort, fastMode: input.fast });
+          if (execution.agentKind === 'antigravity') {
+            assertAntigravityTaskCreationAllowed({});
+            return { ...execution, agentKind: execution.agentKind, fastMode: false };
+          }
           return { ...execution, agentKind: execution.agentKind };
         },
         readDefault: () => {
@@ -24394,10 +24414,11 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         }
         if (executionDeviceId) {
           if (!orcaRemoteWorkersForHost) throw new Error('[HOST_NOT_READY] Worker service is not ready');
-          if (agent === 'antigravity') throwIpcError('INVALID_PARAMS', 'The selected harness does not support remote workers');
+          if (agent === 'antigravity' && !includeAntigravity) throwIpcError('INVALID_PARAMS', 'The selected harness does not support remote workers');
           const result = await orcaRemoteWorkersForHost.readModels(executionDeviceId, {
             ...(agent && agent !== 'acp' ? { agent } : {}), agentDeviceId: requestedAgentDeviceId ?? null,
             ...(omitLocations ? { snapshotOnly: true, omitLocations: true } : {}),
+            ...(includeAntigravity ? { includeAntigravity: true as const } : {}),
           });
           if (agent === 'acp') {
             return {
@@ -24469,7 +24490,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               pluginEngines = null;
             }
           }
-          const remoteAgents = !agent && isProviderShareAgentDeviceId(agentDeviceId)
+          const remoteAgents = sshLead || isProviderShareAgentDeviceId(agentDeviceId)
             ? agents.filter((a) => a !== 'antigravity')
             : agents;
           const localRoutes = requestedAgentDeviceId === undefined && !sshLead
@@ -24483,9 +24504,9 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
               agent === 'acp' || pluginEngines.length ? { pluginEngines } : {}),
             ...(localRoutes.customRoutes.length ? { customRoutes: localRoutes.customRoutes } : {}),
             ...(localRoutes.mergedProviderRoutes.length ? { mergedProviderRoutes: localRoutes.mergedProviderRoutes } : {}),
-            ...Object.fromEntries(remoteAgents.map((a) => [
+            ...Object.fromEntries(agents.map((a) => [
               modelResultKey(a),
-              deviceAvailableModels(views, a),
+              remoteAgents.includes(a) ? deviceAvailableModels(views, a) : [],
             ])),
           };
         }
@@ -24514,7 +24535,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         > = {};
         for (const a of agent ? agents : selectableHarnesses(agents).filter((k) => registered.has(k))) {
           const key = modelResultKey(a);
-          if (!registered.has(a)) {
+          if (!registered.has(a) || (a === 'antigravity' && sshLead)) {
             result[key] = [];
             continue;
           }

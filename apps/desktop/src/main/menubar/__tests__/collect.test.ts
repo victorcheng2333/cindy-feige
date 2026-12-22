@@ -3102,4 +3102,58 @@ describe('Agy model pool splitting', () => {
       ['Claude & GPT', false],
     ]);
   });
+
+  it('pins provider_id in describeModelCatalog direct choices for remote provider_device_id', () => {
+    const result = describeModelCatalog(
+      { overview: { query: 'opus', offset: 0, scenario: 'all', days: 7 }, agentDeviceId: 'm3air' },
+      {
+        ok: true,
+        agentDeviceId: 'm3air',
+        claude_code: [{
+          id: 'claude-opus-5-6',
+          label: 'Claude Opus 5.6',
+          defaultProviderId: 'claude-68',
+          providers: [
+            { id: 'claude-68', name: 'Claude-68' },
+            { id: 'claude-ug', name: 'Claude-UG' },
+          ],
+        }],
+      },
+    );
+    expect(result.choices).toEqual([
+      expect.objectContaining({
+        kind: 'direct',
+        source_pinned: true,
+        default_provider: true,
+        select: { device: 'local', provider_device_id: 'm3air', agent_kind: 'claude-code', provider_id: 'claude-68', model: 'claude-opus-5-6' },
+      }),
+      expect.objectContaining({
+        kind: 'direct',
+        source_pinned: true,
+        default_provider: false,
+        select: { device: 'local', provider_device_id: 'm3air', agent_kind: 'claude-code', provider_id: 'claude-ug', model: 'claude-opus-5-6' },
+      }),
+    ]);
+
+    const agyCatalog = describeModelCatalog(
+      { overview: { query: 'neon', offset: 0, scenario: 'all', days: 7 } },
+      {
+        ok: true,
+        agentDeviceId: null,
+        antigravity: [{
+          id: 'gemini-4-neon',
+          label: 'Gemini 4 Neon',
+          defaultProviderId: 'antigravity',
+          providers: [{ id: 'antigravity', name: 'Antigravity' }],
+        }],
+      },
+    );
+    expect(agyCatalog.choices).toEqual([
+      expect.objectContaining({
+        kind: 'direct',
+        source_pinned: true,
+        select: { device: 'local', provider_device_id: 'local', agent_kind: 'antigravity', provider_id: 'antigravity', model: 'gemini-4-neon' },
+      }),
+    ]);
+  });
 });

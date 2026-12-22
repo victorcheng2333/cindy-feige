@@ -135,10 +135,10 @@ function toToolAgentDeviceId(value: string | null): string {
 const CUSTOM_ROUTE_SELECTION_GUIDANCE = 'model_group 选择托管路由，组内可能切换来源或型号。型号与具体来源是不同约束。';
 
 const DESCRIPTION = [
-  '查询当前任务可用的模型。Codex、Claude Code、Pi、ACP 的型号不可跨引擎使用。',
+  '查询当前任务可用的模型。Codex、Claude Code、Pi、Antigravity、ACP 的型号不可跨引擎使用。',
   '传 query（如 neon）或 overview=true 查看精简目录。choices 含合并路由、智能组和直连，select 是普通任务选择参数；sources 和 pools 给出成员的来源及额度。组可能调用其它型号。历史频率不代表偏好。时间戳为毫秒，next_offset 用于翻页。',
   'device 是任务电脑，取 list_machines 返回的 deviceId。provider_device_id 是该电脑可用的供应商位置，取 locations。local 相对任务电脑。省略时沿用当前位置；execution_device_id、agent_device_id 是兼容旧名。',
-  '原目录返回 custom_routes、merged_provider_routes（旧宿主用 model_groups），可将 id 传给 model_group 托管选路。引擎列表为 codex、claude_code、pi、plugin_engines。查不到插件目录时 plugin_engine_catalog_unavailable=true；引擎 unavailable 时不能用。',
+  '原目录返回 custom_routes、merged_provider_routes（旧宿主用 model_groups），可将 id 传给 model_group 托管选路。引擎列表为 codex、claude_code、pi、antigravity（仅普通任务、本机或同账号自己的电脑，不支持 Worker / SSH / 共享供应商）、plugin_engines。查不到插件目录时 plugin_engine_catalog_unavailable=true；引擎 unavailable 时不能用。',
   '普通任务用 send_to_session 或 set_session_runtime 选 device、provider_device_id、agent_kind、model；Worker 用 execution_device_id、agent_device_id、agent。直连可传目录内 provider_id（以目标工具支持为准），否则沿用默认来源。ACP 的 model 省略或填 default 时由引擎选择。',
   'providers[].membership_source 为 account-catalog、public-catalog 或 user-configured，省略表示未知。公共目录为候选信息，账号目录也不保证上游准入。沿用用户授权的计费与账号范围。',
   'tier=budget 表示 Codex API key 模式的折扣路由，tier=standard 表示其余型号，显示名可能相同。型号和来源可分别约束。',
@@ -161,9 +161,9 @@ export function registerListAvailableModelsTool(
       device: z.string().trim().min(1).max(128).optional().describe('任务所在电脑，取 list_machines 的 machines.computers[].deviceId；查询在这台电脑创建任务可用的模型。省略保持当前任务的位置。'),
       provider_device_id: z.string().trim().min(1).max(128).optional().describe('模型供应商所在电脑；local 相对 device 指定的任务电脑。agent_device_id 为兼容旧名。'),
       agent: z
-        .enum(['codex', 'claude-code', 'pi', 'acp'])
+        .enum(['codex', 'claude-code', 'pi', 'antigravity', 'acp'])
         .optional()
-        .describe('可选, 只查某一 agent 的 model 列表(acp = 插件引擎); 不传返全部'),
+        .describe('可选, 只查某一 agent 的 model 列表(acp = 插件引擎，antigravity = 内置 Agy，仅普通任务可用); 不传返全部'),
       agent_device_id: z
         .string()
         .trim()
@@ -238,6 +238,7 @@ export function registerListAvailableModelsTool(
         codex: tagTier(result.codex),
         claude_code: tagTier(result.claude_code),
         pi: tagTier(result.pi),
+        ...(result.antigravity !== undefined ? { antigravity: tagTier(result.antigravity) } : {}),
         ...(result.pluginEngineCatalogUnavailable ? { plugin_engine_catalog_unavailable: true } : {}),
         ...(!result.pluginEngineCatalogUnavailable && (agent === 'acp' || result.pluginEngines?.length)
           ? {

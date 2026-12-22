@@ -145,6 +145,10 @@ describe('execution host model discovery', () => {
     expect(parseOrcaRemoteWorkerModelsRequest({ agent: 'pi', agentDeviceId: 'provider-pc' })).toEqual({ agent: 'pi', agentDeviceId: 'provider-pc' });
     expect(parseOrcaRemoteWorkerModelsRequest({ agentDeviceId: 'target', snapshotOnly: true, omitLocations: true }))
       .toEqual({ agentDeviceId: 'target', snapshotOnly: true, omitLocations: true });
+    expect(parseOrcaRemoteWorkerModelsRequest({ agent: 'antigravity', includeAntigravity: true }))
+      .toEqual({ agent: 'antigravity', includeAntigravity: true });
+    expect(() => parseOrcaRemoteWorkerModelsRequest({ includeAntigravity: 'true' })).toThrow(/INVALID_PARAMS/);
+    expect(() => parseOrcaRemoteWorkerOpenRequest({ ...base, agentKind: 'antigravity' })).toThrow(/INVALID_PARAMS/);
     expect(() => parseOrcaRemoteWorkerModelsRequest({ snapshotOnly: 'true' })).toThrow(/INVALID_PARAMS/);
     expect(() => parseOrcaRemoteWorkerModelsRequest({ omitLocations: 1 })).toThrow(/INVALID_PARAMS/);
     expect(() => parseOrcaRemoteWorkerModelsRequest({ agentDeviceId: 42 })).toThrow(/INVALID_PARAMS/);

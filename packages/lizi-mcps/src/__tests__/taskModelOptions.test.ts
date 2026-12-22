@@ -63,7 +63,7 @@ it.each(['codex', 'pi', 'claude-code'] as const)('scopes %s handoff options to l
     expect(send).toHaveBeenCalledTimes(4);
     const remote = (await list({ category: 'handoff', device: 'studio' })).tools.find((t: { name: string }) => t.name === name);
     expect(remote.create_options.choices[0].select).toEqual({ device: 'studio', model_group: 'pool-studio' });
-    expect(remote.create_options.choices[2].select).toEqual({ device: 'studio', agent_kind: 'codex', model: 'neon', provider_device_id: 'local' });
+    expect(remote.create_options.choices[2].select).toEqual({ device: 'studio', agent_kind: 'codex', model: 'neon', provider_device_id: 'local', provider_id: 'direct-studio' });
     expect((await list({ name, provider_device_id: 'other' })).tool.create_options).toBeUndefined();
     await list({ name, device: 'studio', provider_device_id: 'self-id' });
     expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ sessionId: 'parent' }), 'studio', 'self-id');
@@ -109,9 +109,14 @@ it('keeps namespaced model IDs without exposing email-shaped model or connection
 });
 
 it('keeps provider location separate from the execution computer and excludes unrelated local group IDs', () => {
-  const data = taskModelOptions({ ...catalog('local'), agentDeviceId: 'supplier' }, 'studio', 'supplier');
+  const data = taskModelOptions({
+    ...catalog('local'),
+    agentDeviceId: 'supplier',
+    antigravity: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', providers: [{ id: 'antigravity', name: 'Antigravity' }] }],
+  }, 'studio', 'supplier');
   expect(data.create_options?.choices.map(choice => choice.select)).toEqual([
-    { device: 'studio', provider_device_id: 'supplier', agent_kind: 'codex', model: 'neon' },
+    { device: 'studio', provider_device_id: 'supplier', agent_kind: 'codex', model: 'neon', provider_id: 'direct-local' },
+    { device: 'studio', provider_device_id: 'supplier', agent_kind: 'antigravity', model: 'gemini-4-neon', provider_id: 'antigravity' },
     { device: 'studio', provider_device_id: 'supplier', agent_kind: 'acp', provider_id: 'acp-plugin:demo:engine', model: 'sun' },
   ]);
 });

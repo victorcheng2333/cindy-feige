@@ -480,7 +480,7 @@ describe('resolveSendToSessionCreateRoute', () => {
     readDeviceRouting: vi.fn((_deviceId: string, _agentKind: AgentKind) => device()),
   });
 
-  it('pins the initial config to an available local connection without fallback', async () => {
+  it('pins the initial config to an available local or remote connection without fallback', async () => {
     const deps = routingDeps();
     const snapshot = await deps.readLocalRouting('claude-code');
     const catalog = snapshot.providerRouting.availability;
@@ -488,6 +488,23 @@ describe('resolveSendToSessionCreateRoute', () => {
     deps.readLocalRouting.mockResolvedValue({ ...snapshot, providerRouting: {
       ...snapshot.providerRouting, availability: { ...catalog, 'claude-code': [...catalog['claude-code'], second] },
     } });
+    const remoteBase = deviceSnapshot();
+    const remoteSecond = {
+      id: 'claude-ug',
+      name: 'Claude-UG',
+      models: ['claude-fable-5'],
+      effortMetaByModel: { 'claude-fable-5': { efforts: ['medium', 'high'], defaultEffort: 'high' } },
+    };
+    deps.readDeviceRouting.mockResolvedValue({
+      ...remoteBase,
+      providerRouting: {
+        ...remoteBase.providerRouting,
+        availability: {
+          ...remoteBase.providerRouting.availability,
+          'claude-code': [...remoteBase.providerRouting.availability['claude-code'], remoteSecond],
+        },
+      },
+    });
     const request = { source: fableSource(), sourceAgentDeviceId: null, sourceIsSsh: false };
     const overrides = { providerId: second.id };
     expect(await resolveSendToSessionCreateRoute(request, deps))
@@ -498,9 +515,106 @@ describe('resolveSendToSessionCreateRoute', () => {
       expect(await resolveSendToSessionCreateRoute({ ...request, overrides: invalid }, deps))
         .toMatchObject({ ok: false, errorCode: 'PROVIDER_ROUTE_UNAVAILABLE' });
     }
-    expect(await resolveSendToSessionCreateRoute({ ...request, sourceAgentDeviceId: 'device-b', overrides }, deps))
-      .toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
-    expect(deps.readDeviceRouting).not.toHaveBeenCalled();
+    expect(await resolveSendToSessionCreateRoute({
+      ...request,
+      source: { ...fableSource(), providerId: 'device-b-anthropic' },
+      sourceAgentDeviceId: 'device-b',
+      overrides: { providerId: 'claude-ug', effort: 'high' },
+    }, deps)).toMatchObject({
+      ok: true,
+      agentDeviceId: 'device-b',
+      config: { agentKind: 'claude-code', model: 'claude-fable-5', providerId: 'claude-ug', effort: 'high' },
+    });
+    expect(await resolveSendToSessionCreateRoute({
+      ...request,
+      requestedAgentDeviceId: 'device-b',
+      overrides: { providerId: 'claude-ug', effort: 'high' },
+    }, deps)).toMatchObject({
+      ok: true,
+      agentDeviceId: 'device-b',
+      config: { agentKind: 'claude-code', model: 'claude-fable-5', providerId: 'claude-ug', effort: 'high' },
+    });
+    expect(await resolveSendToSessionCreateRoute({
+      ...request,
+      requestedAgentDeviceId: 'device-b',
+      overrides: { providerId: 'missing-remote' },
+    }, deps)).toMatchObject({ ok: false, errorCode: 'PROVIDER_ROUTE_UNAVAILABLE' });
+    expect(await resolveSendToSessionCreateRoute({
+      ...request,
+      sourceIsSsh: true,
+      overrides: { providerId: 'second' },
+    }, deps)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+    expect(deps.readDeviceRouting).toHaveBeenCalledTimes(3);
+  });
+
+  it('supports built-in antigravity on local and own remote computers while blocking ssh, shared peers, and fast mode', async () => {
+    const agyRouting: SendToSessionRoutingSnapshot = {
+      availableModels: [{ id: 'gemini-4-neon', efforts: ['medium', 'high'], defaultEffort: 'high' }],
+      providerRouting: {
+        availability: {
+          codex: [],
+          'claude-code': [],
+          pi: [],
+          antigravity: [
+            { id: 'antigravity', name: 'Antigravity', models: ['gemini-4-neon'], effortMetaByModel: { 'gemini-4-neon': { efforts: ['medium', 'high'], defaultEffort: 'high' } } },
+            { id: 'antigravity:work', name: 'Antigravity Work', models: ['gemini-4-neon'], effortMetaByModel: { 'gemini-4-neon': { efforts: ['medium', 'high'], defaultEffort: 'high' } } },
+          ],
+        },
+        resolveDefaultProviderIdForModel: () => 'antigravity',
+      },
+      hasCindyAiApiKey: true,
+    };
+    const deps = {
+      isSelfDeviceId: (deviceId: string) => deviceId === SELF,
+      readLocalRouting: vi.fn(async () => agyRouting),
+      readDeviceRouting: vi.fn(async () => agyRouting),
+    };
+    const fastClaudeSource = { ...fableSource(), fastMode: true };
+
+    expect(await resolveSendToSessionCreateRoute({
+      source: fastClaudeSource,
+      sourceAgentDeviceId: null,
+      sourceIsSsh: false,
+      overrides: { agentKind: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    }, deps)).toMatchObject({
+      ok: true,
+      agentDeviceId: null,
+      config: { agentKind: 'antigravity', model: 'gemini-4-neon', effort: 'high', fastMode: false },
+    });
+
+    expect(await resolveSendToSessionCreateRoute({
+      source: fastClaudeSource,
+      sourceAgentDeviceId: null,
+      sourceIsSsh: false,
+      requestedAgentDeviceId: 'm3air',
+      overrides: { agentKind: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity:work', effort: 'high' },
+    }, deps)).toMatchObject({
+      ok: true,
+      agentDeviceId: 'm3air',
+      config: { agentKind: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity:work', effort: 'high', fastMode: false },
+    });
+
+    expect(await resolveSendToSessionCreateRoute({
+      source: fastClaudeSource,
+      sourceAgentDeviceId: null,
+      sourceIsSsh: true,
+      overrides: { agentKind: 'antigravity', model: 'gemini-4-neon' },
+    }, deps)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+
+    expect(await resolveSendToSessionCreateRoute({
+      source: fastClaudeSource,
+      sourceAgentDeviceId: null,
+      sourceIsSsh: false,
+      requestedAgentDeviceId: 'share:team-1',
+      overrides: { agentKind: 'antigravity', model: 'gemini-4-neon' },
+    }, deps)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+
+    expect(await resolveSendToSessionCreateRoute({
+      source: fastClaudeSource,
+      sourceAgentDeviceId: null,
+      sourceIsSsh: false,
+      overrides: { agentKind: 'antigravity', model: 'gemini-4-neon', fastMode: true },
+    }, deps)).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
   });
 
   it('SC1: 指定另一台电脑 → 位置为那台，沿用来源模型 id，来源按那台的供应商解析', async () => {

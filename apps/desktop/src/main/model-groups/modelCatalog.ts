@@ -43,7 +43,7 @@ export function describeModelCatalog(request: Request, catalog: Catalog, context
   const localProviderNames = new Map(context?.providers.map(provider => [provider.id, provider.name]));
   for (const engine of context?.pluginEngines ?? []) localProviderNames.set(engine.providerId, engine.name);
   const providerNames = location === 'local' ? localProviderNames : new Map<string, string>();
-  for (const models of [catalog.codex, catalog.claude_code, catalog.pi]) {
+  for (const models of [catalog.codex, catalog.claude_code, catalog.pi, catalog.antigravity]) {
     for (const model of models ?? []) {
       for (const provider of model.providers ?? []) providerNames.set(provider.id, provider.name);
     }
@@ -131,12 +131,12 @@ export function describeModelCatalog(request: Request, catalog: Catalog, context
       const item = view?.models[kind]?.find(m => m.id === model);
       if (view?.hidden || !isModelVisible(context.visibility?.(kind, provider, model), item?.defaultEnabled)) return;
     }
-    const pin = safeProviderId(provider) !== undefined && (agent === 'acp' || (location === 'local' && device === 'local'));
+    const pin = safeProviderId(provider) !== undefined;
     direct.push(() => ({ kind: 'direct', label, select: { device, provider_device_id: location, agent_kind: agent,
       provider_id: pin ? provider : undefined, model }, source_pinned: pin, default_provider: isDefault,
       member: member({ agent, model, label, provider, device: location, sourceName: name }, available, evidence) }));
   };
-  for (const key of ['codex', 'claude_code', 'pi'] as const) {
+  for (const key of ['codex', 'claude_code', 'pi', 'antigravity'] as const) {
     for (const model of catalog[key] ?? []) {
       for (const p of model.providers ?? []) add(key === 'claude_code' ? 'claude-code' : key, model.id, model.label,
         p.id, p.name, true, p.modelDetails?.membershipSource, model.defaultProviderId ? model.defaultProviderId === p.id : undefined);

@@ -278,7 +278,7 @@ const EFFORT_VALUES = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultr
 const PERMISSION_MODES = ['ask', 'default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const;
 
 const sessionControlRuntimePatchSchema = z.object({
-  harness: z.enum(['claude-code', 'codex', 'pi', 'acp']).optional(),
+  harness: z.enum(['claude-code', 'codex', 'pi', 'antigravity', 'acp']).optional(),
   agentDeviceId: z.string().min(1).max(256).nullable().optional(),
   model: z.string().min(1).max(256).optional(),
   modelGroup: z.string().trim().min(1).max(64).nullable().optional(),
@@ -373,6 +373,7 @@ export function createSessionHandoffHandler(deps: {
   sendTaskReturn?(params: SessionHandoffSendParams, assertAccess: () => void): Promise<SessionHandoffSendResult>;
   create?: ReturnType<typeof createRemoteSessionOpener>;
   supportsPluginEngineCreate?: boolean;
+  supportsAntigravityCreate?: boolean;
   supportsModelGroupCreate?: boolean;
   supportsAsyncWorktreeCreate?: boolean;
   refineTitle?(sessionId: string, subject: string, initialTitle: string): void;
@@ -956,8 +957,9 @@ export function registerSessionHandoffHandlers(
     const request = requireObject(value, 'request');
     if (request.action === 'task-action-capability') return {
       ...SESSION_HANDOFF_CAPABILITY,
-      ...(deps.create ? { ordinaryCreateVersion: 1, ordinaryCreateBaseRef: 1 } : {}),
+      ...(deps.create ? { ordinaryCreateVersion: 1, ordinaryCreateBaseRef: 1, ordinaryCreateProviderId: 1 } : {}),
       ...(deps.create && deps.supportsPluginEngineCreate ? { ordinaryCreatePluginEngine: 1 } : {}),
+      ...(deps.create && deps.supportsAntigravityCreate ? { ordinaryCreateAntigravity: 1 } : {}),
       ...(deps.create && deps.supportsModelGroupCreate ? { ordinaryCreateModelGroup: 1 } : {}),
       ...(deps.create && deps.supportsAsyncWorktreeCreate ? { ordinaryCreateAsyncWorktree: 1 } : {}),
       ...(deps.create && deps.refineTitle ? { ordinaryCreateAutoTitle: 1 } : {}),

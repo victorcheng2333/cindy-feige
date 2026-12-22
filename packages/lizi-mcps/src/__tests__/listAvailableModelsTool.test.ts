@@ -226,6 +226,35 @@ describe('list_available_models tool', () => {
     expect(description).toContain('model_groups');
   });
 
+  it('supports querying built-in antigravity models in list_available_models', async () => {
+    const listAvailableModels = vi.fn(async () => ({
+      ok: true as const,
+      agentDeviceId: null,
+      antigravity: [{
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        providers: [{ id: 'antigravity', name: 'Antigravity' }],
+        defaultProviderId: 'antigravity',
+      }],
+    }));
+    const registry = new XdtHelperToolRegistry();
+    registerListAvailableModelsTool(registry, { listAvailableModels });
+
+    const filtered = parse(await registry.call('list_available_models', { agent: 'antigravity' }));
+    expect(listAvailableModels).toHaveBeenCalledWith({ agent: 'antigravity' });
+    expect(filtered).toMatchObject({
+      ok: true,
+      provider_device_id: 'local',
+      antigravity: [{
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        tier: 'standard',
+        providers: [{ provider_id: 'antigravity', provider_name: 'Antigravity' }],
+        default_provider_id: 'antigravity',
+      }],
+    });
+  });
+
   it('exposes local model_groups summary for model_group discovery', async () => {
     const listAvailableModels = vi.fn().mockResolvedValue({
       ok: true as const,

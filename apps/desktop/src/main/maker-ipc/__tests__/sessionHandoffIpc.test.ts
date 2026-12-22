@@ -381,7 +381,7 @@ describe('maker:session:handoff (receiving computer)', () => {
       targetLastUserSendAt: null,
     }));
     const create = createRemoteSessionOpener(creationFixture().deps);
-    registerSessionHandoffIpc({ send, create, supportsPluginEngineCreate: true, refineTitle: vi.fn(), validate: async () => true });
+    registerSessionHandoffIpc({ send, create, supportsPluginEngineCreate: true, supportsAntigravityCreate: true, refineTitle: vi.fn(), validate: async () => true });
     const handler = handlers.get(DL_SESSION_HANDOFF_CHANNEL)!;
     const within = (context: Partial<DeviceLinkInvokeContext>, value: unknown = request) =>
       runDeviceLinkInvokeContext(context as DeviceLinkInvokeContext, () => handler({}, value));
@@ -400,8 +400,8 @@ describe('maker:session:handoff (receiving computer)', () => {
       ).rejects.toThrow('authorized device link');
       expect(send).not.toHaveBeenCalled();
       expect(await within({ controllerDeviceId: 'device-A', channel: DL_SESSION_HANDOFF_CHANNEL },
-        { action: 'task-action-capability' })).toMatchObject({ ordinaryCreateVersion: 1, ordinaryCreatePluginEngine: 1, ordinaryCreateAutoTitle: 1,
-        ordinaryCreateBaseRef: 1 });
+        { action: 'task-action-capability' })).toMatchObject({ ordinaryCreateVersion: 1, ordinaryCreatePluginEngine: 1, ordinaryCreateAntigravity: 1, ordinaryCreateAutoTitle: 1,
+        ordinaryCreateBaseRef: 1, ordinaryCreateProviderId: 1 });
       expect(
         await within({ controllerDeviceId: 'device-A', channel: DL_SESSION_HANDOFF_CHANNEL }),
       ).toMatchObject({ ok: true, wakeKind: 'queued' });
@@ -526,6 +526,166 @@ describe('maker:session:handoff (receiving computer)', () => {
     expect(resolveLocal).not.toHaveBeenCalled();
     expect(insert).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('pins explicit builtin providerId on both local and remote provider devices during remote creation', async () => {
+    const models = [{ id: 'claude-opus-5-6', efforts: ['medium', 'high'], defaultEffort: 'high', supportsFastMode: false }];
+    const readRemoteRouting = vi.fn(async () => ({
+      availability: {
+        codex: [],
+        pi: [],
+        'claude-code': [
+          { id: 'claude-68', name: 'Claude-68', models: ['claude-opus-5-6'], effortMetaByModel: { 'claude-opus-5-6': { efforts: ['medium', 'high'], defaultEffort: 'high' } } },
+          { id: 'claude-ug', name: 'Claude-UG', models: ['claude-opus-5-6'], effortMetaByModel: { 'claude-opus-5-6': { efforts: ['medium', 'high'], defaultEffort: 'high' } } },
+        ],
+      },
+      remoteCodexModels: models,
+      resolveDefaultProviderIdForModel: () => 'claude-68',
+    }));
+    const resolveLocal = vi.fn(async (input: { providerId?: string; model?: string; effort?: string }) => ({
+      agentKind: 'claude-code' as const,
+      model: input.model ?? 'claude-opus-5-6',
+      providerId: input.providerId ?? 'claude-68',
+      effort: (input.effort ?? 'high') as 'high',
+      fastMode: false as const,
+    }));
+
+    {
+      const { id, deps, rows } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => ({ agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-68', effort: 'high', fastMode: false }),
+        readRemoteRouting,
+      });
+      const send = vi.fn(async () => ({ ok: true as const, agentKind: 'claude-code', wakeKind: 'queued' as const, targetTitle: null, targetLastUserSendAt: null }));
+      const handle = createSessionHandoffHandler({ create: createRemoteSessionOpener(deps), send, validate: async () => true });
+      const res = await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-ug', effort: 'high', agentDeviceId: 'm3air' },
+      });
+      expect(res).toMatchObject({ ok: true, wakeKind: 'created', agentKind: 'claude-code', providerId: 'claude-ug', agentDeviceId: 'm3air', effort: 'high' });
+      expect(rows.get(id)).toMatchObject({ providerId: 'claude-ug', agentDeviceId: 'm3air', model: 'claude-opus-5-6', effort: 'high' });
+    }
+
+    {
+      const { id, deps, insert } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => ({ agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-68', effort: 'high', fastMode: false }),
+        readRemoteRouting,
+      });
+      const send = vi.fn();
+      const handle = createSessionHandoffHandler({ create: createRemoteSessionOpener(deps), send, validate: async () => true });
+      expect(await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'missing-provider', agentDeviceId: 'm3air' },
+      })).toMatchObject({ ok: false, errorCode: 'PROVIDER_ROUTE_UNAVAILABLE' });
+      expect(insert).not.toHaveBeenCalled();
+    }
+
+    {
+      const { id, deps, rows } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => undefined,
+        readRemoteRouting,
+      });
+      const send = vi.fn(async () => ({ ok: true as const, agentKind: 'claude-code', wakeKind: 'queued' as const, targetTitle: null, targetLastUserSendAt: null }));
+      const handle = createSessionHandoffHandler({ create: createRemoteSessionOpener(deps), send, validate: async () => true });
+      const res = await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'claude-code', model: 'claude-opus-5-6', providerId: 'claude-ug' },
+      });
+      expect(resolveLocal).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'claude-ug' }));
+      expect(res).toMatchObject({ ok: true, wakeKind: 'created', providerId: 'claude-ug', agentDeviceId: null });
+      expect(rows.get(id)).toMatchObject({ providerId: 'claude-ug', agentDeviceId: null });
+    }
+
+    {
+      const { id, deps, insert } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => undefined,
+        readRemoteRouting,
+      });
+      const send = vi.fn();
+      const handle = createSessionHandoffHandler({ create: createRemoteSessionOpener(deps), send, validate: async () => true });
+      expect(await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'claude-code', providerId: 'acp-plugin:antigravity:antigravity' },
+      })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+      expect(insert).not.toHaveBeenCalled();
+    }
+  });
+
+  it('supports built-in antigravity ordinary creation with permission normalization and blocks shared providers or fast mode', async () => {
+    const models = [{ id: 'gemini-4-neon', efforts: ['medium', 'high'], defaultEffort: 'high', supportsFastMode: false }];
+    const readRemoteRouting = vi.fn(async () => ({
+      availability: {
+        codex: [],
+        pi: [],
+        'claude-code': [],
+        antigravity: [
+          { id: 'antigravity', name: 'Antigravity', models: ['gemini-4-neon'], effortMetaByModel: { 'gemini-4-neon': { efforts: ['medium', 'high'], defaultEffort: 'high' } } },
+        ],
+      },
+      remoteCodexModels: models,
+      resolveDefaultProviderIdForModel: () => 'antigravity',
+    }));
+    const resolveLocal = vi.fn(async () => ({
+      agentKind: 'antigravity' as const,
+      model: 'gemini-4-neon',
+      providerId: 'antigravity',
+      effort: 'high' as const,
+      fastMode: false as const,
+    }));
+
+    {
+      const { id, deps, rows } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => undefined,
+        readRemoteRouting,
+      });
+      const send = vi.fn(async () => ({ ok: true as const, agentKind: 'antigravity', wakeKind: 'queued' as const, targetTitle: null, targetLastUserSendAt: null }));
+      const handle = createSessionHandoffHandler({
+        create: createRemoteSessionOpener(deps), supportsAntigravityCreate: true, send, validate: async () => true,
+      });
+      const res = await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+      });
+      expect(res).toMatchObject({ ok: true, wakeKind: 'created', agentKind: 'antigravity', model: 'gemini-4-neon', providerId: 'antigravity', fastMode: false });
+      expect(rows.get(id)).toMatchObject({ agentKind: 'antigravity', permissionMode: 'auto', fastMode: false });
+    }
+
+    {
+      const { id, deps, insert } = creationFixture();
+      deps.resolveExecution = createRemoteSessionExecutionResolver({
+        isSelfDeviceId: () => false,
+        resolveLocal,
+        readDefault: () => undefined,
+        readRemoteRouting,
+      });
+      const send = vi.fn();
+      const handle = createSessionHandoffHandler({
+        create: createRemoteSessionOpener(deps), supportsAntigravityCreate: true, send, validate: async () => true,
+      });
+      expect(await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'antigravity', model: 'gemini-4-neon', agentDeviceId: 'share:team-1' },
+      })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+      expect(await handle('source-device', {
+        ...request, sessionId: id, action: 'create',
+        create: { permissionMode: 'ask', agentKind: 'antigravity', model: 'gemini-4-neon', fast: true },
+      })).toMatchObject({ ok: false, errorCode: 'INVALID_ARGS' });
+      expect(insert).not.toHaveBeenCalled();
+    }
   });
 
   it('supports two-phase async worktree creation, preflight rejection, fast-path rollback, and capability advertisement', async () => {
