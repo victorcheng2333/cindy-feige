@@ -29,11 +29,11 @@ async function withTaskFile<T>(
   if (roots && !roots.some((root) => isPathWithin(root, real))) throw new Error('task-media: outside task');
   const handle = await fs.open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const stat = await handle.stat();
+    const stat = await handle.stat({ bigint: true });
     if (!stat.isFile()) throw new Error('task-media: not a file');
-    const named = await fs.stat(await fs.realpath(source));
+    const named = await fs.stat(await fs.realpath(source), { bigint: true });
     if (named.ino !== stat.ino || named.dev !== stat.dev) throw new Error('task-media: changed source');
-    return await use(handle, stat.size);
+    return await use(handle, Number(stat.size));
   } finally {
     await handle.close();
   }

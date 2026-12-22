@@ -894,7 +894,7 @@ describe('turnRunner: connection handed to a companion bot', () => {
     h.emit({ type: 'text', data: { text: 'answer', isFinal: true } } as AgentEvent);
     h.emit({ type: 'done', data: {} } as AgentEvent);
     await vi.waitFor(() => expect(commitFinal).toHaveBeenCalledOnce());
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await new Promise(resolve => setImmediate(resolve));
     if (expected) expect(companion.onReplyDelivered).toHaveBeenCalledExactlyOnceWith(id);
     else expect(companion.onReplyDelivered).not.toHaveBeenCalled();
   });

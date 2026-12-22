@@ -387,7 +387,7 @@ it("reads providers and agy in parallel, reuses healthy peer links, and reopens 
     }
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setImmediate(resolve));
     inFlight -= 1;
     if (request.channel === "maker:usage:claude-subscription") {
       return { ok: true, result: { providerId: "anthropic", fiveHour: { utilization: 10 } } };

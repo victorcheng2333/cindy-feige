@@ -331,6 +331,7 @@ export const HOST_DISPATCH_PORTS_WHILE_HELD = Object.freeze({
   readAgyAccountUsage: 'unbound',
   readAgyTaskUsage: 'unbound',
   agySourceIdentity: 'unbound',
+  agySourcePlan: 'unbound',
   registerJPushPeer: 'unbound',
   sshAccessTarget: 'refused-at-entry',
   sshTunnel: 'refused-at-entry',

@@ -185,7 +185,7 @@ import { isPluginGroupProviderId } from '../../shared/pluginGroupIdentity.js';
 import { createSubscriptionFastPolicy } from './subscription-fast-policy.js';
 import { getProviderGroupGuestSwitch } from '../provider-group/guestSwitch.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
-import { onHarnessPreferencesChanged, selectableHarnesses } from './harness-preferences-store.js';
+import { onHarnessPreferencesChanged, selectableHarnesses, setRegisteredHarnessSource } from './harness-preferences-store.js';
 import { notifyLocalProvidersChanged } from '../provider-sync/localProviderChanges.js';
 import {
   captureRemoteControlTargetAccess,
@@ -2863,6 +2863,8 @@ export async function requestCodexApiModelBackfill(): Promise<void> {
 export function resetCodexApiModelBackfillState(): void {
   _codexApiModelBackfill?.reset();
 }
+
+setRegisteredHarnessSource(() => _maker?.listAvailableAgents() ?? []);
 
 export function getMakerIfReady(): Maker | null {
   return _maker;

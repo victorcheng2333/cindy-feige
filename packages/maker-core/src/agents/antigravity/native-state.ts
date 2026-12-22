@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ACP_ACCOUNT_VERIFICATION_REQUIRED_MESSAGE } from '@cindy/maker-shared/error-redaction';
 import type { AcpStopReason } from '../agy-acp/protocol.js';
 import type { AcpTurnOutcome } from '../agy-acp/translator.js';
+import { readPathIdentity } from './file-identity.js';
 
 export const AGY_INVALID_THINKING_SIGNATURE_REASON = 'agy-invalid-thinking-signature';
 
@@ -359,10 +360,12 @@ export async function watchAntigravityPromptOutcome(options: {
     : undefined;
 
   let startIndex = -1;
-  let initialIdentity: { dev: number; ino: number } | undefined;
+  let initialIdentity: string | undefined;
   if (initialDb) {
-    initialIdentity = { dev: initialDb.info.dev, ino: initialDb.info.ino };
-    const idx = readDbWithTimeout(openSqlite, initialDb.path, readLastStepIndex);
+    initialIdentity = await readPathIdentity(initialDb.path);
+    const idx = initialIdentity === undefined
+      ? undefined
+      : readDbWithTimeout(openSqlite, initialDb.path, readLastStepIndex);
     if (idx === undefined) {
       return async (stopReason, context) => refusalFallback(stopReason, context);
     }
@@ -389,8 +392,7 @@ export async function watchAntigravityPromptOutcome(options: {
       )
       : undefined;
     const sameFile = !!afterDb && (
-      !initialIdentity ||
-      (afterDb.info.dev === initialIdentity.dev && afterDb.info.ino === initialIdentity.ino)
+      !initialIdentity || await readPathIdentity(afterDb.path) === initialIdentity
     );
     const step = sameFile
       ? readDbWithTimeout(openSqlite, afterDb.path, db => readLastStepAfter(db, startIndex))

@@ -237,8 +237,11 @@ export function registerMcpAppsIpc(
     log: (message, fields) => answerLog.debug(message, fields),
   });
   let resolveAgentPluginTool: typeof import('../mcp-integrations/ghost.desktop.js').resolveAgentPluginTool | undefined;
-  setPluginTaskCallRunner(async (caller, sessionId, call) => {
+  const loadAnswerTool = async () => {
     resolveAgentPluginTool ??= (await import('../mcp-integrations/ghost.desktop.js')).resolveAgentPluginTool;
+  };
+  setPluginTaskCallRunner(async (caller, sessionId, call) => {
+    await loadAnswerTool();
     return answerCalls.call(caller, sessionId, call);
   });
   ipcMain.removeHandler(answerCalls.channel);
@@ -249,7 +252,7 @@ export function registerMcpAppsIpc(
     if (typeof sessionId !== 'string') throwIpcError('INVALID_PARAMS', 'ANSWER_CALL_INVALID_REQUEST');
     const caller = remote ? `device:${remote.controllerDeviceId}` : `renderer:${event.sender.id}`;
     try {
-      resolveAgentPluginTool ??= (await import('../mcp-integrations/ghost.desktop.js')).resolveAgentPluginTool;
+      await loadAnswerTool();
       return await answerCalls.call(caller, sessionId, raw);
     } catch (error) {
       const message = error instanceof Error ? (extractIpcError(new Error(error.message))?.message ?? error.message) : '';

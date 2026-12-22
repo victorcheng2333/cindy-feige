@@ -300,7 +300,7 @@ describe('session Agent switch UI wiring', () => {
       source.indexOf('const writeSessionAgentSwitchIntent = useCallback'),
       source.indexOf('const togglePlanMode = useCallback'),
     );
-    expect(writeIntent).toContain('if (result.sameEngineSuperseded === true)');
+    expect(writeIntent).toContain('if (isAgentSwitchSuperseded(result))');
     expect(writeIntent).toContain("if (result.deferred !== true && typeof result.sameEngineRevision === 'number')");
     expect(writeIntent).toContain('const setModelResult = await maker.setModel(');
     expect(writeIntent).toContain('result.sameEngineRevision,');

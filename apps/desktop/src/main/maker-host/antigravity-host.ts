@@ -58,6 +58,7 @@ import { readUserPrompt } from './user-prompt-settings-store.js';
 import { isBinaryVersionNotOlder, normalizeBinaryVersion, parseBinaryVersionOutput } from '../agent-binaries/binary-version-probe.js';
 import type { AntigravityCliState } from '../../shared/antigravityCli.js';
 import { createOutboundTransport } from './outbound-fetch.js';
+import { resolveDesktopOutboundProxy } from './outbound-proxy-resolver.js';
 import { createMakerLogger } from './logger-adapter.js';
 import * as activeCatalog from './active-catalog.js';
 import { parseAntigravityQuota, sanitizeAntigravityQuotaSnapshot, supportsAntigravityQuota, type AntigravityQuotaSnapshot } from './antigravity-quota.js';
@@ -174,7 +175,7 @@ function binaryPath(): string | undefined {
   ];
   for (const candidate of candidates) {
     try {
-      if (!path.isAbsolute(candidate) || !statSync(candidate).isFile()) continue;
+      if (!path.isAbsolute(candidate) || !statSync(candidate, { bigint: true }).isFile()) continue;
       accessSync(candidate, constants.X_OK);
       return candidate;
     } catch { }
@@ -487,7 +488,6 @@ async function resolveAntigravityOutboundProxy(url: string): Promise<string | nu
     const envProxy = process.env.CINDY_AGY_PROXY?.trim();
     if (envProxy) return envProxy;
   }
-  const { resolveDesktopOutboundProxy } = await import('./outbound-proxy-resolver.js');
   return resolveDesktopOutboundProxy(url);
 }
 
@@ -531,9 +531,7 @@ let cliLatestCache: { latestVersion: string | null; checkedAt: number | null; ch
 let cliLatestCheck: Promise<void> | undefined;
 let cliVersionCache: {
   bin: string;
-  mtimeMs: number;
-  size: number;
-  ino: number;
+  statKey: string;
   version: string;
 } | undefined;
 
@@ -586,21 +584,8 @@ async function checkLatestAntigravityCliVersion(fetchImpl?: typeof globalThis.fe
 
 export async function readAntigravityCliVersion(bin = executable ?? binaryPath()): Promise<string | null> {
   if (!bin) return null;
-  const fileStat = await stat(bin).catch(() => null);
-  const statKey = fileStat
-    && Number.isFinite(fileStat.mtimeMs)
-    && Number.isFinite(fileStat.size)
-    && Number.isFinite(fileStat.ino)
-    ? { mtimeMs: fileStat.mtimeMs, size: fileStat.size, ino: fileStat.ino }
-    : null;
-  if (
-    statKey
-    && cliVersionCache
-    && cliVersionCache.bin === bin
-    && cliVersionCache.mtimeMs === statKey.mtimeMs
-    && cliVersionCache.size === statKey.size
-    && cliVersionCache.ino === statKey.ino
-  ) {
+  const statKey = await computeBinaryStatKey(bin);
+  if (cliVersionCache && cliVersionCache.bin === bin && cliVersionCache.statKey === statKey) {
     return cliVersionCache.version;
   }
   try {
@@ -609,8 +594,8 @@ export async function readAntigravityCliVersion(bin = executable ?? binaryPath()
       timeout: 5_000, maxBuffer: 4096,
     });
     const version = parseBinaryVersionOutput(stdout, stderr);
-    if (version && statKey) {
-      cliVersionCache = { bin, ...statKey, version };
+    if (version && statKey !== 'missing') {
+      cliVersionCache = { bin, statKey, version };
     }
     return version;
   } catch {

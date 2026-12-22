@@ -25,6 +25,7 @@ import { callEvaluate, readEvaluationImageFile } from '../cindy-evaluate/runtime
 import { setPluginEnabled } from './pluginEnableService.js';
 import { relocateCompanionPayloadPlugins, warmRuntimePluginSettings } from '../maker-host/runtime-plugin-settings.js';
 import { getCachedPluginHarnessModels } from '../maker-host/pluginEngineModelCache.js';
+import { selectableHarnesses } from '../maker-host/harness-preferences-store.js';
 import type { AgentDeps } from '@cindy/maker-core';
 import { createGhostExecutionPipe as createSlotExecutionPipe } from './executionPipe.js';
 import { GhostChangeChecksSlot } from './changeChecksSlot.js';
@@ -9993,7 +9994,6 @@ export function registerGhostIpc(
       providers: () => getDesktopProviderService({ allowSideEffects: false }).listProviders({ allowSideEffects: false, snapshotOnly: true }),
       agents: async () => {
         const { getMakerIfReady } = await import('../maker-host/index.js');
-        const { selectableHarnesses } = await import('../maker-host/harness-preferences-store.js');
         return selectableHarnesses(getMakerIfReady()?.listAvailableAgents() ?? []);
       },
       pluginEngines: getPluginModelPickerPluginEngines,
@@ -10219,7 +10219,6 @@ export function registerGhostIpc(
     await waitForModelVisibilityMirror();
     if (owner !== activeOwnerScopeKey() || !findGhostForInstanceId(instanceId)?.enabled) return { ok: false, errorCode: 'NOT_AVAILABLE', message: 'Plugin unavailable' };
     const { getMakerIfReady } = await import('../maker-host/index.js');
-    const { selectableHarnesses } = await import('../maker-host/harness-preferences-store.js');
     const maker = getMakerIfReady();
     if (owner !== activeOwnerScopeKey() || !findGhostForInstanceId(instanceId)?.enabled || !maker) {
       return { ok: false, errorCode: 'NOT_AVAILABLE', message: 'Model runtimes unavailable' };

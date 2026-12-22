@@ -45,6 +45,16 @@ const store = createOverrideSettingsFile<HarnessPreferences>({
 
 const listeners = new Set<() => void>();
 
+let registeredHarnessSource: () => readonly string[] = () => [];
+
+export function setRegisteredHarnessSource(source: () => readonly string[]): void {
+  registeredHarnessSource = source;
+}
+
+export function listRegisteredHarnesses(): readonly string[] {
+  return registeredHarnessSource();
+}
+
 export function readDisabledHarnesses(): ReadonlySet<string> {
   try {
     store.invalidateIfChanged();

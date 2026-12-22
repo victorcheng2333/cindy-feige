@@ -91,7 +91,7 @@ import {
   writeAccountBindings,
   replaceTaskAccountBinding,
 } from './store.js';
-import { legacyCodexAccountCanRun, subscriptionRouteAllowsModel } from './legacyAccountAccess.js';
+import { legacyCodexAccountCanRun, setLegacyCodexAccountPaused, subscriptionRouteAllowsModel } from './legacyAccountAccess.js';
 import { apiKeyEngineModel } from './apiKeyModel.js';
 import {
   accountOwnProvider,
@@ -4621,7 +4621,6 @@ export async function runSubscriptionAccountCommand(
         return connection ? [connection] : [];
       }));
       if (imported.size) {
-        const { setLegacyCodexAccountPaused } = await import('./legacyAccountAccess.js');
         assertOwner(state);
         for (const connection of imported) {
           const members = providerAccounts(provider, readPool(provider)?.accounts ?? [], connection);

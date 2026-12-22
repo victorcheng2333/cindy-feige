@@ -11,6 +11,7 @@ import {
   resolveAntigravityDataSubdir,
   resolveAntigravityManagedPath,
 } from './native-state.js';
+import { readHandleIdentity } from './file-identity.js';
 
 const MAX_SUBAGENT_RECORDS = 64;
 const MAX_MESSAGE_FILES = 256;
@@ -106,8 +107,7 @@ interface TranscriptStatsAccumulator {
 }
 
 interface CachedTranscriptScan {
-  dev: number;
-  ino: number;
+  identity: string;
   byteOffset: number;
   stats: TranscriptStatsAccumulator;
 }
@@ -408,9 +408,9 @@ async function scanChildTranscriptStats(
     const readableSize = Math.min(stat.size, MAX_TRANSCRIPT_BYTES);
     const cacheKey = `${subdir}:${childId}`;
     const cached = cache?.get(cacheKey);
+    const identity = await readHandleIdentity(handle);
     const sameFile = cached !== undefined
-      && cached.dev === stat.dev
-      && cached.ino === stat.ino
+      && cached.identity === identity
       && cached.byteOffset <= readableSize;
 
     const stats: TranscriptStatsAccumulator = sameFile ? { ...cached.stats } : emptyTranscriptStats();
@@ -445,8 +445,7 @@ async function scanChildTranscriptStats(
         if (trailing) absorbTranscriptRecordIntoStats(trailing, finalStats);
       }
       cache?.set(cacheKey, {
-        dev: stat.dev,
-        ino: stat.ino,
+        identity,
         byteOffset: consumedBytes,
         stats,
       });

@@ -19838,31 +19838,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const window = getDeepLinkMainWindow();
       const plugin = getInstalledGhostName(pluginId) ?? pluginId;
       const fill = (key: string, values: Record<string, string>) => fillMessage(t(key), values);
-      const abort = new AbortController();
-      const timer = setTimeout(() => abort.abort(), RELAY_ANSWER_TIMEOUT_MS - 15_000);
-      const options = {
-        type: 'question' as const,
+      app.focus({ steal: true });
+      return confirmInWindow(window, {
         title: t('pluginCompanionAnswer.title'),
         message: detail.kind === 'plan'
           ? fill('pluginCompanionAnswer.planMessage', { companion: BRAND_NAME })
           : fill(`pluginCompanionAnswer.permissionMessage.${detail.action}`, { companion: BRAND_NAME, tool: detail.subject ?? detail.tool }),
         detail: `${detail.kind === 'plan' ? detail.plan : detail.preview}\n\n${fill('pluginCompanionAnswer.taskSource', { plugin, task })}`,
-        buttons: [t('pluginCompanionAnswer.allow'), t('pluginCompanionAnswer.cancel')], defaultId: 1, cancelId: 1,
-        signal: abort.signal,
-      };
-      try {
-        if (window && !window.isDestroyed()) {
-          if (window.isMinimized()) window.restore();
-          window.show();
-          window.focus();
-        }
-        app.focus({ steal: true });
-        const result = window && !window.isDestroyed() && window.isVisible()
-          ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
-        return !abort.signal.aborted && result.response === 0;
-      } finally {
-        clearTimeout(timer);
-      }
+        confirmText: t('pluginCompanionAnswer.allow'),
+        cancelText: t('pluginCompanionAnswer.cancel'),
+        bringToFront: true,
+        timeoutMs: RELAY_ANSWER_TIMEOUT_MS - 15_000,
+      });
     },
   });
   const handlePluginTask = async (pluginId: string, request: PluginTaskRequest, explicitWriteAccess = false, assertCallerCurrent: RecoveryGuard = () => {}): Promise<unknown> => {

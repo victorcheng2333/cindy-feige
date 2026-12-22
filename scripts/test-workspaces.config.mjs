@@ -73,6 +73,7 @@ const desktopE2eInclude = [
   'src/main/remote-agent/__tests__/startupProbe.e2e.test.ts',
 ];
 const mobileGuardInclude = [
+  'src/__tests__/composerHoldToTalkNativeContract.test.ts',
   'src/__tests__/platformFileResolution.test.ts',
   'src/__tests__/mobileNativeBoundaryContracts.test.ts',
   'src/__tests__/messageNativeLifecycleContracts.test.ts',

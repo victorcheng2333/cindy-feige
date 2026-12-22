@@ -460,7 +460,6 @@ export type RemoteDesktopRequest =
       handoff?: string;
       screen?: { plugin: string; id: string; pluginIdentity?: string };
       viewedBy?: string[];
-      /** Tokens of the requesting Mac's addresses, used to match an existing native connection. */
       nativeViewerAddresses?: string[];
     }
   | {

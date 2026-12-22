@@ -23,10 +23,10 @@ function config(): JPushCredentials | null {
     }
     const fd = fs.openSync(absolute, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     let value;
-    let identity: fs.Stats;
+    let identity: fs.BigIntStats;
     try {
-      identity = fs.fstatSync(fd);
-      if (!identity.isFile() || identity.size > 4096) throw new Error('JPUSH_CONFIG_FILE_INVALID');
+      identity = fs.fstatSync(fd, { bigint: true });
+      if (!identity.isFile() || identity.size > 4096n) throw new Error('JPUSH_CONFIG_FILE_INVALID');
       value = JSON.parse(fs.readFileSync(fd, 'utf8'));
     } finally { fs.closeSync(fd); }
     if (value.ownerId !== undefined && value.ownerId !== getActiveAppSession().dataOwnerId) throw new Error('JPUSH_CONFIG_OWNER_MISMATCH');
@@ -35,7 +35,7 @@ function config(): JPushCredentials | null {
     imported = true;
     delete process.env.CINDY_JPUSH_CONFIG_FILE;
     if (value.deleteAfterImport === true && /^cindy-jpush-import-[a-f0-9]+\.json$/.test(path.basename(absolute))) {
-      const present = fs.lstatSync(absolute);
+      const present = fs.lstatSync(absolute, { bigint: true });
       if (present.ino === identity.ino && present.dev === identity.dev) fs.unlinkSync(absolute);
     }
   }
