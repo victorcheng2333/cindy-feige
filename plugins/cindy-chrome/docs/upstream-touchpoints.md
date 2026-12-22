@@ -27,7 +27,8 @@
 | `apps/desktop/src/main/localDb/chromeChatSessions.ts` | 认出侧边栏对话的任务（Chrome 插件建的插件任务），给任务列表带上 `chromeChat` |
 | `apps/desktop/src/renderer/features/cc-agent/lib/chromeSidebarGroup.ts` | 侧边栏「Chrome」分组：把没选项目的侧边栏对话从【对话】里分出来，以及分组开关的读写 |
 | `apps/mobile/src/session/chromeHomeGroup.ts` | 手机首页的「Chrome」分组：按电脑发来的 `chromeChat` 把没选项目的侧边栏对话从对话里分出来，并把 IM 分组行改成 `chrome` 分组行 |
-| `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」带给插件读取的应用信息 |
+| `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」与「任务运行时默认行为（排队/插话）」带给插件读取的应用信息 |
+| `apps/desktop/src/main/maker-ipc/sessionRuntimeUsageSummary.ts` | 为 `get_session_runtime` 读取单任务的累计用量、费用、实时/持久化上下文占用与总提问轮数（复用 `pluginTaskCore.ts` 汇总函数） |
 | `apps/desktop/src/renderer/components/chat/selectionQuoteText.ts` | 选中文字引用的取位与取字：按钮放在松手处、上下自适应和夹取，按段落/列表/表格整理选中的文字，4000 字加省略号。从上游 `SelectionQuoteButton.tsx` 原样搬出，App 和侧边栏共用（`scripts/vendor-quotes.ts` 打进扩展的 `vendor/chat-quotes.js`） |
 | `apps/desktop/src/shared/pluginMessageQuotes.ts` | 插件任务消息里的引用：插件按 App 的 `chatQuotes` 格式写引用并去掉混进来的引用标记；桌面端只在消息确实是「开头若干条引用 + 正文」的规范形式时才保留 `quotesEncoded`。同一份代码打进扩展的 `vendor/chat-quotes.js` |
 | `apps/desktop/src/main/maker-ipc/pluginTaskTitleCore.ts` | 将网页主题和提问放在长引用之前。 |
@@ -104,7 +105,7 @@
 | `session/sessionRemovalNavigation.ts` | 删除任务后找下一条时，`chrome` 分组按全部展开计算 |
 | `i18n/locales/*/devices.json` | `list.a11y.chrome`、`list.menu.groupHint.chrome`、`list.menu.groupChrome`、`list.menu.chromeFolder` |
 | `mcp-apps/ipc.ts` | `setPluginTaskCallRunner`：把回答按钮的执行器交给插件任务 |
-| `cindy-brain/index.ts`、`shared/ghost.ts` | 插件读到的应用信息经 `withUserBubble` 带上 `userBubble`，启动时 `watchUserBubble` |
+| `cindy-brain/index.ts`、`shared/ghost.ts` | 插件读到的应用信息经 `withUserBubble` 带上 `userBubble` 与 `followUpBehavior`，启动时 `watchUserBubble` |
 | `maker-ipc/pluginWriteAccessGate.ts` | 拒绝时带上 `reason`（`declined` / `pending` / `failed`）和 `remembered` |
 | `maker-ipc/pluginCompanionHost.ts` | 会长期生效的允许，不放在侧边栏里直接确认 |
 | `localDb/sessionListProjection.sql.ts` | `SESSION_LIST_IM_CHANNEL_SQL` 里带 `imProject` 的插件任务算 IM 时，排除 `plugin_id` 以 `__my-browser` 结尾的（侧边栏的项目对话不是 IM 任务）；两个测试的模拟表加了 `plugin_id` 列 |
@@ -116,7 +117,8 @@
 | `maker-ipc/pluginTaskService.ts` | `prewarm`：在任务队列里只做归属、状态和空闲检查，出队列后才调用 `deps.prewarm`（不能在队列里等发送锁，否则会和 `setTeamPlan` 互锁） |
 | `maker-ipc/register.ts` | 插件任务依赖 `prewarm` 接到 `prewarmPluginTaskSession`；从数据库行构建创建参数后交给 `agentPrewarmer.request` |
 | `maker-ipc/agentPrewarm.ts`、`localDb/ipc/createUserSession.ts`、`renderer/features/cc-agent/provisionalDraftTask.ts` | 跨电脑预热的判断改为从 `shared/agentDevicePrewarm.js` 导入 `isAgentDevicePrewarmEligible` |
-| `maker-ipc/pluginTaskCore.ts` | 现有任务用量返回同任务的上下文计数与容量。优先使用成对的实时快照，其次是保存的快照。模型切换中不提供旧占比。底栏用 `recordedCosts` 读取已记录的费用，旧接口的美元估值保持原口径。 |
+| `maker-ipc/pluginTaskCore.ts` | 现有任务用量返回同任务的上下文计数与容量。优先使用成对的实时快照，其次是保存的快照。模型切换中不提供旧占比。底栏用 `recordedCosts` 读取已记录的费用，旧接口的美元估值保持原口径。导出 `readPluginSessionDailyTokens`、`readPluginSessionMessageRows`、`recordedSessionCosts` 供 `sessionRuntimeUsageSummary.ts` 复用。 |
+| `maker-ipc/sessionControlService.ts`、`maker-ipc/register.ts`、`packages/lizi-mcps/src/xdt-helper/session_control.ts` | `get_session_runtime` 透出可选 `usage` 摘要（累计 Token、费用、上下文占用/窗口、总提问轮数），非活跃任务回退读数据库里的 `contextTokens`。 |
 | `shared/sessionUsageMoney.ts`、`main/usage/sessionEstimatedValue.ts` | 侧栏与 App 共用费用汇总和订阅估值逻辑。复用当前任务已有的消息查询，插件只收到分币种金额和估算标记。 |
 | `renderer/lib/statusBarCards.ts`、`renderer/lib/compactQuotaCountdown.ts` | Chrome 通过 `scripts/vendor-stream.ts` 复用底栏的悬停时序和额度倒计时。 |
 | `renderer/components/chat/autoFollowIntent.ts` | 侧栏引用桌面端的滚动方向判断、底部阈值和恢复跟随逻辑。上游修改后复测轻滚、内嵌滚动、长提问收起和新回复提示。 |

@@ -207,6 +207,7 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
         if(!appHistory||!req.view?.startsWith('page-chat:'))throw Error('UPDATE_CINDY');
         await active();
         return appHistory.send({taskId:ctx.appTask,requestId,question:req.instruction,
+          alternateDelivery:ctx.alternateDelivery===true,
           context:appQuestionContext({page:withPage?{...req.source,text:pageText}:null,quotes,kinds,tabs:ctx.tabs,tabMark:ctx.tabMark,cut:ctx.cut===true}),
           images:pictures.map((image,i)=>({image,name:names[i]}))});
       }
@@ -281,7 +282,8 @@ Return JSON {"turns":[{"id":0,"captions":[{"text":"edited source-language prose"
         return {ok:true,...await appHistory.configure({taskId:asked.task,route,permission:typeof asked.full==='boolean'?asked.full?'bypassPermissions':'auto':null})};
       }
       if(req.text==='app-archive')return {ok:true,...await appHistory.archive({taskId:asked.task})};
-      return {ok:true,...await appHistory.sync({taskId:asked.task,cursor:typeof asked.cursor==='string'?asked.cursor:null})};
+      return {ok:true,...await appHistory.sync({taskId:asked.task,cursor:typeof asked.cursor==='string'?asked.cursor:null,
+        status:asked.status===true,quota:asked.quota===true})};
     }
     // An answer from the side panel to what the chat's run waits for (a confirmation or a question).
     if(req.op==='answer'&&typeof req.view==='string'&&req.view.startsWith('page-chat:')){

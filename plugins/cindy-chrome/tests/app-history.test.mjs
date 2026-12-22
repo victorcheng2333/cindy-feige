@@ -11,7 +11,7 @@ const payload=value=>({content:[{type:'text',text:JSON.stringify({ok:true,...val
 const refusal=errorCode=>({isError:true,content:[{type:'text',text:JSON.stringify({ok:false,errorCode})}]});
 const uuid=()=>crypto.randomUUID();
 
-function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={},runtime=null,harnesses=['claude-code','codex','pi','acp']}={}){
+function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={},runtime=null,harnesses=['claude-code','codex','pi','acp'],contextWindow=null,queue=[],followUpBehavior=null,accountUsage=null,sendDelivery=null}={}){
   const calls=[],sent=[];
   return {calls,sent,history:createAppHistory({
     call:async(server,tool,args)=>{
@@ -22,12 +22,14 @@ function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finishe
         return payload({sessions:rows.slice(from,from+size),hasMore:from+size<rows.length,nextCursor:String(from+size)});
       }
       if(tool==='search_chat_history')return payload({hits:hits.map(sessionId=>({sessionId}))});
-      if(tool==='get_task_digest')return payload({session_id:args.session_id,title:'Release plan',phase});
+      if(tool==='get_task_digest')return payload({session_id:args.session_id,title:'Release plan',phase,queued_count:queue.length});
       if(tool==='get_chat_history'){
         const rows=messages.filter(m=>!args.from||Date.parse(m.createdAt)>=Date.parse(args.from));
         return payload({messages:args.order==='desc'?rows.toReversed():rows,hasMore:false,nextCursor:null});
       }
       if(tool==='get_session_runtime')return runtime?payload(structuredClone(runtime)):refusal('PERMISSION_DENIED');
+      if(tool==='get_session_context_window')return contextWindow?payload(contextWindow):refusal('NOT_FOUND');
+      if(tool==='list_session_queue')return payload({session_id:args.session_id,queued_count:queue.length,queue});
       if(tool==='set_session_runtime'){
         // A Cindy without Agy support refuses to name it and to move a task away from it.
         if(args.harness&&(!harnesses.includes(args.harness)||runtime.effective.harness==='antigravity'&&!harnesses.includes('antigravity')))return refusal('INVALID_ARGS');
@@ -40,8 +42,10 @@ function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finishe
       }
       throw Error('unexpected '+tool);
     },
-    targets:{list:async()=>({targets:open.map(id=>({kind:'task',id,label:'Label '+id}))}),send:async m=>{sent.push(m);if(failing.send)throw Object.assign(Error('no'),{code:failing.send});return {accepted:true};}},
+    targets:{list:async()=>({targets:open.map(id=>({kind:'task',id,label:'Label '+id}))}),send:async m=>{sent.push(m);if(failing.send)throw Object.assign(Error('no'),{code:failing.send});return {accepted:true,delivery:sendDelivery||m.delivery||'queue'};}},
     archive:async m=>{sent.push(m);},
+    accountUsage,
+    followUpBehavior,
   })};
 }
 const sessions=[
@@ -310,4 +314,79 @@ test('an app task follows its tab to another site, so a related page can be adde
   Object.assign(p.page,{url:'https://other.example/read',title:'Related'});
   receive({type:'watch',tab:p.page});await settle();
   assert.deepEqual([lastChat(p.posts).id,lastChat(p.posts).url],[id,p.page.url]);
+});
+
+test('app sync returns session usage, context window fallback, quota, and queued messages even while busy',async()=>{
+  const fullUsage={scope:'session-total',tokens:1250000,costUSD:3.5,costBasis:'actual',approximate:false,contextTokens:86142,contextWindow:1048576,userTurns:24,
+    recordedCosts:{actual:[{amount:3.5,currency:'USD',approximate:false}],estimated:[],total:{amount:3.5,currency:'USD',approximate:false}}};
+  const quota={status:'available',updatedAt:Date.now(),balance:null,windows:[{remainingPercent:80,windowMinutes:300,resetsAt:Date.now()+3600000,scoped:false}]};
+  const {history}=host({messages,phase:'running',runtime:{...agy(),usage:fullUsage},accountUsage:async()=>quota,
+    queue:[{queued_message_id:'m1',position:1,content_summary:'Follow up [Plugin context] page',consuming:false}]});
+  const synced=await history.sync({taskId:'a',status:true});
+  assert.deepEqual(synced.usage,fullUsage);
+  assert.deepEqual(synced.quota,quota);
+  assert.deepEqual(synced.queued,[{id:'m1',position:1,text:'Follow up',consuming:false}]);
+
+  const legacy=host({messages,phase:'running',runtime:{...agy(),context_tokens:86142},contextWindow:{current_window:1048576}});
+  const fallback=await legacy.history.sync({taskId:'a',status:true});
+  assert.deepEqual([fallback.usage.contextTokens,fallback.usage.contextWindow],[86142,1048576]);
+});
+
+test('app send honors Cindy steer preference and reports queued position when falling back to queue',async()=>{
+  const steered=host({followUpBehavior:async()=>'steer',sendDelivery:'steer'});
+  const r1=await steered.history.send({taskId:'a',requestId:uuid(),question:'Adjust chart'});
+  assert.equal(steered.sent[0].delivery,'steer');
+  assert.deepEqual([r1.delivery,r1.requestedDelivery,r1.queued],['steer','steer',undefined]);
+
+  const fellBack=host({followUpBehavior:async()=>'steer',sendDelivery:'queue',
+    queue:[{queued_message_id:'q1',position:2,content_summary:'Adjust chart [Plugin context] page',consuming:false}]});
+  const r2=await fellBack.history.send({taskId:'a',requestId:uuid(),question:'Adjust chart'});
+  assert.equal(fellBack.sent[0].delivery,'steer');
+  assert.deepEqual([r2.delivery,r2.requestedDelivery,r2.queued,r2.queuePosition],['queue','steer',true,2]);
+
+  const altQueued=host({followUpBehavior:async()=>'steer',sendDelivery:'queue',
+    queue:[{queued_message_id:'q2',position:1,content_summary:'Queue this',consuming:false}]});
+  const r3=await altQueued.history.send({taskId:'a',requestId:uuid(),question:'Queue this',alternateDelivery:true});
+  assert.equal(altQueued.sent[0].delivery,'queue');
+  assert.deepEqual([r3.delivery,r3.requestedDelivery,r3.queued,r3.queuePosition],['queue','queue',true,1]);
+});
+
+test('side panel updates app task usage while busy and reconciles steered/queued states',async()=>{
+  const liveUsage={scope:'session-total',tokens:500000,costUSD:1.2,costBasis:'actual',approximate:false,contextTokens:86142,contextWindow:1048576,userTurns:19};
+  let queued=[{id:'q0',position:1,text:'From desktop',consuming:false}];
+  let syncCalls=0;
+  const p=panel(m=>{
+    if(m.request.text==='app-sync'){
+      syncCalls++;
+      return {ok:true,turns:[{id:'t1',question:'Start',answer:'Working',running:true,at:Date.now()-5000}],cursor:'1',busy:true,usage:liveUsage,queued};
+    }
+    if(m.request.op==='conversation'){
+      queued=[...queued,{id:'q1',position:2,text:'Follow up',consuming:false}];
+      return {ok:true,accepted:true,task:'task-a',delivery:'queue',requestedDelivery:'steer',queued:true,queuePosition:2};
+    }
+    throw Error('unexpected '+m.request.text);
+  });
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'Report',tab:p.page});await settle();
+  let chat=lastChat(p.posts);
+  assert.equal(syncCalls>=1,true);
+  assert.deepEqual([chat.usage.tokens,chat.usage.contextTokens,chat.usage.contextWindow,chat.usage.userTurns],[500000,86142,1048576,19]);
+  assert.deepEqual(chat.appQueue,[{id:'q0',position:1,text:'From desktop',consuming:false}]);
+  receive({type:'ask',chatId:chat.id,question:'Follow up'});await settle();
+  chat=lastChat(p.posts);
+  const sentMsg=chat.messages.at(-1);
+  assert.deepEqual([sentMsg.appSent,sentMsg.appQueued,sentMsg.appQueuePos,sentMsg.appSteerFallback],[true,true,2,true]);
+  assert.deepEqual(chat.appQueue,[{id:'q0',position:1,text:'From desktop',consuming:false}]);
+});
+
+test('transient background disconnect on a loaded app task does not leave a red error notice',async()=>{
+  let fail=false;
+  const p=panel(()=>fail?{ok:false,error:'NATIVE_HOST_UNAVAILABLE'}:{ok:true,turns:[{id:'t1',question:'Start',answer:'Done',at:1000}],cursor:'1',busy:false});
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'Report',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  assert.equal(lastChat(p.posts).notice,null);
+  fail=true;
+  receive({type:'sync',chatId:id});await settle();
+  assert.equal(lastChat(p.posts).notice,null);
 });

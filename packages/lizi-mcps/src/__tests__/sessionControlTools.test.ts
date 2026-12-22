@@ -861,4 +861,57 @@ describe('cindy_helper session control tools', () => {
       },
     });
   });
+
+  it('forwards optional session usage summary on get_session_runtime', async () => {
+    const { deps, registry } = setup();
+    vi.mocked(deps.getSessionRuntime).mockResolvedValueOnce({
+      ok: true,
+      runtime: {
+        phase: 'running',
+        source: 'live',
+        attention: false,
+        workflow: null,
+        turnGeneration: 2,
+        startedAtMs: 1_000,
+        lastActivityAtMs: 2_000,
+        currentActionSummary: null,
+        gracefulStopState: 'none',
+        contextTokens: 86_142,
+        usage: {
+          scope: 'session-total',
+          tokens: 1_234_567,
+          costUSD: 2.34,
+          recordedCosts: {
+            actual: [{ amount: 2.34, currency: 'USD', approximate: false }],
+            estimated: [],
+            total: { amount: 2.34, currency: 'USD', approximate: false },
+          },
+          approximate: false,
+          costBasis: 'actual',
+          contextTokens: 86_142,
+          contextWindow: 1_048_576,
+          userTurns: 18,
+        },
+        runtimeGeneration: 1,
+        effectiveProfile: {
+          agentKind: 'antigravity',
+          model: 'gemini-4-neon',
+          providerId: 'antigravity',
+          effort: 'high',
+          fastMode: false,
+        },
+      },
+    });
+    expect(parse(await registry.call('get_session_runtime', { session_id: 'target' }))).toMatchObject({
+      ok: true,
+      context_tokens: 86_142,
+      usage: {
+        scope: 'session-total',
+        tokens: 1_234_567,
+        contextTokens: 86_142,
+        contextWindow: 1_048_576,
+        userTurns: 18,
+      },
+    });
+  });
 });

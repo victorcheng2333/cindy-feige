@@ -24,7 +24,7 @@ function plainText(content){
 }
 const questionText=content=>plainText(content).split(/\n\n\[Plugin context\]\n/)[0].trim();
 
-export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.now}){
+export function createAppHistory({call,targets,archive,accountUsage=null,followUpBehavior=null,locale=()=>'en',now=Date.now}){
   async function read(tool,args){
     if(typeof call!=='function')fail('UPDATE_CINDY');
     let result;
@@ -91,12 +91,49 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
     const value=await read('get_session_runtime',{session_id:taskId});
     const profile=value.pending?.profile||value.effective||{},agentKind=HARNESS[profile.harness];
     const device=typeof profile.provider_device_id==='string'&&profile.provider_device_id!=='local'?profile.provider_device_id:'';
-    return {generation:value.generation,agentKind,
+    const usage=globalThis.CindyLearning?.chatUsage?.(value.usage)||null;
+    const contextTokens=Number.isSafeInteger(value.context_tokens)&&value.context_tokens>0?value.context_tokens:null;
+    const resolvedConfig=agentKind&&profile.model&&profile.provider_id
+      ?{agentKind,providerId:profile.provider_id,model:profile.model,...(device?{agentDeviceId:device}:{})}
+      :null;
+    return {generation:value.generation,agentKind,hasPendingModel:!!value.pending,usage,contextTokens,resolvedConfig,
       ...(agentKind&&profile.model&&profile.provider_id?{taskModel:{agentKind,providerId:device?'remote~'+device+'~'+profile.provider_id:profile.provider_id,
         model:profile.model,effort:profile.effort||'',fastMode:profile.fast===true||profile.fast==='ultrafast'?profile.fast:false}}:{}),
       ...(typeof value.permission_mode==='string'?{permission:value.permission_mode}:{})};
   }
   const shownRuntime=({taskModel,permission})=>({...(taskModel?{taskModel}:{}),...(permission?{permission}:{})});
+
+  async function usageOf(taskId,runtime,allowWindowLookup){
+    if(!runtime)return null;
+    let usage=runtime.usage||null;
+    if(!usage?.contextWindow&&!runtime.hasPendingModel&&allowWindowLookup){
+      const cw=await read('get_session_context_window',{session_id:taskId}).catch(()=>null);
+      const windowSize=Number.isSafeInteger(cw?.current_window)&&cw.current_window>0?cw.current_window:null;
+      if(windowSize){
+        const tokens=usage?.contextTokens||runtime.contextTokens||0;
+        usage=globalThis.CindyLearning?.chatUsage?.({
+          ...(usage||{scope:'session-total',tokens:null,costUSD:null,costBasis:'unknown',approximate:false}),
+          contextWindow:windowSize,
+          ...(tokens>0?{contextTokens:tokens}:{}),
+        })||usage;
+      }
+    }
+    return usage;
+  }
+
+const normalizeInline=text=>String(text||'').replace(/\s+/gu,' ').trim();
+const queueQuestionText=content=>normalizeInline(questionText(content)).split(/\s*\[Plugin context\](?:\s|$)/)[0].trim();
+
+  async function queueOf(taskId){
+    const value=await read('list_session_queue',{session_id:taskId}).catch(()=>null);
+    const list=Array.isArray(value?.queue)?value.queue:Array.isArray(value?.messages)?value.messages:[];
+    return list.slice(0,20).map((item,index)=>({
+      id:typeof item?.queued_message_id==='string'?item.queued_message_id.slice(0,100):String(index),
+      position:Number.isSafeInteger(item?.position)&&item.position>0?item.position:index+1,
+      text:queueQuestionText(item?.content_summary??item?.content??'').slice(0,400),
+      consuming:item?.consuming===true,
+    })).filter(item=>item.text);
+  }
 
   async function configure({taskId,route=null,permission=null}){
     if(!validTaskId(taskId)||!route&&!permission)fail('INVALID_INPUT');
@@ -126,11 +163,20 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
     return shownRuntime(await runtimeOf(taskId));
   }
 
-  async function sync({taskId,cursor=null}){
+  async function sync({taskId,cursor=null,status=false,quota:wantQuota=false}){
     if(!validTaskId(taskId))fail('INVALID_INPUT');
     const since=/^\d{10,16}$/.test(cursor||'')?Number(cursor):0;
-    const [digest,runtime]=await Promise.all([read('get_task_digest',{session_id:taskId}),runtimeOf(taskId).then(shownRuntime,()=>({}))]);
-    const rows=await rowsSince(taskId,since);
+    const [digest,runtime]=await Promise.all([read('get_task_digest',{session_id:taskId}),runtimeOf(taskId).catch(()=>null)]);
+    const busy=WORKING.has(digest.phase);
+    const hasQueued=busy||(Number.isSafeInteger(digest.queued_count)&&digest.queued_count>0);
+    const [rows,usage,quota,queued]=await Promise.all([
+      rowsSince(taskId,since),
+      usageOf(taskId,runtime,status||!since),
+      (status||wantQuota)&&typeof accountUsage==='function'
+        ?accountUsage({taskId,status:'active',resolvedConfig:runtime?.resolvedConfig||undefined}).catch(()=>null)
+        :null,
+      hasQueued?queueOf(taskId):[],
+    ]);
     const turns=[];
     let turn=null;
     for(const row of rows){
@@ -153,7 +199,7 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
         if(text){turn.answer=text.slice(0,TEXT_MAX);turn.answeredAt=createdAt;}
       }
     }
-    const busy=WORKING.has(digest.phase),latest=turns.at(-1);
+    const latest=turns.at(-1);
     const shown=turns.slice(-TURNS).map(({work,end,completed,...item})=>{
       const running=busy&&!completed&&item.id===latest?.id;
       if(!running)work.finish(false);
@@ -162,19 +208,36 @@ export function createAppHistory({call,targets,archive,locale=()=>'en',now=Date.
       return {...item,...(running?{running:true}:{}),...(running&&/^waiting-/.test(digest.phase)?{waiting:true}:{}),
         ...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
     });
-    return {...runtime,turns:shown,cursor:latest?.at?String(latest.at):since?String(since):null,busy,
+    return {...(runtime?shownRuntime(runtime):{}),turns:shown,cursor:latest?.at?String(latest.at):since?String(since):null,busy,
+      ...(usage?{usage}:{}),...(quota?{quota}:{}),...(queued.length?{queued}:{}),
       ...(typeof digest.title==='string'&&digest.title.trim()?{chatTitle:digest.title.trim().slice(0,200)}:{})};
   }
 
-  async function send({taskId,requestId,question,context='',images=[]}){
+  async function send({taskId,requestId,question,context='',images=[],alternateDelivery=false}){
     if(!validTaskId(taskId)||typeof requestId!=='string'||!/^[a-f0-9-]{36}$/.test(requestId)||!question?.trim())fail('INVALID_INPUT');
     if(typeof targets?.send!=='function')fail('UPDATE_CINDY');
+    const desired=typeof followUpBehavior==='function'?await Promise.resolve(followUpBehavior()).catch(()=>'queue'):'queue';
+    const defaultDelivery=desired==='steer'?'steer':'queue';
+    const requestedDelivery=alternateDelivery?(defaultDelivery==='steer'?'queue':'steer'):defaultDelivery;
     try{
-      const result=await targets.send({target:{kind:'task',id:taskId},requestKey:'chrome-'+requestId,text:question,delivery:'queue',
+      const result=await targets.send({target:{kind:'task',id:taskId},requestKey:'chrome-'+requestId,text:question,delivery:requestedDelivery,
         ...(context?{context:context.slice(0,CONTEXT_MAX)}:{}),
         ...(images.length?{attachments:images.map(({image,name})=>({base64:image,name}))}:{})});
       if(result?.accepted!==true)fail('DELIVERY_UNCERTAIN');
-      return {ok:true,accepted:true,task:taskId,at:now()};
+      const delivery=result.delivery==='steer'?'steer':'queue';
+      let queued=false,queuePosition=null,consuming=false;
+      if(delivery!=='steer'){
+        const list=await queueOf(taskId);
+        const trimmed=normalizeInline(question);
+        const match=list.findLast(item=>item.text===trimmed||trimmed.startsWith(item.text.replace(/…$/,'')));
+        if(match){
+          queued=!match.consuming;
+          queuePosition=match.position;
+          consuming=match.consuming;
+        }
+      }
+      return {ok:true,accepted:true,task:taskId,at:now(),delivery,requestedDelivery,
+        ...(queued?{queued:true,queuePosition}:{}),...(consuming?{consuming:true}:{})};
     }catch(error){fail(codeOf(error,'DELIVERY_UNCERTAIN'));}
   }
 

@@ -170,6 +170,7 @@ import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js'
 import { BRAND_NAME } from '@cindy/maker-shared/branding';
 import { readPluginTaskMessages } from './pluginTaskMessagesCore.js';
 import { createLocalizedToolRowWording } from '../agent-island/toolWording.js';
+import { readSessionRuntimeUsageSummary } from './sessionRuntimeUsageSummary.js';
 import { getPluginTaskTeam, openPluginTask } from './pluginTaskCore.js';
 import { getGatewayModelPricing, getGatewayModelPricingForModel } from '../usage/modelPricing.js';
 import {
@@ -23165,12 +23166,18 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         agentSwitchPending.get(sessionId),
       );
       if (!profiles) throw new Error(`session ${sessionId} not found`);
-      const [activity, meta, persistedRouteChange] = await Promise.all([
+      const [activity, meta, persistedRouteChange, usage] = await Promise.all([
         readCanonicalSessionActivity(sessionId),
         maker.getSessionMeta(sessionId),
         profiles.control.lastRouteChange
           ? Promise.resolve(null)
           : readLatestAgentSwitchAttribution(sessionId).catch(() => null),
+        readSessionRuntimeUsageSummary(sessionId, {
+          getCurrentDbClientSnapshot,
+          getSession: (id) => maker.getSession(id),
+          readGatewayPricing: () => getGatewayModelPricingForModel().catch(() => getGatewayModelPricing()),
+          hasCustomContextWindowBudget: isSessionContextWindowBudgetCustomized,
+        }).catch(() => null),
       ]);
       const turnControl = maker.getSession(sessionId)?.getTurnControlSnapshot();
       const botFallback = builtin ? await readBotFallbackCandidate(sessionId, builtin.effective) : null;
@@ -23213,7 +23220,8 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         ...activity,
         permissionMode: toolPolicy ? localAgentPermissionMode : meta?.permissionMode,
         ...(toolPolicy && { localAppToolPolicy: toolPolicy }),
-        contextTokens: readLiveContextTokens(sessionId),
+        contextTokens: readLiveContextTokens(sessionId) ?? usage?.contextTokens,
+        ...(usage ? { usage } : {}),
         turnGeneration: turnControl?.turnGeneration ?? null,
         gracefulStopState: turnControl?.gracefulStopState ?? 'none',
         runtimeGeneration: profiles.control.generation,

@@ -23,6 +23,7 @@ import {
 } from './taskActionAuthorization.js';
 import { revokeTrustedDesktopQueuedOrigin } from './queuedInputOrigin.js';
 import type { SessionQueueBlock } from '@cindy/maker-shared/queue';
+import type { SessionRuntimeUsageSummary } from './sessionRuntimeUsageSummary.js';
 import type { SessionActivitySnapshot } from '@cindy/maker-shared/session-activity';
 import type { SessionRuntimeProfile as ToolRuntimeProfile } from '@cindy/mcps';
 import {
@@ -99,6 +100,7 @@ export interface SessionRuntimeDetails extends SessionActivitySnapshot {
   localAppToolPolicy?: import('../../shared/localAgent.js').LocalAppToolPolicy;
   permissionMode?: PermissionMode;
   readonly contextTokens?: number;
+  readonly usage?: SessionRuntimeUsageSummary;
   runtimeGeneration: number;
   baselineProfile: ToolRuntimeProfile<EngineKind>;
   effectiveProfile: ToolRuntimeProfile<EngineKind>;

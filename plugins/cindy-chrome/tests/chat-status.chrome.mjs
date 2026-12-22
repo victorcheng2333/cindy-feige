@@ -190,7 +190,7 @@ test('new and active chats place their project on opposite sides of the composer
   assert.match(await panel.innerText(),/订阅价值/);
   const other={amount:7,currency:'CNY',approximate:true};
   await setCosts({actual:[actual],estimated:[other],total:null});
-  await page.waitForFunction(()=>document.querySelector('.session-price').textContent.includes('多币种'));
+  await page.waitForFunction(()=>document.querySelector('.session-price').textContent.includes('$1.24 + ¥7.00'));
   assert.match(await panel.innerText(),/¥7\.00/);
   assert.match(await panel.innerText(),/\$1\.24/);
   await setCosts({actual:[],estimated:[],total:null});

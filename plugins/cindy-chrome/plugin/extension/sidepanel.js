@@ -95,7 +95,7 @@
     queueShotMoved:'The screenshot belongs to a different page. The question is still queued.',
     editQueued:'Edit in input box',previewImage:'Preview image',closePreview:'Close preview',
     historyAll:'All chats',historyRecent:'Recent',historyProject:'This project',historyThisSite:'This site',historyLoading:'Loading tasks from Cindy…',historyMore:'Load more',historyRetry:'Try again',historyProjectEmpty:'No tasks in {{project}} yet.',
-    appKeeps:'Uses this task’s own model and permissions',appPermission:'This task’s own permission setting',appLoading:'Loading this task from Cindy…',appEmpty:'This task has no messages to show yet.',appSent:'Sent to Cindy. Waiting for a reply…',historyNoSiteMatch:'No chats on {{site}} yet.',
+    appKeeps:'Uses this task’s own model and permissions',appPermission:'This task’s own permission setting',appLoading:'Loading this task from Cindy…',appEmpty:'This task has no messages to show yet.',appSent:'Sent to Cindy. Waiting for a reply…',appSteered:'Steered into the running task',appSteerTag:'Steered',appQueuedTag:'Queued',appQueuedAt:'Queued #{{n}}',appQueuedNote:'Queued in Cindy. Will run after the current turn.',appSteerFallback:'Could not steer right now; queued for after this turn.',appQueueConsuming:'Sending queued message…',historyNoSiteMatch:'No chats on {{site}} yet.',
     sectionAppearance:'Appearance',sectionReading:'Translation & Subtitles',sectionTabs:'Tabs & Windows',sectionPrompts:'Quick Prompts',
     editPrompt:'Edit prompt',savePrompt:'Save',cancelEdit:'Cancel',
     connectGuideTitle:'Cindy is not connected',connectGuideBody:'Make sure Cindy is running with the Cindy Chrome plugin enabled.',
@@ -137,7 +137,7 @@
     queueShotMoved:'截图来自其他页面，问题仍在队列中。',
     editQueued:'放回输入框修改',previewImage:'查看大图',closePreview:'关闭预览',
     historyAll:'全部对话',historyRecent:'最近',historyProject:'当前项目',historyThisSite:'当前网站',historyLoading:'正在读取 Cindy 里的任务…',historyMore:'加载更多',historyRetry:'重试',historyProjectEmpty:'「{{project}}」还没有任务。',
-    appKeeps:'沿用原任务的模型和权限',appPermission:'沿用这个任务自己的权限设置',appLoading:'正在从 Cindy 读取这个任务…',appEmpty:'这个任务还没有可显示的内容。',appSent:'已送达 Cindy，等待回复…',historyNoSiteMatch:'{{site}} 还没有历史对话。',
+    appKeeps:'沿用原任务的模型和权限',appPermission:'沿用这个任务自己的权限设置',appLoading:'正在从 Cindy 读取这个任务…',appEmpty:'这个任务还没有可显示的内容。',appSent:'已送达 Cindy，等待回复…',appSteered:'已插话到当前任务',appSteerTag:'已插话',appQueuedTag:'排队中',appQueuedAt:'排队第 {{n}} 条',appQueuedNote:'已在 Cindy 排队，当前轮结束后发送',appSteerFallback:'当前暂无法插话，已转入排队等待本轮结束',appQueueConsuming:'正在发送排队消息…',historyNoSiteMatch:'{{site}} 还没有历史对话。',
     sectionAppearance:'外观',sectionReading:'网页翻译与字幕',sectionTabs:'标签页与窗口',sectionPrompts:'快捷指令',
     editPrompt:'编辑指令',savePrompt:'保存',cancelEdit:'取消',
     connectGuideTitle:'尚未连接到 Cindy',connectGuideBody:'请确认 Cindy 客户端正在运行，并已开启 Cindy Chrome 插件。',
@@ -361,7 +361,7 @@
     else if(n?.key)setStatus(copy[n.key]||'',false);
     // A note about the picture being added to this chat stays while an answer runs, until the question
     // it goes with is sent; another chat never shows it.
-    else if(switched||ended||chat?.pending||previous?.changing||previous?.notice?.key?.startsWith('queue')){const own=localNote&&localNote.chatId===chat?.id?localNote:null;if(configured&&!ready)setStatus(copy.upgrade);else setStatus(own?.text||'',!!own?.error);}
+    else if(switched||ended||chat?.pending||previous?.changing||previous?.notice){const own=localNote&&localNote.chatId===chat?.id?localNote:null;if(configured&&!ready)setStatus(copy.upgrade);else setStatus(own?.text||'',!!own?.error);}
     if(chat&&(switched||!sameSnapshot(chat.taskModel,previous?.taskModel)))applyTaskModel(chat.taskModel,switched);
     loadInitialModel();
     paintContext();paintConversationBar();controls();
@@ -605,7 +605,7 @@
   // Questions sent while an answer is being written wait here, in order.
   // Paused (after Stop, a failure, a restart, or a page change), they wait for the user to go on.
   function paintQueue(){
-    const state=[chat?.id,locale,chat?.queue,chat?.queuePaused];
+    const state=[chat?.id,locale,chat?.queue,chat?.queuePaused,chat?.appQueue];
     if(sameSnapshot(queueState,state))return;
     queueState=state;
     const box=$('queue');box.replaceChildren();
@@ -624,6 +624,13 @@
       row.append(text);row.title=item.question;
       const editBtn=iconButton('queued-action queued-edit','pen',copy.editQueued,12);editBtn.onclick=()=>{flushDraft();send({type:'editQueue',chatId:chat.id,id:item.id,draft:$('question').value});$('question').focus();};
       const x=iconButton('chip-close','x',copy.removeQueued,12);x.onclick=()=>send({type:'unqueue',chatId:chat.id,id:item.id});row.append(editBtn,x);box.append(row);
+    });
+    (chat?.appQueue||[]).forEach((item,index,queue)=>{
+      const label=item.consuming?copy.appQueueConsuming:queue.length>1?copy.appQueuedAt.replace('{{n}}',item.position):copy.appQueuedTag;
+      const row=el('div','queued app-queued');row.append(el('span','queued-label',label));
+      const text=el('span','queued-text');text.append(el('span','queued-question',item.text));
+      row.append(text);row.title=item.text;
+      box.append(row);
     });
     box.hidden=!box.childElementCount;
     if(paused)box.scrollTop=0;
@@ -964,8 +971,13 @@
         if(item.tabs?.length){const t=el('div','user-tabs');t.title=item.tabs.map(x=>x.title+(x.kind?' · '+copy.briefKinds[x.kind]:'')).join('\n');t.append(icon('window',12),el('span',undefined,copy.withTabs.replace('{{n}}',item.tabs.length)));p.append(t);}
         const actions=el('div','turn-actions');actions.append(copyButton(item.text));
         if(item.inCindy&&!chat.appTask)actions.append(el('span','tag',copy.inCindy));
+        if(item.appSent&&item.appDelivery==='steer')actions.append(el('span','tag app-delivery steer',copy.appSteerTag));
+        else if(item.appSent&&item.appQueued)actions.append(el('span','tag app-delivery queued',item.appQueuePos?copy.appQueuedAt.replace('{{n}}',item.appQueuePos):copy.appQueuedTag));
         row.append(p,actions);
-        if(item.appSent)row.append(el('div','in-cindy-running app-sent',copy.appSent));
+        if(item.appSent){
+          const note=item.appDelivery==='steer'?copy.appSteered:item.appSteerFallback?copy.appSteerFallback:item.appQueueConsuming?copy.appQueueConsuming:item.appQueued?copy.appQueuedNote:copy.appSent;
+          row.append(el('div','in-cindy-running app-sent'+(item.appQueued?' app-queued-note':''),note));
+        }
         return row;
       }
       const p=el('div','message assistant');p.dataset.selectionQuoteScope='';
@@ -1172,12 +1184,12 @@
   const toolErrorCopy={INVALID_ARGS:'invalidToolInput',INVALID_PARAMS:'invalidToolInput',PERMISSION_DENIED:'toolDenied',TIMEOUT:'toolTimeout',TASK_BUSY:'toolBusy',REQUEST_CANCELLED:'toolCancelled',MODEL_UNAVAILABLE:'modelUnavailable'};
   function visibleStepError(item){
     const code=item.error;
-    if(!code)return copy.stepFailed;
+    if(!code)return '';
     if(item.kind==='close'&&code==='USER_WINDOW')return copy.keptTab;
     if(Object.hasOwn(copy.stepErrors,code))return copy.stepErrors[code];
     if(Object.hasOwn(toolErrorCopy,code))return copy[toolErrorCopy[code]];
     const said=code.replace(/^[A-Z][A-Z0-9_]{2,}:\s*/,'');
-    return locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?copy.stepFailed:said;
+    return locale==='zh-CN'&&!/[\u3400-\u9fff]/.test(said)?'':said;
   }
   function workItem(item){
     if(item.type==='text'){const note=el('li','work-note');note.append(markdown(item.text));return note;}
@@ -1204,10 +1216,11 @@
     }
     if(item.times>1)line.append(el('span','work-times','×'+item.times));
     row.append(line);
-    // The reason in a person's words: Cindy's code prefix goes, the whole text expands on click.
+    // The reason in a person's words: only shown when there is a specific explanation, matching the app's quiet failed step row.
     const hasError=status==='failed'||status==='skipped'&&item.error==='REVIEW_REQUIRED'||status==='unknown'&&item.error==='STEP_HALTED';
-    if(hasError){
-      const reason=el('div','work-error',visibleStepError(item));
+    const errorText=hasError?visibleStepError(item):'';
+    if(errorText){
+      const reason=el('div','work-error',errorText);
       if(item.error&&!Object.hasOwn(copy.stepErrors,item.error)&&!Object.hasOwn(toolErrorCopy,item.error))reason.title=item.error;
       row.append(reason);
     }
@@ -1663,12 +1676,13 @@
   }
 
   // ---- Asking ----
-  function ask({question,regenerate=false,keepDraft=false}={}){
+  let submitAlternate=false;
+  function ask({question,regenerate=false,keepDraft=false,alternateDelivery=false}={}){
     if(!chat||chat.changing||!ready||(chat.pending&&regenerate))return false;
-    if(deferForModel(()=>ask({question,regenerate,keepDraft})))return false;
+    if(deferForModel(()=>ask({question,regenerate,keepDraft,alternateDelivery})))return false;
     const model=chat.appTask?null:routeFor(selection),modelName=chat.appTask?'':(selection&&picker.resolveName(selection))||defaultModelName||'';
     const chatId=chat.id,go=()=>{
-      const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(model?{route:model}:{}),modelName});
+      const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(alternateDelivery?{alternateDelivery:true}:{}),...(model?{route:model}:{}),modelName});
       if(!posted){if(chatId===chat?.id)setStatus(copy.reconnecting,true);return false;}
       if(!regenerate){if(localNote?.chatId===chatId)localNote=null;quoteEdits=quoteEdits.filter(e=>e.chatId!==chatId);}
       return true;
@@ -1702,6 +1716,7 @@
   }
   $('composer').addEventListener('submit',event=>{
     event.preventDefault();const question=$('question').value.trim();
+    const alternateDelivery=submitAlternate;submitAlternate=false;
     if(!question||!chat||delayedSend||(!ready&&!canPrepareSend()))return;
     if(question.length>$('question').maxLength){setStatus(copy.questionTooLong,true);return;}
     // The queue is full: the question stays in the box rather than being dropped.
@@ -1711,8 +1726,8 @@
       delayedSend={preparing:true,context:sendContext(),selection,status:copy.preparingChat};
       setStatus(delayedSend.status);controls();return;
     }
-    if(deferForModel(()=>$('composer').requestSubmit()))return;
-    if(ask({question}))clearSentComposer();
+    if(deferForModel(()=>{submitAlternate=alternateDelivery;$('composer').requestSubmit();}))return;
+    if(ask({question,alternateDelivery}))clearSentComposer();
   });
   function clearSentComposer(){
     if(!chat.pending){readingPosition.cancel();stuck=true;$('messages').scrollTop=$('messages').scrollHeight;}
@@ -1755,7 +1770,12 @@
   $('question').addEventListener('keydown',event=>{
     if(event.isComposing||event.keyCode===229)return;
     if(menu.isOpen&&menu.key(event)){event.preventDefault();event.stopPropagation();return;}
-    if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('composer').requestSubmit();}
+    if(event.key==='Enter'&&!event.shiftKey){
+      event.preventDefault();
+      const isMac=/Mac/i.test(navigator.platform||'');
+      submitAlternate=(isMac?event.metaKey:event.ctrlKey)&&!event.altKey;
+      $('composer').requestSubmit();
+    }
     // Backspace in an empty box takes off the last quote, as deleting a quote in the app's box does.
     else if(event.key==='Backspace'&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!$('question').value&&boxQuotes().length){event.preventDefault();removeQuote(boxQuotes().at(-1).id);}
     // An empty box and the up arrow recall earlier questions, like the app; down walks back to the empty box.

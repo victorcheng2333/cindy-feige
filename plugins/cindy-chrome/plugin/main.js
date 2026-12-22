@@ -292,7 +292,8 @@ async function getLearningService() {
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})
     });
     // Side panel chats keep their own task queue so a question never waits behind subtitle passages.
-    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{accountUsage:usage.createAccountUsage({call:cindy.host?.call?.bind(cindy.host)}),leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
+    const accountUsage=usage.createAccountUsage({call:cindy.host?.call?.bind(cindy.host)});
+    const translation=binding('translationTask','translation'),chat=binding('chatTask','chat',{accountUsage,leaseTab:(taskId,tabId,url,sites)=>hostRequest('leaseTab',{taskId,...(Number.isInteger(tabId)?{tabId}:{}),...(url?{url}:{}),...(Array.isArray(sites)&&sites.length?{sites}:{})}),releaseTab:taskId=>hostRequest('releaseTab',{taskId})});
     const model=(args,options)=>args?.purpose==='webpage-chat'
       ?chat(args.route?{...args,route:decodeRoute(args.route)}:args,options)
       :translation(args,options);
@@ -308,7 +309,9 @@ async function getLearningService() {
     },
     subscriptions:access.subscriptions,
     projects:sidePanelProjects,
-    appHistory:apps.createAppHistory({call:cindy.host?.call?.bind(cindy.host),targets:cindy.targets,archive:cindy.tasks?.archive,locale:()=>hostLocale}),
+    appHistory:apps.createAppHistory({call:cindy.host?.call?.bind(cindy.host),targets:cindy.targets,archive:cindy.tasks?.archive,accountUsage,
+      followUpBehavior:()=>fetch('/app-context').then(r=>r.json()).then(r=>r?.context?.followUpBehavior==='steer'?'steer':'queue').catch(()=>'queue'),
+      locale:()=>hostLocale}),
     extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,

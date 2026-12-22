@@ -520,12 +520,14 @@
     const tokens=Number.isSafeInteger(raw.tokens)&&raw.tokens>=0?raw.tokens:null;
     const costUSD=Number.isFinite(raw.costUSD)&&raw.costUSD>=0?raw.costUSD:null;
     const costs=recordedCosts(raw.recordedCosts);
-    if(tokens===null&&costUSD===null&&!(used&&capacity)&&!costs)return null;
+    const userTurns=Number.isSafeInteger(raw.userTurns)&&raw.userTurns>=0?raw.userTurns:null;
+    if(tokens===null&&costUSD===null&&!capacity&&!costs&&userTurns===null)return null;
     return {scope:'session-total',tokens,costUSD,
       costBasis:['actual','reference','mixed'].includes(raw.costBasis)?raw.costBasis:'unknown',
       approximate:raw.approximate===true,
       ...(costs?{recordedCosts:costs}:{}),
-      ...(used&&capacity?{contextTokens:raw.contextTokens,contextWindow:raw.contextWindow}:{})};
+      ...(capacity?{contextWindow:raw.contextWindow,...(used?{contextTokens:raw.contextTokens}:{})}:{}),
+      ...(userTurns!==null?{userTurns}:{})};
   }
   function workLeadSize(items){
     const first=items.findIndex(item=>item.type!=='text');

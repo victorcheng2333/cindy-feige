@@ -6573,6 +6573,7 @@ export interface GhostAppContextResult {
     uiLocale?: SupportedLocale;
     organization?: GhostAppContextOrganization;
     userBubble?: string;
+    followUpBehavior?: 'queue' | 'steer';
   };
 }
 

@@ -5,18 +5,31 @@ import { parseUserBubblePreference, type UserBubblePreference } from '@cindy/mak
 import { isAppContentWindow } from '../windowFocusClassifier.js';
 
 const STORAGE_KEY = 'appearance.userBubbleColor';
+const FOLLOW_UP_STORAGE_KEY = 'chat.followUpBehavior';
+export type FollowUpBehaviorPreference = 'queue' | 'steer';
+
 let current: UserBubblePreference = 'default';
+let currentFollowUpBehavior: FollowUpBehaviorPreference = 'queue';
 let watching = false;
 
+export function parseFollowUpBehaviorPreference(raw: unknown): FollowUpBehaviorPreference {
+  return raw === 'steer' ? 'steer' : 'queue';
+}
+
 export function withUserBubble<T extends { context: object }>(result: T): T {
-  return { ...result, context: { ...result.context, userBubble: current } };
+  return { ...result, context: { ...result.context, userBubble: current, followUpBehavior: currentFollowUpBehavior } };
 }
 
 export async function refreshUserBubble(window: BrowserWindow | null | undefined): Promise<void> {
   if (!isAppContentWindow(window)) return;
   try {
-    const raw: unknown = await window.webContents.executeJavaScript(`localStorage.getItem(${JSON.stringify(STORAGE_KEY)})`);
-    current = parseUserBubblePreference(raw);
+    const raw: unknown = await window.webContents.executeJavaScript(
+      `[localStorage.getItem(${JSON.stringify(STORAGE_KEY)}), localStorage.getItem(${JSON.stringify(FOLLOW_UP_STORAGE_KEY)})]`,
+    );
+    if (Array.isArray(raw)) {
+      current = parseUserBubblePreference(raw[0]);
+      currentFollowUpBehavior = parseFollowUpBehaviorPreference(raw[1]);
+    }
   } catch {
   }
 }

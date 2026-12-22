@@ -93,11 +93,34 @@ export interface SessionRuntimeRouteSource {
   modelGroup?: { id: string; name: string } | null;
 }
 
+export interface SessionRuntimeUsageMoney {
+  amount: number;
+  currency: 'CNY' | 'USD';
+  approximate: boolean;
+}
+
+export interface SessionRuntimeUsageSnapshot {
+  scope: 'session-total';
+  tokens: number | null;
+  costUSD: number | null;
+  recordedCosts: {
+    actual: SessionRuntimeUsageMoney[];
+    estimated: SessionRuntimeUsageMoney[];
+    total: SessionRuntimeUsageMoney | null;
+  };
+  approximate: boolean;
+  costBasis: 'actual' | 'reference' | 'mixed' | 'unknown';
+  contextTokens?: number;
+  contextWindow?: number;
+  userTurns?: number;
+}
+
 export interface SessionRuntimeSnapshot<Kind extends EngineKind = AgentKind> extends SessionActivitySnapshot {
   queueBlock?: SessionQueueBlock;
   localAppToolPolicy?: 'native' | 'client-only';
   permissionMode?: PermissionMode;
   readonly contextTokens?: number;
+  readonly usage?: SessionRuntimeUsageSnapshot;
   runtimeGeneration?: number;
   baselineProfile?: SessionRuntimeProfile<Kind>;
   effectiveProfile?: SessionRuntimeProfile<Kind>;
@@ -669,6 +692,7 @@ export function registerGetSessionRuntimeTool(
         ...(runtime.localAppToolPolicy && { local_app_tool_policy: runtime.localAppToolPolicy }),
         ...(runtime.permissionMode !== undefined ? { permission_mode: runtime.permissionMode } : {}),
         ...(runtime.contextTokens !== undefined ? { context_tokens: runtime.contextTokens } : {}),
+        ...(runtime.usage !== undefined ? { usage: runtime.usage } : {}),
         source: runtime.source,
         attention: runtime.attention,
         workflow: runtime.workflow,

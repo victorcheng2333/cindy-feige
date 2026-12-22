@@ -711,7 +711,7 @@ export function resolvePluginSessionCostUsage(
   };
 }
 
-async function readPluginSessionDailyTokens(
+export async function readPluginSessionDailyTokens(
   db: CurrentDbClientSnapshot['client']['drizzle'],
   sessionIds: readonly string[],
 ): Promise<Map<string, number>> {
@@ -733,7 +733,7 @@ async function readPluginSessionDailyTokens(
   return totals;
 }
 
-async function readPluginSessionMessageRows(
+export async function readPluginSessionMessageRows(
   db: CurrentDbClientSnapshot['client']['drizzle'],
   sessionIds: readonly string[],
 ): Promise<Map<string, PluginSessionMessageRow[]>> {
@@ -792,7 +792,7 @@ export function resolvePluginSessionTokenUsage(
   return typeof sessionTotalTokens === 'number' && Number.isFinite(sessionTotalTokens) ? sessionTotalTokens : null;
 }
 
-function recordedSessionCosts(
+export function recordedSessionCosts(
   row: (SessionCostRow & Pick<typeof sessions.$inferSelect, 'totalCostUsd' | 'totalCostUsdIsApproximate'>) | undefined,
   estimates: RegionalMoney[],
 ) {

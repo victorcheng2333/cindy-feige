@@ -4,7 +4,7 @@
     newChat:'新对话',usage:'对话统计',capacity:'上下文窗口',close:'关闭',
     quota:'账号额度',leftLabel:'剩余',reset:'后重置',stale:'上次记录',unlimited:'不限额',task:'本任务',updated:'记录于',expired:'等待刷新',
     units:{day:'天',hour:'小时',minute:'分钟',second:'秒'},weekly:'每周',scoped:'模型专用',
-    questions:n=>n+' 轮',questionCount:'可见提问',steps:'执行步骤',time:'已记录用时',tokens:'累计 Token',
+    questions:n=>n+' 轮',questionCount:'可见提问',totalTurns:'提问轮次',statsShort:'统计',steps:'执行步骤',time:'已记录用时',tokens:'累计 Token',
     cost:'本对话费用',reference:'参考费用',mixed:'综合费用',model:'当前模型',used:'已占用',left:'剩余容量',window:'窗口容量',
     paid:'按量费用',value:'订阅价值',taskValue:'本任务价值',separate:'多币种',recorded:'仅汇总已记录的费用。订阅价值为估算，不会额外扣费。',unpriced:'暂时没有已记录的费用。',
     active:'当前网页',tabs:'附加网页',quotes:'引用',pictures:'图片',none:'未关联网页',
@@ -16,7 +16,7 @@
     newChat:'New chat',usage:'Chat statistics',capacity:'Context window',close:'Close',
     quota:'Account limits',leftLabel:'left',reset:'until reset',stale:'Last reported',unlimited:'Unlimited',task:'Task',updated:'As of',expired:'Awaiting refresh',
     units:{day:'d',hour:'h',minute:'m',second:'s'},weekly:'Weekly',scoped:'Model-specific',
-    questions:n=>n+(n===1?' turn':' turns'),questionCount:'Visible questions',steps:'Steps',time:'Recorded work',tokens:'Total tokens',
+    questions:n=>n+(n===1?' turn':' turns'),questionCount:'Visible questions',totalTurns:'Total turns',statsShort:'Stats',steps:'Steps',time:'Recorded work',tokens:'Total tokens',
     cost:'Chat cost',reference:'Reference cost',mixed:'Combined cost',model:'Current model',used:'Used',left:'Remaining',window:'Capacity',
     paid:'Metered cost',value:'Subscription value',taskValue:'Task value',separate:'Currencies',recorded:'Recorded costs only. Subscription values are estimates and do not represent extra charges.',unpriced:'No recorded costs yet.',
     active:'Current page',tabs:'Added tabs',quotes:'Quotes',pictures:'Pictures',none:'No page attached',
@@ -36,7 +36,16 @@
   function taskPrice(info,t){
     const costs=info?.recordedCosts;
     if(costs?.total)return (costs.total.approximate&&!costs.estimated.length?'≈':'')+money(costs.total);
-    if(costs)return costs.actual.length||costs.estimated.length?t.separate:'';
+    if(costs){
+      const byCurrency=new Map();
+      for(const item of [...costs.actual,...costs.estimated]){
+        const prev=byCurrency.get(item.currency);
+        if(prev){prev.amount+=item.amount;prev.approximate=prev.approximate||item.approximate;}
+        else byCurrency.set(item.currency,{currency:item.currency,amount:item.amount,approximate:item.approximate,estimated:!costs.actual.includes(item)});
+      }
+      const parts=[...byCurrency.values()].map(item=>(item.approximate&&!item.estimated?'≈':'')+money(item));
+      return parts.join(' + ');
+    }
     return info?.costUSD==null?'':(info.approximate||info.costBasis!=='actual'?'≈':'')+money({currency:'USD',amount:info.costUSD});
   }
   function create({el,icon,duration,refresh,openTask}){
@@ -112,7 +121,7 @@
       const shortStatus=(old?(t===zh?'上次 ':'Last '):'')+compact.map(l=>l.summary||l.short).join(' · ');
       if(compactAccount.textContent!==shortStatus)compactAccount.textContent=shortStatus;
       usage.classList.toggle('with-account',!!status);
-      amount.textContent=info?.tokens!=null?short(info.tokens)+' Token'+(t===zh||info.tokens===1?'':'s'):t.questions(total);
+      amount.textContent=info?.tokens!=null?short(info.tokens)+' Token'+(t===zh||info.tokens===1?'':'s'):chat.appTask&&info?.userTurns==null?t.statsShort:t.questions(total);
       const valueOnly=info?.recordedCosts&&!info.recordedCosts.actual.length&&info.recordedCosts.estimated.length;
       priceLabel.hidden=!price;pricePrefix.textContent=price?(valueOnly?t.taskValue:t.task)+' ':'';priceValue.textContent=price;
       usage.setAttribute('aria-label',[t.usage,status,amount.textContent,price].filter(Boolean).join(' · '));
@@ -167,7 +176,7 @@
           count+=m.timeline?.length?m.timeline.reduce((n,i)=>n+(i.type==='step'?1:i.type==='more'?i.count:0),0):m.steps?.length||0;
           if(Number.isFinite(m.worked))time+=m.worked;
         }
-        add(t.questionCount,total);add(t.steps,count);
+        add(details?.userTurns!=null?t.totalTurns:t.questionCount,total);add(t.steps,count);
         if(time)add(t.time,duration(time));
         add(t.tokens,format(details?.tokens));
         if(details?.recordedCosts){
@@ -263,11 +272,11 @@
       const first=chat.messages.find(m=>m.role==='user');
       const subject=chat.chatTitle||globalThis.CindyLearning.chatPreview(first)||chat.title||t.newChat;
       if(title.textContent!==subject){title.textContent=subject;title.title=subject;document.title=subject;}
-      const total=chat.messages.filter(m=>m.role==='user').length;
       const info=chat.usage;
+      const total=info?.userTurns!=null?info.userTurns:chat.messages.filter(m=>m.role==='user').length;
       const price=taskPrice(info,t);
       const capacity=info?.contextWindow||modelWindow||null;
-      const percent=info?.contextTokens>0&&info?.contextWindow?Math.min(100,Math.round(100*info.contextTokens/capacity)):null;
+      const percent=info?.contextTokens>0&&capacity?Math.min(100,Math.round(100*info.contextTokens/capacity)):null;
       pct.textContent=percent==null?'—':percent+'%';
       capacityLabel.hidden=percent!=null||!capacity;
       capacityLabel.textContent=capacity&&!capacityLabel.hidden?'/ '+short(capacity):'';
