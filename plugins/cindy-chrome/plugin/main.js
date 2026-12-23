@@ -313,6 +313,7 @@ async function getLearningService() {
     appHistory:apps.createAppHistory({call:cindy.host?.call?.bind(cindy.host),targets:cindy.targets,archive:cindy.tasks?.archive,accountUsage,
       followUpBehavior,
       locale:()=>hostLocale}),
+    taskFiles:async()=>(await cindy.targets?.capabilities?.())?.taskFiles===true,
     extensionVersion:bundledExtensionVersion,
     favorite:sidePanelFavorite,
     translationModel:sidePanelTranslationModel,

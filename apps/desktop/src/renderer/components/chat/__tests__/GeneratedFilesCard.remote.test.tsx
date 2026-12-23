@@ -59,6 +59,39 @@ describe('remote generated files', () => {
     });
     expect(statPath).not.toHaveBeenCalled();
   });
+  it('shows a delivered file outside the project, and still hides an undelivered one', async () => {
+    const chatStat = vi.fn(async ({ absPath }: { absPath: string }) => ({
+      verdict: absPath.endsWith('deleted.html') ? 'nonfile' : 'unknown',
+    }));
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { fileBrowser: { chatStat }, fsBrowse: { statPath: vi.fn() } },
+    });
+    render(
+      <ChatSessionFileProvider
+        value={{
+          sessionId: 'remote-task',
+          workingDir: '/remote',
+          origin: { kind: 'device', deviceId: 'host' },
+        }}
+      >
+        <GeneratedFilesCard
+          files={[
+            { path: '/reports/weekly.html', name: 'weekly.html', source: 'tool', ready: true, delivered: true, displayTitle: 'Weekly report' },
+            { path: '/reports/deleted.html', name: 'deleted.html', source: 'tool', ready: true, delivered: true },
+            { path: '/reports/scratch.html', name: 'scratch.html', source: 'tool', ready: true },
+          ]}
+          turnStartMs={200_000}
+          turnEndMs={300_000}
+          turnSealed
+        />
+      </ChatSessionFileProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('Weekly report')).toBeTruthy());
+    expect(chatStat).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('deleted.html')).toBeNull();
+    expect(screen.queryByText('scratch.html')).toBeNull();
+  });
   it('keeps SSH tool artifacts without applying the Desktop clock to SSH command artifacts', async () => {
     const chatStat = vi.fn().mockResolvedValue({ verdict: 'file' });
     const statPath = vi.fn();

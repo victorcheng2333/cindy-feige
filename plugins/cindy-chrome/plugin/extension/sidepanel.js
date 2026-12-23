@@ -9,6 +9,8 @@
   $('question').disabled=true;
   // Lucide outlines, the icon set of the Cindy app.
   const paths={
+    download:['M12 15V3','M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4','m7 10 5 5 5-5'],
+    doc:['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z','M14 2v6h6'],
     eye:['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z','M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
     stats:['M4 19V9','M10 19V4','M16 19v-6','M22 19V7'],
     file:['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z','M14 2v6h6','m9 12-2 2 2 2','m15 12 2 2-2 2'],
@@ -81,6 +83,7 @@
     preparingModel:'Loading your model… Esc cancels sending.',modelNotReady:'The selected model is unavailable. Your draft is saved. Check the model before sending.',
     preparingChat:'Connecting to Cindy… Press Esc to cancel sending.',checkBeforeSend:'Chat settings or context changed. Review your draft before sending.',
     retryAuto:'Use Auto for this chat',reviewRetry:'Review and resend',notSent:'Not sent',noDispatch:'Cindy could not start this request. Review it before resending.',
+    filesDelivered:'Deliverables',filesMade:'Files created in this message',filesMore:'Show {{n}} more',filePreview:'Preview: {{name}}',fileDownload:'Download',fileReading:'Reading… {{percent}}%',fileTab:'Open in a tab',fileFailed:'This file could not be read. You can open it in Cindy.',fileOpen:'Open this task in Cindy: {{name}}',
     rhythm:'Work rhythm',openFailedStep:'Show first failure',openPhase:'Show steps',asyncQuestion:'Question in Cindy',openQuestion:'View question in Cindy',answerSync:'Your answer will appear here.',workDetails:'Work details',localPage:'This local or private page isn’t attached. You can still ask a question.',restrictedPage:'Chrome restricts access to this page. You can still chat without it.',resendEdit:'Resend',
     editChanged:'The conversation changed. Check the latest question before editing again.',editQueuedFirst:'Finish or remove queued questions before editing.',editMissing:'Some original attachments are unavailable and will be left out.',editHint:'Resending replaces this reply. Actions already taken will remain.',
     expandQuestion:'Show full text',collapseQuestion:'Collapse',previousQuestion:'Jump to previous question',noResults:'No results',
@@ -123,6 +126,7 @@
     preparingModel:'正在加载所选模型，按 Esc 可取消发送。',modelNotReady:'所选模型不可用，已保留草稿，请检查模型后再发送。',
     preparingChat:'正在准备对话，按 Esc 可取消发送。',checkBeforeSend:'对话设置或上下文已变化，请检查后再发送。',
     retryAuto:'此对话改用 Auto',reviewRetry:'检查后重发',notSent:'未发送',noDispatch:'这条提问未执行，可以检查原文后重发。',
+    filesDelivered:'本次成果',filesMade:'本条消息生成的文件',filesMore:'再显示 {{n}} 个',filePreview:'预览：{{name}}',fileDownload:'下载',fileReading:'正在读取… {{percent}}%',fileTab:'在标签页中打开',fileFailed:'没能读取这个文件，可以在 Cindy 中打开。',fileOpen:'在 Cindy 中打开这个任务：{{name}}',
     rhythm:'工作节奏',openFailedStep:'查看第一处出错',openPhase:'点击跳到这一段',asyncQuestion:'在 Cindy 中提问',openQuestion:'在 Cindy 中查看问题',answerSync:'回答后会同步到这里。',workDetails:'工作过程',localPage:'本机或内网页面不会附带到对话中。你仍可直接提问。',restrictedPage:'Chrome 限制了此页的访问。你仍可直接提问。',resendEdit:'重发',
     editChanged:'对话已变化，请核对最后一条提问后再修改。',editQueuedFirst:'请先发完或移除排队中的问题，再修改上一条。',editMissing:'部分原附件已失效，重发时不会附带。',editHint:'重发会替换这条回复，已执行的操作不会撤销。',
     expandQuestion:'展开全文',collapseQuestion:'收起',previousQuestion:'跳到上一条提问',noResults:'无结果',
@@ -342,7 +346,7 @@
     paintAct();paintProject();paintChange();paintAppTask();
     const messagesChanged=switched||!sameSnapshot(next?.messages,previous?.messages);
     scheduleSync(!switched&&wasPending&&!chat?.pending,messagesChanged);
-    if(switched)for(const done of mediaWaiters.values())done(null);
+    if(switched){answerFiles.close();for(const done of mediaWaiters.values())done(null);}
     globalThis.CindyMarkdown.configure({mediaScope:chat?.id,mediaPaused:!!chat?.pending});
     const ended=!switched&&wasPending&&!chat?.pending;wasPending=!!chat?.pending;
     if(switched)unreadReply=false;
@@ -708,12 +712,12 @@
       readShotFull(shotId,chatId).then(base64=>{if(base64&&dialog.isConnected)img.src='data:image/jpeg;base64,'+base64;});
     }
   }
-  const readPiece=(url,offset,chatId)=>new Promise(resolve=>{
+  const readPiece=(url,offset,chatId,file=false)=>new Promise(resolve=>{
     const id=crypto.randomUUID();
     const done=m=>{clearTimeout(timer);mediaWaiters.delete(id);resolve(m);};
     const timer=setTimeout(()=>done({again:true}),30000);
     mediaWaiters.set(id,done);
-    if(!send({type:'media',id,chatId,url,offset}))done({again:true});
+    if(!send({type:'media',id,chatId,url,offset,...(file?{file:true}:{})}))done({again:true});
   });
   const loadMedia=async(url,progress)=>{
     if(!chat)return undefined;
@@ -732,6 +736,11 @@
       offset=piece.nextOffset;progress?.(Math.min(99,Math.round(offset/(piece.size||offset)*100)));
     }
   };
+  const answerFiles=globalThis.CindyAnswerFiles.create({
+    el,icon,iconButton,words:()=>copy,canRead:()=>features.includes('task-files-v1'),scope:()=>chat?.id,readPiece,
+    openTask:()=>{if(chat&&!send({type:'continue',chatId:chat.id}))setStatus(copy.reconnecting,true);},
+    openTab:page=>chrome.tabs.create({url:chrome.runtime.getURL(page)}).catch(()=>{}),
+  });
   // A button in an answer that runs a plugin tool: Cindy runs it, asking you there if the task requires it.
   const callPlugin=request=>new Promise(resolve=>{
     if(!chat){resolve({ok:false,message:''});return;}
@@ -1091,6 +1100,7 @@
         p.append(line);
       }
       if(item.text&&!liveInCindy){const body=markdown(item.text,chat.id+':'+(item.cindyId||item.at||index));body.dataset.selectionQuoteBody='';p.append(body);}
+      if(item.files?.length&&!item.running)p.append(answerFiles.cards(item.files));
       if(last&&askedInApp(item)&&!item.failed&&!item.stopped&&!item.running){
         const section=el('div','question-link'),go=el('button','waiting-action primary',copy.openQuestion);
         section.dataset.chatCopyExclude='';go.type='button';go.append(icon('external',13));

@@ -79,8 +79,8 @@ export function getDocumentCoverThemeStyle(
   return DOCUMENT_COVER_THEME_TOKENS[theme] ?? DOCUMENT_COVER_THEME_TOKENS.light;
 }
 
-export function isConfirmedRemoteGeneratedFile(verdict: RemotePathVerdict): boolean {
-  return verdict === 'file';
+export function isConfirmedRemoteGeneratedFile(verdict: RemotePathVerdict, delivered = false): boolean {
+  return verdict === 'file' || (delivered && verdict === 'unknown');
 }
 
 function DocumentCoverPreview({
@@ -822,7 +822,7 @@ export const GeneratedFilesCard = memo(function GeneratedFilesCard({
                 ? { startMs: turnStartMs - TURN_START_SLACK_MS, endMs: turnEndMs }
                 : undefined,
             );
-            return isConfirmedRemoteGeneratedFile(verdict);
+            return isConfirmedRemoteGeneratedFile(verdict, file.delivered);
           }),
         );
         checks.forEach((ok, index) => {

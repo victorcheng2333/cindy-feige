@@ -72,7 +72,7 @@ export interface PluginTargetAdapter {
     options?: { context?: string; quotesEncoded?: true },
   ): Promise<PluginTargetDelivery>;
   withdraw(taskId: string, clientId: string, guard: () => void): Promise<void>;
-  readMedia?(taskId: string, source: string, offset: number | undefined, guard: () => void): Promise<unknown>;
+  readMedia?(taskId: string, source: string, offset: number | undefined, guard: () => void, file?: true): Promise<unknown>;
   deliverySettled?(taskId: string, clientId: string, guard: () => void): Promise<boolean>;
   prepareInvocation?(pluginId: string, id: string, parentId?: string, operation?: string, sessionId?: string): string;
   acceptInvocation?(pluginId: string, id: string): void;
@@ -127,7 +127,7 @@ export class PluginTargetSlot {
     const request = raw as PluginTargetRequest;
     if (!request || !['capabilities', 'list', 'resolve', 'send', 'readMedia', 'get', 'cancel'].includes(request.kind))
       return fail('INVALID_PARAMS');
-    if (request.kind === 'capabilities') return { remoteRoutes: true, messageQuotes: true, messageQuotesInline: true, taskMedia: !!adapter.readMedia, delegation: { version: 1, execution: this.supportsDelegationExecution(), targetKinds: ['bot'], delivery: ['queue'], receiptQuery: true, settled: true } };
+    if (request.kind === 'capabilities') return { remoteRoutes: true, messageQuotes: true, messageQuotesInline: true, taskMedia: !!adapter.readMedia, taskFiles: !!adapter.readMedia, delegation: { version: 1, execution: this.supportsDelegationExecution(), targetKinds: ['bot'], delivery: ['queue'], receiptQuery: true, settled: true } };
     const resolve = async (target: PluginTargetRef): Promise<PluginTargetView> => {
       const candidates = await adapter.candidates(target.kind);
       authorized();
@@ -158,12 +158,13 @@ export class PluginTargetSlot {
     if (request.kind === 'readMedia') {
       if (!isTarget(request.target) || request.target.kind !== 'task' ||
         typeof request.source !== 'string' || !request.source.trim() || request.source.length > 4096 || request.source.includes('\0') ||
+        (request.file !== undefined && request.file !== true) ||
         (request.offset !== undefined && (!Number.isSafeInteger(request.offset) || request.offset < 0))) return fail('INVALID_PARAMS');
       if (!adapter.readMedia) return fail('UNSUPPORTED_CAPABILITY');
       const target = await resolve(request.target);
       const taskId = await adapter.session('task', target.id);
       authorized();
-      const media = await adapter.readMedia(taskId, request.source, request.offset, authorized);
+      const media = await adapter.readMedia(taskId, request.source, request.offset, authorized, ...(request.file ? [true as const] : []));
       await resolve(request.target);
       return media;
     }

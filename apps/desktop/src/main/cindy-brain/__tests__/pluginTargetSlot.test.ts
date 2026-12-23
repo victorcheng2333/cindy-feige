@@ -500,14 +500,16 @@ describe('plugin target queries and delivery', () => {
     await expect(f.call(ask)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     const readMedia = vi.fn(async () => ({ data: 'QQ==' }));
     f.slot.adapter!.readMedia = readMedia;
-    expect(await f.call({ kind: 'capabilities' })).toMatchObject({ taskMedia: true });
+    expect(await f.call({ kind: 'capabilities' })).toMatchObject({ taskMedia: true, taskFiles: true });
     expect(await f.call({ ...ask, offset: 4 })).toEqual({ data: 'QQ==' });
     expect(readMedia).toHaveBeenCalledWith('chosen', ask.source, 4, f.guard);
     await expect(f.call({ ...ask, target: { kind: 'task', id: 'hidden' } })).rejects.toMatchObject({ code: 'TARGET_UNAVAILABLE' });
-    for (const bad of [{ target: { kind: 'bot', id: 'chosen' } }, { source: '' }, { source: 'a\0b' }, { source: 'x'.repeat(4097) }, { offset: -1 }, { offset: 1.5 }]) {
+    await f.call({ ...ask, file: true });
+    expect(readMedia).toHaveBeenLastCalledWith('chosen', ask.source, undefined, f.guard, true);
+    for (const bad of [{ target: { kind: 'bot', id: 'chosen' } }, { file: false }, { file: 'true' }, { source: '' }, { source: 'a\0b' }, { source: 'x'.repeat(4097) }, { offset: -1 }, { offset: 1.5 }]) {
       await expect(f.call({ ...ask, ...bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
     }
-    expect(readMedia).toHaveBeenCalledTimes(1);
+    expect(readMedia).toHaveBeenCalledTimes(2);
   });
   it('gives nothing back when the task stops being reachable during the read', async () => {
     const f = fixture();

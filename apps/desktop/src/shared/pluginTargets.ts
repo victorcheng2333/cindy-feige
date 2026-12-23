@@ -38,6 +38,6 @@ export type PluginTargetRequest =
       delegation?: { task: string };
       invocationId?: string;
     }
-  | { kind: 'readMedia'; target: PluginTargetRef; source: string; offset?: number }
+  | { kind: 'readMedia'; target: PluginTargetRef; source: string; offset?: number; file?: true }
   | { kind: 'get'; requestKey: string }
   | { kind: 'cancel'; requestKey: string };

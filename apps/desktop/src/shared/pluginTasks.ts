@@ -220,7 +220,7 @@ export type PluginTaskRequest = (
       quotesEncoded?: true;
       sourceTitle?: string;
     }
-  | { type: 'tasks-request'; kind: 'readMedia'; taskId: string; source: string; offset?: number }
+  | { type: 'tasks-request'; kind: 'readMedia'; taskId: string; source: string; offset?: number; file?: true }
   | { type: 'tasks-request'; kind: 'callPlugin'; taskId: string; call: { plugin: string; namespace?: string; tool: string; args?: Record<string, unknown> } }
   | { type: 'tasks-request'; kind: 'getRun'; runId: string; lane?: PluginImLaneRef }
   | { type: 'tasks-request'; kind: 'interaction'; runId: string }

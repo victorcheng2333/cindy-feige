@@ -121,7 +121,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
     answer: ['runId', 'ref', 'answer'],
     listRuns: ['taskId', 'after', 'limit', 'lane'],
     readMessages: ['taskId', 'after', 'limit', 'progressForRun', 'lane'],
-    readMedia: ['taskId', 'source', 'offset'],
+    readMedia: ['taskId', 'source', 'offset', 'file'],
     callPlugin: ['taskId', 'call'],
     cancel: ['runId', 'requestKey', 'lane'],
     setHidden: ['taskId', 'hidden'],
@@ -193,6 +193,7 @@ export function validPluginTaskRequest(value: unknown): value is PluginTaskReque
   if (kind === 'setHidden' && typeof value.hidden !== 'boolean') return false;
   if (kind === 'setNotificationsMuted' && typeof value.muted !== 'boolean') return false;
   if (kind === 'readMedia' && (!text(value.source, 4096) || (value.source as string).includes('\0') ||
+    (value.file !== undefined && value.file !== true) ||
     (value.offset !== undefined && (!Number.isSafeInteger(value.offset) || (value.offset as number) < 0)))) return false;
   if (kind === 'callPlugin' && !validPluginTaskCall(value.call)) return false;
   if (value.hidden !== undefined && typeof value.hidden !== 'boolean') return false;

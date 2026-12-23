@@ -204,9 +204,9 @@ const queueQuestionText=content=>normalizeInline(questionText(content).replaceAl
       const running=busy&&!completed&&item.id===latest?.id;
       if(!running)work.finish(false);
       const finish=item.answeredAt||end,timeline=running?work.items():work.items(item.at,finish);
-      const worked=!running&&timeline.length?work.worked(item.at,finish):null;
+      const worked=!running&&timeline.length?work.worked(item.at,finish):null,files=work.files();
       return {...item,...(running?{running:true}:{}),...(running&&/^waiting-/.test(digest.phase)?{waiting:true}:{}),
-        ...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
+        ...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{}),...(files.length?{files}:{})};
     });
     return {...(runtime?shownRuntime(runtime):{}),turns:shown,cursor:latest?.at?String(latest.at):since?String(since):null,busy,
       ...(usage?{usage}:{}),...(quota?{quota}:{}),...(queued.length?{queued}:{}),
@@ -249,14 +249,15 @@ const queueQuestionText=content=>normalizeInline(questionText(content).replaceAl
     }catch(error){fail(codeOf(error,'DELIVERY_UNCERTAIN'));}
   }
 
-  // A picture, video or sound an answer shows, or a picture sent with a question, piece by piece.
-  async function media({taskId,url,offset=0}){
+  // A picture, video or sound an answer shows, or a picture sent with a question, piece by piece; as a
+  // file, anything the task handed over, byte for byte.
+  async function media({taskId,url,offset=0,file=false}){
     if(!validTaskId(taskId)||typeof url!=='string'||!url)fail('INVALID_INPUT');
     if(typeof targets?.readMedia!=='function')fail('UPDATE_CINDY');
     let found;
-    try{found=await targets.readMedia({target:{kind:'task',id:taskId},source:url,...(offset?{offset}:{})});}
+    try{found=await targets.readMedia({target:{kind:'task',id:taskId},source:url,...(offset?{offset}:{}),...(file?{file:true}:{})});}
     catch(error){fail(codeOf(error,'MEDIA_UNAVAILABLE'));}
-    if(typeof found?.data!=='string'||!/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(found.mimeType))fail('MEDIA_UNAVAILABLE');
+    if(typeof found?.data!=='string'||!(file?/^[\w.+-]+\/[\w.+-]+$/:/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/).test(found.mimeType))fail('MEDIA_UNAVAILABLE');
     return {mimeType:found.mimeType,data:found.data,size:found.size,...(Number.isSafeInteger(found.nextOffset)?{nextOffset:found.nextOffset}:{})};
   }
 

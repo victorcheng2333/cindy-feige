@@ -421,5 +421,7 @@
     const url=safeHref(node.dataset.src),name=escape(node.dataset.alt||words().picture);
     node.innerHTML=url?`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name;
   },true);
-  globalThis.CindyMarkdown={render,update,configure,picture,retryMedia};
+  // One video or sound kept by Cindy, on its own; it is read once it is played.
+  function player(src,name,kind){const box=document.createElement('template');box.innerHTML=mediaHtml(kind,src,name);return box.content.firstChild;}
+  globalThis.CindyMarkdown={render,update,configure,picture,player,retryMedia};
 })();

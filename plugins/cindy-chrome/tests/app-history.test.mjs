@@ -527,3 +527,36 @@ test('transient background disconnect on a loaded app task does not leave a red 
   receive({type:'sync',chatId:id});await settle();
   assert.equal(lastChat(p.posts).notice,null);
 });
+
+test('files an answer hands over come with it, and nothing it only mentioned does',async()=>{
+  const url=path=>'xdt-file://open?path='+encodeURIComponent(path);
+  const use=(id,n,toolName)=>({id:'use-'+id,role:'tool_use',createdAt:at(n),content:{toolUseId:id,toolName,input:{}}});
+  const result=(id,n,content)=>({id:'result-'+id,role:'tool_result',toolUseId:id,createdAt:at(n),content});
+  const delivered={ok:true,xdt_delivered_files:[{url:url('/private/reports/周报.html'),size:153920,title:'本周报告'},{url:url('/work/app/data.csv'),size:900}]};
+  const {history}=host({messages:[
+    {id:'q1',role:'user',createdAt:at(1),content:{text:'出一份报告'}},
+    use('t1',2,'mcp__cindy__ghost_call'),result('t1',2,{ok:true,xdt_saved_files:[{url:url('/work/app/chart.png'),size:2048}]}),
+    use('t2',3,'mcp__cindy__deliver_files'),result('t2',3,delivered),
+    use('t3',4,'Read'),result('t3',4,JSON.stringify({ok:true,xdt_delivered_files:[{url:url('/etc/only-mentioned.txt'),size:1}]})),
+    use('t4',5,'mcp__cindy__deliver_files'),result('t4',5,{ok:false,errorCode:'DELIVERY_FAILED'}),
+    {id:'a1',role:'assistant',createdAt:at(6),content:'好了',agentMeta:{turnCompleted:true}},
+    {id:'q2',role:'user',createdAt:at(7),content:{text:'谢谢'}},
+    {id:'a2',role:'assistant',createdAt:at(8),content:'不客气',agentMeta:{turnCompleted:true}},
+  ]});
+  const {turns}=await history.sync({taskId:'a'});
+  assert.deepEqual(turns[0].files,[
+    {name:'周报.html',title:'本周报告',size:153920,delivered:true,url:url('/private/reports/周报.html')},
+    {name:'data.csv',title:'data.csv',size:900,delivered:true,url:url('/work/app/data.csv')},
+    {name:'chart.png',title:'chart.png',size:2048,url:url('/work/app/chart.png')},
+  ]);
+  assert.equal(turns[1].files,undefined);
+  assert.doesNotMatch(JSON.stringify(turns),/only-mentioned/);
+});
+
+test('a handed-over file is read whole only when asked for as a file',async()=>{
+  const asked=[],{history}=host({readMedia:async request=>{asked.push(request);return {data:'QQ==',mimeType:'application/octet-stream',size:1};}});
+  const url='xdt-file://open?path=%2Fr%2Fa.pdf';
+  assert.deepEqual(await history.media({taskId:'a',url,file:true}),{mimeType:'application/octet-stream',data:'QQ==',size:1});
+  await assert.rejects(history.media({taskId:'a',url}),{code:'MEDIA_UNAVAILABLE'});
+  assert.deepEqual(asked,[{target:{kind:'task',id:'a'},source:url,file:true},{target:{kind:'task',id:'a'},source:url}]);
+});

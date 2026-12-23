@@ -8,7 +8,7 @@ import { Script } from 'node:vm';
 function validateFiles(dir, manifest) {
   const worker = manifest.background.service_worker;
   const files = new Set([
-    worker, manifest.side_panel.default_path, manifest.options_ui.page, 'pdf-reader.html',
+    worker, manifest.side_panel.default_path, manifest.options_ui.page, 'pdf-reader.html', 'file-view.html', ...(manifest.sandbox?.pages || []),
     'vendor/katex/katex.min.js', 'vendor/katex/katex.min.css', 'vendor/highlight.min.js', 'vendor/highlight.css', 'vendor/mermaid.min.js',
     ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon),
     ...manifest.content_scripts.flatMap(rule => [...rule.js, ...(rule.css ?? [])]),

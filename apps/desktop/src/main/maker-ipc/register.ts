@@ -20288,7 +20288,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'readMedia': {
         await service.get(pluginId, request.taskId);
         await drainPersistQueue();
-        const media = await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, request.taskId, request.source, request.offset);
+        const media = await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, request.taskId, request.source, request.offset, request.file);
         await service.get(pluginId, request.taskId);
         return media;
       }
@@ -20521,12 +20521,12 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         return 'queue';
       }, { sessionId: taskId });
     },
-    readMedia: async (taskId, source, offset, guard) => {
+    readMedia: async (taskId, source, offset, guard, file) => {
       guard();
       await drainPersistQueue();
       guard();
       try {
-        return await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, taskId, source, offset);
+        return await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, taskId, source, offset, file);
       } catch (error) {
         throw Object.assign(new Error('TARGET_UNAVAILABLE', { cause: error }), { code: 'TARGET_UNAVAILABLE' });
       }

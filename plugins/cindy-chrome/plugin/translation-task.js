@@ -226,6 +226,7 @@ function readBatch(pages,zh){
     return prefix+rows.filter(row=>row.ok).length+'/'+total+(zh?' 页成功':' pages read');
   }};
 }
+const FILE_TOOLS=/(?:^|[_:.])(?:deliver_files|make_docx|make_xlsx|make_pptx|render_pdf|ghost_call)$/,FILES_MAX=20;
 export function createTimeline(locale='en'){
   const items=[],open=[],names=new Map();let narration=0,dropped=0,firstAt=0,lastAt=0,leadAt=0;
   const moments=new WeakMap();
@@ -263,6 +264,22 @@ export function createTimeline(locale='en'){
     for(const [i,key,ms] of groups)result[i][key]=ms;
     return result;
   }
+  // The files the run handed over, told apart by Cindy's own rules, each with the address Cindy reads it by.
+  const makers=new Map(),files=new Map();
+  const keepFiles=(message,value)=>{
+    if(message.role==='tool_use'){
+      const id=message.toolUseId||value?.toolUseId,name=value?.mcpToolName||value?.toolName||value?.name;
+      if(typeof id==='string'&&typeof name==='string'&&FILE_TOOLS.test(name))makers.set(id,name);
+      return;
+    }
+    const name=makers.get(message.toolUseId),content=message.content;if(!name)return;
+    const found=globalThis.CindyQuotes?.extractTurnFiles(name,typeof content==='string'?content:JSON.stringify(content??''))||[];
+    for(const file of found){
+      const delivered=file.delivery==='explicit';
+      if(files.get(file.path)?.delivered&&!delivered)continue;
+      files.set(file.path,{name:cut(file.name,200),title:cut(file.title,160),...(file.size?{size:file.size}:{}),...(delivered?{delivered:true}:{}),...(file.url.length<=2048?{url:file.url}:{})});
+    }
+  };
   const learn=(json,depth=0)=>{
     // A step can end with a fresh snapshot of the page (afterSnapshot); later steps use its refs.
     if(depth<2&&json?.afterSnapshot&&typeof json.afterSnapshot==='object')learn(unfold(json.afterSnapshot),depth+1);
@@ -325,6 +342,7 @@ export function createTimeline(locale='en'){
       if(typeof value==='string'&&message.role!=='assistant'&&message.role!=='tool_result'){try{value=JSON.parse(value);}catch{}}
       const at=Number(message.createdAt)||0;
       eventAt=at;
+      if(message.role==='tool_use'||message.role==='tool_result')keepFiles(message,value);
       const hostWork=message.work&&typeof message.work==='object'&&!Array.isArray(message.work)?message.work:null;
       if(message.role==='thinking'){
         // Engines that summarise their thinking (Agy) show that summary, as the app does; Claude's is empty.
@@ -409,6 +427,7 @@ export function createTimeline(locale='en'){
       while(items.length&&items.at(-1).type==='text')items.pop();
     },
     items:view,
+    files:()=>[...files.values()].sort((a,b)=>Number(!!b.delivered)-Number(!!a.delivered)).slice(0,FILES_MAX),
     steps:()=>items.filter(item=>item.type==='step').slice(0,STEP_MAX).map(item=>({kind:legacyKind(item.kind),detail:item.detail})),
     startedAt(startBound,showLead=false){
       if(showLead&&!dropped&&leadAt>0&&leadAt<=firstAt&&leadAt>=(startBound||0)&&globalThis.CindyLearning.workLeadSize(items))return Math.round(leadAt);
@@ -1274,9 +1293,9 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
       if(rules&&entry.pending?.rules)entry.rules=entry.pending.rules==='full'?{digest:rulesDigest,revision:entry.pending.revision,count:0}:{...entry.rules,count:(entry.rules?.count||0)+1};
       await clearPending(entry);
       release();
-      const steps=work?work.timeline.steps():[],timeline=work?work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt):[];
+      const files=work?work.timeline.files():[],steps=work?work.timeline.steps():[],timeline=work?work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt):[];
       const worked=work&&(steps.length||timeline.length)?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
-      return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
+      return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(pageChatKey(key)&&(entry.quiet||entry.shown)?{inCindy:true,cursor:entry.messageCursor??null}:{}),...(pageChatKey(key)?{permission:fullTask?'full':askTask?'ask':'review',...(unasked&&askTask?{unasked}:{})}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{}),...(files.length?{files}:{})};
     }catch(e){
       release();
       const code=e.code||e.message;
@@ -1334,9 +1353,9 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
       if(typeof live.chat?.routeKey==='string'){entry.routeKey=live.chat.routeKey;if(live.chat.page)entry.page=live.chat.page;}
       await clearPending(entry);
     }
-    const steps=work.timeline.steps(),timeline=work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt);
+    const files=work.timeline.files(),steps=work.timeline.steps(),timeline=work.timeline.items(work.inputAt||run.acceptedAt,answer.createdAt);
     const worked=steps.length||timeline.length?work.timeline.worked(work.inputAt||run.acceptedAt,answer.createdAt):null;
-    return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{})};
+    return {ok:true,text:answer.text,model:run.acceptedConfig?.model,taskId:entry.taskId,...(entry.quiet||entry.shown?{inCindy:true,cursor:entry.messageCursor??null}:{}),permission:fullTask?'full':askTask?'ask':'review',...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(worked!==null?{worked}:{}),...(files.length?{files}:{})};
   }
   const run=async (args,{active=async()=>{},progress=async()=>{}}={})=>{
     try{
@@ -1443,8 +1462,8 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
   run.media=async args=>{
     try{
       const entry=await chatEntry(args,'readMedia');
-      const media=await tasks.readMedia({taskId:entry.taskId,source:args.url,...(args.offset?{offset:args.offset}:{})});
-      if(typeof media?.data!=='string'||!/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(media.mimeType))throw Error('MEDIA_UNAVAILABLE');
+      const media=await tasks.readMedia({taskId:entry.taskId,source:args.url,...(args.offset?{offset:args.offset}:{}),...(args.file?{file:true}:{})});
+      if(typeof media?.data!=='string'||!(args.file?/^[\w.+-]+\/[\w.+-]+$/:/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/).test(media.mimeType))throw Error('MEDIA_UNAVAILABLE');
       return {mimeType:media.mimeType,data:media.data,size:media.size,...(Number.isSafeInteger(media.nextOffset)?{nextOffset:media.nextOffset}:{})};
     }catch(e){throw coded(e,'MEDIA_UNAVAILABLE');}
   };
@@ -1524,7 +1543,8 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
         if(!t.running)work.finish(false);
         const timeline=t.running?work.items():work.items(t.at,t.answeredAt||end);
         const worked=!t.running&&timeline.length?work.worked(t.at,t.answeredAt||end):null;
-        return {...t,...(timeline.length?{timeline,...(worked!==null?{worked}:{})}:{})};
+        const files=work.files();
+        return {...t,...(timeline.length?{timeline,...(worked!==null?{worked}:{})}:{}),...(files.length?{files}:{})};
       });
       const settingsChanged=task?.taskId===entry.taskId&&task.status==='active'&&(
         currentProject(task,entry)!==(entry.project||'')||

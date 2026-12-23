@@ -20,7 +20,8 @@
 | `apps/desktop/src/main/maker-ipc/pluginChatSettings.ts` | 侧栏更改项目或权限时校验原任务、项目授权、版本与执行状态 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskInteractions.ts` | 在侧边栏里直接回答任务的等待项 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskWorkPresentation.ts` | 在插件读取任务消息时复用 `@cindy/maker-shared` 生成与 App 一致的步骤文案、状态和思考标题（不透传命令行原文） |
-| `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传 |
+| `apps/desktop/src/main/maker-ipc/pluginTaskMedia.ts`、`pluginTaskMedia.desktop.ts` | 侧边栏读取回答里引用的图片、视频、音频：只读本任务回答提到过的文件，本机路径限定在任务目录内；图片过大时缩小，视频音频分段传。带 `file: true` 时按原样读取任务交付的文件：来源只认交付工具的结果，`deliver_files` 交付的可以在任务目录外，但必须仍是当时那个文件且不在敏感目录 |
+| `apps/desktop/src/renderer/components/chat/GeneratedFilesCard.tsx` | 远程查看任务时，AI 明确交付的文件在核对结果为「未知」（例如在项目目录外）时照常显示卡片，确认已删除或无权限的仍隐藏 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskPrewarmCore.ts` | 侧边栏输入时预热插件任务：在发送锁内应用待切换的路由，出锁后交给 App 的预热器启动会话（不阻塞、不发送） |
 | `apps/desktop/src/shared/agentDevicePrewarm.ts` | 哪些引擎能在用户自己的另一台电脑上预热（Agy、Claude Code、Codex；模型共享不预热），App 输入框与插件任务共用 |
 | `apps/desktop/src/main/maker-ipc/pluginTaskCall.ts` | 侧边栏执行回答里的插件按钮：只执行本任务回答给出的按钮、固定参数不能改，走 App 自己按钮那条授权链路 |

@@ -290,6 +290,8 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
       const msgs=[{id:'old',role:'tool_use',createdAt:run.at-1000,content:JSON.stringify({toolName:'WebSearch',input:{query:'earlier turn'}})}];
       setTimeout(()=>msgs.push({id:'s1',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'WebSearch',input:{query:'IANA'}})},{id:'s1r',role:'tool_result',createdAt:Date.now(),content:'results'}),40);
       setTimeout(()=>msgs.push({id:'s2',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'ToolSearch',input:{}})},{id:'s3',role:'tool_use',createdAt:Date.now(),content:JSON.stringify({toolName:'Write',input:{file_path:'/a/note.txt'}})}),120);
+      setTimeout(()=>msgs.push({id:'s4',role:'tool_use',toolUseId:'give',createdAt:Date.now(),content:JSON.stringify({toolUseId:'give',toolName:'mcp__cindy__deliver_files',input:{}})},
+        {id:'s4r',role:'tool_result',toolUseId:'give',createdAt:Date.now(),content:JSON.stringify({ok:true,xdt_delivered_files:[{url:'xdt-file://open?path=%2Fa%2Fnote.txt',size:12,title:'Notes'}]})}),160);
       run.msgs=msgs;run.taskId=a.taskId;return r;},
     getRun:async a=>{const r=await base.getRun(a);const age=Date.now()-run.at;return {...r,acceptedAt:run.at,...(r.status==='running'&&age>150&&age<300?{waitingForUser:true}:{})};},
     readMessages:async a=>{const own=(await base.readMessages(a)).items;return {items:[...(run?.msgs||[]),...own],nextCursor:null};},
@@ -298,7 +300,8 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const reports=[];
   const r=await chat({scope:'w',source:{url:'https://w.com'},purpose:'webpage-chat',question:'q',prompt:'q'},{progress:async(stage,detail)=>{reports.push({stage,...detail});}});
   assert.ok(r.ok);
-  assert.deepEqual(r.steps,[{kind:'search',detail:'IANA'},{kind:'edit',detail:'note.txt'}],'earlier turns and bookkeeping tools are left out');
+  assert.deepEqual(r.steps.slice(0,2),[{kind:'search',detail:'IANA'},{kind:'edit',detail:'note.txt'}],'earlier turns and bookkeeping tools are left out');
+  assert.deepEqual(r.files,[{name:'note.txt',title:'Notes',size:12,delivered:true,url:'xdt-file://open?path=%2Fa%2Fnote.txt'}],'a file handed over goes with the answer');
   assert.ok(reports.some(p=>p.steps?.length===1)&&reports.some(p=>p.steps?.length===2),'steps reported while running');
   assert.ok(reports.some(p=>p.waiting===true),'waiting for the user is reported');
   assert.ok(reports.at(-1).waiting!==true,'waiting clears once the user answered');

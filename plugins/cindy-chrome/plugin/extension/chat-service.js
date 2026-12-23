@@ -94,6 +94,11 @@
   const stepsOf=list=>Array.isArray(list)?list.filter(s=>s&&STEP_KINDS.has(s.kind)).slice(0,MAX_STEPS).map(s=>({kind:s.kind,detail:str(s.detail,240)})):[];
   // The run as Cindy reports it, in order: what the agent said, each step with its outcome, thinking.
   const TIMELINE_KINDS=new Set(['page','click','type','key','choose','hover','drag','scroll','open','tabs','shot','wait','close','upload',...STEP_KINDS]),STEP_STATES=new Set(['running','done','failed','skipped','waiting','unknown']);
+  // The files an answer came with, as their cards show them.
+  const FILE_URL=/^xdt-file:\/\/[^\s]{1,2030}$/;
+  const filesOf=list=>(Array.isArray(list)?list:[]).filter(f=>f&&typeof f.name==='string'&&f.name.trim()).slice(0,20)
+    .map(f=>({name:str(f.name,200),title:str(f.title,160).trim()||str(f.name,200),...(Number.isSafeInteger(f.size)&&f.size>0?{size:f.size}:{}),...(f.delivered===true?{delivered:true}:{}),...(typeof f.url==='string'&&FILE_URL.test(f.url)?{url:f.url}:{})}));
+  const withFiles=list=>{const files=filesOf(list);return files.length?{files}:{};};
   const timelineOf=list=>{
     if(!Array.isArray(list))return [];
     if(list.length===1&&list[0]?.type==='elapsed'&&Number.isSafeInteger(list[0].ms)&&list[0].ms>=1000&&list[0].ms<=36e5)
@@ -264,7 +269,7 @@
       if(taskIdOf(c.appTask))return appChat({id:c.id,taskId:c.appTask,title:c.chatTitle,project:c.settings?.project,url:str(c.url,8192),pageTitle:str(c.title,500),favicon:str(c.favicon,4000),
         draft:str(c.draft,QUESTION_MAX),detached:c.detached===true,created:num(c.created),updated:num(c.updated)});
       const messages=c.messages.filter(m=>m&&typeof m.text==='string'&&(m.role==='user'||m.role==='assistant')).slice(-MAX_MESSAGES)
-        .map(m=>{const steps=stepsOf(m.steps),timeline=timelineOf(m.timeline);const {steps:_,timeline:_____,shot:__,shots:____,page:___,quote:______,quotes:_______,...rest}=m;const shots=shotsOf(m),quotes=m.role==='user'?quoteTexts(m.quotes,m.quote):[];const page=pageInfo(m.page);delete rest.quoteAt;return {...rest,...(quotes.length?{quotes,...withSpots(m.quoteAt,quotes,m.text)}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline:settled(timeline)}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
+        .map(m=>{const steps=stepsOf(m.steps),timeline=timelineOf(m.timeline);const {steps:_,timeline:_____,shot:__,shots:____,page:___,quote:______,quotes:_______,...rest}=m;const shots=shotsOf(m),quotes=m.role==='user'?quoteTexts(m.quotes,m.quote):[];const page=pageInfo(m.page);delete rest.quoteAt;delete rest.files;return {...rest,...withFiles(m.files),...(quotes.length?{quotes,...withSpots(m.quoteAt,quotes,m.text)}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline:settled(timeline)}:{}),...(shots.length?{shots}:{}),...(page?{page}:{})};});
       let draft=str(c.draft,QUESTION_MAX);
       // The extension restarted before this question was answered. If its run had reached Cindy, the
       // chat reads that run on (see reattach); otherwise the question goes back in the box.
@@ -991,7 +996,7 @@
         const timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):sofar);
         const limited=limitedOf(full,result.permission),unasked=unaskedOf(limited,result.unasked);
         const worked=workedFor(result,chat.pending);
-        chat.messages.push({role:'assistant',...answerOf(result.text),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        chat.messages.push({role:'assistant',...answerOf(result.text),model:modelName||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(page?.source.url?{source:{url:page.source.url,title:page.source.title}}:{}),...(page?.transcript?{transcript:true}:{}),...(steps.length||timeline.length?{worked}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...withFiles(result.files),at:now()});
         chat.notice=page?.truncated?{key:'partial'}:limited?{key:limitedNotice(limited,unasked)}:notice;
         adoptCindy(chat,result);
         if(chat.syncTask)acceptedModel(chat,m.route);
@@ -1053,7 +1058,7 @@
         if(!live()||p.stopping)return;
         if(!result?.ok)throw Error(result?.error||'MODEL_UNAVAILABLE');
         const steps=stepsOf(result.steps),timeline=settled(timelineOf(result.timeline).length?timelineOf(result.timeline):p.timeline),limited=limitedOf(p.full,result.permission),unasked=unaskedOf(limited,result.unasked);
-        chat.messages.push({role:'assistant',...answerOf(result.text),model:p.model||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(steps.length||timeline.length?{worked:workedFor(result,p)}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),at:now()});
+        chat.messages.push({role:'assistant',...answerOf(result.text),model:p.model||str(result.model,200),...(limited?{limited}:{}),...(unasked?{unasked}:{}),...(steps.length||timeline.length?{worked:workedFor(result,p)}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...withFiles(result.files),at:now()});
         if(limited)chat.notice={key:limitedNotice(limited,unasked)};
         adoptCindy(chat,result);
       }catch(error){
@@ -1271,7 +1276,7 @@
         for(const t of r.turns.slice(0,20)){
           if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string')continue;
           const pictures=picturesOf(t.pictures);if(!t.question.trim()&&!pictures.length)continue;
-          const at=num(t.at)||now(),{text:answer,truncated=false}=answerOf(t.answer),running=t.running===true,waiting=running&&t.waiting===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
+          const at=num(t.at)||now(),{text:answer,truncated=false}=answerOf(t.answer),running=t.running===true,waiting=running&&t.waiting===true,timeline=timelineOf(t.timeline),files=filesOf(t.files),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
           let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
           const typed=asked?null:splitQuotes(str(t.question,QUESTION_MAX+QUOTE_MAX*MAX_QUOTES));
           if(!asked&&chat.appTask){
@@ -1285,9 +1290,9 @@
             chat.messages.splice(place<0?chat.messages.length:place,0,asked);changed=true;
           }
           const said=chat.messages.find(m=>m.role==='assistant'&&m.cindyId===t.id);
-          const work=m=>{if(truncated)m.truncated=true;else delete m.truncated;if(waiting)m.waiting=true;else delete m.waiting;if(timeline.length)m.timeline=timeline;else delete m.timeline;if(worked!==null)m.worked=worked;else delete m.worked;if(running)m.started=at;else delete m.started;return m;};
-          if(said){if(said.text!==answer||!!said.running!==running||!!said.waiting!==waiting||JSON.stringify(said.timeline||[])!==JSON.stringify(timeline)||(said.worked??null)!==worked){said.text=answer;if(running)said.running=true;else delete said.running;work(said);changed=true;}}
-          else if(answer||running||timeline.length){chat.messages.splice(chat.messages.indexOf(asked)+1,0,work({role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at}));changed=true;}
+          const work=m=>{if(truncated)m.truncated=true;else delete m.truncated;if(waiting)m.waiting=true;else delete m.waiting;if(timeline.length)m.timeline=timeline;else delete m.timeline;if(worked!==null)m.worked=worked;else delete m.worked;if(files.length)m.files=files;else delete m.files;if(running)m.started=at;else delete m.started;return m;};
+          if(said){if(said.text!==answer||!!said.running!==running||!!said.waiting!==waiting||JSON.stringify(said.timeline||[])!==JSON.stringify(timeline)||(said.worked??null)!==worked||JSON.stringify(said.files||[])!==JSON.stringify(files)){said.text=answer;if(running)said.running=true;else delete said.running;work(said);changed=true;}}
+          else if(answer||running||timeline.length||files.length){chat.messages.splice(chat.messages.indexOf(asked)+1,0,work({role:'assistant',text:answer,cindyId:t.id,inCindy:true,...(running?{running:true}:{}),at:num(t.answeredAt)||at}));changed=true;}
         }
         if(chat.appTask){
           const norm=s=>String(s||'').replace(/\s+/gu,' ').trim();
@@ -1442,10 +1447,10 @@
         case 'media':{
           if(!chat||typeof m.url!=='string'||!m.url||m.url.length>2048)return;
           const offset=Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0;
-          const wanted={url:m.url,...(offset?{offset}:{})};
+          const file=m.file===true,wanted={url:m.url,...(offset?{offset}:{}),...(file?{file}:{})};
           const r=await (chat.appTask?appRequest('app-media',{task:chat.appTask,...wanted},chat.id):
             request({request:{op:'task',id:uuid(),text:'media',context:JSON.stringify(wanted),source:{url:'',title:''}},chatId:chat.id,media:true},uuid())).catch(error=>({ok:false,error:error?.message}));
-          const valid=r?.ok&&typeof r.data==='string'&&/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(r.mimeType);
+          const valid=r?.ok&&typeof r.data==='string'&&(file?/^[\w.+-]+\/[\w.+-]+$/:/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/).test(r.mimeType);
           post(client,{type:'media',id:m.id,url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null,...(LINK_LOST.test(r?.error||'')?{again:true}:{})})});
           return;
         }

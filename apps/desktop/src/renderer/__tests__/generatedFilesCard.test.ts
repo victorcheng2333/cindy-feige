@@ -124,6 +124,13 @@ describe('remote generated-file visibility', () => {
     expect(isConfirmedRemoteGeneratedFile('nonfile')).toBe(false);
     expect(isConfirmedRemoteGeneratedFile('unknown')).toBe(false);
   });
+
+  it('keeps an explicitly delivered file whose location cannot be verified remotely', () => {
+    expect(isConfirmedRemoteGeneratedFile('unknown', true)).toBe(true);
+    expect(isConfirmedRemoteGeneratedFile('nonfile', true)).toBe(false);
+    expect(isConfirmedRemoteGeneratedFile('forbidden', true)).toBe(false);
+    expect(isConfirmedRemoteGeneratedFile('directory', true)).toBe(false);
+  });
 });
 
 describe('generatedFileVisibleSignature', () => {

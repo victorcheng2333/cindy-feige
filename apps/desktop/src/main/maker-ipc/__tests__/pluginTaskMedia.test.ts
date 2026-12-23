@@ -4,6 +4,7 @@ import { validPluginTaskRequest } from '../../cindy-brain/taskSlot.js';
 import {
   PLUGIN_TASK_IMAGE_MAX_BYTES,
   PLUGIN_TASK_MEDIA_CHUNK_BYTES,
+  pluginTaskFilesFrom,
   readPluginTaskMedia,
   taskAnswersShowMedia,
   type PluginTaskMediaDeps,
@@ -107,5 +108,65 @@ describe('plugin task media', () => {
     expect(validPluginTaskRequest({ ...request, source: 'a\0b' })).toBe(false);
     expect(validPluginTaskRequest({ ...request, taskId: undefined })).toBe(false);
     expect(validPluginTaskRequest({ ...request, workingDir: '/' })).toBe(false);
+  });
+
+  describe('files the task handed over', () => {
+    const source = 'xdt-file://open?path=%2Freports%2Fweekly.html';
+    const file = { source, path: '/reports/weekly.html', delivered: true };
+
+    it('reads a delivered file byte for byte, wherever it was delivered from', async () => {
+      const inspect = vi.fn(async () => ({ size: 5, mimeType: null }));
+      const read = vi.fn(async () => Buffer.from('<p>hi'));
+      const roots = vi.fn(async () => ['/work']);
+      await expect(readPluginTaskMedia(deps([], { files: async () => [file], inspect, read, roots }), 't', source, 0, true))
+        .resolves.toEqual({ mimeType: 'application/octet-stream', data: Buffer.from('<p>hi').toString('base64'), size: 5 });
+      expect(inspect).toHaveBeenCalledWith('/reports/weekly.html', 'delivered');
+      expect(roots).not.toHaveBeenCalled();
+    });
+
+    it('does not shrink a picture read as a file, and still does when it is shown', async () => {
+      const big = Buffer.alloc(PLUGIN_TASK_IMAGE_MAX_BYTES + 1, 1);
+      const shrink = vi.fn(() => ({ buffer: PNG, mimeType: 'image/png' }));
+      const options = { files: async () => [file], shrink, inspect: async () => ({ size: big.length, mimeType: 'image/png' }),
+        read: async (_path: string, _scope: unknown, offset: number, length: number) => big.subarray(offset, offset + length) };
+      const first = await readPluginTaskMedia(deps([], options), 't', source, 0, true);
+      expect(first).toMatchObject({ size: big.length, nextOffset: PLUGIN_TASK_MEDIA_CHUNK_BYTES });
+      expect(shrink).not.toHaveBeenCalled();
+      await expect(readPluginTaskMedia(deps([], options), 't', source)).resolves.toMatchObject({ size: PNG.length });
+    });
+
+    it('keeps a file that was only saved inside the task folders', async () => {
+      const inspect = vi.fn(async () => ({ size: 5, mimeType: null }));
+      await readPluginTaskMedia(deps([], { files: async () => [{ ...file, delivered: false }], inspect, read: async () => Buffer.alloc(5) }), 't', source, 0, true);
+      expect(inspect).toHaveBeenCalledWith('/reports/weekly.html', ['/work']);
+    });
+
+    it('never reads as a file what an answer merely shows or the task did not hand over', async () => {
+      const inspect = vi.fn();
+      const shown = deps(['![a](/work/a.png)', `[report](${source})`], { files: async () => [], inspect });
+      for (const url of ['/work/a.png', source, '/reports/weekly.html'])
+        await expect(readPluginTaskMedia(shown, 't', url, 0, true)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+      await expect(readPluginTaskMedia(deps([]), 't', source, 0, true)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+      expect(inspect).not.toHaveBeenCalled();
+    });
+
+    it('takes files only from the results of the tools that hand them over', () => {
+      const receipt = (url: string) => JSON.stringify({ ok: true, xdt_delivered_files: [{ url, size: 5 }] });
+      const call = (toolName: string) => JSON.stringify({ toolUseId: 'x', toolName, input: {} });
+      expect(pluginTaskFilesFrom([
+        { call: call('mcp__cindy__deliver_files'), result: receipt(source) },
+        { call: call('Read'), result: receipt('xdt-file://open?path=%2Fetc%2Fpasswd') },
+        { call: call('mcp__other__deliver_files'), result: receipt('xdt-file://open?path=%2Fetc%2Fhosts') },
+        { call: call('mcp__cindy__deliver_files'), result: receipt('xdt-file://open?path=%2Fr%2Fa.txt&sessionId=s&remoteHostId=h&workdir=%2Fr') },
+        { call: call('mcp__cindy__deliver_files'), result: JSON.stringify({ ok: false, xdt_delivered_files: [{ url: 'xdt-file://open?path=%2Fr%2Fb.txt' }] }) },
+        { call: call('mcp__cindy__ghost_call'), result: JSON.stringify({ ok: true, xdt_saved_files: [{ url: 'xdt-file://open?path=%2Fwork%2Fc.csv', size: 1 }] }) },
+      ])).toEqual([file, { source: 'xdt-file://open?path=%2Fwork%2Fc.csv', path: '/work/c.csv', delivered: false }]);
+    });
+
+    it('accepts the file flag only as true', () => {
+      const request = { type: 'tasks-request', kind: 'readMedia', taskId: 't', source };
+      expect(validPluginTaskRequest({ ...request, file: true })).toBe(true);
+      for (const value of [false, 'true', 1, null]) expect(validPluginTaskRequest({ ...request, file: value })).toBe(false);
+    });
   });
 });
