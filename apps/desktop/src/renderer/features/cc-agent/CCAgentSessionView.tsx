@@ -548,7 +548,8 @@ import {
   type DeferredUiAssignment,
 } from './deferredUiAssignment';
 import { shouldFallbackVendorModel } from './lib/vendorModelFallback';
-import { hasTurnResponse, localizeAgentStatus, remoteResponsePendingStatus, statusAgentLocation } from './lib/localizeAgentStatus';
+import { hasTurnResponse, localizeAgentStatus, remoteStartStatus, statusAgentLocation } from './lib/localizeAgentStatus';
+import { useDelayedFlag } from './workdir-browse/hooks/useDelayedFlag';
 import {
   hasUnpausedQueuedInput,
   resolveComposerBackgroundWork,
@@ -2823,6 +2824,7 @@ function CCAgentSessionContent({
   }, [sendQueuedSteer, sessionId, viewVisible, t]);
   const waitingRemoteStart = Boolean(statusAgentDeviceId && sessionId
     && startingSessions.has(sessionId) && !settledStartingSessions.has(sessionId));
+  const connectingRemoteVisible = useDelayedFlag(waitingRemoteStart);
   const awaitingRunStart = Boolean(!statusAgentDeviceId && sessionId
     && startingSessions.has(sessionId) && !settledStartingSessions.has(sessionId)
     && messages[messages.length - 1]?.role === 'user' && !error);
@@ -2854,12 +2856,9 @@ function CCAgentSessionContent({
     ? runningWorkflow.total > 0
       ? t('ccAgent.agentStatus.waitingWorkflowProgress', runningWorkflow)
       : t('ccAgent.agentStatus.waitingWorkflow')
-    : waitingRemoteStart ? 'Waiting for remote response'
+    : waitingRemoteStart ? remoteStartStatus(connectingRemoteVisible)
     : queuedWaiting ? t('newChat.pendingQueue.queued')
-    : remoteResponsePendingStatus(
-        agentStatus.status, statusAgentDeviceId, agentStatus.isRunning,
-        messages,
-      );
+    : agentStatus.status;
 
   const unreadFailedScheduleRunIds =
     scheduleSessionInfo?.unreadFailedRunIds ?? EMPTY_UNREAD_FAILED_RUN_IDS;
@@ -8820,7 +8819,7 @@ export function RunningStatusBar({
         key={shimmerCycle}
         onAnimationEnd={handleShimmerEnd}
         data-running-status-text
-        data-pet-status={displayStatus === t('ccAgent.agentStatus.waitingRemoteResponse') ? 'waiting'
+        data-pet-status={displayStatus === t('ccAgent.agentStatus.connectingRemote') ? 'waiting'
           : displayStatus === t('ccAgent.agentStatus.working') ? 'working' : 'other'}
         className={cn(
           'truncate text-13 font-medium',

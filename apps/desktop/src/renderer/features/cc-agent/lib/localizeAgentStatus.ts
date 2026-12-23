@@ -4,7 +4,7 @@ import type { ChatMessage as Message } from '@/lib/makerChatStore';
 import { isSubagentParentToolUseId } from '@cindy/maker-shared/message-render';
 
 const STATUS_KEYS = new Map<string, string>([
-  ['waiting for remote response', 'ccAgent.agentStatus.waitingRemoteResponse'],
+  ['connecting to remote', 'ccAgent.agentStatus.connectingRemote'],
   ['thinking', 'ccAgent.agentStatus.thinking'],
   ['editing files', 'ccAgent.agentStatus.editingFiles'],
   ['searching web', 'ccAgent.agentStatus.searchingWeb'],
@@ -49,18 +49,8 @@ export function statusAgentLocation(
   return !isRunning && pending !== undefined ? pending : current ?? null;
 }
 
-export function remoteResponsePendingStatus(
-  status: string,
-  agentDeviceId: string | null | undefined,
-  isRunning: boolean,
-  messages: readonly Message[],
-): string {
-  if (!agentDeviceId || !isRunning) return status;
-  const normalized = normalizeStaticStatus(status);
-  if (!['thinking', 'working', 'running', 'generating', 'just wait', ''].includes(normalized)
-    && !ISSUE_TIP_PATTERN.test(status.trim())
-    && !TURN_START_NAME_PATTERNS.some(pattern => pattern.test(status.trim()))) return status;
-  return hasTurnResponse(messages) ? status : 'Waiting for remote response';
+export function remoteStartStatus(connectingVisible: boolean): string {
+  return connectingVisible ? 'Connecting to remote' : 'Working';
 }
 
 export function hasTurnResponse(messages: readonly Message[], inputClientId?: string): boolean {

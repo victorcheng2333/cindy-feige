@@ -21382,7 +21382,7 @@
       "saveFailed": "Falha ao guardar o escalão da janela de contexto"
     },
     "agentStatus": {
-      "waitingRemoteResponse": "A aguardar a resposta remota…",
+      "connectingRemote": "A ligar ao dispositivo remoto…",
       "readingMemory": "A ler a memória…",
       "savingMemory": "A guardar memória…",
       "deletingMemory": "A eliminar memória…",

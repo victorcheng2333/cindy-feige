@@ -35,7 +35,7 @@ export function WinterMascot({ busy, typing = null }: { busy: boolean; typing?: 
   const { setPreference } = useLimitedAppearancePreference();
   const { setShown } = useLimitedAppearanceMascot();
   const { t } = useTranslation();
-  const waitingLabel = t('ccAgent.agentStatus.waitingRemoteResponse');
+  const waitingLabel = t('ccAgent.agentStatus.connectingRemote');
   const workingLabel = t('ccAgent.agentStatus.working');
   const busyRef = useRef(busy);
   const wakeRef = useRef<() => void>(() => {});

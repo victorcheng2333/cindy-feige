@@ -231,7 +231,7 @@ it('keeps the composer anchor and centered controls mounted while runtime conten
 
 it('keeps background stop available during remote preparation without displaying old metrics', () => {
   const stop = vi.fn();
-  const props = { visible: true, preparing: true, status: 'Waiting for remote response',
+  const props = { visible: true, preparing: true, status: 'Connecting to remote',
     startedAt: 1, tokenUsage: 1234, outputTokens: 1234, generationDurationMs: 1000 };
   const { container, rerender } = render(<RunningStatusBar {...props} />);
   expect(container.querySelector('[data-running-status-meta]')).toBeNull();

@@ -21137,7 +21137,7 @@
       "requestInputPrices": "Tarif standar menurut token input per permintaan"
     },
     "agentStatus": {
-      "waitingRemoteResponse": "Menunggu respons jarak jauh…",
+      "connectingRemote": "Menghubungkan ke perangkat jarak jauh…",
       "readingMemory": "Membaca memori…",
       "savingMemory": "Menyimpan memori…",
       "deletingMemory": "Menghapus memori…",

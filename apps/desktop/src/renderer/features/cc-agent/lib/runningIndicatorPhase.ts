@@ -24,7 +24,7 @@ const STATIC_PHASES = new Map<string, RunningIndicatorPhase>([
   ['searching web', 'searching'],
   ['generating image', 'image'],
   ['spawning agent', 'delegating'],
-  ['waiting for remote response', 'waiting'],
+  ['connecting to remote', 'waiting'],
   ['waiting on approval', 'waiting'],
   ['waiting on input', 'waiting'],
   ['waiting for background tool', 'background'],

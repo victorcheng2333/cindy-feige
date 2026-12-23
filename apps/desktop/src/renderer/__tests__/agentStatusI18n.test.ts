@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import '@/i18n';
 import i18n from '@/i18n';
-import { hasTurnResponse, localizeAgentStatus, remoteResponsePendingStatus, statusAgentLocation } from '@/features/cc-agent/lib/localizeAgentStatus';
+import { hasTurnResponse, localizeAgentStatus, remoteStartStatus, statusAgentLocation } from '@/features/cc-agent/lib/localizeAgentStatus';
 import type { ChatMessage } from '@/lib/makerChatStore';
 
 beforeEach(async () => {
@@ -21,34 +21,24 @@ describe('localizeAgentStatus', () => {
     expect(statusAgentLocation(null, 'remote', true)).toBeNull();
     expect(statusAgentLocation('remote', null, true)).toBe('remote');
   });
-  it('distinguishes remote response waiting without changing local or terminal states', () => {
-    const status = (device: string | null, running = true, raw = 'Thinking...') =>
-      localizeAgentStatus(remoteResponsePendingStatus(raw, device, running, []), i18n.t);
-    expect(status('remote-device')).toBe('正在等待远端响应…');
-    expect(status('provider-share:share')).toBe('正在等待远端响应…');
-    expect(status('remote-device', true, 'Alice,试试 /issue 给我们提反馈或建议')).toBe('正在等待远端响应…');
-    expect(status(null)).toBe('正在思考…');
-    expect(status('remote-device', false, 'Done')).toBe('已完成');
-    expect(status('remote-device', true, 'Compacting...')).toBe('正在压缩上下文…');
-    expect(status('remote-device', true, 'Waiting on approval')).toBe(localizeAgentStatus('Waiting on approval', i18n.t));
+  it('mentions the remote only while the connection is visibly pending', () => {
+    expect(localizeAgentStatus(remoteStartStatus(true), i18n.t)).toBe('正在连接远端…');
+    expect(localizeAgentStatus(remoteStartStatus(false), i18n.t)).toBe('正在处理…');
   });
 
   it.each(['assistant', 'thinking', 'tool_use', 'tool_result'] as const)(
-    'restores normal status after remote %s activity, including after a steer', (role) => {
+    'recognizes %s activity as a turn response, including after a steer', (role) => {
       const message = { clientId: 'activity', role, content: 'response', createdAt: new Date(1100).toISOString() } as ChatMessage;
       const steer = { clientId: 'steer', role: 'user', delivery: 'steer', content: 'more', createdAt: new Date(1200).toISOString() } as ChatMessage;
-      expect(remoteResponsePendingStatus('Thinking...', 'remote', true, [message, steer])).toBe('Thinking...');
       expect(hasTurnResponse([message, steer])).toBe(true);
       expect(hasTurnResponse([message, steer], 'steer')).toBe(true);
       const nextInput = { ...steer, clientId: 'next', delivery: undefined };
       expect(hasTurnResponse([message], 'next')).toBe(false);
       expect(hasTurnResponse([message, nextInput], 'next')).toBe(false);
       expect(hasTurnResponse([message, nextInput, message], 'next')).toBe(true);
-      expect(remoteResponsePendingStatus('Thinking...', 'remote', true, [message, nextInput])).toBe('Waiting for remote response');
       expect(hasTurnResponse([message, nextInput])).toBe(false);
       const background = { ...message, parentToolUseId: 'toolu_previous_background' };
       expect(hasTurnResponse([nextInput, background, steer])).toBe(false);
-      expect(remoteResponsePendingStatus('Thinking...', 'remote', true, [nextInput, background])).toBe('Waiting for remote response');
       expect(hasTurnResponse([nextInput, background, message])).toBe(true);
     },
   );

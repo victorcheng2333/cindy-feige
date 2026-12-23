@@ -5,20 +5,20 @@ export default {
     'src/renderer/components/chat/GhostToolCard': 'export const GhostToolCard = () => null; export const MailCardEditor = () => null; export const CARD_EXPAND_TOGGLE_EVENT = "xdt-card-expand-toggle";',
     'src/renderer/voice-input/workletUrl': 'export const getVoiceInputWorkletUrl = () => "";',
   },
-  real: 'RunningStatusBar, remoteResponsePendingStatus, theme and i18n',
+  real: 'RunningStatusBar, remoteStartStatus, theme and i18n',
   notCovered: 'Remote transport, host startup, complete session view and starting-store lifecycle',
   cases: {
-    default: { about: 'Remote supplier before its first response', data: { remote: true } },
+    default: { about: 'A connected remote waits for the model with the same label as a local task', data: { remote: true } },
     preparing: { about: 'Remote startup does not display the previous turn metrics', data: { remote: true, preparing: true } },
+    brief: { about: 'A quick remote start does not mention the connection', data: { remote: true, preparing: true, brief: true } },
     background: { about: 'Background tasks can still be stopped during remote preparation', data: { remote: true, preparing: true, background: true } },
-    'running-clock': { about: 'Open a remote task four minutes into its turn', data: { remote: true, response: true, clock: 'sampled' } },
-    'legacy-clock': { about: 'An old host supplies usage alone', data: { remote: true, response: true, clock: 'legacy' } },
+    'running-clock': { about: 'Open a remote task four minutes into its turn', data: { remote: true, clock: 'sampled' } },
+    'legacy-clock': { about: 'An old host supplies usage alone', data: { remote: true, clock: 'legacy' } },
     local: { about: 'Local supplier retains the original thinking label' },
-    responding: { about: 'Remote thinking content restores the original label', data: { remote: true, response: true } },
   },
   async check(page, ui) {
-    if (!ui.data.background) await page.getByText(await ui.t(ui.data.remote && !ui.data.response
-      ? 'ccAgent.agentStatus.waitingRemoteResponse' : 'ccAgent.agentStatus.thinking'), { exact: true }).waitFor();
+    if (!ui.data.background) await page.getByText(await ui.t(ui.data.brief ? 'ccAgent.agentStatus.processing'
+      : ui.data.preparing ? 'ccAgent.agentStatus.connectingRemote' : 'ccAgent.agentStatus.thinking'), { exact: true }).waitFor();
     if (ui.data.preparing && !ui.data.background && await page.locator('[data-running-status-meta]').count()) {
       throw new Error('Preparation must not display stale runtime metrics');
     }
