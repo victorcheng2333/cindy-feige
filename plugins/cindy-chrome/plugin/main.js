@@ -286,7 +286,7 @@ async function getLearningService() {
     const binding=(field,kind,extra={})=>adapter.createTranslationTask({...extra,tasks:cindy.tasks,locale:()=>hostLocale,kind,interval:kind==='chat'?200:700,
       // An agent at work (searching, running commands) needs longer than a translation; this still ends
       // well inside the time Cindy keeps a side panel request open.
-      ...(kind==='chat'?{timeout:2*globalThis.CindyLearning.learningTiming.model}:{}),
+      ...(kind==='chat'?{timeout:2*globalThis.CindyLearning.learningTiming.model,runningLimit:globalThis.CindyLearning.learningTiming.chatRunning}:{}),
       defaultRoute:()=>savedModelRoute().catch(()=>null),
       load:async()=>(await load()).cfg[field],
       save:value=>serialize(async()=>{const {cfg}=await load();const r=await fetch('/kv',{method:'PUT',body:JSON.stringify({...cfg,[field]:value})});if(!r.ok)throw Error('SAVE_FAILED');})

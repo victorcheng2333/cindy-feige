@@ -132,3 +132,23 @@ test('nothing is sent when the user queues by default, and a message Cindy only 
   assert.equal(refused.cancelled.length,1);
   refused.finish();await second;
 });
+
+test('an answer still at work is not cut off at the usual limit, but a run that never ends is',async()=>{
+  const lasting=({runningLimit,ticks})=>{
+    let state,clock=0,reads=0,cancelled=false;
+    const task={taskId:'long',revision:1,status:'active',permissionMode:'auto',resolvedConfig:{}};
+    const run=()=>({runId:'run',taskId:'long',inputMessageId:'in',acceptedAt:1,
+      status:cancelled?'cancelled':reads>ticks?'completed':'running',...(reads>ticks?{outputMessageId:'out'}:{})});
+    const chat=createTranslationTask({kind:'chat',timeout:1000,runningLimit,now:()=>clock,sleep:async()=>{clock+=300;},
+      load:async()=>structuredClone(state),save:async s=>{state=structuredClone(s);},
+      tasks:{capabilities:async()=>({operations:['create','get','setHidden','send','getRun','readMessages','cancel'],hiddenTasks:true}),
+        create:async()=>task,get:async()=>task,setHidden:async()=>{},send:async()=>run(),
+        getRun:async()=>{reads++;return run();},cancel:async()=>{cancelled=true;return run();},
+        readMessages:async()=>({items:reads>ticks?[{role:'assistant',id:'out',createdAt:2,content:'Finished'}]:[],nextCursor:null})}});
+    const api=createLearningService({core:CindyLearning,model:chat});
+    return api.handle(crypto.randomUUID(),{op:'conversation',scenario:'webpage-chat',view:'page-chat:'+crypto.randomUUID(),instruction:'Count',text:'-',
+      source:{url:'',title:''},context:JSON.stringify({v:2,page:false})});
+  };
+  assert.equal((await lasting({runningLimit:60000,ticks:20})).text,'Finished');
+  await assert.rejects(lasting({runningLimit:3000,ticks:1000}),/TIMEOUT/);
+});

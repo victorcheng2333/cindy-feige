@@ -2623,7 +2623,8 @@ async function learningRequest(message,sender) {
       }
     }
     await checkCurrent();
-    let deadline=Date.now()+globalThis.CindyLearning.learningRequestTimeout(request),lastProgress,tick=Date.now(),waited=0;
+    const started=Date.now();
+    let deadline=started+globalThis.CindyLearning.learningRequestTimeout(request),lastProgress,tick=Date.now(),waited=0;
     // The browser's link to Cindy can be renewed under a request: the extension's worker restarted, or
     // Cindy or the plugin did. Cindy then refuses the request before reading it, so it is reconnected
     // and sent again; an answer already being written is read on over the new link.
@@ -2652,6 +2653,9 @@ async function learningRequest(message,sender) {
       // While the run waits for the user's answer, this request waits too without using up its time,
       // for as long as the task itself allows (half an hour).
       {const at=Date.now();if(result.progress?.waiting===true&&waited<30*60*1000){deadline+=at-tick;waited+=at-tick;}tick=at;}
+      // A side panel answer still at work keeps its request open, up to the limit for a running run.
+      if(request.scenario==='webpage-chat'&&['model','generating'].includes(result.progress?.stage))
+        deadline=Math.max(deadline,Math.min(Date.now()+globalThis.CindyLearning.learningTiming.transport*4,started+globalThis.CindyLearning.learningTiming.chatRunning));
       if(result.progress){const serialized=JSON.stringify(result.progress);if(serialized!==lastProgress){lastProgress=serialized;
         // The side panel follows its own requests (and streams the answer text); pages get theirs by document.
         if(typeof message.onProgress==='function')message.onProgress(result.progress);

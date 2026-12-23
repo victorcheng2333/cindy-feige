@@ -57,6 +57,7 @@
     DOCUMENT_UNAVAILABLE:['The browser cannot access this document. Check whether the tab is still open and site access is enabled.','浏览器无法访问当前文档，请检查标签是否仍打开，以及是否允许扩展访问此网站。']
   };
   const chatErrors={
+    TIMEOUT:['This answer ran past the side panel’s waiting limit and was stopped. You can continue with what is left.','这次回答超过了侧栏的等待时限，已停止。可以继续完成剩下的。'],
     CHAT_CLOSE_DENIED:['Pages were read. Closing a tab was denied and the run ended without a reply.','已读到网页内容。关闭标签页未获允许，随后本轮结束，没有生成答复。'],
     CHAT_READ_NO_REPLY:['Pages were read, but the run ended without a reply.','已读到网页内容，但本轮结束时没有生成答复。'],
     CHAT_READ_FAILED:['The page was read, but the model could not finish its reply.','已读到网页内容，但模型未能完成答复。'],

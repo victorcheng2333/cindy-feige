@@ -65,6 +65,8 @@ test('a page selection is only quoted, and page highlights, previews and added t
   await panel.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
   await panel.goto(address);
   await panel.locator('.quote-chip.live').waitFor();
+  const [chipBox,inputBox]=[await panel.locator('.quote-chip.live').boundingBox(),await panel.locator('#question').boundingBox()];
+  assert.ok(Math.abs(chipBox.y-inputBox.y)<4,'a quote sits on the first line of the box, like the app');
   await panel.locator('#project').click();
   await panel.locator('.menu-item').filter({hasText:'周末书店'}).click();
   await panel.locator('#project.chosen').waitFor();

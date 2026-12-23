@@ -73,7 +73,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
       const sel=document.querySelector('.mp-row.selected');
       check('the subscription tag belongs only to the matching remote group',sel?.querySelector('.mp-subscription:not([hidden])')?.textContent==='订阅'&&document.querySelectorAll('.mp-subscription:not([hidden])').length===1&&labels.join(',')==='cc');
       check('remote rows omit local-only favorites',!!sel&&!sel.querySelector('.mp-star'));
-      check('a remote model identifies its computer on the closed trigger',document.querySelector('#model .trigger-device')?.textContent==='M3Air');
+      check('the closed trigger leaves the computer name to its tooltip',!document.querySelector('#model').textContent.includes('M3Air')&&document.querySelector('#model').title.includes('M3Air'),document.querySelector('#model').title);
       check('selected remote model is marked in its computer section',!!sel&&sel.textContent.includes('Sonnet 5.5')&&!!sel.querySelector('svg:last-child'),sel?.textContent||'none');
       let prev=sel;while(prev&&!prev.classList.contains('mp-section'))prev=prev.previousElementSibling;
       check('…in the group named for M3Air',prev?.querySelector('.mp-section-device')?.textContent==='M3Air',prev?.textContent);

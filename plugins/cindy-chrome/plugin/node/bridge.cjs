@@ -284,6 +284,8 @@ function createBridge(options = {}) {
           const previous=item.progress||{},attempt=Number.isInteger(params.progress.attempt)?Math.min(3,Math.max(1,params.progress.attempt)):previous.attempt||1;
           item.progress={stage:params.progress.stage,attempt,...(Number.isSafeInteger(params.progress.receivedChars)&&params.progress.receivedChars>=0?{receivedChars:params.progress.receivedChars}:{}),...(typeof params.progress.text==='string'&&params.progress.text.length<=L.progressTextMax?{text:params.progress.text}:{}),startedAt:previous.startedAt||item.created,updatedAt:previous.stage===params.progress.stage&&previous.attempt===attempt?previous.updatedAt:Date.now()};
         }
+        if(!item.result&&item.payload.scenario==='webpage-chat'&&['model','generating'].includes(params.progress?.stage))
+          item.expiresAt=Math.max(item.expiresAt,Math.min(Date.now()+L.learningTiming.transport*4,item.created+L.learningTiming.chatRunning));
         return {ok:true};
       }
       if(!item.result){item.result=params.result;item.expiresAt=Date.now()+L.learningTiming.resultRetention;}

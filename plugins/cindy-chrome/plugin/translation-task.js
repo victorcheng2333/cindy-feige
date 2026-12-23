@@ -431,7 +431,7 @@ export function interactionOf(value){
   if(value.kind==='plan'&&typeof value.plan==='string')return {ref,kind:'plan',plan:cut(value.plan,4000),truncated:value.truncated===true||Array.from(value.plan).length>4000,allowHere:value.allowHere===true};
   return {ref,kind:'other',title:typeof value.title==='string'?cut(value.title,400):null};
 }
-export function createTranslationTask({targets=null,followUpBehavior=null,tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
+export function createTranslationTask({targets=null,followUpBehavior=null,runningLimit=0,tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
   const tasks=withHostCodes(hostTasks);
   // A page screenshot rides with its question's send only; it is never written to the saved state.
   const pendingImages=new Map();
@@ -1088,7 +1088,8 @@ export function createTranslationTask({targets=null,followUpBehavior=null,tasks:
       const {steps,timeline}=snapshot;
       const interaction=waiting?work?.interaction||null:null;
       const workStartedAt=work?work.timeline.startedAt(work.inputAt||run.acceptedAt,!preview&&!waiting):null;
-      const key=JSON.stringify([stage,preview,timeline,waiting,interaction,workStartedAt]);
+      // Sent again each minute even when nothing changed, so the browser's request is kept open.
+      const key=JSON.stringify([stage,preview,timeline,waiting,interaction,workStartedAt,stream?Math.floor(now()/60000):0]);
       if(key===reported)return;
       reported=key;
       await progress(stage,{...(preview?{text:preview}:{}),...(steps.length?{steps}:{}),...(timeline.length?{timeline}:{}),...(waiting?{waiting:true}:{}),...(interaction?{interaction}:{}),...(workStartedAt?{workStartedAt}:{})});
@@ -1099,6 +1100,9 @@ export function createTranslationTask({targets=null,followUpBehavior=null,tasks:
         const at=now();
         if(run.status==='running'&&run.waitingForUser===true){deadline+=at-tick;waited+=at-tick;if(waited>WAIT_FOR_USER_MAX)fail('WAITED_TOO_LONG');}
         tick=at;
+        // A side panel answer that is still at work (a long command, a background task) is not cut off
+        // at the usual limit, only at the far longer one for a run that keeps running.
+        if(stream&&run.status==='running')deadline=Math.max(deadline,Math.min(at+interval+stepEvery,started+runningLimit));
         if(at>=deadline)fail('TIMEOUT');
         const preview=stream&&run.status==='running'&&typeof run.preview?.text==='string'&&run.preview.text.trim()?run.preview.text.slice(0,progressTextMax):'';
         const stage=preview?'generating':run.status==='reconciling'?'accepted':run.status==='queued'?'queued':run.status==='stopping'?'stopping':'model';

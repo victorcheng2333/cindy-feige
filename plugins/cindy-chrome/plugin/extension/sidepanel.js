@@ -437,6 +437,18 @@
     }
     paintCount();
   }
+  function placeQuotes(){
+    const entry=$('entry'),row=$('context'),question=$('question'),chips=[...row.children];
+    entry.classList.remove('inline-quotes');question.style.textIndent='';row.style.transform='';
+    if(!chips.length||!chips.every(c=>c.classList.contains('quote-chip')))return;
+    entry.classList.add('inline-quotes');
+    const width=row.offsetWidth;
+    if(width>entry.clientWidth*.7){entry.classList.remove('inline-quotes');return;}
+    question.style.textIndent=width+6+'px';
+    row.style.transform='translateY('+-question.scrollTop+'px)';
+  }
+  $('question').addEventListener('scroll',()=>{if($('entry').classList.contains('inline-quotes'))$('context').style.transform='translateY('+-$('question').scrollTop+'px)';});
+  if(typeof ResizeObserver==='function'){let width=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==width){width=w;placeQuotes();grow();}}).observe($('entry'));}
   // A draft is measured again once the panel has its real width.
   if(!autoSize&&typeof ResizeObserver==='function'){let width=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==width){width=w;grow();}}).observe($('question'));}
   function paintCount(){const n=$('question').value.length,max=Number($('question').maxLength)||4000,c=$('count');c.hidden=n<max*.8;if(c.hidden)return;c.textContent=n.toLocaleString()+' / '+max.toLocaleString();c.classList.toggle('full',n>=max);}
@@ -601,6 +613,7 @@
       const x=iconButton('chip-close','x',copy.scopeRemove.replace('{{site}}',site),12);x.onclick=()=>send({type:'unwiden',chatId:chat.id,site});c.append(x);row.append(c);
     }
     row.hidden=!row.childElementCount;
+    placeQuotes();grow();
     if(row.childElementCount>oldCount)row.scrollTop=row.scrollHeight;
   }
   // Questions sent while an answer is being written wait here, in order.

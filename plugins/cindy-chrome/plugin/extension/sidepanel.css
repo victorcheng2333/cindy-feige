@@ -295,6 +295,9 @@ footer{flex:none;padding:0 12px 10px}
 .turn-edit-actions{display:flex;gap:6px;justify-content:flex-end;font-size:13px}
 .context{display:flex;flex-wrap:wrap;gap:6px;min-width:0;max-height:90px;overflow-y:auto;scroll-snap-type:y proximity;scrollbar-width:thin;overscroll-behavior:contain}
 .context>*{scroll-snap-align:start}
+.entry{position:relative;display:flex;flex-direction:column;gap:4px;min-width:0;overflow:hidden}
+.entry.inline-quotes>.context{position:absolute;top:0;left:0;flex-wrap:nowrap;width:max-content;gap:4px;overflow:visible}
+.entry.inline-quotes>.context .quote-chip{height:1lh;max-height:24px}
 .context .quote-chip{height:26px}
 .preview-link:hover{color:var(--sp-text)}
 .preview-link{display:inline-flex;align-items:center;gap:5px;height:100%}
@@ -502,10 +505,6 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 .mp-host.mp-kb .mp-engine-tab:focus-visible{outline:2px solid var(--sp-focus);outline-offset:-2px;box-shadow:none}
 .mp-host:not(.mp-kb) .mp-engine-tab:focus-visible{outline:none;box-shadow:none}
 @media(max-width:340px){.mp-engine-tab{padding-inline:4px;gap:4px}.mp-engine-label{font-size:12px}}
-.trigger-device{min-width:2em;max-width:7em;flex-shrink:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:4px;background:var(--sp-chip);color:var(--sp-secondary);padding:0 4px;font-size:11px}
-.model-trigger:has(.trigger-device) .trigger-name{min-width:0}
-@container (max-width:425px){.model-trigger:has(.trigger-device) :is(.trigger-effort,.trigger-chevron){display:none}}
-@container (max-width:300px){.model-trigger:has(.trigger-device) .trigger-engine{display:none}.trigger-device{max-width:6em}}
 
 /* Composer extras: the + button, the list above the box, added tabs and queued questions. */
 footer{position:relative}

@@ -3,7 +3,7 @@
 (function(root) {
   // One budget shared by the browser, bridge and public-task adapter. Each
   // model attempt can wait behind one active run in the two-slot scheduler.
-  const learningTiming=Object.freeze({model:240000,cancel:15000,queue:30000,transport:30000,resultRetention:330000});
+  const learningTiming=Object.freeze({model:240000,cancel:15000,queue:30000,transport:30000,resultRetention:330000,chatRunning:3600000});
   // Streamed answer text in progress updates: every hop (task → bridge → extension) keeps up to
   // this many characters, matching Cindy's relay limit; the task sends at most this much.
   const progressTextMax=32768;
