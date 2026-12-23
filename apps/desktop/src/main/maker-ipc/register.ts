@@ -170,7 +170,7 @@ import { PluginFollowUpLookupError } from './pluginFollowUpLookupError.js';
 import { isPluginTaskPermissionAllowed, assertPluginTaskResult, createPluginTaskService, PluginTaskError, type PluginTaskService } from './pluginTaskService.js';
 import { createPluginTaskInteractions } from './pluginTaskInteractions.js';
 import { readPluginTaskMedia, type PluginTaskMediaDeps } from './pluginTaskMedia.js';
-import { createPluginTaskMediaDeps } from './pluginTaskMedia.desktop.js';
+import { createPluginTaskMediaDeps, pluginTaskQuestions } from './pluginTaskMedia.desktop.js';
 import { runPluginTaskCall } from './pluginTaskCall.js';
 import { fillMessage } from './messageFill.js';
 import { RELAY_ANSWER_TIMEOUT_MS } from '../browser-extension/relay-protocol.js';
@@ -20311,7 +20311,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       case 'readMedia': {
         await service.get(pluginId, request.taskId);
         await drainPersistQueue();
-        const media = await readPluginTaskMedia(pluginTaskMediaDeps, request.taskId, request.source, request.offset);
+        const media = await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, request.taskId, request.source, request.offset);
         await service.get(pluginId, request.taskId);
         return media;
       }
@@ -20490,6 +20490,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
       const assertCurrent = () => { guard(); if (snapshot !== getCurrentDbClientSnapshot()) throw new Error('PERMISSION_DENIED'); };
       const name = sanitizeSourceName(getInstalledGhostName(pluginId));
       const sourcePlugin = { pluginId, ...(name ? { name } : {}) };
+      const quotesEncoded = options?.quotesEncoded === true && isPluginQuotedMessage(text);
       const message = buildPluginMessage(text, options?.context, t('newChat.pastedText.pluginContextLabel'));
       const validate = async () => { assertCurrent(); await validateTarget(); assertCurrent(); };
       await validate();
@@ -20507,6 +20508,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
             const item = await buildSessionControlInputItem({ targetSessionId: taskId, clientId,
               message: message.text, persistedContent: message.text,
               pastedTextRanges: message.pastedTextRanges, meta, sourcePlugin, files,
+              ...(quotesEncoded ? { quotesEncoded: true } : {}),
               inheritTargetPlanMode: true,
               autoReviewUserText: text,
             });
@@ -20529,6 +20531,7 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await validate();
         const result = await sendToSessionInternal({ targetSessionId: taskId, clientId, message: message.text,
           pastedTextRanges: message.pastedTextRanges, files,
+          ...(quotesEncoded ? { quotesEncoded: true } : {}),
           autoReviewUserText: receipt?.delegation ? { kind: 'delegated-continuation' } : text, forceQueue: true,
           resumeWithStoredPermissionMode: true,
           inheritTargetPlanMode: true,
@@ -20540,6 +20543,16 @@ export function registerMakerIpc(maker: Maker, options: RegisterMakerIpcOptions)
         await awaitAgentInputQueueSnapshotPersistence(taskId);
         return 'queue';
       }, { sessionId: taskId });
+    },
+    readMedia: async (taskId, source, offset, guard) => {
+      guard();
+      await drainPersistQueue();
+      guard();
+      try {
+        return await readPluginTaskMedia({ ...pluginTaskMediaDeps, questions: pluginTaskQuestions }, taskId, source, offset);
+      } catch (error) {
+        throw Object.assign(new Error('TARGET_UNAVAILABLE', { cause: error }), { code: 'TARGET_UNAVAILABLE' });
+      }
     },
     deliverySettled: async (taskId, clientId, guard) => {
       guard();

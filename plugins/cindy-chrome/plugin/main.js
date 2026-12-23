@@ -321,7 +321,7 @@ async function getLearningService() {
     answerChat:args=>chat.answer(args),mediaChat:args=>chat.media(args),callChat:args=>chat.call(args),
     warmChat:args=>chat.prewarm(args.route?{...args,route:decodeRoute(args.route)}:args),
     resumeChat:(args,options)=>chat.resume(args,options),
-    steerChat:args=>chat.steer(args),
+    steerChat:args=>chat.steer(args),followUpBehavior,
     userBubble:()=>fetch('/app-context').then(r=>r.json()).then(r=>typeof r.context?.userBubble==='string'?r.context.userBubble:'default')
   });});
   return learningService;

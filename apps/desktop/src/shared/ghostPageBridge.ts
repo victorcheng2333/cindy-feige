@@ -151,7 +151,7 @@ export function createGhostPageBridge(ports: { ping: () => Promise<{ ok: true; i
     ports.send({ ...req, type: 'live-screen-view-request' }),
   library: (req: Record<string, unknown>): Promise<unknown> =>
     ports.send({ ...req, type: 'library-request' }),
-  targets: Object.fromEntries(['capabilities', 'list', 'resolve', 'send', 'get', 'cancel'].map(kind => [kind,
+  targets: Object.fromEntries(['capabilities', 'list', 'resolve', 'send', 'readMedia', 'get', 'cancel'].map(kind => [kind,
     async (req: Record<string, unknown> = {}): Promise<unknown> => {
       const result = await ports.send({ ...req, type: 'targets-request', kind });
       if (result?.ok === true) return result.data;

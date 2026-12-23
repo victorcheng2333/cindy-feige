@@ -431,7 +431,8 @@
     return clean.slice(0,80).replace(/[\uD800-\uDBFF]$/,'').trimEnd();
   }
   function chatPreview(first){
-    const text=first?.text||'';
+    // A task the question refers to reads as its title.
+    const text=(first?.text||'').replace(/\[((?:\\.|[^\]\\\n])+)\]\((?:cindy|xdt-maker):\/\/session\/[^)\s]*\)/g,(_,label)=>label.replace(/\\([[\]])/g,'$1'));
     const question=(globalThis.CindyQuotes?.promptPreviewLine(text,true)??text).replace(/[\p{Cc}\p{Cf}]/gu,' ').trim();
     const topic=chatSourceTitle(first?.page);
     const words=Array.from(question);

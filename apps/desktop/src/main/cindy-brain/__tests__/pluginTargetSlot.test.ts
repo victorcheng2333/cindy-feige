@@ -484,6 +484,48 @@ describe('plugin target queries and delivery', () => {
     expect(f.create).toHaveBeenCalledWith('plugin', 'chosen', expect.any(String), 'New task', route, expect.any(Function));
     expect(f.send.mock.calls[0]?.[1]).toBe(f.create.mock.calls[0]?.[2]);
   });
+  it('advertises quoted messages and forwards the flag to a task with its own request identity', async () => {
+    const f = fixture();
+    expect(await f.call({ kind: 'capabilities' })).toMatchObject({ messageQuotes: true, messageQuotesInline: true });
+    await f.call({ ...f.request, quotesEncoded: true, context: 'page' });
+    expect(f.send.mock.calls[0]?.at(-1)).toEqual({ context: 'page', quotesEncoded: true });
+    await expect(f.call({ ...f.request, context: 'page' })).rejects.toMatchObject({ code: 'REQUEST_KEY_CONFLICT' });
+    await f.call({ ...f.request, requestKey: 'plain' });
+    expect(f.send.mock.calls[1]?.at(-1)).toBeUndefined();
+  });
+  it('reads media only from a task it may reach, and says whether it can', async () => {
+    const f = fixture();
+    const ask = { kind: 'readMedia', target: { kind: 'task', id: 'chosen' }, source: 'cindy-media://blobs/a.png' };
+    expect(await f.call({ kind: 'capabilities' })).toMatchObject({ taskMedia: false });
+    await expect(f.call(ask)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    const readMedia = vi.fn(async () => ({ data: 'QQ==' }));
+    f.slot.adapter!.readMedia = readMedia;
+    expect(await f.call({ kind: 'capabilities' })).toMatchObject({ taskMedia: true });
+    expect(await f.call({ ...ask, offset: 4 })).toEqual({ data: 'QQ==' });
+    expect(readMedia).toHaveBeenCalledWith('chosen', ask.source, 4, f.guard);
+    await expect(f.call({ ...ask, target: { kind: 'task', id: 'hidden' } })).rejects.toMatchObject({ code: 'TARGET_UNAVAILABLE' });
+    for (const bad of [{ target: { kind: 'bot', id: 'chosen' } }, { source: '' }, { source: 'a\0b' }, { source: 'x'.repeat(4097) }, { offset: -1 }, { offset: 1.5 }]) {
+      await expect(f.call({ ...ask, ...bad })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
+    expect(readMedia).toHaveBeenCalledTimes(1);
+  });
+  it('gives nothing back when the task stops being reachable during the read', async () => {
+    const f = fixture();
+    f.slot.adapter!.readMedia = async () => { f.candidates.mockResolvedValue([]); return { data: 'QQ==' }; };
+    await expect(f.call({ kind: 'readMedia', target: { kind: 'task', id: 'chosen' }, source: 'a' })).rejects.toMatchObject({ code: 'TARGET_UNAVAILABLE' });
+  });
+  it.each([false, 'true', 1, null])('refuses a quote flag of %s', async quotesEncoded => {
+    const f = fixture();
+    await expect(f.call({ ...f.request, quotesEncoded })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    expect(f.send).not.toHaveBeenCalled();
+  });
+  it('refuses the quote flag for targets other than a task', async () => {
+    const f = fixture();
+    for (const kind of ['project', 'bot']) {
+      await expect(f.call({ ...f.request, target: { kind, id: 'chosen' }, quotesEncoded: true })).rejects.toMatchObject({ code: 'INVALID_PARAMS' });
+    }
+    expect(f.send).not.toHaveBeenCalled();
+  });
   it('advertises remote routes for project task creation independently of delegation', async () => {
     const f = fixture();
     expect(await f.call({ kind: 'capabilities' })).toMatchObject({ remoteRoutes: true,

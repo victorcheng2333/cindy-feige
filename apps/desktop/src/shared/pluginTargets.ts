@@ -28,6 +28,7 @@ export type PluginTargetRequest =
       target: PluginTargetRef;
       text: string;
       context?: string;
+      quotesEncoded?: true;
       attachments?: PluginMessageAttachment[];
       title?: string;
       autoTitle?: boolean;
@@ -37,5 +38,6 @@ export type PluginTargetRequest =
       delegation?: { task: string };
       invocationId?: string;
     }
+  | { kind: 'readMedia'; target: PluginTargetRef; source: string; offset?: number }
   | { kind: 'get'; requestKey: string }
   | { kind: 'cancel'; requestKey: string };

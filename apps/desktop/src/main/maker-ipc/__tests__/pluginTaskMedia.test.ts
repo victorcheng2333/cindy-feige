@@ -32,6 +32,18 @@ describe('plugin task media', () => {
     expect(read).toHaveBeenCalledWith('/blobs/ab/abc.png', null, 0, PNG.length);
   });
 
+  it('reads a managed picture sent with a question only where questions are offered', async () => {
+    const url = 'cindy-media://blobs/abc.png';
+    const question = JSON.stringify({ text: 'look', images: [{ url, mimeType: 'image/png' }] });
+    await expect(readPluginTaskMedia(deps([], { questions: async () => [question] }), 't', url))
+      .resolves.toMatchObject({ mimeType: 'image/png' });
+    await expect(readPluginTaskMedia(deps([]), 't', url)).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    for (const content of [`see ${url}`, JSON.stringify({ text: url }), JSON.stringify({ images: [{ url: '/work/a.png' }] })]) {
+      await expect(readPluginTaskMedia(deps([], { questions: async () => [content] }), 't', content.includes('/work') ? '/work/a.png' : url))
+        .rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+    }
+  });
+
   it('keeps a local picture inside the task folders', async () => {
     const read = vi.fn(async () => PNG);
     await readPluginTaskMedia(deps(['![a](/work/a%20b.png)'], { read }), 't', '/work/a%20b.png');

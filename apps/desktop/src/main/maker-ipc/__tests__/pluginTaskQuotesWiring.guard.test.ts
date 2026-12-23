@@ -35,3 +35,13 @@ it('passes the flag through the queued send into the stored message and the agen
   expect(build).toMatch(/params\.files\?\.length \|\| params\.pastedTextRanges\?\.length \|\| params\.quotesEncoded\s*\?/);
   expect(build.match(/\.\.\.\(params\.quotesEncoded \? \{ quotesEncoded: true \} : \{\}\)/g)).toHaveLength(2);
 });
+
+it('keeps the quote flag of a message to an existing task on both the queued and the steered path', () => {
+  const send = find(source, (node): node is ts.PropertyAssignment =>
+    ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === 'send'
+    && ts.isArrowFunction(node.initializer) && node.initializer.parameters.some(p => p.name.getText(source) === 'validateTarget'));
+  expect(send).toHaveLength(1);
+  const text = send[0]!.initializer.getText(source);
+  expect(text).toMatch(/const quotesEncoded = options\?\.quotesEncoded === true && isPluginQuotedMessage\(text\);/);
+  expect(text.match(/\.\.\.\(quotesEncoded \? \{ quotesEncoded: true \} : \{\}\)/g)).toHaveLength(2);
+});

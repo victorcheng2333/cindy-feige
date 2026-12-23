@@ -1,4 +1,4 @@
-import {test} from 'node:test';
+import {mock,test} from 'node:test';
 import assert from 'node:assert/strict';
 import '../plugin/extension/learning-core.js';
 import '../plugin/extension/page-reader.js';
@@ -11,7 +11,7 @@ const payload=value=>({content:[{type:'text',text:JSON.stringify({ok:true,...val
 const refusal=errorCode=>({isError:true,content:[{type:'text',text:JSON.stringify({ok:false,errorCode})}]});
 const uuid=()=>crypto.randomUUID();
 
-function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={},runtime=null,harnesses=['claude-code','codex','pi','acp'],contextWindow=null,queue=[],followUpBehavior=null,accountUsage=null,sendDelivery=null}={}){
+function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finished',hits=[],failing={},runtime=null,harnesses=['claude-code','codex','pi','acp'],contextWindow=null,queue=[],followUpBehavior=null,accountUsage=null,sendDelivery=null,caps=null,executionId=null,readMedia=null}={}){
   const calls=[],sent=[];
   return {calls,sent,history:createAppHistory({
     call:async(server,tool,args)=>{
@@ -42,7 +42,7 @@ function host({sessions=[],open=sessions.map(s=>s.id),messages=[],phase='finishe
       }
       throw Error('unexpected '+tool);
     },
-    targets:{list:async()=>({targets:open.map(id=>({kind:'task',id,label:'Label '+id}))}),send:async m=>{sent.push(m);if(failing.send)throw Object.assign(Error('no'),{code:failing.send});return {accepted:true,delivery:sendDelivery||m.delivery||'queue'};}},
+    targets:{...(caps?{capabilities:async()=>caps}:{}),...(readMedia?{readMedia}:{}),...(executionId?{get:async()=>({found:true,executionId})}:{}),list:async()=>({targets:open.map(id=>({kind:'task',id,label:'Label '+id}))}),send:async m=>{sent.push(m);if(failing.send)throw Object.assign(Error('no'),{code:failing.send});return {accepted:true,delivery:sendDelivery||m.delivery||'queue'};}},
     archive:async m=>{sent.push(m);},
     accountUsage,
     followUpBehavior,
@@ -189,13 +189,13 @@ test('the plugin service offers the app history and sends without running a side
 });
 
 const settle=async()=>{for(let i=0;i<30;i++)await new Promise(resolve=>setImmediate(resolve));};
-function panel(reply){
+function panel(reply,{read=null}={}){
   const local={},session={},requests=[],posts=[],opened=[];
   const area=state=>({get:async k=>Object.fromEntries([].concat(k).filter(key=>key in state).map(key=>[key,structuredClone(state[key])])),set:async v=>{Object.assign(state,structuredClone(v));},remove:async()=>{}});
   const page={id:1,url:'https://a.example/page',title:'Page A'};
   const start=async()=>{
     const service=CindyChatService.create({
-      chrome:{storage:{local:area(local),session:area(session)},tabs:{get:async()=>({...page})},scripting:{executeScript:async()=>[{frameId:0,documentId:'doc',result:{text:'Readable page',source:{url:page.url,title:page.title}}}]}},
+      chrome:{storage:{local:area(local),session:area(session)},tabs:{get:async()=>({...page})},scripting:{executeScript:async()=>read?read():[{frameId:0,documentId:'doc',result:{text:'Readable page',source:{url:page.url,title:page.title}}}]}},
       config:async()=>({features:['webpage-chat-v1','webpage-chat-settings-v1','webpage-chat-quotes-v1','app-tasks-v1']}),
       cancel:async()=>({ok:true}),openTask:async id=>{opened.push(id);},
       request:async m=>{requests.push(m);return reply(m);},
@@ -349,6 +349,143 @@ test('app send honors Cindy steer preference and reports queued position when fa
   const r3=await altQueued.history.send({taskId:'a',requestId:uuid(),question:'Queue this',alternateDelivery:true});
   assert.equal(altQueued.sent[0].delivery,'queue');
   assert.deepEqual([r3.delivery,r3.requestedDelivery,r3.queued,r3.queuePosition],['queue','queue',true,1]);
+});
+
+test('pictures sent with a question in Cindy come along, also when they are all it says',async()=>{
+  const image=n=>({url:'cindy-media://blobs/'+n+'.png',mimeType:'image/png'});
+  const {history}=host({messages:[
+    {id:'q1',role:'user',content:JSON.stringify({text:'',images:[image('a'),image('a'),{url:'file:///etc/passwd'},{base64:'x'}]}),createdAt:at(1)},
+    {id:'a1',role:'assistant',content:'A cat',createdAt:at(2)},
+    {id:'q2',role:'user',content:JSON.stringify({text:'And this?',images:[image('b')]}),createdAt:at(3)},
+    {id:'q3',role:'user',content:JSON.stringify({text:'',images:[]}),createdAt:at(4)},
+  ]});
+  const {turns}=await history.sync({taskId:'a'});
+  assert.deepEqual(turns.map(t=>[t.id,t.question,t.pictures,t.answer]),[['q1','',['cindy-media://blobs/a.png'],'A cat'],['q2','And this?',['cindy-media://blobs/b.png'],'']]);
+});
+
+test('media of an app task is read through Cindy, and only when it offers that',async()=>{
+  const asked=[],h=host({readMedia:async m=>{asked.push(m);return m.source.endsWith('.svg')?{data:'x',mimeType:'image/svg+xml'}:{data:'QQ==',mimeType:'video/mp4',size:9,nextOffset:5};}});
+  assert.deepEqual(await h.history.media({taskId:'a',url:'/work/a.mp4',offset:2}),{mimeType:'video/mp4',data:'QQ==',size:9,nextOffset:5});
+  assert.deepEqual(asked,[{target:{kind:'task',id:'a'},source:'/work/a.mp4',offset:2}]);
+  await assert.rejects(h.history.media({taskId:'a',url:'/work/a.svg'}),/MEDIA_UNAVAILABLE/);
+  await assert.rejects(host().history.media({taskId:'a',url:'/work/a.mp4'}),/UPDATE_CINDY/);
+});
+
+test('a page that never answers does not hold up the question',async()=>{
+  let sent=null;
+  const p=panel(m=>{
+    if(m.request.text==='app-sync')return {ok:true,turns:[],cursor:'1',busy:false};
+    if(m.request.op==='conversation'){sent=m;return {ok:true,accepted:true,task:'task-a',direct:true};}
+    throw Error('unexpected '+m.request.text);
+  },{read:()=>new Promise(()=>{})});
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  mock.timers.enable({apis:['setTimeout']});
+  try{
+    receive({type:'ask',chatId:id,question:'Drop this part'});await settle();
+    assert.equal(sent,null);
+    mock.timers.tick(8000);await settle();
+  }finally{mock.timers.reset();}
+  assert.equal(sent.request.instruction,'Drop this part');
+  assert.equal(JSON.parse(sent.request.context).page,false);
+  const chat=lastChat(p.posts);
+  assert.deepEqual([!!chat.pending,chat.notice,chat.messages.at(-1).appSent],[false,{key:'pageSlow'},true]);
+});
+
+test('a first read of a task that never comes back does not keep the panel waiting',async()=>{
+  let reads=0,release;
+  const p=panel(m=>{
+    if(m.request.text!=='app-sync')throw Error('unexpected '+m.request.text);
+    if(++reads===1)return new Promise(resolve=>{release=()=>resolve({ok:false,error:'TIMEOUT'});});
+    return {ok:true,turns:[{id:'q1',question:'',pictures:['cindy-media://blobs/a.png','javascript:alert(1)'],answer:'A cat',at:1000}],cursor:'1',busy:false};
+  });
+  const real=Date.now;let skew=0;Date.now=()=>real()+skew;
+  try{
+    const {receive}=await p.start();
+    receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+    const {id}=lastChat(p.posts);
+    receive({type:'sync',chatId:id});await settle();
+    assert.equal(reads,1);
+    skew=7000;
+    receive({type:'sync',chatId:id});await settle();
+    let chat=lastChat(p.posts);
+    assert.equal(!!chat.appLoading,false);
+    assert.deepEqual(chat.messages.map(m=>[m.role,m.text,m.pictures]),[['user','',['cindy-media://blobs/a.png']],['assistant','A cat',undefined]]);
+    release();await settle();
+    chat=lastChat(p.posts);
+    assert.deepEqual([chat.notice,chat.messages.length],[null,2]);
+  }finally{Date.now=real;}
+});
+
+test('a linked task is looked up here first, then on the computer the link names',async()=>{
+  const near=host();
+  assert.deepEqual(await near.history.title({taskId:'a',device:'mac-1'}),{title:'Release plan'});
+  assert.deepEqual(near.calls.map(([,args])=>args.session_id),['a']);
+  const asked=[],far=createAppHistory({targets:{},call:async(_server,_tool,{session_id})=>{asked.push(session_id);return session_id.includes('::')?payload({title:' Far plan '}):refusal('NOT_FOUND');}});
+  assert.deepEqual(await far.title({taskId:'a',device:'mac-1'}),{title:'Far plan'});
+  assert.deepEqual(asked,['a','mac-1::a']);
+  await assert.rejects(far.title({taskId:'a'}),/NOT_FOUND/);
+  await assert.rejects(far.title({taskId:'a b'}),/INVALID_INPUT/);
+});
+
+test('app send writes quotes among the words when Cindy shows them, and first or not at all when it does not',async()=>{
+  const ask={taskId:'a',question:'See this, then that',quotes:['one','two'],quoteAt:[8,19],context:'ctx'};
+  const inline=host({caps:{messageQuotes:true,messageQuotesInline:true}});
+  await inline.history.send({...ask,requestId:uuid()});
+  const [message]=inline.sent;
+  assert.equal(message.quotesEncoded,true);
+  assert.ok(CindyQuotes.isPluginQuotedMessage(message.text));
+  assert.deepEqual(CindyQuotes.parseChatQuoteSegments(message.text).map(s=>s.kind==='quote'?'['+s.quote.text+']':s.text.trim()),['See this','[one]',', then that','[two]']);
+  assert.equal(message.context,'ctx');
+
+  const first=host({caps:{messageQuotes:true}});
+  await first.history.send({...ask,requestId:uuid()});
+  assert.deepEqual(CindyQuotes.splitQuotedMessage(first.sent[0].text).positions,[0,0]);
+
+  for(const old of [host({caps:{remoteRoutes:true}}),host()]){
+    await old.history.send({...ask,requestId:uuid()});
+    assert.deepEqual([old.sent[0].text,'quotesEncoded' in old.sent[0]],[ask.question,false]);
+  }
+});
+
+test('a message sent while the task is idle is not reported as queued',async()=>{
+  const entry={queued_message_id:'plugin-target:1',position:0,content_summary:'> <!-- cindy-composer-quote --> > one Look',consuming:false};
+  const idle=host({executionId:'plugin-target:1'});
+  const r=await idle.history.send({taskId:'a',requestId:uuid(),question:'Look'});
+  assert.deepEqual([r.direct,r.queued,r.queueId],[true,undefined,'plugin-target:1']);
+  const busy=host({phase:'running',executionId:'plugin-target:1',queue:[entry]});
+  const b=await busy.history.send({taskId:'a',requestId:uuid(),question:'Look'});
+  assert.deepEqual([b.direct,b.queued,b.queueId],[undefined,true,'plugin-target:1']);
+});
+
+test('the side panel never shows a message on its way to an idle task as waiting in line',async()=>{
+  let queued=[],turns=[],direct=true;
+  const p=panel(m=>{
+    if(m.request.text==='app-sync')return {ok:true,turns,cursor:'1',busy:queued.length>0,queued};
+    if(m.request.op==='conversation'){
+      queued=[{id:'plugin-target:1',position:1,text:'> one Look',consuming:false}];
+      return {ok:true,accepted:true,task:'task-a',delivery:'queue',requestedDelivery:'steer',queueId:'plugin-target:1',...(direct?{direct:true}:{queued:true,queuePosition:1})};
+    }
+    throw Error('unexpected '+m.request.text);
+  });
+  const {receive}=await p.start();
+  receive({type:'openApp',taskId:'task-a',title:'T',tab:p.page});await settle();
+  const {id}=lastChat(p.posts);
+  const seen=()=>{const chat=lastChat(p.posts),m=chat.messages.findLast(x=>x.role==='user');return [!!m.appQueued,!!m.appQueueConsuming,!!m.appSteerFallback,(chat.appQueue||[]).length];};
+  receive({type:'ask',chatId:id,question:'Look'});await settle();
+  assert.deepEqual(seen(),[false,false,false,0]);
+  queued=[{...queued[0],consuming:true}];
+  receive({type:'sync',chatId:id});await settle();
+  assert.deepEqual(seen(),[false,false,false,0]);
+  turns=[{id:'q1',question:'Look',answer:'',running:true,at:Date.now()}];
+  receive({type:'sync',chatId:id});await settle();
+  assert.deepEqual(seen(),[false,false,false,0]);
+  assert.equal(lastChat(p.posts).messages.some(m=>m.appSent),false);
+
+  direct=false;turns=[{...turns[0]}];
+  receive({type:'ask',chatId:id,question:'Next'});await settle();
+  assert.deepEqual(seen(),[true,false,true,0]);
 });
 
 test('side panel updates app task usage while busy and reconciles steered/queued states',async()=>{

@@ -127,11 +127,16 @@
     let loaded=null,saveTimer=null,writing=0,lastSaveFailed=false;
     let writeTail=Promise.resolve(),fullSave=false;
     const savedChats=new Set(),drafts=new Map();
+    // The browser and Cindy sometimes never answer: nothing the user waits for hangs on one reply.
+    const limit=(work,ms,code)=>{let timer;return Promise.race([Promise.resolve(work),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(code)),ms);})]).finally(()=>clearTimeout(timer));};
+    const PAGE_READ_MS=8000,CONFIG_MS=15000;
+    const CONFIG_SHARED_MS=3000;
     let readingConfig=null;
     async function config(){
       const target=connection();
-      if(readingConfig&&readingConfig.target===target)return readingConfig.result;
-      const current={target,result:readConfig()};
+      // One read serves whoever asks meanwhile, but not one that got stuck: the next to ask reads anew.
+      if(readingConfig&&readingConfig.target===target&&now()-readingConfig.at<CONFIG_SHARED_MS)return readingConfig.result;
+      const current={target,at:now(),result:limit(readConfig(),CONFIG_MS,'CINDY_DISCONNECTED')};
       readingConfig=current;
       try{return await current.result;}
       finally{if(readingConfig===current)readingConfig=null;}
@@ -549,6 +554,8 @@
       chat.asks=[...asksOf(chat.asks),{text:question.slice(0,ASK_MAX),at:now()}].slice(-ASKS_MAX);
     }
     const taskIdOf=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v)?v:null;
+    // The task a cindy://session link names, however the link got into the chat.
+    const linkOf=href=>{const link=typeof href==='string'&&href.length<=2000?globalThis.CindyQuotes?.parseSessionDeepLinkHref(href):null;return link||null;};
     function appChat({id=uuid(),taskId,title='',project=null,url='',pageTitle='',favicon='',draft='',detached=false,created=now(),updated=now()}){
       return {id,appTask:taskId,appLoading:true,appQueue:[],inCindy:true,syncTask:taskId,syncCursor:null,chatTitle:str(title,200),settings:{project:projectOf(project),full:false},
         tabId:null,url,title:pageTitle,site:hostOf(url),favicon,messages:[],draft,detached,quotes:[],live:null,tabs:[],queue:[],shots:[],notice:null,pending:null,restore:null,created,updated};
@@ -583,14 +590,20 @@
       }catch(error){chat.notice={error:error?.message||'CHAT_CHANGE_FAILED'};}
       finally{chat.changing=false;chat.appRevision++;publish(chat);save();}
     }
+    const DIRECT_GRACE_MS=15000;
+    // The link to Cindy failed, not the thing asked for: worth asking again.
+    const LINK_LOST=/^(CINDY_DISCONNECTED|NATIVE_HOST_UNAVAILABLE|TIMEOUT|SESSION_CHANGED|BRIDGE_REQUEST_FAILED|HOST_NOT_READY|STORAGE_TIMEOUT)$/;
+    const picturesOf=list=>(Array.isArray(list)?list:[]).filter(url=>typeof url==='string'&&/^cindy-media:\/\/[\w./-]{1,300}$/.test(url)).slice(0,8);
     const NOT_DELIVERED=/^(UPDATE_CINDY|UPDATE_CINDY_CHROME|INVALID_INPUT|TARGET_UNAVAILABLE|TARGET_NOT_FOUND|TARGET_READ_ONLY|DELIVERY_REJECTED|PERMISSION_DENIED|RATE_LIMITED|SOURCE_EXPIRED|PAYLOAD_TOO_LARGE|NOT_READY|HOST_NOT_READY|INVALID_PARAMS|UNSUPPORTED_CAPABILITY|NATIVE_HOST_UNAVAILABLE|PAGE_CHANGED)$/;
     async function sendToApp(chat,id,message){
-      const result=await request(message,id).catch(error=>({ok:false,error:error?.message}));
+      const result=await limit(request(message,id),60000,'TIMEOUT').catch(error=>({ok:false,error:error?.message}));
       if(chat.pending?.id!==id)return;
       const asked=chat.messages.at(-1);
       if(result?.ok&&result.accepted===true){
         asked.inCindy=true;asked.appSent=true;
         asked.appDelivery=result.delivery==='steer'?'steer':'queue';
+        if(typeof result.queueId==='string'&&result.queueId)asked.appQueueId=result.queueId;
+        if(result.direct===true)asked.appDirect=now();
         if(result.queued===true){
           asked.appQueued=true;
           if(Number.isSafeInteger(result.queuePosition)&&result.queuePosition>0)asked.appQueuePos=result.queuePosition;
@@ -643,7 +656,7 @@
         if(!live())return;
         if(!tab||!pageable(tab.url)||!samePage(tab.url,item.url))return {moved:true};
         try{
-          const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[each,brief,locale||'en']});
+          const results=await limit(chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[each,brief,locale||'en']}),PAGE_READ_MS,'PAGE_SLOW');
           const read=results.find(r=>r.frameId===0)?.result;
           if(!samePage(read?.source?.url,item.url))return {moved:true};
           if(read?.text?.trim())return {id:item.id,title:str(read.source.title||tab.title,200),url:str(read.source.url,2000),text:read.text,kind:read.kind,truncated:read.truncated};
@@ -695,11 +708,14 @@
       let page=null,notice=null;
       if(!quoteOnly&&!chat.detached&&pageable(sourcePage?.url)){
         if(!tab||!samePage(tab.url,sourcePage?.url)||!samePage(chat.url,sourcePage?.url))throw Error('PAGE_CHANGED');
-        const results=await chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[extra.length?MAIN_WITH_TABS:PAGE_BUDGET,brief,cfg.locale||'en']});
+        // A page that does not answer in time is left out, and the question goes on without its text.
+        const results=await limit(chrome.scripting.executeScript({target:{tabId:tab.id},func:readChatPage,args:[extra.length?MAIN_WITH_TABS:PAGE_BUDGET,brief,cfg.locale||'en']}),PAGE_READ_MS,'PAGE_SLOW')
+          .catch(error=>{if(error?.message!=='PAGE_SLOW')throw error;return null;});
         if(!live())return;
-        const top=results.find(r=>r.frameId===0),read=top?.result;
-        if(!read?.source?.url||!samePage(read.source.url,sourcePage.url)||!samePage(chat.url,sourcePage.url))throw Error('PAGE_CHANGED');
-        const captions=transcript?await transcript(tab.id,read.source.url).catch(()=>null):null;
+        const top=results?.find(r=>r.frameId===0),read=top?.result;
+        if(!results)notice={key:'pageSlow'};
+        else if(!read?.source?.url||!samePage(read.source.url,sourcePage.url)||!samePage(chat.url,sourcePage.url))throw Error('PAGE_CHANGED');
+        const captions=transcript&&read?await limit(transcript(tab.id,read.source.url),20000,'PAGE_SLOW').catch(()=>null):null;
         const room=extra.length?8000:15000;
         if(!live())return;
         if(captions?.text){
@@ -709,6 +725,7 @@
           const whole=body+(read.text.trim()?'\n\n---\n## Page '+mark+'\n'+read.text:''),text=whole.slice(0,extra.length?12000:19900);
           page={...read,text,truncated:read.truncated||cut||whole.length>text.length,documentId:top.documentId,transcript:true};
         }
+        else if(!read)page=null;
         else if(read.pdf){
           const mark=uuid().replace(/-/g,'').slice(0,8);
           const doc=pdfText?await pdfText(read.source.url,extra.length?9000:18000).catch(()=>null):null;
@@ -1187,13 +1204,14 @@
     }
     async function syncFromCindy(chat,refreshUsage=false){
       if(!chat?.inCindy||chat.pending)return;
-      if(chat.syncing){
+      // A read that got no answer (the browser had paused this worker, say) does not hold up the next one.
+      if(chat.syncing&&now()-chat.syncing.at<(chat.appLoading?6000:20000)){
         if(refreshUsage&&!chat.readingUsage)chat.refreshQueued=true;
         return;
       }
       const status=refreshUsage||chat.usageAt==null||now()-chat.usageAt>=120000;
       const retry=!status&&chat.quotaRetries?.length>0&&now()>=chat.quotaRetries[0];
-      chat.syncing=true;
+      const reading=chat.syncing={at:now(),n:chat.reads=(chat.reads||0)+1};
       chat.readingUsage=status;
       try{
         const owner=chat.syncTask,turn=chat.messages.at(-1);
@@ -1205,7 +1223,9 @@
         const revision=chat.appRevision;
         const r=chat.appTask?await appRequest('app-sync',{task:chat.appTask,cursor:chat.syncCursor||null,...(status?{status:true}:retry?{quota:true}:{})},chat.id).catch(error=>({ok:false,error:error?.message})):
           await request({request:{op:'task',id:uuid(),text:'sync',context,source:{url:'',title:''}},chatId:chat.id,sync:true},uuid());
-        if(chat.appTask&&chats.get(chat.id)===chat&&!chat.pending)settleAppRead(chat,r,revision);
+        if(chat.readDone>reading.n)return;
+        if(r?.ok)chat.readDone=reading.n;
+        if(chat.appTask&&chats.get(chat.id)===chat&&!chat.pending&&(r?.ok||chat.syncing===reading))settleAppRead(chat,r,revision);
         const marker=plain&&r?.ok&&r.busy===false&&typeof r.timedMarker==='string'&&r.timedMarker.length===64
           ?await globalThis.CindyLearning.answerMarker(turn.text).catch(()=>null):null;
         if(!r?.ok||!Array.isArray(r.turns)||chat.pending||chat.syncTask!==owner||chat.messages.at(-1)!==turn||chats.get(chat.id)!==chat)return;
@@ -1249,17 +1269,18 @@
           }
         }
         for(const t of r.turns.slice(0,20)){
-          if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string'||!t.question.trim())continue;
+          if(typeof t?.id!=='string'||t.id.length>100||typeof t.question!=='string')continue;
+          const pictures=picturesOf(t.pictures);if(!t.question.trim()&&!pictures.length)continue;
           const at=num(t.at)||now(),{text:answer,truncated=false}=answerOf(t.answer),running=t.running===true,waiting=running&&t.waiting===true,timeline=timelineOf(t.timeline),worked=!running&&timeline.length&&Number.isFinite(t.worked)&&t.worked>=0?Math.round(Math.min(t.worked,864e5)):null;
           let asked=chat.messages.find(m=>m.role==='user'&&m.cindyId===t.id);
           const typed=asked?null:splitQuotes(str(t.question,QUESTION_MAX+QUOTE_MAX*MAX_QUOTES));
           if(!asked&&chat.appTask){
             asked=chat.messages.find(m=>m.appSent&&m.text===str(typed.text,QUESTION_MAX).trim()&&at>=m.at-SENT_CLOCK_SLACK_MS);
-            if(asked){asked.cindyId=t.id;asked.at=at;delete asked.appSent;delete asked.appDelivery;delete asked.appQueued;delete asked.appQueuePos;delete asked.appQueueConsuming;delete asked.appSteerFallback;changed=true;}
+            if(asked){asked.cindyId=t.id;asked.at=at;delete asked.appSent;delete asked.appDirect;delete asked.appDelivery;delete asked.appQueued;delete asked.appQueuePos;delete asked.appQueueConsuming;delete asked.appSteerFallback;changed=true;}
           }
           if(!asked){
-            asked={role:'user',text:str(typed.text,QUESTION_MAX),...(typed.quotes.length?{quotes:typed.quotes,...(typed.quoteAt?{quoteAt:typed.quoteAt}:{})}:{}),cindyId:t.id,inCindy:true,at};
-            noteAsk(chat,asked.text);
+            asked={role:'user',text:str(typed.text,QUESTION_MAX),...(typed.quotes.length?{quotes:typed.quotes,...(typed.quoteAt?{quoteAt:typed.quoteAt}:{})}:{}),...(pictures.length?{pictures}:{}),cindyId:t.id,inCindy:true,at};
+            if(asked.text)noteAsk(chat,asked.text);
             const place=chat.messages.findIndex(m=>(m.at||0)>at);
             chat.messages.splice(place<0?chat.messages.length:place,0,asked);changed=true;
           }
@@ -1280,9 +1301,11 @@
           for(const m of chat.messages){
             if(!m.appSent||m.role!=='user')continue;
             const mt=norm(m.text);
-            const hit=rawQueue.find(q=>!matchedIds.has(q.id)&&(q.text===mt||mt.startsWith(q.text.replace(/…$/,''))));
+            const hit=rawQueue.find(q=>m.appQueueId&&q.id===m.appQueueId)||rawQueue.find(q=>!matchedIds.has(q.id)&&(q.text===mt||mt.startsWith(q.text.replace(/…$/,''))));
             if(hit){
               matchedIds.add(hit.id);
+              // Sent while the task was idle, it only passes through the queue: that is not waiting in line.
+              if(m.appDirect&&(hit.consuming||now()-m.appDirect<DIRECT_GRACE_MS))continue;
               const nextQueued=!hit.consuming,nextPos=hit.position,nextConsuming=hit.consuming;
               if(!!m.appQueued!==nextQueued||m.appQueuePos!==nextPos||!!m.appQueueConsuming!==nextConsuming){
                 m.appQueued=nextQueued;m.appQueuePos=nextPos;m.appQueueConsuming=nextConsuming;changed=true;
@@ -1291,7 +1314,9 @@
               delete m.appQueued;delete m.appQueuePos;delete m.appQueueConsuming;changed=true;
             }
           }
-          const extraQueue=rawQueue.filter(q=>!matchedIds.has(q.id));
+          // One already shown as a question may still be on its way to the agent.
+          const latest=chat.messages.findLast(m=>m.role==='user'),shownIds=new Set(chat.messages.filter(m=>m.cindyId&&m.appQueueId).map(m=>m.appQueueId));
+          const extraQueue=rawQueue.filter(q=>!matchedIds.has(q.id)&&!shownIds.has(q.id)&&!(q.consuming&&latest?.cindyId&&q.text===norm(latest.text).slice(0,400)));
           if(JSON.stringify(chat.appQueue||[])!==JSON.stringify(extraQueue)){chat.appQueue=extraQueue;changed=true;}
         }
         if(typeof r.cursor==='string'&&r.cursor.length<=200&&r.cursor!==chat.syncCursor){chat.syncCursor=r.cursor;changed=true;}
@@ -1305,8 +1330,8 @@
         if(r.settingsChanged===true&&!chat.nextSettings)refreshSettings(chat);
       }catch{}
       finally{
-        chat.syncing=false;chat.readingUsage=false;
-        if(chat.refreshQueued){
+        if(chat.syncing===reading){chat.syncing=null;chat.readingUsage=false;}
+        if(!chat.syncing&&chat.refreshQueued){
           chat.refreshQueued=false;
           if(chats.get(chat.id)===chat&&[...clients].some(c=>c.chatId===chat.id))void syncFromCindy(chat,true);
         }
@@ -1343,7 +1368,7 @@
           return;
         }
         case 'config':{
-          try{const r=await config();post(client,{type:'config',ok:true,locale:r?.locale||'en',features:r?.features||[],...(typeof r?.userBubble==='string'?{userBubble:r.userBubble.slice(0,16)}:{})});}
+          try{const r=await config();post(client,{type:'config',ok:true,locale:r?.locale||'en',features:r?.features||[],...(typeof r?.userBubble==='string'?{userBubble:r.userBubble.slice(0,16)}:{}),...(r?.followUp==='steer'?{followUp:'steer'}:{})});}
           catch(error){post(client,{type:'config',ok:false,error:error?.message||'CINDY_DISCONNECTED'});}
           return;
         }
@@ -1417,9 +1442,11 @@
         case 'media':{
           if(!chat||typeof m.url!=='string'||!m.url||m.url.length>2048)return;
           const offset=Number.isSafeInteger(m.offset)&&m.offset>0?m.offset:0;
-          const r=await request({request:{op:'task',id:uuid(),text:'media',context:JSON.stringify({url:m.url,...(offset?{offset}:{})}),source:{url:'',title:''}},chatId:chat.id,media:true},uuid()).catch(()=>null);
+          const wanted={url:m.url,...(offset?{offset}:{})};
+          const r=await (chat.appTask?appRequest('app-media',{task:chat.appTask,...wanted},chat.id):
+            request({request:{op:'task',id:uuid(),text:'media',context:JSON.stringify(wanted),source:{url:'',title:''}},chatId:chat.id,media:true},uuid())).catch(error=>({ok:false,error:error?.message}));
           const valid=r?.ok&&typeof r.data==='string'&&/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(r.mimeType);
-          post(client,{type:'media',id:m.id,url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null})});
+          post(client,{type:'media',id:m.id,url:m.url,offset,...(valid?{data:r.data,mimeType:r.mimeType,size:num(r.size),...(Number.isSafeInteger(r.nextOffset)&&r.nextOffset>offset?{nextOffset:r.nextOffset}:{})}:{data:null,...(LINK_LOST.test(r?.error||'')?{again:true}:{})})});
           return;
         }
         case 'call':{
@@ -1569,6 +1596,15 @@
         case 'dismiss':if(chat){chat.notice=null;}return;
         case 'history':client.history=m.open===true;if(client.history)post(client,{type:'history',items:history()});return;
         case 'appTasks':return listAppTasks(client,m);
+        case 'openLink':{
+          const link=linkOf(m.href);let ok=!!link;
+          if(link)try{await openTask(link.sessionId,chat?.tabId,{device:link.deviceId,message:link.messageClientId});}catch{ok=false;}
+          post(client,{type:'linkOpened',ok});return;
+        }
+        case 'linkTitle':{
+          const link=linkOf(m.href),r=link?await appRequest('app-title',{task:link.sessionId,...(link.deviceId?{device:link.deviceId}:{})}).catch(()=>null):null;
+          post(client,{type:'linkTitle',id:m.id,title:r?.ok?str(r.title,200):''});return;
+        }
         case 'openApp':{
           const taskId=taskIdOf(m.taskId);
           if(!taskId||!m.tab||!Number.isInteger(m.tab.id))return;

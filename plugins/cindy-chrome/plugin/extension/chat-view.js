@@ -31,6 +31,15 @@
   }
 
   function linkQuestion(body,text){
+    let from=0;
+    for(const link of globalThis.CindySessionLink?.find(text)||[]){
+      linkPages(body,text.slice(from,link.start));
+      body.append(globalThis.CindySessionLink.node(link.href,link.label));
+      from=link.end;
+    }
+    linkPages(body,text.slice(from));
+  }
+  function linkPages(body,text){
     const {BARE_HTTP_URL_RE_SOURCE,clipBareHttpAutolink}=globalThis.CindyQuotes;
     const pattern=new RegExp(BARE_HTTP_URL_RE_SOURCE,'gi');
     let start=0;

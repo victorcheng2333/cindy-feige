@@ -111,6 +111,8 @@
 | `localDb/sessionListProjection.sql.ts` | `SESSION_LIST_IM_CHANNEL_SQL` 里带 `imProject` 的插件任务算 IM 时，排除 `plugin_id` 以 `__my-browser` 结尾的（侧边栏的项目对话不是 IM 任务）；两个测试的模拟表加了 `plugin_id` 列 |
 | `renderer/i18n/locales/*/common.json` | `pluginCompanionAnswer.taskSource` 文案 |
 | `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `tasks.send` 多一个 `quotesEncoded`（只接受 `true`），能力声明多 `messageQuotes: true` 和 `messageQuotesInline: true`（后者表示引用可以夹在正文中间，旧版没有它时插件把引用放在最前）。支持 `sourceTitle: true` 的版本还接受可选的 `sourceTitle`（最多 80 个 UTF-16 码元），仅供自动起名使用。 |
+| `cindy-brain/pluginTargetSlot.ts`、`shared/pluginTargets.ts` | `targets.send` 发给任务时也接受 `quotesEncoded`（只接受 `true`，计入请求指纹），能力声明多 `messageQuotes: true` 和 `messageQuotesInline: true`；`register.ts` 的投递实现同样用 `isPluginQuotedMessage` 复核，排队和插话两条路都带上。侧边栏接着聊已有任务时走这里 |
+| 同上、`shared/ghostPageBridge.ts`、`maker-ipc/pluginTaskMedia*.ts` | 新增 `targets.readMedia`（能力声明 `taskMedia`）：只读插件能发消息的任务，只交出回答里显示过的媒体或用户随提问发送的 `cindy-media://` 图片；`tasks.readMedia` 同样接受后者 |
 | `maker-ipc/pluginTaskService.ts` | `send` 把 `quotesEncoded` 计入请求指纹，带它时 `dispatch` 多传第 9 个参数 `{ quotesEncoded: true }`；可选的 `sourceTitle` 也计入指纹，仅传给起名逻辑，消息和上下文保持原样 |
 | `maker-ipc/register.ts` | 插件任务 `dispatch` 用 `isPluginQuotedMessage` 复核后把 `quotesEncoded` 传给 `sendToSessionInternal`；`sendToSessionInternal` → `enqueueSendToSessionMessage` → `buildSessionControlInputItem` 把它写进保存的消息内容和 `chatMessage`（接线由 `pluginTaskQuotesWiring.guard.test.ts` 检查，它登记在 `scripts/test-workspaces.config.mjs` 的 guard 清单里） |
 | `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts`、`shared/ghostPageBridge.ts` | 插件任务操作 `prewarm`（只接 `taskId`），加进 `PLUGIN_TASK_OPERATIONS` 和桥接的 `cindy.tasks` 列表 |

@@ -2743,10 +2743,11 @@ async function cancelLearning(id){
 const chatService=globalThis.CindyChatService.create({chrome,capture:captureForChat,transcript:videoTranscriptText,pdfText:pdfTabText,shrink:shrinkForChat,
   request:(message,id)=>learningRequest({...message,id},chatSender(id)).catch(e=>({ok:false,error:e.message||'MODEL_UNAVAILABLE'})),
   cancel:cancelLearning,config:chatConfig,connection:()=>bridge,restoreTabs:globalThis.CindyExtensionUpdate.restoreTabs,
-  openTask:async(taskId,tabId)=>{
+  openTask:async(taskId,tabId,{device,message}={})=>{
     const source=Number.isInteger(tabId)?await chrome.tabs.get(tabId).catch(()=>null):null;
     const from=source?{openerTabId:source.id,windowId:source.windowId,index:source.index+1}:{};
-    return chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId),...from});
+    const at=[message&&'message='+encodeURIComponent(message),device&&'device='+encodeURIComponent(device)].filter(Boolean).join('&');
+    return chrome.tabs.create({url:'cindy://session/'+encodeURIComponent(taskId)+(at&&'?'+at),...from});
   }});
 const extensionUpdate=globalThis.CindyExtensionUpdate.create({
   chrome,load:chatService.load,notify:chatService.notifyUpdate,tabs:chatService.updateTabs,idlePanelTabs:chatService.idlePanelTabs,

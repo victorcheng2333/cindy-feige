@@ -69,9 +69,10 @@ export interface PluginTargetAdapter {
     validateTarget: () => Promise<void>,
     delivery: PluginTargetDelivery,
     images?: PluginMessageItem[],
-    options?: { context?: string },
+    options?: { context?: string; quotesEncoded?: true },
   ): Promise<PluginTargetDelivery>;
   withdraw(taskId: string, clientId: string, guard: () => void): Promise<void>;
+  readMedia?(taskId: string, source: string, offset: number | undefined, guard: () => void): Promise<unknown>;
   deliverySettled?(taskId: string, clientId: string, guard: () => void): Promise<boolean>;
   prepareInvocation?(pluginId: string, id: string, parentId?: string, operation?: string, sessionId?: string): string;
   acceptInvocation?(pluginId: string, id: string): void;
@@ -124,9 +125,9 @@ export class PluginTargetSlot {
     if (!this.adapter) return fail('HOST_NOT_READY');
     const adapter = this.adapter;
     const request = raw as PluginTargetRequest;
-    if (!request || !['capabilities', 'list', 'resolve', 'send', 'get', 'cancel'].includes(request.kind))
+    if (!request || !['capabilities', 'list', 'resolve', 'send', 'readMedia', 'get', 'cancel'].includes(request.kind))
       return fail('INVALID_PARAMS');
-    if (request.kind === 'capabilities') return { remoteRoutes: true, delegation: { version: 1, execution: this.supportsDelegationExecution(), targetKinds: ['bot'], delivery: ['queue'], receiptQuery: true, settled: true } };
+    if (request.kind === 'capabilities') return { remoteRoutes: true, messageQuotes: true, messageQuotesInline: true, taskMedia: !!adapter.readMedia, delegation: { version: 1, execution: this.supportsDelegationExecution(), targetKinds: ['bot'], delivery: ['queue'], receiptQuery: true, settled: true } };
     const resolve = async (target: PluginTargetRef): Promise<PluginTargetView> => {
       const candidates = await adapter.candidates(target.kind);
       authorized();
@@ -153,6 +154,18 @@ export class PluginTargetSlot {
       }
       if (!isTarget(request.target)) return fail('INVALID_PARAMS');
       return resolve(request.target);
+    }
+    if (request.kind === 'readMedia') {
+      if (!isTarget(request.target) || request.target.kind !== 'task' ||
+        typeof request.source !== 'string' || !request.source.trim() || request.source.length > 4096 || request.source.includes('\0') ||
+        (request.offset !== undefined && (!Number.isSafeInteger(request.offset) || request.offset < 0))) return fail('INVALID_PARAMS');
+      if (!adapter.readMedia) return fail('UNSUPPORTED_CAPABILITY');
+      const target = await resolve(request.target);
+      const taskId = await adapter.session('task', target.id);
+      authorized();
+      const media = await adapter.readMedia(taskId, request.source, request.offset, authorized);
+      await resolve(request.target);
+      return media;
     }
     if (!keyString(request.requestKey)) return fail('INVALID_PARAMS');
     const store = adapter.store();
@@ -189,6 +202,7 @@ export class PluginTargetSlot {
       !isTarget(request.target) ||
       typeof request.text !== 'string' || !request.text.trim() || request.text.length > 64000 ||
       !validPluginMessageContext(request.text, request.context) ||
+      (request.quotesEncoded !== undefined && (request.quotesEncoded !== true || request.target.kind !== 'task')) ||
       (request.autoTitle !== undefined && typeof request.autoTitle !== 'boolean') ||
       (request.autoTitle === true && (request.target.kind !== 'project' || request.title !== undefined)) ||
       (request.permissionMode !== undefined &&
@@ -235,6 +249,7 @@ export class PluginTargetSlot {
       const contentIdentity = [target.kind, target.id, request.text, request.title, route, delivery,
         images.map(({ hash, name }) => [hash, name]),
         ...(request.context ? [{ context: request.context }] : []),
+        ...(request.quotesEncoded ? [{ quotesEncoded: true }] : []),
         ...(delegation ? [{ delegation: { task: delegationTask } }] : []),
         ...(request.autoTitle ? [{ autoTitle: true }] : []),
         ...(request.permissionMode !== undefined ? [{ permissionMode: request.permissionMode }] : [])];
@@ -305,7 +320,9 @@ export class PluginTargetSlot {
         await validateTarget();
         const actualDelivery = await adapter.send(
           pluginId, taskId, receipt.id, request.text, guard, validateTarget, delivery, images,
-          request.context ? { context: request.context } : undefined,
+          request.context || request.quotesEncoded
+            ? { ...(request.context ? { context: request.context } : {}), ...(request.quotesEncoded ? { quotesEncoded: true as const } : {}) }
+            : undefined,
         );
         authorized();
         if (receipt.invocationId) {

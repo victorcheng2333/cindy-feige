@@ -15,6 +15,7 @@ export interface PluginTaskMedia {
 
 export interface PluginTaskMediaDeps {
   answers(taskId: string): Promise<readonly unknown[]>;
+  questions?(taskId: string): Promise<readonly unknown[]>;
   mediaPath(url: string): string | null;
   roots(taskId: string): Promise<readonly string[]>;
   inspect(path: string, roots: readonly string[] | null): Promise<{ size: number; mimeType: string | null }>;
@@ -43,6 +44,23 @@ export function taskAnswersShowMedia(answers: readonly unknown[], source: string
   });
 }
 
+export function taskQuestionsShowMedia(questions: readonly unknown[], source: string): boolean {
+  if (!source.startsWith('cindy-media://')) return false;
+  return questions.some((content) => {
+    let value = content;
+    if (typeof value === 'string') {
+      if (!value.includes(source)) return false;
+      try {
+        value = JSON.parse(value);
+      } catch {
+        return false;
+      }
+    }
+    const images = (value as { images?: unknown } | null)?.images;
+    return Array.isArray(images) && images.some((image) => (image as { url?: unknown } | null)?.url === source);
+  });
+}
+
 export function pluginTaskMediaPath(source: string): string | null {
   const local = source.replace(/^(xdt-video|xdt-audio):\/\/\//, 'xdt-file:///');
   return localTaskImagePath(local.startsWith('/') ? decoded(local) : local);
@@ -56,7 +74,8 @@ export async function readPluginTaskMedia(
   source: string,
   offset = 0,
 ): Promise<PluginTaskMedia> {
-  if (!taskAnswersShowMedia(await deps.answers(taskId), source)) throw unavailable();
+  if (!taskAnswersShowMedia(await deps.answers(taskId), source) &&
+    !(deps.questions && taskQuestionsShowMedia(await deps.questions(taskId), source))) throw unavailable();
   const managed = source.startsWith('cindy-media://') ? deps.mediaPath(source) : null;
   const target = managed ?? pluginTaskMediaPath(source);
   const roots = managed ? null : await deps.roots(taskId);

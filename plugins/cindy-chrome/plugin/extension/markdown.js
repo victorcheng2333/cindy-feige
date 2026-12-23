@@ -4,9 +4,10 @@
 // cindy-ui blocks. Model output is untrusted: HTML is never rendered and only http(s)/mailto links
 // navigate. Web pictures load as the answer shows, as in the app, without sending a referrer.
 (()=>{
-  const lib=globalThis.marked,core=globalThis.CindyRichCore,rich=globalThis.CindyRichAnswer;
+  const lib=globalThis.marked,core=globalThis.CindyRichCore,rich=globalThis.CindyRichAnswer,tasks=globalThis.CindySessionLink;
   const base=new URL('vendor/',document.currentScript.src).href;
   const escape=text=>String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const plainText=html=>{const box=document.createElement('template');box.innerHTML=html;return box.content.textContent;};
   const safeHref=href=>{try{const u=new URL(href);return ['http:','https:','mailto:'].includes(u.protocol)?u.href:null;}catch{return null;}};
   const TEXT={
     zh:{imageLoading:'正在读取图片…',imageInCindy:'图片在 Cindy 中查看',openFile:'在 Cindy 中打开：{{path}}',picture:'图片',diagram:'流程图',close:'关闭',playVideo:'播放视频',playAudio:'播放音频',mediaLoading:'正在读取… {{percent}}%',mediaFailed:'读取失败，在 Cindy 中查看'},
@@ -23,7 +24,7 @@
   const AUDIO=/\.(mp3|wav|ogg|m4a|aac|flac)(?:$|[?#])/i,VIDEO=/\.(mp4|webm|mov|m4v)(?:$|[?#])/i;
   const playableKind=(href,hint)=>hint==='audio'||/^xdt-audio:/i.test(href)||AUDIO.test(href)?'audio':hint==='video'||/^xdt-video:/i.test(href)||VIDEO.test(href)?'video':null;
   const media=new Map(),requested=new Set(),progress=new Map();
-  let mediaVersion=0,deferred=false;
+  let mediaVersion=0,deferred=false,failedAt=0;
   function releaseMedia(item){
     if(item?.url?.startsWith('blob:'))URL.revokeObjectURL(item.url);
   }
@@ -83,12 +84,27 @@
       },()=>{if(version===mediaVersion)media.set(src,null);})
       .finally(()=>{
         if(version!==mediaVersion)return;
+        if(media.get(src)===null)failedAt=Date.now();
         requested.delete(src);progress.delete(src);repaintMedia(src);
       });
+  }
+  // What could not be read may be readable by now: Cindy was updated or restarted meanwhile.
+  function retryMedia(){
+    if(Date.now()-failedAt<10000)return;
+    const lost=[...media].filter(([,found])=>found===null).map(([src])=>src);if(!lost.length)return;
+    failedAt=Date.now();
+    for(const src of lost){media.delete(src);repaintMedia(src);}
+    for(const src of new Set([...document.querySelectorAll('.md-media[data-kind=host]')].map(node=>node.dataset.src)))if(lost.includes(src))requestMedia(src);
   }
   function queueMedia(src){
     const version=mediaVersion;
     queueMicrotask(()=>{if(version===mediaVersion)requestMedia(src);});
+  }
+  // One picture kept by Cindy, on its own: those sent with a question.
+  function picture(src,alt=''){
+    const box=document.createElement('template');box.innerHTML=mediaHtml('host',src,alt||words().picture);
+    if(!media.has(src))queueMedia(src);
+    return box.content.firstChild;
   }
   const pictureFor=src=>{
     if(/^https?:\/\//i.test(src)||isInlineImage(src))return src;
@@ -202,6 +218,7 @@
       const inner=this.parser.parseInline(tokens),url=safeHref(href);
       if(url)return `<a href="${escape(url)}"${title?` title="${escape(title)}"`:''} target="_blank" rel="noopener noreferrer">${inner}</a>`;
       if(!isLocalTarget(href))return inner;
+      if(tasks?.parse(href)){const label=this.parser.parseInline(tokens,this.parser.textRenderer).trim();return tasks.html(href,label===href?'':plainText(label));}
       const playable=isHostImage(href)&&playableKind(href);if(playable)return mediaHtml(playable,href,this.parser.parseInline(tokens,this.parser.textRenderer));
       let path=href.replace(/^(xdt-file|file):\/\//i,'');try{path=decodeURIComponent(path);}catch{}
       return `<button type="button" class="md-file" data-open-cindy title="${escape(words().openFile.replace('{{path}}',path))}">${inner}</button>`;
@@ -233,6 +250,14 @@
       start:src=>atLineStart(src,/(^|\n)\[\^[^\]\s]{1,40}\]:/),
       tokenizer(src){const m=/^\[\^([^\]\s]{1,40})\]:[ \t]*([^\n]*(?:\n[ \t]{2,}[^\n]*)*)(?:\n+|$)/.exec(src);if(!m)return;const token={type:'footnote',raw:m[0],label:m[1],tokens:[]};this.lexer.inline(m[2].replace(/\n[ \t]+/g,' '),token.tokens);return token;},
       renderer(token){return `<div class="md-footnote"><sup>${escape(token.label)}</sup><span>${this.parser.parseInline(token.tokens)}</span></div>`;}},
+    // A task link by itself reads as one too, as in the app.
+    {name:'sessionLink',level:'inline',
+      start:src=>{const i=tasks&&src.includes('://session/')?tasks.find(src)[0]?.start:undefined;return i>=0?i:undefined;},
+      tokenizer(src){
+        if(this.lexer.state.inLink||!/^[a-z][a-z-]*:\/\/session\//.test(src))return;
+        const link=tasks?.find(src)[0];return link?.start===0?{type:'sessionLink',raw:src.slice(0,link.end),href:link.href}:undefined;
+      },
+      renderer:token=>tasks.html(token.href,'')},
     {name:'footnoteRef',level:'inline',
       start:src=>{const i=src.indexOf('[^');return i<0?undefined:i;},
       tokenizer(src){const m=/^\[\^([^\]\s]{1,40})\](?![(:])/.exec(src);return m?{type:'footnoteRef',raw:m[0],label:m[1]}:undefined;},
@@ -396,5 +421,5 @@
     const url=safeHref(node.dataset.src),name=escape(node.dataset.alt||words().picture);
     node.innerHTML=url?`<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${name}</a>`:name;
   },true);
-  globalThis.CindyMarkdown={render,update,configure};
+  globalThis.CindyMarkdown={render,update,configure,picture,retryMedia};
 })();

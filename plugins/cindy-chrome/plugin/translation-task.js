@@ -431,6 +431,24 @@ export function interactionOf(value){
   if(value.kind==='plan'&&typeof value.plan==='string')return {ref,kind:'plan',plan:cut(value.plan,4000),truncated:value.truncated===true||Array.from(value.plan).length>4000,allowHere:value.allowHere===true};
   return {ref,kind:'other',title:typeof value.title==='string'?cut(value.title,400):null};
 }
+// A question's quotes written the way the app writes them, where this Cindy shows them as quotes in the
+// message; without that they stay in the context alone, and without their places they come first.
+export async function quotedText(targets,question,quotes,quoteAt){
+  const core=globalThis.CindyQuotes;
+  if(!core||!quotes?.length||typeof targets?.capabilities!=='function')return '';
+  const caps=await Promise.resolve(targets.capabilities()).catch(()=>null);
+  if(caps?.messageQuotes!==true)return '';
+  const text=core.encodePluginQuotedMessage(quotes,question,caps.messageQuotesInline===true&&quoteAt?.length===quotes.length?quoteAt:[]);
+  return core.isPluginQuotedMessage(text)?text:'';
+}
+// The pictures the user sent with a message in Cindy, by the address Cindy keeps them under.
+export function picturesIn(content){
+  let value=content;
+  if(typeof value==='string'){if(!value.includes('"images"'))return [];try{value=JSON.parse(value);}catch{return [];}}
+  const urls=(Array.isArray(value?.images)?value.images:[]).map(image=>image?.url).filter(url=>typeof url==='string'&&/^cindy-media:\/\/[\w./-]{1,300}$/.test(url));
+  return [...new Set(urls)].slice(0,8);
+}
+
 export function createTranslationTask({targets=null,followUpBehavior=null,runningLimit=0,tasks:hostTasks,load,save,kind='translation',defaultRoute=async()=>null,locale=()=> 'en',interval=700,timeout=timing.model,now=Date.now,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxConfigRetries=2,stepEvery=700,leaseTab=null,releaseTab=null,accountUsage=null}) {
   const tasks=withHostCodes(hostTasks);
   // A page screenshot rides with its question's send only; it is never written to the saved state.
@@ -1342,10 +1360,10 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
     if(!pending?.runId||pending.requestId!==args.runRequestId||pending.cancelRequested||!(entry.quiet||entry.shown))return no;
     const live=await tasks.getRun({runId:pending.runId}).catch(()=>null);
     if(live?.status!=='running'||live.waitingForUser===true)return no;
-    const requestKey='chrome-steer-'+args.id;
+    const requestKey='chrome-steer-'+args.id,quoted=await quotedText(targets,args.question,args.quotes,args.quoteAt);
     let result;
     try{
-      result=await targets.send({target:{kind:'task',id:entry.taskId},requestKey,text:args.question,delivery:'steer',
+      result=await targets.send({target:{kind:'task',id:entry.taskId},requestKey,text:quoted||args.question,...(quoted?{quotesEncoded:true}:{}),delivery:'steer',
         context:steerContext(zh()?'网页问答请求':'Webpage question',pending.requestId,Array.isArray(args.quotes)?args.quotes:[],args.layout)});
     }catch(e){
       const code=e?.code||e?.message;
@@ -1467,7 +1485,8 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
             // matched by the words, and only against the last few questions sent.
             const ours=sent.has(item.id)||PANEL_SENT.test(userText(item.content))||(!sent.size&&marks.has(textMark(text)));
             recent=timing&&sent.has(item.id)?{at:Number(item.createdAt),rows:[]}:null;
-            turn=text&&!ours?{id:cut(item.id,100),question:cut(text,SYNC_TEXT_MAX),answer:'',at:Number(item.createdAt)||0,work:createTimeline(locale()),lastAt:0}:null;
+            const pictures=ours?[]:picturesIn(item.content);
+            turn=(text||pictures.length)&&!ours?{id:cut(item.id,100),question:cut(text,SYNC_TEXT_MAX),...(pictures.length?{pictures}:{}),answer:'',at:Number(item.createdAt)||0,work:createTimeline(locale()),lastAt:0}:null;
             if(turn)turns.push(turn);
           }else if(recent&&['assistant','tool_use','tool_result','thinking'].includes(item.role)){
             recent.rows.push(item);

@@ -13,11 +13,14 @@ import type { PluginTaskMediaDeps } from './pluginTaskMedia.js';
 const IMAGE_WIDTHS = [1600, 1200, 900, 600];
 const SNIFF_BYTES = 64 * 1024;
 
-export async function pluginTaskAnswers(taskId: string): Promise<unknown[]> {
+async function pluginTaskContents(taskId: string, role: 'assistant' | 'user'): Promise<unknown[]> {
   const page = await getMessagesForHistory({ sessionIds: [taskId], workdir: null, fromMs: null, toMs: null,
-    agentKind: null, roles: ['assistant'], includeRewound: false, limit: 200, cursor: null, order: 'desc' });
+    agentKind: null, roles: [role], includeRewound: false, limit: 200, cursor: null, order: 'desc' });
   return page.items.map((item) => item.content);
 }
+
+export const pluginTaskAnswers = (taskId: string): Promise<unknown[]> => pluginTaskContents(taskId, 'assistant');
+export const pluginTaskQuestions = (taskId: string): Promise<unknown[]> => pluginTaskContents(taskId, 'user');
 
 async function withTaskFile<T>(
   source: string,

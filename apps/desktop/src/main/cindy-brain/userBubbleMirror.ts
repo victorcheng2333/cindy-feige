@@ -1,4 +1,4 @@
-import { app, type BrowserWindow } from 'electron';
+import { app, BrowserWindow } from 'electron';
 
 import { parseUserBubblePreference, type UserBubblePreference } from '@cindy/maker-shared';
 
@@ -16,7 +16,18 @@ export function parseFollowUpBehaviorPreference(raw: unknown): FollowUpBehaviorP
   return raw === 'steer' ? 'steer' : 'queue';
 }
 
+const REFRESH_ON_READ_MS = 2000;
+let refreshedOnReadAt = -Infinity;
+
+function refreshOnRead(): void {
+  const now = Date.now();
+  if (!watching || now - refreshedOnReadAt < REFRESH_ON_READ_MS) return;
+  refreshedOnReadAt = now;
+  void refreshUserBubble(BrowserWindow.getAllWindows().find((window) => isAppContentWindow(window)));
+}
+
 export function withUserBubble<T extends { context: object }>(result: T): T {
+  refreshOnRead();
   return { ...result, context: { ...result.context, userBubble: current, followUpBehavior: currentFollowUpBehavior } };
 }
 
@@ -38,7 +49,13 @@ export function watchUserBubble(): void {
   if (watching) return;
   watching = true;
   app.on('browser-window-blur', (_event, window) => void refreshUserBubble(window));
-  app.on('browser-window-created', (_event, window) => {
+  const follow = (window: BrowserWindow): void => {
     window.webContents.once('did-finish-load', () => void refreshUserBubble(window));
-  });
+  };
+  app.on('browser-window-created', (_event, window) => follow(window));
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (window.isDestroyed()) continue;
+    if (window.webContents.isLoading()) follow(window);
+    else void refreshUserBubble(window);
+  }
 }

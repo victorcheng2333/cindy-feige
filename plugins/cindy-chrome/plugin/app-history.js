@@ -1,4 +1,4 @@
-import {createTimeline} from './translation-task.js';
+import {createTimeline,picturesIn,quotedText} from './translation-task.js';
 
 const PAGE=200,READ_PAGES=6,TURNS=20,LIST_PAGES=10,LIST_MAX=60,TEXT_MAX=120001,CONTEXT_MAX=32000;
 const WORKING=new Set(['provisioning','running','waiting-permission','waiting-answer']);
@@ -122,7 +122,7 @@ export function createAppHistory({call,targets,archive,accountUsage=null,followU
   }
 
 const normalizeInline=text=>String(text||'').replace(/\s+/gu,' ').trim();
-const queueQuestionText=content=>normalizeInline(questionText(content)).split(/\s*\[Plugin context\](?:\s|$)/)[0].trim();
+const queueQuestionText=content=>normalizeInline(questionText(content).replaceAll('<!-- cindy-composer-quote -->','')).split(/\s*\[Plugin context\](?:\s|$)/)[0].trim();
 
   async function queueOf(taskId){
     const value=await read('list_session_queue',{session_id:taskId}).catch(()=>null);
@@ -183,9 +183,9 @@ const queueQuestionText=content=>normalizeInline(questionText(content)).split(/\
       if(typeof row?.id!=='string'||row.rewindAt)continue;
       const createdAt=timeOf(row.createdAt);
       if(row.role==='user'){
-        const question=questionText(row.content);
-        if(!question)continue;
-        turn={id:row.id.slice(0,100),question:question.slice(0,TEXT_MAX),answer:'',at:createdAt,answeredAt:0,end:0,completed:false,work:createTimeline(locale())};
+        const question=questionText(row.content),pictures=picturesIn(row.content);
+        if(!question&&!pictures.length)continue;
+        turn={id:row.id.slice(0,100),question:question.slice(0,TEXT_MAX),...(pictures.length?{pictures}:{}),answer:'',at:createdAt,answeredAt:0,end:0,completed:false,work:createTimeline(locale())};
         turns.push(turn);
         continue;
       }
@@ -213,32 +213,59 @@ const queueQuestionText=content=>normalizeInline(questionText(content)).split(/\
       ...(typeof digest.title==='string'&&digest.title.trim()?{chatTitle:digest.title.trim().slice(0,200)}:{})};
   }
 
-  async function send({taskId,requestId,question,context='',images=[],alternateDelivery=false}){
+  async function send({taskId,requestId,question,quotes=[],quoteAt,context='',images=[],alternateDelivery=false}){
     if(!validTaskId(taskId)||typeof requestId!=='string'||!/^[a-f0-9-]{36}$/.test(requestId)||!question?.trim())fail('INVALID_INPUT');
     if(typeof targets?.send!=='function')fail('UPDATE_CINDY');
-    const desired=typeof followUpBehavior==='function'?await Promise.resolve(followUpBehavior()).catch(()=>'queue'):'queue';
+    // Every message passes through Cindy's queue; it waits there only behind work that was already going on.
+    const [desired,idle,quoted]=await Promise.all([
+      typeof followUpBehavior==='function'?Promise.resolve(followUpBehavior()).catch(()=>'queue'):'queue',
+      read('get_task_digest',{session_id:taskId}).then(d=>typeof d.phase==='string'&&!WORKING.has(d.phase)&&!(d.queued_count>0),()=>false),
+      quotedText(targets,question,quotes,quoteAt),
+    ]);
     const defaultDelivery=desired==='steer'?'steer':'queue';
     const requestedDelivery=alternateDelivery?(defaultDelivery==='steer'?'queue':'steer'):defaultDelivery;
+    const requestKey='chrome-'+requestId;
     try{
-      const result=await targets.send({target:{kind:'task',id:taskId},requestKey:'chrome-'+requestId,text:question,delivery:requestedDelivery,
+      const result=await targets.send({target:{kind:'task',id:taskId},requestKey,text:quoted||question,...(quoted?{quotesEncoded:true}:{}),delivery:requestedDelivery,
         ...(context?{context:context.slice(0,CONTEXT_MAX)}:{}),
         ...(images.length?{attachments:images.map(({image,name})=>({base64:image,name}))}:{})});
       if(result?.accepted!==true)fail('DELIVERY_UNCERTAIN');
       const delivery=result.delivery==='steer'?'steer':'queue';
-      let queued=false,queuePosition=null,consuming=false;
+      let queued=false,queuePosition=null,consuming=false,queueId='';
       if(delivery!=='steer'){
-        const list=await queueOf(taskId);
+        const [list,receipt]=await Promise.all([queueOf(taskId),
+          typeof targets.get==='function'?Promise.resolve(targets.get({requestKey})).catch(()=>null):null]);
+        if(typeof receipt?.executionId==='string')queueId=receipt.executionId.slice(0,100);
         const trimmed=normalizeInline(question);
-        const match=list.findLast(item=>item.text===trimmed||trimmed.startsWith(item.text.replace(/…$/,'')));
-        if(match){
+        const match=list.find(item=>queueId&&item.id===queueId)||list.findLast(item=>item.text===trimmed||trimmed.startsWith(item.text.replace(/…$/,'')));
+        if(match&&!idle){
           queued=!match.consuming;
           queuePosition=match.position;
           consuming=match.consuming;
         }
       }
-      return {ok:true,accepted:true,task:taskId,at:now(),delivery,requestedDelivery,
+      return {ok:true,accepted:true,task:taskId,at:now(),delivery,requestedDelivery,...(queueId?{queueId}:{}),...(idle&&delivery!=='steer'?{direct:true}:{}),
         ...(queued?{queued:true,queuePosition}:{}),...(consuming?{consuming:true}:{})};
     }catch(error){fail(codeOf(error,'DELIVERY_UNCERTAIN'));}
+  }
+
+  // A picture, video or sound an answer shows, or a picture sent with a question, piece by piece.
+  async function media({taskId,url,offset=0}){
+    if(!validTaskId(taskId)||typeof url!=='string'||!url)fail('INVALID_INPUT');
+    if(typeof targets?.readMedia!=='function')fail('UPDATE_CINDY');
+    let found;
+    try{found=await targets.readMedia({target:{kind:'task',id:taskId},source:url,...(offset?{offset}:{})});}
+    catch(error){fail(codeOf(error,'MEDIA_UNAVAILABLE'));}
+    if(typeof found?.data!=='string'||!/^(image\/(png|jpeg|gif|webp)|(video|audio)\/[a-z0-9.+-]+)$/.test(found.mimeType))fail('MEDIA_UNAVAILABLE');
+    return {mimeType:found.mimeType,data:found.data,size:found.size,...(Number.isSafeInteger(found.nextOffset)?{nextOffset:found.nextOffset}:{})};
+  }
+
+  // The title of a task a link names. The link may name this computer or another one.
+  async function title({taskId,device}){
+    if(!validTaskId(taskId)||device!==undefined&&!validTaskId(device))fail('INVALID_INPUT');
+    const of=id=>read('get_task_digest',{session_id:id}).then(d=>typeof d.title==='string'?d.title.trim().slice(0,200):'');
+    try{return {title:await of(taskId)};}
+    catch(error){if(!device)throw error;return {title:await of(device+'::'+taskId)};}
   }
 
   async function archiveTask({taskId}){
@@ -246,5 +273,5 @@ const queueQuestionText=content=>normalizeInline(questionText(content)).split(/\
     try{await archive({taskId});return {archived:true};}
     catch(error){fail(codeOf(error,'APP_HISTORY_UNAVAILABLE'));}
   }
-  return {list,sync,send,configure,archive:archiveTask};
+  return {list,sync,send,configure,title,media,archive:archiveTask};
 }
