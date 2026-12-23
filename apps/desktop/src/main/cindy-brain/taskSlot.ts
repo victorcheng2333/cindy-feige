@@ -324,6 +324,7 @@ export async function handlePluginTaskRequest(
         invocationContext: true,
         messageContext: true,
         messageQuotes: true,
+        messageQuotesInline: true,
         messageRelay: true,
         autoTitle: true,
         sourceTitle: true,

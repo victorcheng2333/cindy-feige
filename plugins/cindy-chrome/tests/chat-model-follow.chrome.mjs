@@ -123,7 +123,7 @@ test('a resumed task uses its own computer and effort, and new chats keep the pr
   t.diagnostic('catalogs '+JSON.stringify(log.models));
   await page.locator('#new-chat').click();
   await page.waitForFunction(()=>document.querySelector('#model').innerText.includes('本机标准'));
-  assert.equal(await input.inputValue(),'');
+  assert.equal(await input.evaluate(node=>node.value),'');
   assert.deepEqual(errors,[]);
 });
 
@@ -143,7 +143,7 @@ test('choosing a model for an unsent task survives a cold edit and a different A
   await worker.evaluate(()=>self.change('remote'));
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('#model .trigger-engine')&&document.querySelector('#model').title.includes('本机标准'));
-  assert.equal(await input.inputValue(),'留在本机处理');
+  assert.equal(await input.evaluate(node=>node.value),'留在本机处理');
   await input.press('Enter');
   await page.getByText('核对完成。',{exact:true}).first().waitFor();
   const log=await worker.evaluate(()=>self.log);
@@ -160,7 +160,7 @@ test('a last-moment App change restores the draft without inventing an assistant
   await input.fill('这条不能投到另一台电脑');await input.press('Enter');
   await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('模型已变化'));
   await page.waitForFunction(()=>document.querySelector('#model').title.includes('本机标准'));
-  assert.equal(await input.inputValue(),'这条不能投到另一台电脑');
+  assert.equal(await input.evaluate(node=>node.value),'这条不能投到另一台电脑');
   assert.equal(await page.locator('.message.assistant').count(),1);
   assert.equal(await page.locator('.turn.user').count(),1);
   assert.deepEqual(await worker.evaluate(()=>[self.log.questions,self.log.checks]),[[],[true]]);
@@ -177,13 +177,13 @@ test('a task route received while Enter is waiting never silently sends on a dif
   await page.waitForFunction(()=>document.querySelector('#model').title.includes('Laptop'));
   assert.match(await page.locator('#status').innerText(),/检查后再发送/);
   assert.deepEqual(await worker.evaluate(()=>self.log.questions),[]);
-  assert.equal(await input.inputValue(),'核对前保留');
+  assert.equal(await input.evaluate(node=>node.value),'核对前保留');
   await worker.evaluate(()=>self.change('offline'));
   await page.reload();
   await page.locator('#model-warning').waitFor();
   await input.press('Enter');
   assert.deepEqual(await worker.evaluate(()=>self.log.questions),[]);
-  assert.equal(await input.inputValue(),'核对前保留');
+  assert.equal(await input.evaluate(node=>node.value),'核对前保留');
   assert.deepEqual(errors,[]);
 });
 

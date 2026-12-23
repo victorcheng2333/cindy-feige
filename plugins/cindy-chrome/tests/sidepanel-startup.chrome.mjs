@@ -149,7 +149,7 @@ test('the first question uses the selected route even while the model catalog is
   await box.press('Enter');
   await panel.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Esc'),undefined,{timeout:3000});
   await box.press('Escape');
-  assert.equal(await box.inputValue(),'cancel before loading');
+  assert.equal(await box.evaluate(node=>node.value),'cancel before loading');
   assert.equal(await panel.locator('#status').textContent(),'');
   await box.fill('replace before loading');
   await box.press('Enter');
@@ -188,7 +188,7 @@ test('the first question uses the selected route even while the model catalog is
   await box.fill('never send to another model');
   await box.press('Enter');
   await panel.waitForFunction(()=>document.querySelector('#model-warning:not([hidden])')||document.querySelector('#messages')?.textContent.includes('never send'),undefined,{timeout:3000});
-  assert.equal(await box.inputValue(),'never send to another model');
+  assert.equal(await box.evaluate(node=>node.value),'never send to another model');
   assert.equal(await panel.locator('#model-warning').isVisible(),true);
   assert.match(await panel.locator('#model').innerText(),/Sonnet/);
   assert.deepEqual(await worker.evaluate(()=>self.sent),[]);
@@ -255,7 +255,7 @@ test('the first question uses the selected route even while the model catalog is
   assert.equal(await panel.evaluate(()=>document.activeElement?.dataset.status),'failed');
   await details.last().locator('summary').click();
   assert.equal(await details.last().evaluate(n=>n.open),false);
-  assert.equal(await box.inputValue(),'不要覆盖这段草稿');
+  assert.equal(await box.evaluate(node=>node.value),'不要覆盖这段草稿');
   const pause=async()=>{
     await worker.evaluate(()=>{
       self.sent=[];self.held=0;
@@ -273,7 +273,7 @@ test('the first question uses the selected route even while the model catalog is
   await box.press('Escape');
   await release();
   await panel.waitForSelector('#send:enabled',{timeout:3000});
-  assert.equal(await box.inputValue(),'连接期间取消');
+  assert.equal(await box.evaluate(node=>node.value),'连接期间取消');
   assert.deepEqual(await worker.evaluate(()=>self.sent.filter(c=>c.op==='conversation')),[]);
   await pause();
   await box.fill('工作环境变化时保留原文');
@@ -284,7 +284,7 @@ test('the first question uses the selected route even while the model catalog is
   },tabId);
   await release();
   await panel.waitForFunction(()=>document.querySelector('#status').textContent.includes('检查后再发送'),undefined,{timeout:3000});
-  assert.equal(await box.inputValue(),'工作环境变化时保留原文');
+  assert.equal(await box.evaluate(node=>node.value),'工作环境变化时保留原文');
   assert.deepEqual(await worker.evaluate(()=>self.sent.filter(c=>c.op==='conversation')),[]);
   await pause();
   await box.fill('重连不能自动发送');
@@ -293,7 +293,7 @@ test('the first question uses the selected route even while the model catalog is
   await panel.waitForFunction(()=>!document.querySelector('#status').textContent.includes('Esc'),undefined,{timeout:3000});
   await release();
   await panel.waitForSelector('#send:enabled',{timeout:3000});
-  assert.equal(await box.inputValue(),'重连不能自动发送');
+  assert.equal(await box.evaluate(node=>node.value),'重连不能自动发送');
   assert.deepEqual(await worker.evaluate(()=>self.sent.filter(c=>c.op==='conversation')),[]);
   await pause();
   await box.fill('等待确认路由后发送一次');
@@ -320,7 +320,7 @@ test('the first question uses the selected route even while the model catalog is
   assert.equal(await field.inputValue(),'2');
   await field.fill('17');
   await panel.reload();
-  await panel.locator('#question:enabled').waitFor({timeout:5000});
+  await panel.locator('#question[contenteditable="plaintext-only"]').waitFor({timeout:5000});
   await panel.locator('#messages > .assistant').last().waitFor({timeout:5000});
   await mountForm();
   await panel.waitForFunction(()=>document.querySelector('input[data-number]')?.value==='17',undefined,{timeout:3000});

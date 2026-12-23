@@ -10,7 +10,7 @@ describe('plugin task quotes', () => {
     const handler = vi.fn(async () => ({ runId: 'r' }));
     const deps = { getGhost: () => ghost, handler, isCurrent: () => true };
     expect(await handlePluginTaskRequest('p', { type: 'tasks-request', kind: 'capabilities' }, deps))
-      .toMatchObject({ ok: true, data: { messageQuotes: true, messageContext: true } });
+      .toMatchObject({ ok: true, data: { messageQuotes: true, messageQuotesInline: true, messageContext: true } });
     expect(await handlePluginTaskRequest('p', { ...send, quotesEncoded: true }, deps)).toEqual({ ok: true, data: { runId: 'r' } });
     expect(handler).toHaveBeenLastCalledWith('p', { ...send, quotesEncoded: true });
   });

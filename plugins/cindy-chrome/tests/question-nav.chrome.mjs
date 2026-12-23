@@ -381,7 +381,7 @@ test('search and jump within one live chat without sending a draft or answering 
   assert.equal(await options.locator('mark').textContent(),'企鹅');
   assert.equal(await panel.locator('.question-nav-title').innerText(),'1 / 8 条提问');
   await filter.press('Enter');
-  assert.equal(await input.inputValue(),'保留我的草稿');
+  assert.equal(await input.evaluate(node=>node.value),'保留我的草稿');
   const jumped=panel.locator('.turn.nav-located');
   assert.match(await jumped.innerText(),/第3个提问/);
   assert.ok(Math.abs((await jumped.boundingBox()).y-(await list.boundingBox()).y-12)<2);
@@ -406,7 +406,7 @@ test('search and jump within one live chat without sending a draft or answering 
     return !!row&&Math.abs(row.getBoundingClientRect().top-document.querySelector('#messages').getBoundingClientRect().top-12)<3;
   },undefined,{timeout:2500});
   assert.match(await restored.innerText(),/第4个提问/);
-  assert.equal(await input.inputValue(),'保留我的草稿');
+  assert.equal(await input.evaluate(node=>node.value),'保留我的草稿');
   await panel.emulateMedia({colorScheme:'dark'});
   await panel.setViewportSize({width:380,height:720});
   await input.fill('hold');await input.press('Enter');

@@ -62,7 +62,7 @@ test('new and active chats place their project on opposite sides of the composer
   assert.equal(await position(),'above');
   assert.equal(await stats.isVisible(),false);
   assert.equal(await page.locator('#status').textContent(),'');
-  const size=async()=>box.evaluate(n=>({height:n.offsetHeight,composer:n.form.offsetHeight,line:parseFloat(getComputedStyle(n).lineHeight)}));
+  const size=async()=>box.evaluate(n=>({height:n.offsetHeight,composer:n.closest('form').offsetHeight,line:parseFloat(getComputedStyle(n).lineHeight)}));
   const empty=await size();
   assert.ok(Math.abs(empty.height-empty.line)<1&&empty.composer<80);
   await box.fill('这个月的夜读会应该怎样安排预算、场地和点心，才能控制成本？');
@@ -226,7 +226,7 @@ test('new and active chats place their project on opposite sides of the composer
   await page.locator('.menu-done').click();
   await page.waitForFunction(()=>document.querySelectorAll('#context .chip.tab').length===3);
   assert.deepEqual(await page.locator('#context .chip.tab .chip-text').allTextContents(),['书店周报 5','书店周报 3','书店周报 4']);
-  assert.equal(await box.inputValue(),'保留草稿，先选择参考页面');
+  assert.equal(await box.evaluate(node=>node.value),'保留草稿，先选择参考页面');
   assert.equal(await box.evaluate(node=>node===document.activeElement),true);
   await page.locator('#new-chat').click();
   await page.locator('#messages .empty').waitFor();

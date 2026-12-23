@@ -125,7 +125,7 @@ for(const typed of [false,true])test('Chrome summarizes a long article and recov
   assert.match(after.requests[1].context,/将设计文档放入项目目录/);
   assert.doesNotMatch(JSON.stringify(after.requests[1]),/先保留这条草稿|Different page content|cindy_browser/);
   assert.deepEqual(after.leases,[]);
-  assert.equal(await input.inputValue(),typed?'':'先保留这条草稿');
+  assert.equal(await input.evaluate(node=>node.value),typed?'':'先保留这条草稿');
   assert.equal(await panel.locator('.turn-resume').count(),0);
   if(typed){
     await source.locator('article').evaluate(element=>{element.textContent='当前项目的设计规范包含字体、颜色和控件的样式。'.repeat(15);});

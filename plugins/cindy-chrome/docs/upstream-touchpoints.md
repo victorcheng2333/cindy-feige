@@ -30,7 +30,7 @@
 | `apps/desktop/src/main/cindy-brain/userBubbleMirror.ts` | 把「我的消息气泡颜色」与「任务运行时默认行为（排队/插话）」带给插件读取的应用信息 |
 | `apps/desktop/src/main/maker-ipc/sessionRuntimeUsageSummary.ts` | 为 `get_session_runtime` 读取单任务的累计用量、费用、实时/持久化上下文占用与总提问轮数（复用 `pluginTaskCore.ts` 汇总函数） |
 | `apps/desktop/src/renderer/components/chat/selectionQuoteText.ts` | 选中文字引用的取位与取字：按钮放在松手处、上下自适应和夹取，按段落/列表/表格整理选中的文字，4000 字加省略号。从上游 `SelectionQuoteButton.tsx` 原样搬出，App 和侧边栏共用（`scripts/vendor-quotes.ts` 打进扩展的 `vendor/chat-quotes.js`） |
-| `apps/desktop/src/shared/pluginMessageQuotes.ts` | 插件任务消息里的引用：插件按 App 的 `chatQuotes` 格式写引用并去掉混进来的引用标记；桌面端只在消息确实是「开头若干条引用 + 正文」的规范形式时才保留 `quotesEncoded`。同一份代码打进扩展的 `vendor/chat-quotes.js` |
+| `apps/desktop/src/shared/pluginMessageQuotes.ts` | 插件任务消息里的引用：插件按 App 的 `chatQuotes` 格式写引用并去掉混进来的引用标记；桌面端只在消息确实是「引用与正文交叉排列」的规范形式时才保留 `quotesEncoded`。同一份代码打进扩展的 `vendor/chat-quotes.js` |
 | `apps/desktop/src/main/maker-ipc/pluginTaskTitleCore.ts` | 将网页主题和提问放在长引用之前。 |
 | 上面这些文件对应的 `__tests__` | 租约规则在 `user-browser-backend.test.ts` 里通过后端的公开接口来测，所以合并时接入点被冲掉，这些测试会直接失败；`pluginTaskWaitingWiring.guard.test.ts` 检查 `register.ts` 里的等待判断接线 |
 
@@ -110,7 +110,7 @@
 | `maker-ipc/pluginCompanionHost.ts` | 会长期生效的允许，不放在侧边栏里直接确认 |
 | `localDb/sessionListProjection.sql.ts` | `SESSION_LIST_IM_CHANNEL_SQL` 里带 `imProject` 的插件任务算 IM 时，排除 `plugin_id` 以 `__my-browser` 结尾的（侧边栏的项目对话不是 IM 任务）；两个测试的模拟表加了 `plugin_id` 列 |
 | `renderer/i18n/locales/*/common.json` | `pluginCompanionAnswer.taskSource` 文案 |
-| `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `tasks.send` 多一个 `quotesEncoded`（只接受 `true`），能力声明多一个 `messageQuotes: true`。支持 `sourceTitle: true` 的版本还接受可选的 `sourceTitle`（最多 80 个 UTF-16 码元），仅供自动起名使用。 |
+| `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts` | `tasks.send` 多一个 `quotesEncoded`（只接受 `true`），能力声明多 `messageQuotes: true` 和 `messageQuotesInline: true`（后者表示引用可以夹在正文中间，旧版没有它时插件把引用放在最前）。支持 `sourceTitle: true` 的版本还接受可选的 `sourceTitle`（最多 80 个 UTF-16 码元），仅供自动起名使用。 |
 | `maker-ipc/pluginTaskService.ts` | `send` 把 `quotesEncoded` 计入请求指纹，带它时 `dispatch` 多传第 9 个参数 `{ quotesEncoded: true }`；可选的 `sourceTitle` 也计入指纹，仅传给起名逻辑，消息和上下文保持原样 |
 | `maker-ipc/register.ts` | 插件任务 `dispatch` 用 `isPluginQuotedMessage` 复核后把 `quotesEncoded` 传给 `sendToSessionInternal`；`sendToSessionInternal` → `enqueueSendToSessionMessage` → `buildSessionControlInputItem` 把它写进保存的消息内容和 `chatMessage`（接线由 `pluginTaskQuotesWiring.guard.test.ts` 检查，它登记在 `scripts/test-workspaces.config.mjs` 的 guard 清单里） |
 | `cindy-brain/taskSlot.ts`、`shared/pluginTasks.ts`、`shared/ghostPageBridge.ts` | 插件任务操作 `prewarm`（只接 `taskId`），加进 `PLUGIN_TASK_OPERATIONS` 和桥接的 `cindy.tasks` 列表 |

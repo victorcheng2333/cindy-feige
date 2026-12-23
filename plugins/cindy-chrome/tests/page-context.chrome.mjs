@@ -70,7 +70,7 @@ test('a page selection is only quoted, and page highlights, previews and added t
   await panel.locator('#project').click();
   await panel.locator('.menu-item').filter({hasText:'周末书店'}).click();
   await panel.locator('#project.chosen').waitFor();
-  await box.fill('保留我的草稿');
+  await box.pressSequentially('保留我的草稿');
   await panel.locator('#attach').click();
   await shot('context-menu');
   await panel.locator('.menu-item').filter({hasText:'提取本页要点'}).click();
@@ -78,7 +78,7 @@ test('a page selection is only quoted, and page highlights, previews and added t
   const requests=()=>worker.evaluate(()=>self.sent);
   assert.deepEqual(await requests(),[]);
   const chips=panel.locator('#context');
-  assert.equal(await chips.locator('.quote-chip').count(),1);
+  assert.equal(await box.locator('.quote-chip').count(),1);
   assert.equal(await chips.locator('input').count(),0);
   assert.doesNotMatch(await chips.innerText(),/查代码|查数仓|附当前页标题/);
   assert.equal(await panel.evaluate(()=>document.documentElement.scrollWidth),320);
@@ -95,10 +95,10 @@ test('a page selection is only quoted, and page highlights, previews and added t
   await shot('preview-320');
   await panel.keyboard.press('Escape');
   await preview.waitFor({state:'detached'});
-  assert.equal(await box.inputValue(),'保留我的草稿');
+  assert.equal(await box.evaluate(node=>node.value),'保留我的草稿');
   assert.equal(await panel.locator('.page-brief').isVisible(),true);
-  await chips.locator('.quote-close').click();
-  await chips.locator('.quote-chip').waitFor({state:'detached'});
+  await box.locator('.quote-close').click();
+  await box.locator('.quote-chip').waitFor({state:'detached'});
   await panel.setViewportSize({width:410,height:680});
   await panel.emulateMedia({colorScheme:'dark'});
   await shot('context-dark');
@@ -201,5 +201,173 @@ test('a page selection is only quoted, and page highlights, previews and added t
   await panel.waitForFunction(()=>document.querySelectorAll('.history-title').length===2);
   assert.deepEqual(await titles.allTextContents(),expected);
   await shot('chat-title-search');
+  assert.deepEqual(errors,[]);
+});
+
+test('quotes sit among the words in the box, in the sent question and while editing it',{timeout:45000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'feige-context-')),ext=join(dir,'extension');
+  let context;
+  t.after(async()=>{try{await context?.close();}finally{rmSync(dir,{recursive:true,force:true});}});
+  cpSync(join(import.meta.dirname,'../plugin/extension'),ext,{recursive:true});
+  const path=join(ext,'manifest.json'),manifest=JSON.parse(readFileSync(path,'utf8'));
+  manifest.background.service_worker='context-worker.js';
+  manifest.permissions=manifest.permissions.filter(p=>!['nativeMessaging','dns'].includes(p));
+  writeFileSync(path,JSON.stringify(manifest));
+  writeFileSync(join(ext,'context-worker.js'),[
+    'importScripts("network-guard.js","learning-core.js","vendor/chat-quotes.js","page-reader.js","chat-service.js");',
+    'const project={id:"/work/library",label:"周末书店"};',
+    'const route={agentKind:"cc",model:"reader",providerId:"fixture",effort:"high"};',
+    'self.ready=chrome.storage.local.set({cindyMenuLocale:"zh-CN",sidepanelModel:{agent:"cc",modelId:"reader",providerId:"fixture",effort:"high"}});',
+    'self.sent=[];',
+    'const service=CindyChatService.create({chrome,',
+    ' config:async()=>({locale:"zh-CN",features:["webpage-chat-v1","webpage-chat-models-v1","webpage-chat-quotes-v1","webpage-chat-projects-v1"]}),',
+    ' request:async m=>{self.sent.push(CindyLearning.validate(m.request));return {ok:true,text:"收到第 "+self.sent.length+" 个问题。"};},',
+    ' cancel:async()=>({ok:true})});',
+    'chrome.runtime.onConnect.addListener(port=>{if(port.name==="cindy-chat")service.connect(port);});',
+    'chrome.runtime.onMessage.addListener((m,sender,reply)=>{',
+    ' if(m.request?.op==="models")reply({ok:true,projects:[project],models:[{name:"Reader",route,visible:true,efforts:["high"]}],preferences:"ok",favorites:[],recents:[]});',
+    ' else if(m.type==="cindy-selection"&&sender.tab)service.selection(sender.tab.id,m.text);',
+    ' else reply({ok:false});',
+    '});',
+  ].join('\n'));
+  context=await chromium.launchPersistentContext(join(dir,'profile'),{
+    channel:'chromium',headless:true,ignoreDefaultArgs:['--disable-extensions'],
+    args:['--load-extension='+ext,'--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND'],
+  });
+  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:10000});
+  await worker.evaluate(()=>self.ready);
+  await context.route('https://review.example/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:
+    '<!doctype html><title>修复订单统计 · MR 14</title><main><header id="diff-overview"><h1>订单统计</h1>'+
+    '<span aria-hidden="true">+161</span><span aria-hidden="true">-3</span>'+
+    '<span class="sr-only">Lines changed: 161 additions &amp; 3 deletions</span><span>Conversation6</span></header>'+
+    '<p id="error">TypeError: 未找到订单状态</p><div class="merge-request-description">补齐缺失的订单状态</div>'+
+    '<div class="diff-file"><span class="file-title-name">src/orders.ts</span><pre>+ const details = "only in full text";</pre></div>'+
+    '<div class="diff-file"><span class="file-title-name">tests/orders.ts</span></div></main>'}));
+  const source=context.pages()[0];
+  await source.goto(url);
+  await source.locator('#error').selectText();
+  const address=await worker.evaluate(async()=>{
+    const tab=(await chrome.tabs.query({url:'https://review.example/*'}))[0];
+    return chrome.runtime.getURL('sidepanel.html?tab='+tab.id);
+  });
+  const panel=await context.newPage(),errors=[];
+  panel.on('pageerror',e=>errors.push(e.message));
+  panel.setDefaultTimeout(7000);
+  const shot=async name=>{
+    if(process.env.CINDY_PANEL_CAPTURE)await panel.screenshot({path:join(process.env.CINDY_PANEL_CAPTURE,name+'.png')});
+  };
+  const box=panel.locator('#question');
+  await panel.setViewportSize({width:320,height:520});
+  await panel.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+  await panel.goto(address);
+  await panel.locator('.quote-chip.live').waitFor();
+  const layout=root=>panel.evaluate(selector=>{
+    const node=[...document.querySelectorAll(selector)].at(-1),out=[];
+    const visit=parent=>{for(const child of parent.childNodes){
+      if(child.nodeType===1&&child.classList.contains('quote-chip'))out.push('['+child.querySelector('.quote-chip-text').textContent+']');
+      else if(child.nodeType===3){const text=child.data.replaceAll('\u200b','');if(text)out.push(text);}
+      else visit(child);
+    }};
+    visit(node);return out.reduce((all,part)=>all+(all&&(part[0]==='['||all.endsWith(']'))?'|':'')+part,'');
+  },root);
+  // Every quote stands on the line of the words around it.
+  const aligned=root=>panel.evaluate(selector=>{
+    const node=[...document.querySelectorAll(selector)].at(-1);
+    return [...node.querySelectorAll('.quote-chip')].every(chip=>{
+      const range=document.createRange(),next=chip.nextSibling?.data?.replaceAll('\u200b','').trim()?chip.nextSibling:chip.parentElement.nextSibling;
+      if(!next||!node.contains(next))return true;
+      range.selectNodeContents(next);
+      const own=chip.getBoundingClientRect(),words=[...range.getClientRects()].filter(r=>r.width>4);
+      return !words.length||words.some(r=>Math.abs((r.top+r.bottom)/2-(own.top+own.bottom)/2)<4||r.top>own.bottom-4);
+    })&&document.documentElement.scrollWidth<=innerWidth;
+  },root);
+  const count=n=>panel.waitForFunction(n=>document.querySelectorAll('#question .quote-chip').length===n,n);
+  const both=async name=>{for(const width of [320,410]){
+    await panel.setViewportSize({width,height:700});await panel.waitForTimeout(100);
+    assert.equal(await aligned('#question'),true,name+' '+width);await shot(name+'-'+width);
+  }};
+  const clearPage=()=>source.evaluate(()=>getSelection().removeAllRanges());
+  const error='[TypeError: 未找到订单状态]',title='[订单统计]';
+  await count(1);
+  await clearPage();await count(0);
+
+  await box.pressSequentially('比较 ');
+  await source.locator('#error').selectText();await count(1);
+  await panel.locator('#question').focus();
+  await panel.keyboard.type(' 和 ');
+  await source.locator('h1').selectText();await count(2);
+  await panel.locator('#question').focus();
+  await panel.keyboard.type(' 的差别');
+  assert.equal(await layout('#question'),'比较 |'+error+'| 和 |'+title+'| 的差别');
+  assert.equal(await box.evaluate(node=>node.value),'比较  和  的差别');
+  assert.deepEqual(await box.evaluate(node=>node.quotes.map(q=>q.at)),[3,6]);
+  assert.equal(await panel.locator('.quote-chip.live').count(),0,'words written around a selection keep it');
+  await both('mixed');
+
+  await clearPage();await panel.waitForTimeout(400);
+  await panel.reload();await count(2);
+  assert.equal(await layout('#question'),'比较 |'+error+'| 和 |'+title+'| 的差别','a draft comes back with its quotes in place');
+
+  await panel.locator('#question').focus();
+  await box.evaluate(node=>node.setSelectionRange(6,6));
+  await panel.keyboard.press('Backspace');await count(1);
+  assert.equal(await layout('#question'),'比较 |'+error+'| 和  的差别','Backspace takes off the quote beside the caret');
+  await panel.keyboard.type('它');
+  assert.equal(await box.evaluate(node=>node.value),'比较  和 它 的差别');
+  await panel.keyboard.press('Backspace');
+  await source.locator('h1').selectText();await count(2);
+  assert.equal(await layout('#question'),'比较 |'+error+'| 和 |'+title+'| 的差别');
+  await panel.locator('#question').focus();
+  for(const key of ['ArrowLeft','x','ArrowRight','y'])key.length>1?await panel.keyboard.press(key):await panel.keyboard.type(key);
+  assert.equal(await layout('#question'),'比较 |'+error+'| 和 x|'+title+'|y 的差别','the arrows step over a quote');
+  await panel.keyboard.press('Backspace');await panel.keyboard.press('ArrowLeft');await panel.keyboard.press('Backspace');
+
+  await panel.keyboard.press('Enter');
+  await panel.getByText('收到第 1 个问题。').waitFor();
+  assert.equal(await layout('.turn.user .user-content'),'比较 |'+error+'| 和 |'+title+'| 的差别');
+  const request=(await worker.evaluate(()=>self.sent))[0];
+  assert.equal(request.instruction,'比较  和  的差别');
+  assert.deepEqual(JSON.parse(request.context).quotes.at,[3,6]);
+  await clearPage();await count(0);
+  for(const width of [320,410]){
+    await panel.setViewportSize({width,height:700});await panel.waitForTimeout(100);
+    assert.equal(await aligned('.turn.user .user-content'),true);await shot('sent-'+width);
+  }
+
+  await panel.locator('.turn.user').hover();
+  await panel.locator('.turn.user .turn-action').click();
+  const edit=panel.locator('.turn-edit .composer-input');
+  assert.equal(await layout('.turn-edit .composer-input'),'比较 |'+error+'| 和 |'+title+'| 的差别');
+  await edit.press('End');await panel.keyboard.type('？');await shot('edit');
+  await edit.press('Enter');
+  await panel.getByText('收到第 2 个问题。').waitFor();
+  assert.equal(await layout('.turn.user .user-content'),'比较 |'+error+'| 和 |'+title+'| 的差别？');
+
+  await box.focus();
+  await panel.keyboard.type('第一行');await panel.keyboard.press('Shift+Enter');await panel.keyboard.type('第二行');
+  assert.equal(await box.evaluate(node=>node.value),'第一行\n第二行');
+  await panel.keyboard.press('ControlOrMeta+A');await panel.keyboard.type('替换');
+  assert.equal(await box.evaluate(node=>node.value),'替换');
+  await source.locator('#error').selectText();await count(1);
+  await panel.locator('#question').focus();await panel.keyboard.type('后面');
+  await panel.keyboard.press('ControlOrMeta+A');await panel.keyboard.type('重写');await count(0);
+  assert.equal(await layout('#question'),'重写','typing over everything takes the quotes too');
+  await box.evaluate(node=>{node.value='';});
+  await clearPage();await source.locator('h1').selectText();await count(1);
+  await box.focus();
+  const ime=await context.newCDPSession(panel);
+  const compose=async(steps,done)=>{
+    for(const text of steps)await ime.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+    await panel.waitForTimeout(350);
+    await ime.send('Input.insertText',{text:done});
+  };
+  await compose(['n','ni','ni hao'],'你好');
+  await box.evaluate(node=>node.setSelectionRange(0,0));
+  await panel.keyboard.press('ArrowLeft');
+  await compose(['k','kan'],'看');
+  assert.equal(await layout('#question'),'看|'+title+'|你好','composing text on either side of a quote keeps both');
+  await box.press('ControlOrMeta+A');await box.press('Backspace');await count(0);
+  await box.focus();await panel.keyboard.insertText('长'.repeat(4200));
+  assert.equal(await box.evaluate(node=>node.value.length),4000);
   assert.deepEqual(errors,[]);
 });

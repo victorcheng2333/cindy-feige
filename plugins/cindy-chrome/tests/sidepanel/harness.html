@@ -190,7 +190,7 @@ async function type(f,text){const q=f.contentDocument.getElementById('question')
 async function until(test,tries=1500){for(let i=0;i<tries&&!test();i++)await wait(10);return test();}
 // The quotes a question carried: the list ahead of the page text, under the mark its context names.
 const sentQuotes=r=>{const q=JSON.parse(r.context||'{}').quotes;if(!q)return null;const head='[cindy-quotes '+q.mark+']';return r.text.startsWith(head)?{list:JSON.parse(r.text.slice(head.length,head.length+q.length)),page:r.text.slice(head.length+q.length+1)}:null;};
-const chips=(f,where='#context')=>[...f.contentDocument.querySelectorAll(where+' .quote-chip')].map(c=>c.querySelector('.quote-chip-text').textContent+(c.classList.contains('live')?' (live)':''));
+const chips=(f,where='#question')=>[...f.contentDocument.querySelectorAll(where+' .quote-chip')].map(c=>c.querySelector('.quote-chip-text').textContent+(c.classList.contains('live')?' (live)':''));
 async function submit(f,text){await type(f,text);f.contentDocument.getElementById('composer').requestSubmit();await wait(80);}
 (async()=>{
   try{
@@ -323,7 +323,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     activate(1);await wait(300);
     // A quote from the page shows above the box and goes with the question.
     await service.quote({...tabs[1]},'A quoted passage from the page');await wait(100);
-    check('quote shows as a pill',JSON.stringify(chips(f))==='["A quoted passage from the page"]'&&!!d().querySelector('#context .quote-chip .quote-close'),d().getElementById('context').innerHTML.slice(0,300));
+    check('quote shows as a pill',JSON.stringify(chips(f))==='["A quoted passage from the page"]'&&!!d().querySelector('#question .quote-chip .quote-close'),d().getElementById('context').innerHTML.slice(0,300));
     await submit(f,'What does it mean?');
     {const sent=sentQuotes(requests.at(-1).request);
     check('quote goes with the question as a list ahead of the page text',JSON.stringify(sent?.list)==='["A quoted passage from the page"]'&&sent.page.startsWith('Readable text')&&!('quote' in JSON.parse(requests.at(-1).request.context))&&requests.at(-1).request.instruction==='What does it mean?',requests.at(-1).request.text.slice(0,200));
@@ -404,7 +404,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await type(f,'');
     const turns=texts(f).length;
     const startEdit=()=>[...d().querySelectorAll('.turn.user')].at(-1).querySelector('.turn-action').click();
-    const editBox=()=>d().querySelector('.turn-edit textarea');
+    const editBox=()=>d().querySelector('.turn-edit .composer-input');
     await type(f,'next draft');
     startEdit();await wait(60);
     check('editing opens on the last question without removing its answer or consuming the next draft',editBox()?.value==='queued-2'&&texts(f).length===turns&&$('question').value==='next draft'&&d().activeElement===editBox());
@@ -465,7 +465,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       const revised=requests.at(-1).request;
       check('retry keeps the original tab separate from the follow-up quote and draft',revised.instruction==='Edited comparison'&&JSON.parse(revised.context).tabs===1&&revised.text.includes('Readable text of Page B')&&!revised.text.includes('A separate reference')&&chips(f).includes('A separate reference')&&$('question').value==='A separate draft');
       await wait(answerDelay+200);
-      d().querySelector('#context .quote-close').click();await type(f,'');await wait(60);
+      d().querySelector('#question .quote-close').click();await type(f,'');await wait(60);
     }
     // A tab that moved to another page since it was added is left out.
     $('attach').click();await wait(50);[...d().querySelectorAll('.menu-item')].find(n=>n.textContent.includes('添加标签页')).click();await wait(100);d().querySelector('.menu-item').click();await wait(100);
@@ -492,7 +492,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await service.selection(1,'');await wait(80);
     check('clearing the selection removes the quote',!chips(f).length,$('context').textContent);
     await service.selection(1,'again selected');await wait(80);
-    d().querySelector('#context .quote-chip .quote-close').click();
+    d().querySelector('#question .quote-chip .quote-close').click();
     check('removing a quote takes it off at once',!chips(f).length,$('context').textContent);
     await wait(80);await service.selection(1,'again selected');await wait(80);
     check('a removed quote does not come straight back',!chips(f).length,$('context').textContent);
@@ -500,12 +500,12 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await service.selection(1,'a later selection');await wait(80);
     check('quotes added and the page selection sit side by side, added ones first',JSON.stringify(chips(f))==='["asked with the button","a later selection (live)"]',JSON.stringify(chips(f)));
     await service.quote({...tabs[1]},'a second passage');await wait(80);
-    check('"Ask Cindy" adds another quote rather than replacing one',JSON.stringify(chips(f))==='["asked with the button","a second passage","a later selection (live)"]',JSON.stringify(chips(f)));
+    check('"Ask Cindy" adds another quote at the caret rather than replacing one',JSON.stringify(chips(f))==='["asked with the button","a later selection (live)","a second passage"]',JSON.stringify(chips(f)));
     // Backspace in an empty box takes off the last quote, one per press.
     $('question').value='';$('question').focus();
     const backspace=()=>{const e=new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true});$('question').dispatchEvent(e);return e.defaultPrevented;};
     const firstPress=backspace();
-    check('Backspace in an empty box removes the last quote',firstPress&&JSON.stringify(chips(f))==='["asked with the button","a second passage"]',JSON.stringify(chips(f)));
+    check('Backspace in an empty box removes the last quote',firstPress&&JSON.stringify(chips(f))==='["asked with the button","a later selection (live)"]',JSON.stringify(chips(f)));
     backspace();await wait(80);
     check('each Backspace removes one more, and the background agrees',JSON.stringify(chips(f))==='["asked with the button"]'&&JSON.stringify(service._chats.get(service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1))?.id)?.quotes.map(q=>q.text))==='["asked with the button"]',JSON.stringify(chips(f)));
     $('question').value='typed';const typedBack=backspace();
@@ -589,7 +589,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       check('the box takes the keyboard with the caret at the end',d().activeElement===$('question')&&$('question').selectionStart===$('question').value.length&&$('question').selectionEnd===$('question').value.length,$('question').selectionStart+'/'+$('question').value.length);
       await wait(80);
       check('the pill row changes the chat height by no more than one row',before-$('messages').getBoundingClientRect().height<=34,before+' -> '+$('messages').getBoundingClientRect().height);
-      check('the background keeps the same quote under the same id',JSON.stringify(chips(f))===JSON.stringify([pickedText])&&d().querySelectorAll('#context .quote-chip').length===1,JSON.stringify(chips(f)));
+      check('the background keeps the same quote under the same id',JSON.stringify(chips(f))===JSON.stringify([pickedText])&&d().querySelectorAll('#question .quote-chip').length===1,JSON.stringify(chips(f)));
       // A pick across a question and its answer keeps the words and leaves out the buttons, time and model.
       const userText=textIn([...d().querySelectorAll('#messages .turn.user .user-text')].at(-1));
       select(userText,0,answerText,Math.min(9,answerText.textContent.length));await letGo();
@@ -598,7 +598,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       check('a pick across messages keeps both and leaves out what is not message text',acrossFull.includes(userText.textContent.trim().slice(0,8))&&acrossFull.includes(answerText.textContent.slice(0,9).trim())&&!/test-model|复制|刚刚|分钟/.test(acrossFull)&&/\n/.test(acrossFull),JSON.stringify(acrossFull));
       check('a pill shows one line of the passage',!across.includes('\n')&&across===acrossFull.replace(/\s+/g,' ').trim(),JSON.stringify(across));
       // Hovering a pill shows the whole passage after a moment, as in the app.
-      const second=d().querySelectorAll('#context .quote-chip')[1],tipNode=()=>d().querySelector('.quote-tip');
+      const second=d().querySelectorAll('#question .quote-chip')[1],tipNode=()=>d().querySelector('.quote-tip');
       second.dispatchEvent(new PointerEvent('pointerenter'));await wait(120);
       check('the full text waits a moment before showing',tipNode().hidden,'');
       await wait(250);
@@ -606,7 +606,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       second.dispatchEvent(new PointerEvent('pointerleave'));await wait(150);
       check('leaving the pill hides it',tipNode().hidden,'');
       // Each pill can be removed on its own.
-      d().querySelectorAll('#context .quote-chip .quote-close')[0].click();await wait(80);
+      d().querySelectorAll('#question .quote-chip .quote-close')[0].click();await wait(80);
       check('removing one pill keeps the others',chips(f).length===1&&chips(f)[0]===across,JSON.stringify(chips(f)));
       // Sending carries every quote, in order, and the question shows them as pills.
       select(answerText,0,answerText,Math.min(9,answerText.textContent.length));await letGo();bar().querySelector('button').click();await wait(80);
@@ -614,7 +614,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       const sent=sentQuotes(requests.at(-1).request);
       check('a question carries all its quotes in order',JSON.stringify(sent?.list)===JSON.stringify([acrossFull,pickedText])&&JSON.parse(requests.at(-1).request.context).quotes.mark.length===8,requests.at(-1).request.text.slice(0,300));
       const askedRow=[...d().querySelectorAll('.turn.user')].at(-1);
-      check('the sent question shows each quote as a pill above its words',JSON.stringify(chips(f,'.turn.user:nth-last-child(1 of .turn.user) .user-quotes'))===JSON.stringify([across,pickedText])&&askedRow.querySelector('.user-quotes').nextElementSibling?.classList.contains('user-text')&&!chips(f).length,askedRow?.innerHTML.slice(0,300));
+      check('the sent question shows each quote as a pill before its words',JSON.stringify(chips(f,'.turn.user:nth-last-child(1 of .turn.user) .user-quotes'))===JSON.stringify([across,pickedText])&&askedRow.querySelector('.user-content').firstElementChild?.matches('.user-quotes')&&askedRow.querySelector('.user-quotes').nextSibling?.textContent==='Compare these'&&!chips(f).length,askedRow?.innerHTML.slice(0,300));
       const sentPill=askedRow.querySelector('.user-quotes .quote-chip');sentPill.dispatchEvent(new PointerEvent('pointerenter'));await wait(350);
       check('a sent quote shows its whole passage on hover',!tipNode().hidden&&tipNode().textContent==='“'+acrossFull+'”',tipNode().textContent.slice(0,120));
       sentPill.dispatchEvent(new PointerEvent('pointerleave'));await wait(150);
@@ -643,7 +643,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       bar().querySelector('button').click();await wait(80);
       const longQuote=service._chats.get([...service._chats.keys()].find(id=>service._chats.get(id).tabId===1)).quotes[0]?.text||'';
       check('a long pick keeps 4000 characters and an ellipsis',longQuote.length===4001&&longQuote.endsWith('…')&&longQuote.startsWith('Answer to: LLL'),longQuote.length+' '+longQuote.slice(-5));
-      for(const x of [...d().querySelectorAll('#context .quote-chip .quote-close')])x.click();await wait(80);
+      for(const x of [...d().querySelectorAll('#question .quote-chip .quote-close')])x.click();await wait(80);
       // A Cindy plugin from before quote lists takes the quotes joined, in its single quote field.
       oldQuotes=true;await service.quote({...tabs[1]},'first for an old plugin');await service.quote({...tabs[1]},'second for an old plugin');await wait(80);
       await submit(f,'Old plugin');
@@ -843,7 +843,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     syncReply={ok:true,turns:[{id:'c2',question:'> <!-- cindy-composer-quote -->\n> quoted in Cindy\n> on two lines\n\nWhat about this?',answer:'Sure',at:askedAt+2,answeredAt:askedAt+3}],cursor:'k3'};
     await wait(5300);
     {const row=[...d().querySelectorAll('.turn.user')].at(-1);
-    check('a question asked in Cindy with a quote shows the quote as a pill',JSON.stringify([...row.querySelectorAll('.user-quotes .quote-chip-text')].map(n=>n.textContent))==='["quoted in Cindy on two lines"]'&&row.querySelector('.user-text')?.textContent==='What about this?',row?.innerHTML.slice(0,300));}
+    check('a question asked in Cindy with a quote shows the quote as a pill',JSON.stringify([...row.querySelectorAll('.user-quotes .quote-chip-text')].map(n=>n.textContent))==='["quoted in Cindy on two lines"]'&&row.querySelector('.user-quotes')?.nextSibling?.textContent==='What about this?',row?.innerHTML.slice(0,300));}
     check('later turns keep the previous answer and its loaded picture mounted',keptPicture?.isConnected&&d().querySelector('.assistant img.md-image')===keptPicture);
     syncReply={ok:true,turns:[{id:'c2',question:'What about this?',answer:'Done',at:askedAt+2,answeredAt:askedAt+3}],cursor:'k4'};
     await until(()=>lastAnswer()?.querySelector('.md')?.textContent.trim()==='Done',600);
@@ -1501,7 +1501,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     await type(f,'long question '.repeat(265));
     const visible=id=>{const r=$(id).getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=320&&r.top>=0&&r.bottom<=520;};
     check('all composer actions stay reachable with five waiting questions, eight quotes and a long draft',chips(f).length===8&&d().querySelectorAll('.queued').length===5&&['question','attach','act','project','count','model','send','stop'].every(visible)&&d().documentElement.scrollHeight<=520);
-    check('the compact composer leaves room to read and scrolls each list separately',list.clientHeight>=130&&$('question').clientHeight>44&&['context','queue'].every(id=>$(id).scrollHeight>$(id).clientHeight&&f.contentWindow.getComputedStyle($(id)).overflowY==='auto'));
+    check('the compact composer leaves room to read and scrolls each list separately',list.clientHeight>=130&&$('question').clientHeight>44&&['question','queue'].every(id=>$(id).scrollHeight>$(id).clientHeight&&f.contentWindow.getComputedStyle($(id)).overflowY==='auto'));
     const escape=node=>node.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     $('history').click();await until(()=>d().querySelector('.history-search')&&!$('history-view').hidden);
     const filter=d().querySelector('.history-search');

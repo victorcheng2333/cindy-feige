@@ -88,7 +88,7 @@ test('a pasted image is visible before decoding and Enter waits for the backgrou
   assert.equal(await paste(),'true');
   await box.press('Enter');await box.press('Enter');
   assert.match(await page.locator('#status').innerText(),/正在准备图片/);
-  assert.equal(await box.inputValue(),'请核对这张表格');
+  assert.equal(await box.evaluate(node=>node.value),'请核对这张表格');
   if(process.env.CINDY_PANEL_CAPTURE)await page.screenshot({path:join(process.env.CINDY_PANEL_CAPTURE,'image-preparing.png')});
   await resume();
   await page.waitForFunction(()=>document.querySelector('.chip.shot:not([aria-busy]) img')?.naturalWidth>0);
@@ -97,7 +97,7 @@ test('a pasted image is visible before decoding and Enter waits for the backgrou
   await worker.evaluate(()=>self.resume());
   await page.locator('.message.assistant .md').waitFor();
   assert.deepEqual(await worker.evaluate(()=>self.deliveries),[{question:'请核对这张表格',count:1}]);
-  assert.equal(await box.inputValue(),'');
+  assert.equal(await box.evaluate(node=>node.value),'');
   assert.equal(await chip.count(),0);
   assert.equal(await page.locator('.turn.user .user-shot').count(),1);
   assert.deepEqual(errors,[]);
@@ -111,13 +111,13 @@ test('removing a pending image or cancelling a queued send keeps the draft and n
   await chip.locator('.chip-close').click();
   await resume();
   await chip.waitFor({state:'detached'});
-  assert.equal(await box.inputValue(),'保留草稿');
+  assert.equal(await box.evaluate(node=>node.value),'保留草稿');
   assert.equal(await paste(),'true');
   await box.press('Enter');await box.press('Escape');
   await resume();
   await page.waitForFunction(()=>document.querySelector('.chip.shot:not([aria-busy]) img')?.naturalWidth>0);
   assert.equal(await worker.evaluate(()=>self.imageCount),1);
-  assert.equal(await box.inputValue(),'保留草稿');
+  assert.equal(await box.evaluate(node=>node.value),'保留草稿');
   assert.deepEqual(await worker.evaluate(()=>self.deliveries),[]);
   await box.press('Enter');
   await page.locator('.message.assistant .md').waitFor();
@@ -133,7 +133,7 @@ test('a rejected image receipt restores the question instead of submitting a tex
   await resume();
   await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('未发送'));
   assert.equal(await chip.count(),0);
-  assert.equal(await box.inputValue(),'等待图片确认');
+  assert.equal(await box.evaluate(node=>node.value),'等待图片确认');
   assert.deepEqual(await worker.evaluate(()=>self.deliveries),[]);
   assert.deepEqual(errors,[]);
 });

@@ -4,6 +4,8 @@
 // after Send, never on tab selection or panel open.
 (async()=>{
   const $=id=>document.getElementById(id),U=globalThis.CindyUI;
+  globalThis.CindyComposerInput.create($('question'),{onRemove:(id,how)=>removeQuote(id,how),onRestore:chip=>restoreQuote(chip)});
+  $('question').disabled=true;
   // Lucide outlines, the icon set of the Cindy app.
   const paths={
     eye:['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z','M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
@@ -338,14 +340,17 @@
     const box=$('question');
     if(switched){
       cancelDelayedSend();flushDraft();menu.close();picker.close();
-      box.value=chat?.draft||'';appliedRestore=chat?.restore??null;recall=-1;grow();
+      box.clear();box.value=chat?.draft||'';contextState=null;placing=true;appliedRestore=chat?.restore??null;recall=-1;grow();
     }
     // Questions given back (a failure, Stop with questions waiting, or Edit) join what is being typed
     // instead of replacing it: they come first, since they were asked first.
     else if(chat?.restore&&chat.restore!==appliedRestore){
       appliedRestore=chat.restore;
-      const typed=box.value.trim(),back=(chat.draft||'').trim();
-      box.value=!typed?back:!back||back.includes(typed)?back||typed:back+'\n'+typed;
+      const typed=box.value.trim(),back=(chat.draft||'').trim(),apart=!!typed&&!!back&&!back.includes(typed);
+      const lead=box.value.length-box.value.trimStart().length,here=apart?new Map(box.quotes.map(q=>[q.id,back.length+1+Math.max(0,q.at-lead)])):null;
+      box.clear();box.value=!typed?back:!back?typed:apart?back+'\n'+typed:back;
+      if(here)for(const q of chat.quotes||[])if(here.has(q.id))q.at=here.get(q.id);
+      contextState=null;placing=true;
       recall=-1;grow();scheduleDraft();flushDraft();
     }
     const n=chat?.notice;
@@ -364,7 +369,7 @@
     else if(switched||ended||chat?.pending||previous?.changing||previous?.notice){const own=localNote&&localNote.chatId===chat?.id?localNote:null;if(configured&&!ready)setStatus(copy.upgrade);else setStatus(own?.text||'',!!own?.error);}
     if(chat&&(switched||!sameSnapshot(chat.taskModel,previous?.taskModel)))applyTaskModel(chat.taskModel,switched);
     loadInitialModel();
-    paintContext();paintConversationBar();controls();
+    paintContext();placing=false;paintConversationBar();controls();
     if(switched||!chat||recoveryChanged||chat.title!==previous.title||chat.url!==previous.url||chat.widen!==previous.widen||chat.pending?.id!==previous.pending?.id||
         !sameSnapshot(chat.approval,previous.approval)||messagesChanged)render();
     else if(chat.pending)paintStream();
@@ -427,30 +432,7 @@
   chrome.storage.onChanged?.addListener((changes,area)=>{if(area==='local'&&groupHintKey in changes)paintGroupHint();});
   chrome.permissions?.onAdded?.addListener(()=>paintGroupHint());
   chrome.permissions?.onRemoved?.addListener(()=>paintGroupHint());
-  // An empty box keeps its resting height: while the panel is still sliding open it is a few pixels
-  // wide, and measuring then counts the placeholder wrapped one character per line.
-  const autoSize=CSS.supports('field-sizing','content');
-  function grow(){
-    if(!autoSize){
-      const q=$('question');q.style.height='auto';
-      if(q.value)q.style.height=q.scrollHeight+'px';
-    }
-    paintCount();
-  }
-  function placeQuotes(){
-    const entry=$('entry'),row=$('context'),question=$('question'),chips=[...row.children];
-    entry.classList.remove('inline-quotes');question.style.textIndent='';row.style.transform='';
-    if(!chips.length||!chips.every(c=>c.classList.contains('quote-chip')))return;
-    entry.classList.add('inline-quotes');
-    const width=row.offsetWidth;
-    if(width>entry.clientWidth*.7){entry.classList.remove('inline-quotes');return;}
-    question.style.textIndent=width+6+'px';
-    row.style.transform='translateY('+-question.scrollTop+'px)';
-  }
-  $('question').addEventListener('scroll',()=>{if($('entry').classList.contains('inline-quotes'))$('context').style.transform='translateY('+-$('question').scrollTop+'px)';});
-  if(typeof ResizeObserver==='function'){let width=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==width){width=w;placeQuotes();grow();}}).observe($('entry'));}
-  // A draft is measured again once the panel has its real width.
-  if(!autoSize&&typeof ResizeObserver==='function'){let width=0;new ResizeObserver(entries=>{const w=Math.round(entries[0].contentRect.width);if(w!==width){width=w;grow();}}).observe($('question'));}
+  function grow(){$('question').refreshQuotes();paintCount();}
   function paintCount(){const n=$('question').value.length,max=Number($('question').maxLength)||4000,c=$('count');c.hidden=n<max*.8;if(c.hidden)return;c.textContent=n.toLocaleString()+' / '+max.toLocaleString();c.classList.toggle('full',n>=max);}
 
   // ---- Composer context: the page (removable) and a quoted passage ----
@@ -485,6 +467,7 @@
   const tipLater=(fn,ms)=>{clearTimeout(tipTimer);tipTimer=setTimeout(fn,ms);};
   tip.addEventListener('pointerenter',()=>clearTimeout(tipTimer));
   tip.addEventListener('pointerleave',()=>tipLater(hideTip,100));
+  let placing=false;
   function quoteChip(text,{live=false}={}){
     const c=el('span','quote-chip'+(live?' live':'')),mark=el('span','quote-chip-icon');mark.append(icon('messageSquareQuote',14));
     c.append(mark,el('span','quote-chip-text',text.replace(/\s+/g,' ').trim()));c.setAttribute('aria-label',text);
@@ -496,7 +479,7 @@
     return c;
   }
   // What goes with the next question: the quotes added, then what is selected on the page.
-  const boxQuotes=()=>[...(chat?.quotes||[]),...(chat?.live?[{id:'live',text:chat.live}]:[])];
+  const boxQuotes=()=>[...(chat?.quotes||[]),...(chat?.live?[{id:'live',text:chat.live,at:chat.liveAt}]:[])];
   // A quote added or removed shows at once; until the background's copy of the chat has it too, a copy
   // that arrives in between keeps the change.
   let quoteEdits=[];
@@ -509,22 +492,57 @@
       else if(!next.quotes?.some(q=>q.id===e.id||q.text===e.text))next.quotes=[...(next.quotes||[]),{id:e.id,text:e.text}];
     }
   }
-  function focusEnd(){const box=$('question');box.focus();box.setSelectionRange(box.value.length,box.value.length);}
   function addQuote(value){
     const text=value.trim();if(!chat||!text)return;
     if(!(chat.quotes||[]).some(q=>q.text===text)){
-      if((chat.quotes||[]).length>=MAX_QUOTES){setStatus(copy.quotesMax,true);focusEnd();return;}
+      if((chat.quotes||[]).length>=MAX_QUOTES){setStatus(copy.quotesMax,true);$('question').focus();return;}
       const id=crypto.randomUUID();chat.quotes=[...(chat.quotes||[]),{id,text}];if(chat.live===text)chat.live=null;
       quoteEdits.push({chatId:chat.id,id,text,at:Date.now()});paintContext();send({type:'addQuote',chatId:chat.id,id,text});
     }
-    focusEnd();
+    $('question').focus();
   }
-  function removeQuote(id){
+  // Words written around the page's selection keep it: the next selection is another quote, as in the app.
+  function keepLive(){
+    const text=chat?.live,chip=text&&$('question').chips.find(c=>c.dataset.quoteId==='live');
+    if(!chip||(chat.quotes||[]).length>=MAX_QUOTES)return;
+    const id=crypto.randomUUID();
+    chip.dataset.quoteId=id;chip.classList.remove('live');quoteTexts.set(chip,{text,live:false});
+    chat.quotes=[...(chat.quotes||[]),{id,text}];chat.live=null;
+    quoteEdits.push({chatId:chat.id,id,text,at:Date.now()});$('question').refreshQuotes();
+    paintContext();send({type:'addQuote',chatId:chat.id,id,text});
+  }
+  // A quote undo brought back into the box goes with the question again.
+  function restoreQuote(chip){
+    const text=quoteTexts.get(chip)?.text;if(!chat||!text)return;
+    if((chat.quotes||[]).some(q=>q.text===text)||(chat.quotes||[]).length>=MAX_QUOTES){chip.remove();return;}
+    const id=crypto.randomUUID();chip.dataset.quoteId=id;chip.classList.remove('live');quoteTexts.set(chip,{text,live:false});
+    chat.quotes=[...(chat.quotes||[]),{id,text}];quoteEdits.push({chatId:chat.id,id,text,at:Date.now()});
+    $('question').refreshQuotes();paintContext();send({type:'addQuote',chatId:chat.id,id,text});
+  }
+  // The quotes as they stand among the words of the box: new ones go in at the caret.
+  function paintQuotes(quotes){
+    const box=$('question'),shown=new Map(box.chips.map(c=>[c.dataset.quoteId,c])),kept=new Set(quotes.map(q=>q.id));
+    let changed=false;
+    for(const q of quotes){
+      const live=q.id==='live',same=c=>quoteTexts.get(c)?.text===q.text&&c.classList.contains('live')===live;
+      const own=shown.get(q.id);if(own&&same(own))continue;
+      const before=own||[...shown].find(([id,c])=>!kept.has(id)&&quoteTexts.get(c)?.text===q.text)?.[1];
+      const c=quoteChip(q.text,{live});c.dataset.quoteId=q.id;
+      const x=iconButton('quote-close','x',copy.removeQuote,12);x.tabIndex=-1;x.onclick=()=>removeQuote(c.dataset.quoteId);c.append(x);
+      if(before){shown.delete(before.dataset.quoteId);c.contentEditable='false';before.replaceWith(c);}
+      else box.insertQuote(c,Number.isInteger(q.at)?q.at:placing?0:undefined);
+      changed=true;
+    }
+    for(const id of shown.keys())if(!kept.has(id)){box.removeQuote(id);changed=true;}
+    box.refreshQuotes();
+    if(changed&&!placing&&box.value)scheduleDraft();
+  }
+  function removeQuote(id,{typed=false}={}){
     if(!chat)return;
     quoteEdits=quoteEdits.filter(e=>!(e.chatId===chat.id&&e.id===id));
     quoteEdits.push({chatId:chat.id,id,remove:true,text:id==='live'?chat.live:'',at:Date.now()});
     if(id==='live')chat.live=null;else chat.quotes=(chat.quotes||[]).filter(q=>q.id!==id);
-    hideTip();paintContext();send({type:'removeQuote',chatId:chat.id,id});$('question').focus();
+    hideTip();paintContext();send({type:'removeQuote',chatId:chat.id,id});if(!typed)$('question').focus();
   }
   let contextState=null,queueState=null;
   function composerShots(){
@@ -560,11 +578,7 @@
     contextState=state;
     const row=$('context'),oldCount=row.childElementCount;
     row.replaceChildren();
-    // Quotes, like the app's: those added first, then what is selected on the page; each can be removed.
-    for(const q of quotes){
-      const c=quoteChip(q.text,{live:q.id==='live'});c.dataset.quoteId=q.id;
-      const x=iconButton('quote-close','x',copy.removeQuote,12);x.onclick=()=>removeQuote(q.id);c.append(x);row.append(c);
-    }
+    paintQuotes(quotes);
     if(!tip.hidden&&!tipFor?.isConnected)hideTip();
     if(chat?.brief&&(attached()||chat.tabs?.length)){
       const c=el('div','chip page-brief');c.title=copy.briefHint;
@@ -613,7 +627,7 @@
       const x=iconButton('chip-close','x',copy.scopeRemove.replace('{{site}}',site),12);x.onclick=()=>send({type:'unwiden',chatId:chat.id,site});c.append(x);row.append(c);
     }
     row.hidden=!row.childElementCount;
-    placeQuotes();grow();
+    grow();
     if(row.childElementCount>oldCount)row.scrollTop=row.scrollHeight;
   }
   // Questions sent while an answer is being written wait here, in order.
@@ -636,7 +650,7 @@
       const notes=[item.page?copy.queueFor.replace('{{title}}',item.page.title||item.page.url):'',item.lostImages?copy.queueImagesLost:''].filter(Boolean);
       if(notes.length)text.append(el('span','queued-note',notes.join(' · ')));
       row.append(text);row.title=item.question;
-      const editBtn=iconButton('queued-action queued-edit','pen',copy.editQueued,12);editBtn.onclick=()=>{flushDraft();send({type:'editQueue',chatId:chat.id,id:item.id,draft:$('question').value});$('question').focus();};
+      const editBtn=iconButton('queued-action queued-edit','pen',copy.editQueued,12);editBtn.onclick=()=>{flushDraft();send({type:'editQueue',chatId:chat.id,id:item.id,draft:$('question').value,quoteAt:quotePlaces()});$('question').focus();};
       const x=iconButton('chip-close','x',copy.removeQueued,12);x.onclick=()=>send({type:'unqueue',chatId:chat.id,id:item.id});row.append(editBtn,x);box.append(row);
     });
     (chat?.appQueue||[]).forEach((item,index,queue)=>{
@@ -877,22 +891,29 @@
     if(chat.queue.length){setStatus(copy.editQueuedFirst,true);return;}
     const item=chat.messages.findLast(m=>m.role==='user'),available=chat.editAvailability;
     if(!item||!available||chat.approval){setStatus(copy.editChanged,true);return;}
-    const form=el('form','composer turn-edit'),box=el('textarea'),context=el('div','context');
+    const form=el('form','composer turn-edit'),box=globalThis.CindyComposerInput.create(el('div'),{onRemove:id=>{retained.quotes=retained.quotes.filter(i=>'q'+i!==id);hideTip();},onRestore:chip=>{retained.quotes=[...retained.quotes,Number(chip.dataset.quoteId.slice(1))].sort((a,b)=>a-b);}}),context=el('div','context');
     form.dataset.chatCopyExclude='';
-    box.value=retry?.question??item.text;box.maxLength=$('question').maxLength;box.rows=2;box.setAttribute('aria-label',copy.edit);
+    box.value=retry?.question??item.text;box.maxLength=$('question').maxLength;box.setAttribute('aria-label',copy.edit);
     const retained={quotes:[],images:[],tabs:[]};
     let missing=false;
     const attach=(kind,i,chip,label)=>{
       if(retry&&!retry[kind].includes(i))return;
       retained[kind].push(i);
-      const remove=iconButton(kind==='quotes'?'quote-close':'chip-close','x',label,12);
+      const remove=iconButton('chip-close','x',label,12);
       remove.onclick=()=>{
         retained[kind]=retained[kind].filter(index=>index!==i);
         hideTip();chip.remove();context.hidden=!context.childElementCount;box.focus();
       };
       chip.append(remove);context.append(chip);
     };
-    item.quotes?.forEach((text,i)=>attach('quotes',i,quoteChip(text),copy.removeQuote));
+    item.quotes?.forEach((text,i)=>{
+      if(retry&&!retry.quotes.includes(i))return;
+      retained.quotes.push(i);
+      const chip=quoteChip(text),drop=()=>{retained.quotes=retained.quotes.filter(index=>index!==i);hideTip();box.removeQuote('q'+i);box.focus();};
+      chip.dataset.quoteId='q'+i;
+      const x=iconButton('quote-close','x',copy.removeQuote,12);x.tabIndex=-1;x.onclick=drop;chip.append(x);
+      box.insertQuote(chip,(retry?retry.quoteAt?.[retry.quotes.indexOf(i)]:item.quoteAt?.[i])||0);
+    });
     item.shots?.forEach((shot,i)=>{
       if(!available.images[i]){missing=true;return;}
       const chip=el('div','chip shot'),preview=el('button','chip-preview'),img=el('img','shot-thumb');
@@ -913,9 +934,9 @@
     if(missing)form.append(el('div','turn-edit-hint missing',copy.editMissing));
     form.append(el('div','turn-edit-hint',copy.editHint),actions);
     const size=()=>{
-      box.style.height='auto';box.style.height=box.scrollHeight+'px';
       submit.disabled=!box.value.trim()||box.value.length>box.maxLength||box.readOnly;
     };
+    const places=()=>{const text=box.value,lead=text.length-text.trimStart().length,max=text.trim().length;return box.quotes.map(q=>Math.min(max,Math.max(0,q.at-lead)));};
     const close=focus=>{
       hideTip();form.remove();row.classList.remove('editing');editor=null;
       if(focus)button.focus({preventScroll:true});
@@ -938,7 +959,7 @@
       const model=routeFor(selection),modelName=(selection&&picker.resolveName(selection))||defaultModelName||'';
       flushDraft();
       if(!send({type:'revise',chatId:chat.id,url:chat.url,count:chat.messages.length,at:item.at,original:item.text,
-        question:box.value.trim(),...retained,...(model?{route:model}:{}),modelName})){setStatus(copy.reconnecting,true);return;}
+        question:box.value.trim(),...retained,quoteAt:places(),...(model?{route:model}:{}),modelName})){setStatus(copy.reconnecting,true);return;}
       submit.disabled=cancel.disabled=box.readOnly=true;
       $('messages').scrollTop=$('messages').scrollHeight;
       $('question').focus({preventScroll:true});
@@ -960,12 +981,22 @@
     actions.insertBefore(button,actions.querySelector(':scope > :not(.icon-button)'));
   }
 
+  // A question's words with its quotes where they were placed; those without a place come first.
+  function fillQuestion(content,text,quotes=[],at=[]){
+    let from=0,run=null;
+    const words=to=>{if(to<=from)return;const part=quotes.length?el('span'):content;globalThis.CindyChatView.linkQuestion(part,text.slice(from,to));if(part!==content)content.append(part);from=to;run=null;};
+    quotes.forEach((quote,i)=>{
+      words(at[i]||0);
+      if(!run){run=el('span','user-quotes');run.dataset.chatCopyExclude='';content.append(run);}
+      const chip=quoteChip(quote);chip.tabIndex=0;run.append(chip);
+    });
+    words(text.length);
+  }
   function messageRow(item,index,last,fresh){
       if(item.role==='user'){
         const row=el('div','turn user'+(fresh?' fresh':'')),p=el('div','message user');
         row.dataset.selectionQuoteScope='';
         const quoted=item.quotes||(item.quote?[item.quote]:[]);
-        if(quoted.length){const box=el('div','user-quotes');for(const text of quoted){const chip=quoteChip(text);chip.tabIndex=0;box.append(chip);}p.append(box);}
         const pictures=item.shots||(item.shot?[item.shot]:[]);
         if(pictures.length){const box=el('div','user-shots'+(pictures.length>1?' several':''));for(const shot of pictures){const img=el('img','user-shot');const alt=shot.kind==='upload'?copy.withImage:copy.withShot;img.alt=alt;img.title=copy.previewImage;img.src='data:image/jpeg;base64,'+shot.thumb;img.tabIndex=0;img.setAttribute('role','button');img.onclick=()=>openImageLightbox(img.src,alt);img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openImageLightbox(img.src,alt);}};box.append(img);}p.append(box);}
         const body=el('div','user-text'),content=el('div','user-content');
@@ -974,7 +1005,7 @@
           const question=el('div','answered-question',answer.question),choice=el('div','answered-choice');
           choice.append(icon('check',15),el('span',undefined,answer.answer));
           content.append(question,choice);
-        }else globalThis.CindyChatView.linkQuestion(content,item.text);
+        }else fillQuestion(content,item.text,quoted,item.quoteAt);
         body.dataset.selectionQuoteBody='';body.append(content);p.append(body);
         const more=el('button','show-more');more.type='button';more.hidden=true;more.dataset.chatCopyExclude='';
         const show=expanded=>{
@@ -1002,7 +1033,7 @@
         else if(item.appSent&&item.appQueued)actions.append(el('span','tag app-delivery queued',item.appQueuePos?copy.appQueuedAt.replace('{{n}}',item.appQueuePos):copy.appQueuedTag));
         row.append(p,actions);
         for(const added of item.steers||[]){
-          const extra=el('div','message user');extra.append(el('div','user-text',added.text));
+          const extra=el('div','message user');const words=el('div','user-text');fillQuestion(words,added.text,added.quotes,added.quoteAt);extra.append(words);
           const tags=el('div','turn-actions');tags.append(copyButton(added.text),el('span','tag app-delivery steer',copy.appSteerTag));
           row.append(extra,tags);
         }
@@ -1734,7 +1765,7 @@
     if(deferForModel(()=>ask({question,regenerate,keepDraft,alternateDelivery})))return false;
     const model=chat.appTask?null:routeFor(selection),modelName=chat.appTask?'':(selection&&picker.resolveName(selection))||defaultModelName||'';
     const chatId=chat.id,go=()=>{
-      const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(alternateDelivery?{alternateDelivery:true}:{}),...(model?{route:model}:{}),modelName});
+      const posted=send({type:'ask',chatId,question,regenerate,keepDraft,...(!regenerate&&!keepDraft?{quoteAt:quotePlaces(true)}:{}),...(alternateDelivery?{alternateDelivery:true}:{}),...(model?{route:model}:{}),modelName});
       if(!posted){if(chatId===chat?.id)setStatus(copy.reconnecting,true);return false;}
       if(!regenerate){if(localNote?.chatId===chatId)localNote=null;quoteEdits=quoteEdits.filter(e=>e.chatId!==chatId);}
       return true;
@@ -1786,6 +1817,11 @@
     clearTimeout(draftTimer);pendingDraft=null;
     $('question').value='';recall=-1;grow();controls();
   }
+  // Where each quote sits in the words, as they are kept or, with trim, as they are sent.
+  function quotePlaces(trim=false){
+    const box=$('question'),text=box.value,lead=trim?text.length-text.trimStart().length:0,max=trim?text.trim().length:text.length;
+    return box.quotes.map(q=>[q.id,Math.min(max,Math.max(0,q.at-lead))]);
+  }
   let draftTimer=null,pendingDraft=null;
   function flushDraft(){
     clearTimeout(draftTimer);
@@ -1794,7 +1830,7 @@
   function scheduleDraft(){
     if(!chat)return;
     clearTimeout(draftTimer);
-    pendingDraft={type:'draft',chatId:chat.id,draft:$('question').value,at:Date.now()};
+    pendingDraft={type:'draft',chatId:chat.id,draft:$('question').value,quoteAt:quotePlaces(),at:Date.now()};
     draftTimer=setTimeout(flushDraft,250);
   }
   // Typing a question gets the agent ready in Cindy meanwhile, as the app does.
@@ -1813,6 +1849,7 @@
     if(send({type:'warm',chatId:chat.id,...(model?{route:model}:{})}))warmAsked={chatId:chat.id,routeKey,at:Date.now()};
   }
   $('question').addEventListener('input',()=>{
+    if($('question').value.trim())keepLive();
     cancelDelayedSend();grow();controls();
     if(chat?.inCindy&&!chat.pending)scheduleSync(false,true);
     if(menu.isOpen&&!slashOpen)menu.close();
@@ -1829,7 +1866,7 @@
       $('composer').requestSubmit();
     }
     // Backspace in an empty box takes off the last quote, as deleting a quote in the app's box does.
-    else if(event.key==='Backspace'&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!$('question').value&&boxQuotes().length){event.preventDefault();removeQuote(boxQuotes().at(-1).id);}
+    else if(event.key==='Backspace'&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!$('question').value&&$('question').quotes.length){event.preventDefault();removeQuote($('question').quotes.at(-1).id);}
     // An empty box and the up arrow recall earlier questions, like the app; down walks back to the empty box.
     else if((event.key==='ArrowUp'||event.key==='ArrowDown')&&chat&&(recall>=0||!$('question').value)){
       const asked=chat.messages.filter(m=>m.role==='user').map(m=>m.text).reverse();
@@ -1855,7 +1892,7 @@
       if(inCard||event.key==='Escape'){event.preventDefault();event.stopPropagation();}
       return;
     }
-    const typing=!!target?.closest('input,select,[contenteditable="true"]')||(!!target?.matches('textarea')&&target.value!=='');
+    const typing=!!target?.closest('input,select')||(!!target?.matches('textarea,.composer-input')&&target.value!=='');
     const control=!inCard&&!!target?.closest('button,a[href],summary,[role="button"],[role="option"],[role="menuitem"],[role="checkbox"],[role="radio"],[role="tab"]');
     if(event.key==='Escape'){
       event.preventDefault();event.stopPropagation();
@@ -1864,7 +1901,7 @@
       return;
     }
     if(digit){
-      if(target?.closest('input,textarea,select,[contenteditable="true"]')||control)return;
+      if(target?.closest('input,textarea,select,.composer-input')||control)return;
       const option=card.querySelector(`.waiting-option[data-num="${event.key}"]`);
       if(option&&!option.disabled){event.preventDefault();event.stopPropagation();option.click();}
       return;

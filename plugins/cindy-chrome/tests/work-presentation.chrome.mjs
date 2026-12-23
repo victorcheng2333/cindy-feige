@@ -263,8 +263,8 @@ test('desktop work presentation flows end-to-end through plugin, relay validatio
   await toggle.waitFor({state:'visible',timeout:3000});
   await bubble.hover();
   await bubble.locator('.turn-action').click();
-  const edit = panel.locator('.turn-edit textarea');
-  assert.equal(await edit.inputValue(),question);
+  const edit = panel.locator('.turn-edit .composer-input');
+  assert.equal(await edit.evaluate(node=>node.value),question);
   await edit.fill('修改草稿');
   await edit.press('Escape');
   assert.equal(await edit.count(),0);

@@ -455,7 +455,7 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
   const SYNC_PAGES=10,SYNC_TURNS=20,SYNC_TEXT_MAX=120001,SYNC_QUIET_MS=10*60*1000,SENT_KEEP=100,SENT_MARKS=20;
   // A message the side panel put into a running turn names the question that turn answers, so it is
   // read as part of that turn. Its first line also marks it as the panel's own for the read-back.
-  const steerContext=(header,runRequest,quotes)=>header+'\n'+JSON.stringify({steer:runRequest,...(quotes.length?{quotes}:{})});
+  const steerContext=(header,runRequest,quotes,layout)=>header+'\n'+JSON.stringify({steer:runRequest,...(quotes.length?{quotes}:{}),...layout});
   const steeredInto=(content,runRequest)=>{
     if(!runRequest)return false;
     const context=userText(content).split(/\n\n\[Plugin context\]\n/)[1]||'';
@@ -1040,7 +1040,7 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
             if(work.checkQuestion){
               const [raw,context]=userText(item.content).split(/\n\n\[Plugin context\]\n/);
               const question=raw.trim(),quotes=globalThis.CindyQuotes;
-              work.question=quotes?.isPluginQuotedMessage(question)?quotes.joinChatQuoteTextSegments(quotes.parseChatQuoteSegments(question)).trim():question;
+              work.question=quotes?.isPluginQuotedMessage(question)?quotes.splitQuotedMessage(question).text:question;
               if(work.collect&&/^(?:Webpage question|网页问答请求)\n/.test(context||'')){
                 const body=objectOf(context.split('\n[/Plugin context]')[0].trimEnd().split('\n').at(-1));
                 const page=body.page?.text;
@@ -1227,8 +1227,10 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
           const quotes=Array.isArray(args.quotes)?args.quotes:[];
           const withTopic=topic&&!sourceTitle&&quotes.length<8&&!quotes.includes(topic)
             ?[(zh()?'网页标题：':'Page title: ')+topic,...quotes]:quotes;
+          // Quotes among the words need a Cindy that shows them there (messageQuotesInline); others get them first.
+          const at=caps.messageQuotesInline===true&&args.quoteAt?.length===quotes.length?args.quoteAt:quotes.map(()=>0);
           const quoted=asContext&&caps.messageQuotes===true&&globalThis.CindyQuotes&&withTopic.length
-            ?globalThis.CindyQuotes.encodePluginQuotedMessage(withTopic,args.question):'';
+            ?globalThis.CindyQuotes.encodePluginQuotedMessage(withTopic,args.question,withTopic===quotes?at:[0,...at]):'';
           const pictures=pageChat&&caps.messageAttachments?picturesOf(args,Number.isInteger(caps.messageAttachments.maxCount)&&caps.messageAttachments.maxCount>0?caps.messageAttachments.maxCount:4):[];
           const key=crypto.randomUUID(),withImage=pictures.length>0;
           if(withImage)pendingImages.set(key,pictures);
@@ -1344,7 +1346,7 @@ export function createTranslationTask({targets=null,followUpBehavior=null,runnin
     let result;
     try{
       result=await targets.send({target:{kind:'task',id:entry.taskId},requestKey,text:args.question,delivery:'steer',
-        context:steerContext(zh()?'网页问答请求':'Webpage question',pending.requestId,Array.isArray(args.quotes)?args.quotes:[])});
+        context:steerContext(zh()?'网页问答请求':'Webpage question',pending.requestId,Array.isArray(args.quotes)?args.quotes:[],args.layout)});
     }catch(e){
       const code=e?.code||e?.message;
       return {...no,...(code==='DELIVERY_UNCERTAIN'?{uncertain:true}:{})};

@@ -1322,6 +1322,14 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   call=calls.at(-1);
   assert.deepEqual(JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).quotes,['one old quote'],'an older side panel\'s single quote still goes');
   assert.match(call.prompt,/quoted a passage; focus on it/);
+  await ask(head+list+'\npage words',{v:2,quotes:{mark:'abcd1234',length:list.length,at:[0,8]}});
+  call=calls.at(-1);
+  assert.equal(JSON.parse(call.prompt.slice(call.prompt.indexOf('{"question"'))).questionWithQuotes,'[quote 1]compare [quote 2]them','the model sees where each quote sits');
+  assert.deepEqual(call.quoteAt,[0,8]);
+  for(const at of [[8,0],[0],['0',8]]){
+    await ask(head+list+'\npage words',{v:2,quotes:{mark:'abcd1234',length:list.length,at}});
+    assert.ok(!('quoteAt' in calls.at(-1))&&!calls.at(-1).prompt.includes('questionWithQuotes'),'places that do not fit the quotes are left out');
+  }
   await ask('page words',{v:2});
   assert.equal(calls.at(-1).question,'compare them','without quotes the question is as typed');
   console.log('43 ok quotes ride with the question');
@@ -1334,7 +1342,7 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const Q=globalThis.CindyQuotes;
   const run=async(quotesCap,args)=>{
     const h=fakeHost({runMs:1}),st=mkStore(),sent=[];
-    const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),messageContext:true,...(quotesCap?{messageQuotes:true}:{})}),send:async a=>{sent.push(a);return h.tasks.send(a);}};
+    const tasks={...h.tasks,capabilities:async()=>({...await h.tasks.capabilities(),messageContext:true,...(quotesCap?{messageQuotes:true}:{}),...(quotesCap==='inline'?{messageQuotesInline:true}:{})}),send:async a=>{sent.push(a);return h.tasks.send(a);}};
     const chat=createTranslationTask({tasks,load:st.load,save:st.save,kind:'chat',...opts});
     await chat({scope:'q',purpose:'webpage-chat',source:{url:'https://a.com'},prompt:'p',...args});
     return sent.at(-1);
@@ -1357,7 +1365,11 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const forged=Q.parseChatQuoteSegments(sent.text);
   assert.deepEqual(forged.filter(s=>s.kind==='quote').map(s=>s.quote.text),['picked'],'a quote mark typed in the question does not become a quote');
   assert.ok(Q.isPluginQuotedMessage(sent.text));
-  assert.ok(!Q.isPluginQuotedMessage('> <!-- cindy-composer-quote -->\n> a\n\nbody\n\n> <!-- cindy-composer-quote -->\n> b'),'a quote after the words is not the plugin\'s form');
+  sent=await run('inline',{question:'compare  and ',quotes:['a','b'],quoteAt:[8,12]});
+  assert.deepEqual(Q.parseChatQuoteSegments(sent.text).map(s=>s.text??s.quote.text),['compare ','a',' and','b'],'quotes stay among the words');
+  assert.ok(Q.isPluginQuotedMessage(sent.text)&&sent.quotesEncoded);
+  sent=await run(true,{question:'compare them',quotes:['a','b'],quoteAt:[0,8]});
+  assert.equal(sent.text,Q.encodePluginQuotedMessage(['a','b'],'compare them'),'a Cindy without inline quotes gets them first');
   assert.ok(!Q.isPluginQuotedMessage('plain words'));
   console.log('44 ok quotes are written the way the app writes them where Cindy shows them');
 }
