@@ -13,7 +13,6 @@ import type { ProviderView } from "@cindy/model-providers/registry";
 import type { AgentKind } from "@cindy/model-providers/types";
 import type { MobileModelMemoryAccessors } from "@/session/draftModelMemory";
 import { useDraftModelMemoryVersion } from "@/session/draftModelMemory";
-import { useSessionModelMirrorVersion } from "@/session/sessionModelMirror";
 import {
   buildRowMetaLine,
   effortLabelFor,
@@ -145,9 +144,7 @@ export function ModelOptionsSheetView({
   const styles = useThemedStyles(makeStyles);
   const { colors } = useTheme();
   const { t } = useTranslation();
-  const storeVersion =
-    useDraftModelMemoryVersion() + useSessionModelMirrorVersion();
-  void storeVersion;
+  useDraftModelMemoryVersion();
 
   const metaLine = buildRowMetaLine({
     provider,

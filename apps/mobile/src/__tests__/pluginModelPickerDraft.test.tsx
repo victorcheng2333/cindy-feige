@@ -97,6 +97,17 @@ function expectNoWrites() {
   expect(state.setItem).not.toHaveBeenCalled();
   expect(state.saveFavorites).not.toHaveBeenCalled();
 }
+it('leaves favorites out of row menus, because this one-time choice never saves them', async () => {
+  state.maker.listPluginEngines.mockResolvedValueOnce([{
+    key: 'agy:agy', providerId: 'acp-plugin:agy:agy', name: 'Antigravity', availability: { state: 'available' },
+    models: [{ id: 'gemini', displayName: 'Gemini', efforts: ['low', 'high'] }], permissionModes: [], defaultPermissionMode: 'ask',
+  }]);
+  await mount();
+  expect(state.view.rowQuick.optionsOf(ordinaryRow()).efforts).toEqual(['medium', 'high']);
+  expect(state.view.rowQuick.favorite).toBeUndefined();
+  expect(state.view.pluginEngines.groups[0].rows).toHaveLength(1);
+  expect(state.view.pluginEngines.favorite).toBeUndefined();
+});
 it('returns the effort and Fast edited on an initially unselected row', async () => {
   await mount();
   await act(async () => state.view.onOptions(ordinaryRow()));

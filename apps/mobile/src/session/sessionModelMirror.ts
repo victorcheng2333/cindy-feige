@@ -15,6 +15,11 @@ interface Slot {
 
 const MAX_MIRRORED_SESSIONS = 128;
 const store = new Map<string, Map<string, Slot>>();
+const snapshots = new Set<string>();
+
+export function hasSessionModelSnapshot(sessionId: string): boolean {
+  return snapshots.has(sessionId);
+}
 
 const listeners = new Set<() => void>();
 let version = 0;
@@ -38,7 +43,7 @@ function slotKey(agent: AgentKind, providerId: string): string {
   return `${agent}:${providerId}`;
 }
 
-function getSlot(sessionId: string, agent: AgentKind, providerId: string, create: boolean): Slot | undefined {
+function sessionSlots(sessionId: string, create: boolean) {
   let bySlot = store.get(sessionId);
   if (!bySlot) {
     if (!create) return undefined;
@@ -48,11 +53,18 @@ function getSlot(sessionId: string, agent: AgentKind, providerId: string, create
       const oldest = store.keys().next().value;
       if (oldest === undefined) break;
       store.delete(oldest);
+      snapshots.delete(oldest);
     }
   } else if (create) {
     store.delete(sessionId);
     store.set(sessionId, bySlot);
   }
+  return bySlot;
+}
+
+function getSlot(sessionId: string, agent: AgentKind, providerId: string, create: boolean): Slot | undefined {
+  const bySlot = sessionSlots(sessionId, create);
+  if (!bySlot) return undefined;
   const k = slotKey(agent, providerId);
   let slot = bySlot.get(k);
   if (!slot && create) {
@@ -106,6 +118,7 @@ export function applySessionModelPrefPush(payload: unknown): void {
 }
 
 export function clearSessionMirror(sessionId: string): void {
+  snapshots.delete(sessionId);
   if (store.delete(sessionId)) emit();
 }
 
@@ -117,27 +130,46 @@ export function makeSessionMirrorAccessors(
     model: string,
     patch: { effort?: string; fast?: boolean | 'ultrafast' },
   ) => void,
-): MobileModelMemoryAccessors {
-  return {
+) {
+  const clear = (agent: AgentKind, providerId: string, model: string, field: 'effort' | 'fast') => {
+    for (const id of new Set(['*', providerId])) {
+      const slot = getSlot(sessionId, agent, id, true)!;
+      delete slot[field === 'effort' ? 'effortByModel' : 'fastByModel'][model];
+      slot[field === 'effort' ? 'effortChangedAt' : 'fastChangedAt'][model] = ++writeSerial;
+      delete slot[field === 'effort' ? 'effortPending' : 'fastPending'][model];
+    }
+    emit();
+  };
+  const accessors: MobileModelMemoryAccessors = {
+    clearEffort(agent, provider, model) {
+      if (agent !== 'acp') clear(agent, provider, model, 'effort');
+    },
+    clearFast(agent, provider, model) {
+      if (agent !== 'acp') clear(agent, provider, model, 'fast');
+    },
     getEffort: (agent, providerId, model) =>
-      getSlot(sessionId, agent, '*', false)?.effortByModel[model]
+      agent === 'acp' ? undefined : getSlot(sessionId, agent, '*', false)?.effortByModel[model]
         ?? getSlot(sessionId, agent, providerId, false)?.effortByModel[model],
     getFast: (agent, providerId, model) =>
-      getSlot(sessionId, agent, '*', false)?.fastByModel[model]
+      agent === 'acp' ? undefined : getSlot(sessionId, agent, '*', false)?.fastByModel[model]
         ?? getSlot(sessionId, agent, providerId, false)?.fastByModel[model],
     setEffort: (agent, providerId, model, effort) => {
+      if (agent === 'acp') return;
       setMirrorEffort(sessionId, agent, providerId, model, effort, true);
       onWrite(agent, providerId, model, { effort });
     },
     setFast: (agent, providerId, model, enabled) => {
+      if (agent === 'acp') return;
       setMirrorFast(sessionId, agent, providerId, model, enabled, true);
       onWrite(agent, providerId, model, { fast: enabled });
     },
   };
+  return accessors;
 }
 
 export function __resetForTest(): void {
   store.clear();
+  snapshots.clear();
   version = 0;
   writeSerial = 0;
 }
@@ -151,8 +183,11 @@ export function refreshSessionModelMirror(
   void readDefaults().then(defaults => {
     if (cancelled || !record(defaults) || !record(defaults.providerModelMemory)) return;
     const snapshot = defaults.providerModelMemory;
-    const keys = new Set([...Object.keys(snapshot), ...(store.get(sessionId)?.keys() ?? [])]);
-    let changed = false;
+    const slots = sessionSlots(sessionId, true)!;
+    const firstSnapshot = !snapshots.has(sessionId);
+    snapshots.add(sessionId);
+    const keys = new Set([...Object.keys(snapshot), ...slots.keys()]);
+    let changed = firstSnapshot;
     for (const key of keys) {
       const split = key.indexOf(':');
       const agent = key.slice(0, split);

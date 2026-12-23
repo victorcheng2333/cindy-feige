@@ -157,7 +157,7 @@ export function getReferenceModelPricing(
     }
   }
   return {
-    ...applyModelPriceOverrides(pricing, registry, { at, entries: options.overrides }),
+    ...applyModelPriceOverrides(pricing, registry, { at, entries: options.overrides, providers: options.providers }),
     ...getByokPricing(),
   };
 }

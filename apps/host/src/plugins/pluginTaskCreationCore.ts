@@ -118,7 +118,7 @@ export function preparePluginTaskCreation(input: {
       },
       assertHiddenTasksAllowed: () => check(),
       readPermissionMode: () => configuredPermission(),
-      readModelPreference: () => config,
+      readModelPreference: () => defaults ?? {},
       resolveRoute: (_id, route) => resolveRoute(route),
       readSession: input.readSession,
       readLiveSession: unsupported,

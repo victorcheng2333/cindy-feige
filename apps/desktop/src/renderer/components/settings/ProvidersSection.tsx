@@ -955,6 +955,7 @@ function DetailHeader({
             onDefaultLogin={onDefaultLogin}
             defaultUsage={usageCard}
             dashboard={dashboard ?? undefined}
+            localHost={target.kind === 'local'}
             openAiAccounts={openAiGroup.accounts}
           />
         )}

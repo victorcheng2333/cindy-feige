@@ -82,6 +82,7 @@ import type {
   UnifiedMobilePluginEngineRow,
   UnifiedMobileQuota,
   UnifiedMobileRow,
+  UnifiedMobileRowFavorite,
   UnifiedMobileSubTab,
 } from "./UnifiedModelPickerSheet";
 import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
@@ -231,6 +232,23 @@ const ProviderSourceMark = memo(function ProviderSourceMark({ filter, color }: {
 });
 
 const ROW_INSETS = listRowInsets({ top: 0, bottom: 0, leading: 16, trailing: 6 });
+
+function favoriteMenuItem<Row>(
+  favorite: UnifiedMobileRowFavorite<Row> | undefined,
+  row: Row,
+  testID: string,
+  t: TFunction,
+) {
+  const saved = favorite?.savedOf(row) ?? null;
+  if (!favorite || saved === null) return null;
+  return (
+    <Button
+      label={t(saved ? "models.unified.removeFavorite" : "models.unified.addFavorite")}
+      onPress={() => favorite.onToggle(row)}
+      testID={`${testID}.quick.favorite`}
+    />
+  );
+}
 
 const IosModelRow = memo(function IosModelRow({
   groupKey,
@@ -662,13 +680,11 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
   const displayedFast = config ? (pendingFast ?? config.fast) : false;
   const searching = !!queryText.trim();
   const rootActive = !options && !pluginOptions && !page;
-  const wasVisibleRef = useRef(p.visible);
+  const wasVisibleRef = useRef(false);
   useEffect(() => {
-    const wasVisible = wasVisibleRef.current;
+    const opensOrCloses = p.visible !== wasVisibleRef.current;
     wasVisibleRef.current = p.visible;
-    if ((p.visible && !rootActive) || (wasVisible && !p.visible)) {
-      Keyboard.dismiss();
-    }
+    if (opensOrCloses || (p.visible && !rootActive)) Keyboard.dismiss();
   }, [rootActive, p.visible]);
   const favoritesGroup = useMemo(
     () => p.groups.find((group) => group.key === "favorites"),
@@ -1138,7 +1154,10 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
             </Picker>
           </MenuSection>
           {onPluginOptions ? (
-            <MenuSection>{moreSettingsItem(() => onPluginOptions(row), `${testID}.optionsButton`)}</MenuSection>
+            <MenuSection>
+              {favoriteMenuItem(p.pluginEngines?.favorite, row, testID, t)}
+              {moreSettingsItem(() => onPluginOptions(row), `${testID}.optionsButton`)}
+            </MenuSection>
           ) : null}
         </Menu>
       ) : onPluginOptions ? (
