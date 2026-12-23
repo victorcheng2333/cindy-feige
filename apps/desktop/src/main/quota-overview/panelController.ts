@@ -43,6 +43,7 @@ import { buildMenubarDevices } from '../menubar/devices.js';
 import { buildMenubarView, isLowOnEverything, type MenubarBuildInput } from '../menubar/snapshot.js';
 import { buildMenubarUiStrings, createMenubarTranslate } from '../menubar/strings.js';
 import { currentLedgerCurrency } from '../usage/ledgerCurrency.js';
+import { AccountCards } from './accountCards.js';
 import { getQuotaOverviewService, type QuotaOverviewBuild, type QuotaOverviewService } from './service.js';
 
 const log = createLogger('quota-panel');
@@ -59,6 +60,7 @@ export interface QuotaPanelPresenter {
 
 export interface QuotaPanelDeps {
   hoverCard?: boolean;
+  accountCards?: boolean;
   openNewTask(): void;
   onSettingsChanged?(settings: MenubarSettings): void;
   overview?: QuotaOverviewService;
@@ -87,6 +89,7 @@ export class QuotaPanelController {
   private openRefreshedAtMs = -Infinity;
   private releaseOverview: (() => void) | null = null;
   private viewOwnerId: string | null = null;
+  private accountCards: AccountCards | null = null;
 
   constructor(private readonly presenter: QuotaPanelPresenter, private readonly deps: QuotaPanelDeps) {
     this.overview = deps.overview ?? getQuotaOverviewService();
@@ -121,6 +124,11 @@ export class QuotaPanelController {
     this.wasLow = null;
     this.lowAlertQuietUntilMs = Date.now() + STARTUP_LOW_ALERT_QUIET_MS;
     running.add(this);
+    if (this.deps.accountCards) {
+      this.accountCards = new AccountCards(() => {
+        if (this.panelOpen && this.lastView && !this.lastView.gate) this.show(this.lastView);
+      });
+    }
     this.disposers.push(this.overview.subscribe((build) => this.publish(build)));
     const island = getAgentIslandService();
     if (island) this.disposers.push(island.subscribeTaskOverview(() => this.publishTaskOverview()));
@@ -170,6 +178,8 @@ export class QuotaPanelController {
     if (this.warmTimer) clearTimeout(this.warmTimer);
     this.warmTimer = null;
     running.delete(this);
+    this.accountCards?.dispose();
+    this.accountCards = null;
     for (const dispose of this.disposers.splice(0)) {
       try {
         dispose();
@@ -206,13 +216,19 @@ export class QuotaPanelController {
           const refresh = !this.deps.hoverCard || now - this.openRefreshedAtMs >= HOVER_CARD_REFRESH_MIN_MS;
           if (refresh) this.openRefreshedAtMs = now;
           this.overview.setInteractive(true, refresh);
+          this.accountCards?.setOpen(true);
         } else {
           this.overview.setInteractive(false);
+          this.accountCards?.setOpen(false);
           if (this.deps.hoverCard) this.keepWarm();
         }
         return;
       case 'refresh':
         this.overview.refresh(true);
+        this.accountCards?.refresh(true);
+        return;
+      case 'refresh-account':
+        this.accountCards?.refreshOne(command.accountId);
         return;
       case 'open-app':
         showMainWindow();
@@ -240,7 +256,8 @@ export class QuotaPanelController {
   }
 
   private show(view: MenubarView): void {
-    this.lastView = { ...view, presentation: QUOTA_PANEL_DESIGN };
+    const accounts = view.gate ? undefined : this.accountCards?.view(view.details);
+    this.lastView = { ...view, accounts, presentation: QUOTA_PANEL_DESIGN };
     this.presenter.publish(this.lastView);
   }
 

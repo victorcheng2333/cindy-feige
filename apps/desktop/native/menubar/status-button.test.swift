@@ -164,6 +164,7 @@ enum StatusButtonTests {
     check(groups.running.map(\.id) == ["busy"], "running tasks are listed once")
     print("PASS: task groups")
     try checkExpiringRefreshStaysInRoute()
+    try checkAccountsPageNavigation()
   }
 
   static func checkExpiringRefreshStaysInRoute() throws {
@@ -220,6 +221,31 @@ enum StatusButtonTests {
     store.go(.main)
     check(store.page == .main, "go(.main) leaves detail page")
     print("PASS: expiring refresh and quota alert stay in the selected route layer")
+  }
+
+  static func checkAccountsPageNavigation() throws {
+    let window: [String: Any] = ["label": "7d", "percent": "86%", "fill": 0.86, "level": "normal", "resetsAtMs": 1]
+    let card: [String: Any] = ["id": "a", "logoSvg": "", "title": "Claude", "plan": "Max", "identity": "a@example.com",
+                               "windows": [window], "refreshing": false, "detailId": "account"]
+    let detail: [String: Any] = ["id": "account", "logoSvg": "", "title": "Account", "plan": "", "rings": [], "bigValue": "",
+                                 "bigCompact": false, "bigCaption": "", "legend": [], "sayPrimary": "", "facts": [],
+                                 "actionLabel": "", "action": ["kind": "none"]]
+    let store = MenubarStore()
+    store.apply(try view(extra: ["details": ["account": detail], "accounts": ["reading": false, "cards": [card]]]))
+    store.go(.accounts)
+    store.openDetail("account")
+    store.back()
+    check(store.page == .accounts, "detail opened from the account list returns to it")
+    store.back()
+    check(store.page == .main, "account list returns to the main page")
+    store.openDetail("account")
+    store.back()
+    check(store.page == .main, "detail opened from the main page returns there")
+    store.go(.accounts)
+    store.apply(try view())
+    check(store.page == .main, "account list closes when accounts are no longer available")
+    check([30, 5_040, 11_160, 7_200, 183_600].map(AccountWindowRow.countdown) == ["1m", "1h 24m", "3h 6m", "2h", "2d 3h"], "account countdown units")
+    print("PASS: account list navigation and countdown")
   }
 
   static func check(_ condition: @autoclosure () -> Bool, _ message: String) {

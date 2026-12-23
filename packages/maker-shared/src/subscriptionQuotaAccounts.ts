@@ -23,6 +23,7 @@ export type Account = {
   plan: string;
   service: 'Claude' | 'ChatGPT' | 'Antigravity';
   identity?: string;
+  maskedIdentity?: { email: string; accountId: string };
   issue?: AccountIssue;
   windows: Quota[];
   updated: number | null;
@@ -176,6 +177,14 @@ function providerAccountKey(p: Record<string, unknown>): string | undefined {
   return trimmedText(asRecord(p.openAiAccount).accountKey, 200);
 }
 
+const MASKED_EMAIL = /^([^@*]{1,2})\*{3}(@.+)$/;
+
+function matchesMaskedEmail(masked: string, email: string): boolean {
+  const parts = MASKED_EMAIL.exec(masked.toLowerCase());
+  const full = email.trim().toLowerCase();
+  return !!parts && full.startsWith(parts[1]!) && full.slice(full.indexOf('@')) === parts[2];
+}
+
 function parseCodexAccount(
   base: Account,
   raw: Record<string, unknown>,
@@ -198,8 +207,11 @@ function parseCodexAccount(
     }),
   );
   const accObj = asRecord(raw.account);
-  const email = trimmedText(accObj.email, 200) ?? fallbackIdentity;
-  const rawAccountId = trimmedText(accObj.accountId, 200);
+  const reportedEmail = trimmedText(accObj.email, 200);
+  const reportedAccountId = trimmedText(accObj.accountId, 200);
+  const masked = !!reportedEmail && MASKED_EMAIL.test(reportedEmail);
+  const email = (masked ? undefined : reportedEmail) ?? fallbackIdentity;
+  const rawAccountId = masked || reportedAccountId?.startsWith('…') ? undefined : reportedAccountId;
   const accountKey =
     fallbackAccountKey ??
     (email && rawAccountId ? codexAccountDisplayKey(email, rawAccountId) : undefined) ??
@@ -209,6 +221,7 @@ function parseCodexAccount(
     windows: [],
     plan: formatCodexPlanLabel(accObj.planType) ?? '',
     ...(email ? { identity: email } : {}),
+    ...(masked ? { maskedIdentity: { email: reportedEmail, accountId: reportedAccountId ?? '' } } : {}),
     ...(accountKey ? { accountKey } : {}),
     updated: positiveTimestamp(bucket.updatedAt) ?? Date.now(),
     failed: false,
@@ -438,6 +451,9 @@ function rawAccountKey(deviceId: string, account: Account): string {
   if (account.service === 'ChatGPT') {
     if (crossKey) return `codex:key:${crossKey}`;
     if (email) return `codex:email:${email}`;
+    if (account.maskedIdentity?.accountId) {
+      return `codex:masked:${account.maskedIdentity.email.toLowerCase()}:${account.maskedIdentity.accountId}`;
+    }
     return `codex:raw:${deviceId}:${account.id}`;
   }
   if (email) return `agy:email:${email}`;
@@ -446,11 +462,14 @@ function rawAccountKey(deviceId: string, account: Account): string {
 }
 
 function isRawCanonicalKey(key: string): boolean {
-  return key.startsWith('claude:raw:') || key.startsWith('codex:raw:') || key.startsWith('agy:raw:');
+  return /^(?:(?:claude|codex|agy):raw|codex:masked):/.test(key);
 }
 
 function windowsMatchSameAccount(raw: Account, identified: Account, now: number): boolean {
   if (raw.service !== identified.service) return false;
+  const hint = raw.maskedIdentity?.email;
+  const hinted = !!hint && !!identified.identity;
+  if (hinted && !matchesMaskedEmail(hint, identified.identity!)) return false;
   const dated = (acc: Account) => acc.windows.filter((w) => w.reset !== null && isCurrentQuota(w, now));
   const left = dated(raw);
   const right = dated(identified);
@@ -467,7 +486,7 @@ function windowsMatchSameAccount(raw: Account, identified: Account, now: number)
         w.reset !== null &&
         o.reset !== null &&
         Math.abs(w.reset - o.reset) <= 180 &&
-        Math.abs(w.left - o.left) <= 3,
+        (hinted || Math.abs(w.left - o.left) <= 3),
     );
     if (!fits) return false;
     matched++;
@@ -994,7 +1013,7 @@ export function formatPercent(a: Account, remaining: number): string {
 }
 
 export function subtitleOf(a: Account): string {
-  const email = a.identity?.trim();
+  const email = a.identity?.trim() || a.maskedIdentity?.email;
   if (email) return email;
   const generic = new Set(['Claude', 'Codex', 'ChatGPT', 'Antigravity', 'Agy']);
   const name = a.name.trim();

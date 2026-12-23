@@ -9,6 +9,8 @@ describe('parseHelperMessage', () => {
     expect(parseHelperMessage({ type: 'panel', open: true })).toEqual({ type: 'panel', open: true });
     expect(parseHelperMessage({ type: 'open-session', sessionId: 's1' })).toEqual({ type: 'open-session', sessionId: 's1' });
     expect(parseHelperMessage({ type: 'refresh', extra: 1 })).toEqual({ type: 'refresh' });
+    expect(parseHelperMessage({ type: 'refresh-account', accountId: 'claude:email:a' })).toEqual({ type: 'refresh-account', accountId: 'claude:email:a' });
+    expect(parseHelperMessage({ type: 'refresh-account' })).toBeNull();
     expect(parseHelperMessage({ type: 'open-device-management' })).toEqual({ type: 'open-device-management' });
   });
 

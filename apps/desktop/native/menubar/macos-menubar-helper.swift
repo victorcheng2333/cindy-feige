@@ -372,6 +372,32 @@ struct MBRouting: Decodable, Equatable {
   let allModels: MBAllModels?
 }
 
+struct MBAccountWindow: Decodable, Equatable {
+  let label: String
+  let percent: String
+  let fill: Double
+  let level: String
+  let resetsAtMs: Double?
+}
+
+struct MBAccountCard: Decodable, Identifiable, Equatable {
+  let id: String
+  let logoSvg: String
+  let title: String
+  let plan: String
+  let identity: String
+  let windows: [MBAccountWindow]
+  let notice: String?
+  let refreshing: Bool
+  let detailId: String?
+}
+
+struct MBAccounts: Decodable, Equatable {
+  let reading: Bool
+  let updatedAtMs: Double?
+  let cards: [MBAccountCard]
+}
+
 struct MBPanelDesign: Decodable, Equatable {
   let metrics: [String: Double]
   let colors: [String: [String]]
@@ -412,6 +438,7 @@ struct MBView: Decodable, Equatable {
   let sourceGroups: [MBGroup]?
   let routing: MBRouting?
   let details: [String: MBDetail]
+  let accounts: MBAccounts?
   let taskSummary: String
   let tasks: [MBTask]
   let usage: MBUsage
@@ -870,6 +897,7 @@ enum Page: Equatable {
   case usage
   case manage
   case devices
+  case accounts
 }
 
 enum UsageList: String {
@@ -900,6 +928,7 @@ final class MenubarStore: ObservableObject {
   @Published var usageContentHeight: CGFloat = 0
   @Published var manageContentHeight: CGFloat = 0
   @Published var devicesContentHeight: CGFloat = 0
+  @Published var accountsContentHeight: CGFloat = 0
   @Published var offlineDevicesShown = false
   @Published var shakeId: String?
   @Published var short = false
@@ -912,6 +941,7 @@ final class MenubarStore: ObservableObject {
   @Published var detailGroupId: String? = nil
   @Published var detailOpenToken: Int = 0
   var routeScopeHeld = false
+  private var detailFromAccounts = false
   @Published var openPools: Set<String> = []
 
   var strings: [String: String] { view?.strings ?? [:] }
@@ -973,6 +1003,7 @@ final class MenubarStore: ObservableObject {
       draftOrder = nil
     }
     if case .detail(let id) = page, next.details[id] == nil { page = .main }
+    if page == .accounts, next.accounts == nil { page = .main }
     if next.gate != nil, page == .usage { page = .main }
     if page == .devices, next.gate != nil || (next.devices ?? []).isEmpty { page = .main }
     reconcileRoute(next.routing, previous: previousRouting)
@@ -1064,7 +1095,16 @@ final class MenubarStore: ObservableObject {
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() } else { withAnimation(Motion.route, change) }
   }
 
+  func back() {
+    if case .detail = page, detailFromAccounts, view?.accounts != nil { go(.accounts) } else { go(.main) }
+  }
+
+  func refreshAccount(_ id: String) {
+    Bridge.emit(["type": "refresh-account", "accountId": id])
+  }
+
   func openDetail(_ id: String, groupId: String? = nil) {
+    detailFromAccounts = page == .accounts
     detailGroupId = groupId
     detailOpenToken += 1
     go(.detail(id))
@@ -1363,6 +1403,14 @@ final class StatusController: NSObject, NSWindowDelegate {
         self.layoutPanel(for: .devices, animated: true)
       }
       .store(in: &cancellables)
+    store.$accountsContentHeight
+      .removeDuplicates()
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        guard let self, self.isOpen, self.store.page == .accounts else { return }
+        self.layoutPanel(for: .accounts, animated: true)
+      }
+      .store(in: &cancellables)
     store.$detailContentHeight
       .removeDuplicates()
       .receive(on: RunLoop.main)
@@ -1565,6 +1613,7 @@ final class StatusController: NSObject, NSWindowDelegate {
     if page == .usage, store.usageContentHeight > 0 { natural = store.usageContentHeight }
     if page == .manage, store.manageContentHeight > 0 { natural = store.manageContentHeight }
     if page == .devices, store.devicesContentHeight > 0 { natural = store.devicesContentHeight }
+    if page == .accounts, store.accountsContentHeight > 0 { natural = store.accountsContentHeight }
     let height = min(maxHeight, natural)
     return NSRect(x: x, y: top - height, width: width, height: height).insetBy(dx: -PanelGlass.bleed, dy: -PanelGlass.bleed)
   }
@@ -1625,7 +1674,7 @@ final class StatusController: NSObject, NSWindowDelegate {
     let command = event.modifierFlags.contains(.command)
     let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
     if event.keyCode == 53 {
-      if store.page != .main { store.go(.main) }
+      if store.page != .main { store.back() }
       else if store.showingExpiring { store.closeExpiring() }
       else if !store.routePath.isEmpty { store.popRoute() }
       else { close() }
@@ -1634,7 +1683,7 @@ final class StatusController: NSObject, NSWindowDelegate {
     guard command else { return false }
     switch key {
     case "[":
-      if store.page != .main { store.go(.main) }
+      if store.page != .main { store.back() }
       else if store.showingExpiring { store.closeExpiring() }
       else if !store.routePath.isEmpty { store.popRoute() }
       else { return false }
@@ -1745,6 +1794,11 @@ struct PanelRoot: View {
       }
       if store.page == .devices {
         DevicesPage(store: store, view: view, controller: controller)
+          .frame(width: store.narrowWidth)
+          .transition(.move(edge: .trailing).combined(with: .opacity))
+      }
+      if store.page == .accounts, let accounts = view.accounts {
+        AccountsPage(store: store, accounts: accounts)
           .frame(width: store.narrowWidth)
           .transition(.move(edge: .trailing).combined(with: .opacity))
       }
@@ -3413,11 +3467,94 @@ struct HeaderNotices: View {
   }
 }
 
+struct AccountsLink: View {
+  @ObservedObject var store: MenubarStore
+  var compact = false
+  var wholeRow = false
+  @State private var hovering = false
+
+  var body: some View {
+    if let accounts = store.view?.accounts {
+      let count = accounts.cards.count
+      let full = count > 0 ? store.s("accountsCount", ["n": String(count)]) : store.s("accountsAll")
+      Button { store.go(.accounts) } label: {
+        HStack(spacing: 3) {
+          if !compact {
+            Text(full).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+          } else if count > 0 {
+            Text(String(count)).font(.system(size: 11.5, weight: .medium)).monospacedDigit()
+          }
+          Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+        }
+        .foregroundStyle(hovering ? Palette.ink : Palette.ink2)
+        .lineLimit(1)
+        .padding(.horizontal, 6)
+        .frame(height: 26)
+        .background(RoundedRectangle(cornerRadius: 7, style: .circular).fill(hovering && !wholeRow ? Palette.ink5 : .clear))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .fixedSize()
+      .onHover { hovering in withAnimation(Motion.quick) { self.hovering = hovering } }
+      .help(store.s("accountsTitle"))
+      .accessibilityLabel(store.s("accountsTitle") + ", " + full)
+    }
+  }
+}
+
+struct AccountsHeading: View {
+  let title: String
+
+  var body: some View {
+    Text(title)
+      .font(.system(size: 12.5, weight: .semibold))
+      .foregroundStyle(Palette.ink2)
+      .lineLimit(1)
+      .accessibilityAddTraits(.isHeader)
+  }
+}
+
+private struct AccountsRowTarget: ViewModifier {
+  let action: (() -> Void)?
+  @State private var hovering = false
+
+  func body(content: Content) -> some View {
+    if let action {
+      content
+        .background {
+          RoundedRectangle(cornerRadius: 8, style: .circular)
+            .fill(hovering ? Palette.ink5 : .clear)
+            .padding(EdgeInsets(top: 0, leading: -8, bottom: 0, trailing: -4))
+        }
+        .contentShape(Rectangle().inset(by: -4))
+        .onTapGesture(perform: action)
+        .onHover { hovering in withAnimation(Motion.quick) { self.hovering = hovering } }
+    } else {
+      content
+    }
+  }
+}
+
 struct HeaderRow<Leading: View>: View {
   let notices: HeaderNotices
+  var accounts: AccountsLink? = nil
   @ViewBuilder let leading: () -> Leading
 
   var body: some View {
+    HStack(alignment: .top, spacing: 4) {
+      row
+      if let accounts { accounts.layoutPriority(1).frame(minHeight: 28) }
+    }
+    .modifier(AccountsRowTarget(action: rowAction))
+  }
+
+  private var rowAction: (() -> Void)? {
+    guard let accounts, accounts.wholeRow, accounts.store.view?.accounts != nil else { return nil }
+    return { accounts.store.go(.accounts) }
+  }
+
+  @ViewBuilder
+  private var row: some View {
     if notices.isEmpty {
       leading()
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -3619,7 +3756,7 @@ struct FlatHeaderBar: View {
         insertion: .offset(x: 14).combined(with: .opacity),
         removal: .offset(x: 14).combined(with: .opacity).animation(Motion.routeExit)))
     } else {
-      HeaderRow(notices: notices) { leading }
+      HeaderRow(notices: notices, accounts: AccountsLink(store: store, compact: !notices.isEmpty, wholeRow: true)) { leading }
     }
   }
 
@@ -3634,11 +3771,7 @@ struct FlatHeaderBar: View {
   }
 
   private var leading: some View {
-    Text(title)
-      .font(.system(size: 12.5, weight: .semibold))
-      .foregroundStyle(Palette.ink2)
-      .lineLimit(1)
-      .accessibilityAddTraits(.isHeader)
+    AccountsHeading(title: title)
   }
 }
 
@@ -3674,7 +3807,15 @@ struct RouteBar: View {
         insertion: .offset(x: 14).combined(with: .opacity),
         removal: .offset(x: 14).combined(with: .opacity).animation(Motion.routeExit)))
     } else {
-      HeaderRow(notices: notices) { leading }
+      HeaderRow(
+        notices: notices,
+        accounts: layer.crumbs.isEmpty
+          ? AccountsLink(
+            store: store,
+            compact: !notices.isEmpty || store.scopeTabs(routing).count > 1,
+            wholeRow: store.scopeTabs(routing).count <= 1
+          ) : nil
+      ) { leading }
     }
   }
 
@@ -3723,7 +3864,7 @@ struct RouteBar: View {
         insertion: .offset(x: 14).combined(with: .opacity),
         removal: .offset(x: 14).combined(with: .opacity).animation(Motion.routeExit)))
     } else {
-      HeaderRow(notices: allModelsNotices) {
+      HeaderRow(notices: allModelsNotices, accounts: AccountsLink(store: store, compact: true)) {
         RouteScopeSwitch(store: store, tabs: store.scopeTabs(routing), selectedId: MenubarStore.allModelsScope)
       }
     }
@@ -3746,10 +3887,7 @@ struct RouteBar: View {
     if tabs.count > 1 {
       RouteScopeSwitch(store: store, tabs: tabs, selectedId: layer.scope.id)
     } else {
-      Text(layer.scope.label)
-        .font(.system(size: 12.5, weight: .semibold))
-        .foregroundStyle(Palette.ink2)
-        .lineLimit(1)
+      AccountsHeading(title: layer.scope.label)
     }
   }
 }
@@ -5053,7 +5191,7 @@ struct DetailPage: View {
 
     VStack(spacing: 0) {
     HStack(spacing: 6) {
-      IconButton(systemName: "chevron.left", label: store.s("back")) { store.go(.main) }
+      IconButton(systemName: "chevron.left", label: store.s("back")) { store.back() }
       LogoView(svg: detail.logoSvg, size: 13)
       Text(detail.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
       Text(detail.plan).font(.system(size: 10.5, weight: .medium)).foregroundStyle(Palette.ink3).lineLimit(1)
@@ -5834,6 +5972,194 @@ struct DevicesPage: View {
   }
 }
 
+struct AccountsPage: View {
+  @ObservedObject var store: MenubarStore
+  let accounts: MBAccounts
+  @State private var offset: CGFloat = 0
+  @State private var contentHeight: CGFloat = 0
+  @State private var headerHeight: CGFloat = 0
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 4) {
+        IconButton(systemName: "chevron.left", label: store.s("back")) { store.go(.main) }
+        Text(store.s("accountsTitle")).font(.system(size: 13, weight: .bold)).lineLimit(1)
+        Spacer(minLength: 0)
+        if accounts.reading || store.refreshing {
+          ProgressView().controlSize(.small).frame(width: 28, height: 28)
+        } else {
+          IconButton(systemName: "arrow.clockwise", label: store.s("refresh"), help: store.s("refresh") + " ⌘R") { store.refresh() }
+        }
+      }
+      .padding(EdgeInsets(top: 12, leading: 10, bottom: 8, trailing: 12))
+      .background(GeometryReader { g in
+        Color.clear
+          .onAppear { headerHeight = g.size.height }
+          .onChange(of: g.size.height) { _, h in headerHeight = h }
+      })
+      EdgeLine(visible: offset > 2)
+      TrackedScroll(offset: $offset, contentHeight: $contentHeight) {
+        content
+      }
+    }
+    .onChange(of: contentHeight) { report() }
+    .onChange(of: headerHeight) { report() }
+  }
+
+  private func report() {
+    guard contentHeight > 0 else { return }
+    let natural = (headerHeight + contentHeight + 1).rounded(.up)
+    if abs(store.accountsContentHeight - natural) > 0.5 { store.accountsContentHeight = natural }
+  }
+
+  @ViewBuilder
+  private var content: some View {
+    if accounts.cards.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(store.s(accounts.reading ? "accountsReading" : "accountsUnread"))
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(Palette.ink2)
+        if !accounts.reading {
+          Text(store.s("accountsEmptyBody")).font(.system(size: 11.5)).foregroundStyle(Palette.ink3)
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(EdgeInsets(top: 12, leading: 18, bottom: 22, trailing: 18))
+      .frame(width: store.narrowWidth, alignment: .leading)
+    } else {
+      TimelineView(.periodic(from: .now, by: 30)) { context in
+        VStack(spacing: 8) {
+          ForEach(accounts.cards) { AccountCardView(store: store, card: $0, now: context.date) }
+        }
+      }
+      .padding(EdgeInsets(top: 4, leading: 12, bottom: 14, trailing: 12))
+      .frame(width: store.narrowWidth)
+    }
+  }
+}
+
+struct AccountCardView: View {
+  @ObservedObject var store: MenubarStore
+  let card: MBAccountCard
+  let now: Date
+  @State private var hovering = false
+
+  private var opensDetail: Bool { card.detailId.map { store.view?.details[$0] != nil } ?? false }
+
+  var body: some View {
+    Button {
+      if let id = card.detailId, opensDetail { store.openDetail(id) }
+    } label: {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          LogoView(svg: card.logoSvg, size: 13)
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2 }
+          Text(card.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.ink)
+          Text(card.plan).font(.system(size: 11)).foregroundStyle(Palette.ink3)
+          Spacer(minLength: 28)
+        }
+        .lineLimit(1)
+        if !card.identity.isEmpty {
+          Text(card.identity)
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.ink3)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.leading, 19)
+            .padding(.top, 1)
+            .help(card.identity)
+        }
+        if !card.windows.isEmpty {
+          VStack(spacing: 5) {
+            ForEach(Array(card.windows.enumerated()), id: \.offset) { index, window in
+              AccountWindowRow(window: window, now: now, awaiting: store.s("accountsAwaiting"), index: index, fillToken: store.fillToken)
+            }
+          }
+          .padding(.top, 8)
+        }
+        if let notice {
+          Text(notice)
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.ink3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 7)
+        }
+      }
+      .padding(EdgeInsets(top: 10, leading: 12, bottom: 11, trailing: 12))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(hovering && opensDetail ? Palette.ink5 : Palette.tile))
+      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+      .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .onHover { hovering in withAnimation(Motion.quick) { self.hovering = hovering } }
+    .overlay(alignment: .topTrailing) {
+      Group {
+        if card.refreshing {
+          ProgressView().controlSize(.small).frame(width: 28, height: 28)
+        } else {
+          IconButton(
+            systemName: "arrow.clockwise",
+            label: store.s("accountsRefresh", ["name": [card.title, card.identity].filter { !$0.isEmpty }.joined(separator: " ")])
+          ) { store.refreshAccount(card.id) }
+        }
+      }
+      .padding(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 5))
+    }
+  }
+
+  private var notice: String? {
+    switch card.notice {
+    case "signed-out": return store.s("accountsSignedOut")
+    case "stale": return store.s("accountsStale")
+    case "unread": return store.s("accountsUnread")
+    default: return nil
+    }
+  }
+}
+
+struct AccountWindowRow: View {
+  let window: MBAccountWindow
+  let now: Date
+  let awaiting: String
+  let index: Int
+  let fillToken: Int
+
+  private var remaining: TimeInterval? { window.resetsAtMs.map { $0 / 1000 - now.timeIntervalSince1970 } }
+  private var expired: Bool { remaining.map { $0 <= 0 } ?? false }
+
+  static func countdown(_ seconds: TimeInterval) -> String {
+    let minutes = max(1, Int((seconds / 60).rounded(.up)))
+    let days = minutes / 1440, hours = minutes % 1440 / 60, rest = minutes % 60
+    if days > 0 { return hours > 0 ? "\(days)d \(hours)h" : "\(days)d" }
+    if hours > 0 { return rest > 0 ? "\(hours)h \(rest)m" : "\(hours)h" }
+    return "\(rest)m"
+  }
+
+  var body: some View {
+    let when = expired ? awaiting : remaining.map(Self.countdown) ?? ""
+    let percent = expired ? "—" : window.percent
+    HStack(spacing: 8) {
+      Text(window.label)
+        .font(.system(size: 12))
+        .foregroundStyle(Palette.ink)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text(when).font(.system(size: 11)).foregroundStyle(Palette.ink3).fixedSize()
+      QuotaBar(fill: expired ? 0 : window.fill, level: window.level, drained: !expired && window.fill <= 0, index: index, fillToken: fillToken)
+        .frame(width: 72)
+      Text(percent)
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(expired ? Palette.ink3 : Palette.level(window.level) ?? Palette.ink)
+        .frame(width: 42, alignment: .trailing)
+    }
+    .monospacedDigit()
+    .lineLimit(1)
+    .frame(height: 18)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel([window.label, percent, when].filter { !$0.isEmpty }.joined(separator: ", "))
+  }
+}
+
 struct DeviceRow: View {
   @ObservedObject var store: MenubarStore
   let device: MBDevice
@@ -6397,6 +6723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if value == "usage" || value == "wide" { page = .usage }
       if value == "manage" { page = .manage }
       if value == "devices" { page = .devices }
+      if value == "accounts" { page = .accounts }
       if value.hasPrefix("detail:") { page = .detail(String(value.dropFirst(7))) }
     }
     if args.contains("--short") { controller?.forceShort = true }

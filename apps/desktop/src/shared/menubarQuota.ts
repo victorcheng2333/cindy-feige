@@ -329,6 +329,32 @@ export interface MenubarRouting {
   allModels?: { label: string };
 }
 
+export interface MenubarAccountWindow {
+  label: string;
+  percent: string;
+  fill: number;
+  level: 'normal' | 'warn' | 'error';
+  resetsAtMs: number | null;
+}
+
+export interface MenubarAccountCard {
+  id: string;
+  logoSvg: string;
+  title: string;
+  plan: string;
+  identity: string;
+  windows: MenubarAccountWindow[];
+  notice: 'signed-out' | 'stale' | 'unread' | null;
+  refreshing: boolean;
+  detailId?: string;
+}
+
+export interface MenubarAccounts {
+  reading: boolean;
+  updatedAtMs: number | null;
+  cards: MenubarAccountCard[];
+}
+
 export interface MenubarStrings {
   [key: string]: string;
 }
@@ -361,6 +387,7 @@ export interface MenubarView {
   sourceGroups?: MenubarSourceGroup[];
   routing?: MenubarRouting;
   details: Record<string, MenubarDetail>;
+  accounts?: MenubarAccounts;
   taskSummary: string;
   tasks: MenubarTask[];
   usage: MenubarUsage;
@@ -376,6 +403,7 @@ export type MenubarHelperMessage =
   | { type: 'error'; message: string }
   | { type: 'panel'; open: boolean }
   | { type: 'refresh' }
+  | { type: 'refresh-account'; accountId: string }
   | { type: 'open-app' }
   | { type: 'open-session'; sessionId: string }
   | { type: 'detail-action'; sourceId: string }

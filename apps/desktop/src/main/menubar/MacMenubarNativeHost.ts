@@ -344,6 +344,8 @@ export function parseHelperMessage(input: unknown): MenubarHelperMessage | null 
       return typeof value.open === 'boolean' ? { type: 'panel', open: value.open } : null;
     case 'open-session':
       return typeof value.sessionId === 'string' && value.sessionId ? { type: 'open-session', sessionId: value.sessionId } : null;
+    case 'refresh-account':
+      return typeof value.accountId === 'string' && value.accountId ? { type: 'refresh-account', accountId: value.accountId } : null;
     case 'detail-action':
       return typeof value.sourceId === 'string' && value.sourceId ? { type: 'detail-action', sourceId: value.sourceId } : null;
     case 'settings':

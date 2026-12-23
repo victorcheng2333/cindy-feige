@@ -26,6 +26,7 @@ export class MenubarService {
     this.panel = new QuotaPanelController(
       { publish: (view) => this.host.publish(view), open: () => this.openPanel() },
       {
+        accountCards: true,
         openNewTask: deps.openNewTask,
         onSettingsChanged: (settings) => {
           if (!settings.enabled) this.halt();

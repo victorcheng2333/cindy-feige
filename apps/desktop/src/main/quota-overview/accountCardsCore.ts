@@ -1,0 +1,68 @@
+import {
+  brandTitle,
+  formatPercent,
+  rowLabel,
+  sortedWindows,
+  subtitleOf,
+  type Account,
+} from '@cindy/maker-shared/subscription-quota-accounts';
+import type { QuotaAccountsState } from '@cindy/maker-shared/quota-accounts-store';
+
+import type { MenubarAccountCard, MenubarAccounts } from '../../shared/menubarQuota.js';
+
+export const SELF_COMPUTER = 'self';
+const LOW_REMAINING_PERCENT = 20;
+
+export type AccountLogos = Record<Account['service'], string>;
+
+function detailIdOf(deviceId: string, account: Account): string {
+  const providerId = account.providerId ?? account.id;
+  const local = account.poolAccountId && account.poolAccountId !== 'default'
+    ? `${providerId}:account:${account.poolAccountId}`
+    : providerId;
+  return deviceId === SELF_COMPUTER ? local : `remote:${deviceId}:${local}`;
+}
+
+function noticeOf(account: Account): MenubarAccountCard['notice'] {
+  if (account.issue === 'signed-out') return 'signed-out';
+  if (account.issue === 'stale-reading') return 'stale';
+  return account.windows.length === 0 ? 'unread' : null;
+}
+
+export function buildMenubarAccounts(
+  state: QuotaAccountsState,
+  members: ReadonlyMap<string, readonly { deviceId: string; account: Account }[]>,
+  details: Readonly<Record<string, unknown>>,
+  logos: AccountLogos,
+): MenubarAccounts {
+  return {
+    reading: state.reading || state.onlineComputers === null,
+    updatedAtMs: state.updatedAtMs,
+    cards: state.accounts.map((account) => {
+      const detailId = (members.get(account.id) ?? [])
+        .map((member) => detailIdOf(member.deviceId, member.account))
+        .sort((a, b) => Number(a.startsWith('remote:')) - Number(b.startsWith('remote:')))
+        .find((id) => Object.hasOwn(details, id));
+      return {
+        id: account.id,
+        logoSvg: logos[account.service],
+        title: brandTitle(account.service),
+        plan: account.plan,
+        identity: subtitleOf(account),
+        windows: sortedWindows(account).map((quota) => {
+          const remaining = Math.max(0, Math.min(100, quota.left));
+          return {
+            label: rowLabel(account, quota),
+            percent: formatPercent(account, remaining),
+            fill: remaining / 100,
+            level: remaining <= 0 ? 'error' as const : remaining <= LOW_REMAINING_PERCENT ? 'warn' as const : 'normal' as const,
+            resetsAtMs: quota.reset === null ? null : quota.reset * 1000,
+          };
+        }),
+        notice: noticeOf(account),
+        refreshing: state.refreshingIds.includes(account.id),
+        ...(detailId ? { detailId } : {}),
+      };
+    }),
+  };
+}

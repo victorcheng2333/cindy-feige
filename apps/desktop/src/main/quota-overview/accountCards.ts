@@ -1,0 +1,119 @@
+import { createQuotaAccountsStore, type QuotaAccountsLink } from '@cindy/maker-shared/quota-accounts-store';
+
+import type { MenubarAccounts, MenubarView } from '../../shared/menubarQuota.js';
+import { getAppCapabilities } from '../appCapabilities.js';
+import { getActiveAppSession } from '../appSessionState.js';
+import { remoteBackgroundInvoke } from '../device-link/index.js';
+import { dispatchLocalInvoke } from '../device-link/invoke-registry.js';
+import { defaultDeps as deviceDirectoryDeps, handleListDevices } from '../device-link/ipc.js';
+import { createLogger } from '../logger.js';
+import { familyLogo } from '../menubar/logos.js';
+import { isRemoteQuotaDevice } from '../menubar/remoteSubscriptions.js';
+import { parseSubscriptionAccountCommand } from '../subscription-accounts/commands.js';
+import { executeSubscriptionAccountCommand } from '../subscription-accounts/service.js';
+import { SUBSCRIPTION_ACCOUNTS_CHANNEL } from '../../shared/subscriptionAccounts.js';
+import { buildMenubarAccounts, SELF_COMPUTER } from './accountCardsCore.js';
+
+const log = createLogger('account-cards');
+
+const REFRESH_INTERVAL_MS = 60_000;
+const WARM_UP_DELAY_MS = 20_000;
+
+const LOGOS = {
+  Claude: familyLogo('claude'),
+  Antigravity: familyLogo('antigravity'),
+  ChatGPT: familyLogo('codex'),
+};
+
+async function readSelf(channel: string, args: unknown[]): Promise<unknown> {
+  try {
+    if (channel === SUBSCRIPTION_ACCOUNTS_CHANNEL) {
+      return await executeSubscriptionAccountCommand(parseSubscriptionAccountCommand(args[0], true));
+    }
+    return await dispatchLocalInvoke(channel, args);
+  } catch (error) {
+    log.info('local account read failed', { channel, error: error instanceof Error ? error.message.slice(0, 200) : typeof error });
+    throw error;
+  }
+}
+
+export const quotaAccountsLink: QuotaAccountsLink = {
+  async listComputers() {
+    if (!getAppCapabilities().canUseDeviceLink) return { deviceIds: [SELF_COMPUTER], complete: true };
+    try {
+      const { devices } = await handleListDevices(deviceDirectoryDeps());
+      return {
+        deviceIds: [SELF_COMPUTER, ...devices.filter(isRemoteQuotaDevice).map((device) => device.deviceId)],
+        complete: true,
+      };
+    } catch {
+      return { deviceIds: [SELF_COMPUTER], complete: false };
+    }
+  },
+  async invoke(deviceId, channel, args) {
+    if (deviceId === SELF_COMPUTER) return readSelf(channel, args);
+    const response = await remoteBackgroundInvoke(deviceId, channel, args);
+    if (!response.ok) throw Object.assign(new Error(response.error.message), { code: response.error.code });
+    return response.result;
+  },
+};
+
+export class AccountCards {
+  private readonly store = createQuotaAccountsStore();
+  private readonly unsubscribe: () => void;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private startedAtMs = -Infinity;
+  private readonly warmUp: ReturnType<typeof setTimeout>;
+
+  constructor(onChange: () => void) {
+    this.unsubscribe = this.store.subscribe(onChange);
+    this.warmUp = setTimeout(() => this.refresh(false), WARM_UP_DELAY_MS);
+  }
+
+  view(details: MenubarView['details']): MenubarAccounts | undefined {
+    const { dataOwnerId, generation } = getActiveAppSession();
+    const state = this.store.read();
+    if (!dataOwnerId || state.owner !== `${dataOwnerId}:${generation}`) return undefined;
+    return buildMenubarAccounts(state, this.store.members(), details, LOGOS);
+  }
+
+  setOpen(open: boolean): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (!open) return;
+    this.refresh(false);
+    this.timer = setInterval(() => this.refresh(false), REFRESH_INTERVAL_MS);
+  }
+
+  refresh(force: boolean): void {
+    const { dataOwnerId, generation } = getActiveAppSession();
+    const owner = dataOwnerId ? `${dataOwnerId}:${generation}` : null;
+    const changed = this.store.read().owner !== owner;
+    this.store.claim(owner);
+    const now = Date.now();
+    if (!owner || (!force && !changed && now - this.startedAtMs < REFRESH_INTERVAL_MS - 1_000)) return;
+    this.startedAtMs = now;
+    void this.store.refreshAll(quotaAccountsLink).then(() => {
+      const { accounts, onlineComputers } = this.store.read();
+      const count = (service: string) => accounts.filter((account) => account.service === service).length;
+      log.info('account cards read', {
+        computers: onlineComputers,
+        claude: count('Claude'),
+        antigravity: count('Antigravity'),
+        codex: count('ChatGPT'),
+        unread: accounts.filter((account) => account.windows.length === 0).length,
+      });
+    });
+  }
+
+  refreshOne(accountId: string): void {
+    void this.store.refreshOne(quotaAccountsLink, accountId);
+  }
+
+  dispose(): void {
+    clearTimeout(this.warmUp);
+    this.setOpen(false);
+    this.unsubscribe();
+    this.store.claim(null);
+  }
+}
