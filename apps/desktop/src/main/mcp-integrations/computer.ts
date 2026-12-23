@@ -34,8 +34,9 @@ import {
   computerResultOutcome, computerPointerTargetError, getComputerTool, isDesktopComputerTarget,
   isTextEntryStep, isUnavailableDesktopObservation, isUnavailableWindowObservation, SECURE_FIELD_MESSAGES,
 } from '@cindy/mcps/computer';
-import { probeWindowsInputTarget } from './windowsSecureInput.js';
+import { probeWindowsInputTarget, type WindowsInputRefusalReason } from './windowsSecureInput.js';
 import { callComputerToolWithOutputValidation } from './computer-output.js';
+import { resolveCuaMcpArgs } from './computer-mcp-args.js';
 import { getPluginHostToolCaller } from './hostToolCaller.js';
 import {
   isLinuxX11EwmhSession,
@@ -70,7 +71,6 @@ interface DaemonStatus {
 interface CuaMcpSessionEntry {
   logicalSessionId: string;
   client: Client;
-  transport: StdioClientTransport;
   ready: Promise<void>;
   driverSessionId: string;
   toolSchemas: Map<string, ComputerDriverToolSchema>;
@@ -228,6 +228,7 @@ function withStandardDriverProgress(
 }
 export interface ComputerRuntimePorts {
   downloadEdition: 'cn' | 'global' | 'dev';
+  separateWindowsMcpProbeTimeout?: boolean;
   assertAvailable?(): void;
   assertInputAvailable?(): void;
   beforeCall?(): Promise<void>;
@@ -500,6 +501,8 @@ class ComputerDriverError extends Error {
     this.name = 'ComputerDriverError';
   }
 }
+
+class ComputerDriverTimeoutError extends ComputerDriverError {}
 
 let permissionGrantInFlight: Promise<ExecResult> | null = null;
 let permissionGrantStartedAt = 0;
@@ -1220,7 +1223,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
   let timer: NodeJS.Timeout | null = null;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new ComputerDriverError(`${label} timed out after ${timeoutMs}ms`));
+      reject(new ComputerDriverTimeoutError(`${label} timed out after ${timeoutMs}ms`));
     }, timeoutMs);
   });
   return Promise.race([promise, timeout]).finally(() => {
@@ -2456,24 +2459,43 @@ async function loadCuaMcpTools(entry: CuaMcpSessionEntry): Promise<void> {
 }
 
 function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
-  const { client, transport } = createCuaMcpConnection(sessionId, false);
+  let transport: StdioClientTransport | undefined;
+  const client = new Client(
+    { name: 'xdt-maker-cua-driver', version: '0.1.0' },
+    { jsonSchemaValidator: getSharedMcpJsonSchemaValidator() },
+  );
   const capabilities = cuaMcpSessionCursorCapabilities.get(sessionId);
-  const entry: CuaMcpSessionEntry = {
-    logicalSessionId: sessionId,
-    client,
-    transport,
-    driverSessionId: getDriverSessionId(sessionId),
-    toolSchemas: new Map(),
-    outputValidators: new Map(),
-    cursorSetup: {
-      motion: capabilities?.motion === 'unavailable' ? 'unavailable' : 'pending',
-      style: capabilities?.style === 'unavailable' ? 'unavailable' : 'pending',
-    },
-    ready: withTimeout(
-      client.connect(transport).then(async () => {
+  async function start(): Promise<void> {
+    const invocation = resolveDriverInvocation(['mcp']);
+    const probe = resolveCuaMcpArgs(invocation.command);
+    let legacyRequested = false;
+    function connect(args: string[]): Promise<void> {
+      if (cuaMcpSessions.get(sessionId) !== entry) {
+        throw new ComputerDriverError('Computer Use session closed during startup.', 'REQUEST_CANCELLED');
+      }
+      legacyRequested = args.includes('--legacy-mcp');
+      transport = new StdioClientTransport({
+        command: invocation.command,
+        args,
+        env: {
+          ...inheritedProcessEnv(),
+          ...(invocation.env ?? {}),
+        },
+        stderr: 'pipe',
+      });
+      const stderr = transport.stderr;
+      if (stderr) logCuaMcpStderr(sessionId, stderr);
+      return client.connect(transport);
+    }
+    const startupLabel = `cua-driver mcp session ${sessionId} startup`;
+    const connected = ports.separateWindowsMcpProbeTimeout && process.platform === 'win32'
+      ? connect(await withTimeout(probe, MCP_STARTUP_TIMEOUT_MS, startupLabel))
+      : probe.then(connect);
+    return withTimeout(
+      connected.then(async () => {
         await loadCuaMcpTools(entry);
         const tools = entry.toolSchemas;
-        if (tools.has('list_windows') || !tools.has('apps') || !tools.has('computer')) return;
+        if (legacyRequested || tools.has('list_windows') || !tools.has('apps') || !tools.has('computer')) return;
         if (cuaMcpSessions.get(sessionId) !== entry) return;
         const onclose = client.onclose;
         client.onclose = undefined;
@@ -2481,22 +2503,34 @@ function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
         if (cuaMcpSessions.get(sessionId) !== entry) return;
         const legacy = createCuaMcpConnection(sessionId, true);
         entry.client = legacy.client;
-        entry.transport = legacy.transport;
+        transport = legacy.transport;
         entry.client.onclose = onclose;
         tools.clear();
         entry.outputValidators.clear();
-        await entry.client.connect(entry.transport);
+        await entry.client.connect(transport);
         await loadCuaMcpTools(entry);
       }),
       MCP_STARTUP_TIMEOUT_MS,
-      `cua-driver mcp session ${sessionId} startup`,
-    ).catch(async (err) => {
+      startupLabel,
+    );
+  }
+  const entry: CuaMcpSessionEntry = {
+    logicalSessionId: sessionId,
+    client,
+    driverSessionId: getDriverSessionId(sessionId),
+    toolSchemas: new Map(),
+    outputValidators: new Map(),
+    cursorSetup: {
+      motion: capabilities?.motion === 'unavailable' ? 'unavailable' : 'pending',
+      style: capabilities?.style === 'unavailable' ? 'unavailable' : 'pending',
+    },
+    ready: start().catch(async (err) => {
       if (cuaMcpSessions.get(sessionId) === entry) cuaMcpSessions.delete(sessionId);
       try {
         await entry.client.close();
       } catch {
         try {
-          await entry.transport.close();
+          await transport?.close();
         } catch {
         }
       }
@@ -2674,9 +2708,16 @@ function isWindowsTextEntry(name: ComputerMcpToolName, args: Record<string, unkn
   return isTextEntryStep('press_key', { key, modifiers });
 }
 
-function windowsInputRefusal(code: keyof typeof SECURE_FIELD_MESSAGES) {
+const WINDOWS_INPUT_REFUSAL_DETAILS: Record<WindowsInputRefusalReason, string> = {
+  'focus-unconfirmed': ' Keyboard focus could not be confirmed on a single control in the target window.',
+  'password-property-unsupported': ' The focused control does not report whether it is a password field.',
+  'control-type-unsupported': ' The focused control does not identify itself as a text field or document.',
+  unavailable: '',
+};
+
+function windowsInputRefusal(code: keyof typeof SECURE_FIELD_MESSAGES, reason: WindowsInputRefusalReason = 'unavailable') {
   return {
-    ok: false, code, message: SECURE_FIELD_MESSAGES[code],
+    ok: false, code, message: `${SECURE_FIELD_MESSAGES[code]}${WINDOWS_INPUT_REFUSAL_DETAILS[reason]}`,
     hint: 'Leave this window as it is and ask the user to enter the text manually.',
   };
 }
@@ -2729,7 +2770,7 @@ async function callCuaMcpToolWithTypeTextChunks(
       const verdict = await probeWindowsInputTarget(target.pid, target.windowId, signal);
       signal?.throwIfAborted();
       if (verdict === 'password') return windowsInputRefusal('SECURE_FIELD');
-      if (verdict !== 'ordinary') return windowsInputRefusal('SECURE_FIELD_CHECK_UNAVAILABLE');
+      if (verdict !== 'ordinary') return windowsInputRefusal('SECURE_FIELD_CHECK_UNAVAILABLE', verdict);
     }
     const dispatchActive = assertActive();
     if (dispatchActive) await dispatchActive;
@@ -4224,12 +4265,21 @@ async function callComputerDriverToolImpl(
       forgetAndUnlinkWindowScreenshot(sessionId, managedWindowScreenshotPath);
     }
   };
+  const handleSessionStartFailure = async (error: unknown) => {
+    cleanupManagedWindowScreenshot();
+    if (process.platform !== 'win32' || name !== 'list_windows' || !(error instanceof ComputerDriverTimeoutError)) {
+      throw error;
+    }
+    assertActiveSync();
+    const result = await waitForCuaSession(tryWindowsWin32Fallback(name, rawArgs, error), signal);
+    assertActiveSync();
+    return result;
+  };
   let entry: CuaMcpSessionEntry;
   try {
     entry = await getCuaMcpSession(sessionId, signal);
   } catch (err) {
-    cleanupManagedWindowScreenshot();
-    throw err;
+    return handleSessionStartFailure(err);
   }
   let driverArgs: Record<string, unknown>;
   try {
@@ -4329,8 +4379,7 @@ async function callComputerDriverToolImpl(
         try {
           freshEntry = await getCuaMcpSession(sessionId, signal);
         } catch (freshErr) {
-          cleanupManagedWindowScreenshot();
-          throw freshErr;
+          return handleSessionStartFailure(freshErr);
         }
         let retryResult: unknown;
         try {

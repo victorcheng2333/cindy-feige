@@ -13,6 +13,7 @@ import { BotAvatar } from '@/features/bots/BotAvatar';
 import type { BotChatIdentity } from '@/features/bots/BotSessionContentHeader';
 
 import { shouldCardShortcutYield } from '@/lib/editableKeyboardTarget';
+import { useDeviceLinkDeviceList } from '@/features/device-link/useDeviceLinkDeviceList';
 import { useSplitPaneFocus } from '@/features/cc-agent/splitPaneFocus';
 import { cn } from '@/lib/utils';
 import { Tip } from '@/components/ui/tooltip';
@@ -72,6 +73,7 @@ export function PermissionPrompt({
   keyboardShortcutsEnabled: keyboardShortcutsRequested = true,
 }: PermissionPromptProps) {
   const { t } = useTranslation();
+  const deviceList = useDeviceLinkDeviceList();
   const paneFocused = useSplitPaneFocus();
   const keyboardShortcutsEnabled = keyboardShortcutsRequested && paneFocused;
   const cardRef = useRef<HTMLDivElement>(null);
@@ -95,6 +97,7 @@ export function PermissionPrompt({
       : description;
 
   const displayTitle = permissionTitle({ ...permission }, {
+    resolveDeviceName: (deviceId) => deviceList?.find((d) => d.deviceId === deviceId)?.name,
     translate: (key, fallback, values) => key === 'interaction.presentation.permission.title'
       ? t('agentIsland.native.permissionPromptTitleWithTool', { toolName: values?.tool })
       : t(key.replace('interaction.presentation.permission.', 'newChat.permissionPrompt.'), { defaultValue: fallback, ...values }),

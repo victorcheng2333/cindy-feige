@@ -1068,9 +1068,11 @@ export function AgentActionRow({
     [isInlineExpand, descriptor, toolName, inp, t],
   );
 
+  const chipAbsolutePath = resolveToolFilePath(chipFilePath, fileCtx.workingDir);
   const fileChipMenu = useFileChipContextMenu({
     fileName: chipFilePath,
-    getAbsPath: () => resolveToolFilePath(chipFilePath, fileCtx.workingDir),
+    getAbsPath: () => chipAbsolutePath,
+    location: chipAbsolutePath ? { absPath: chipAbsolutePath } : undefined,
     canOpenInBrowser: isBrowserOpenablePath(chipFilePath),
   });
 

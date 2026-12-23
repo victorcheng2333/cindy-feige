@@ -33,6 +33,8 @@ export const REMOTE_VIEWER = {
   SYSTEM_SHARING: 'remote-desktop-viewer:system-sharing',
   SET_SYSTEM_SHARING: 'remote-desktop-viewer:set-system-sharing',
   SYSTEM_SHARING_DEVICE: 'remote-desktop-viewer:system-sharing-device',
+  SYSTEM_KEY: 'remote-desktop-viewer:system-key',
+  SHORTCUT_PERMISSION: 'remote-desktop-viewer:shortcut-permission',
 } as const;
 
 export type SystemScreenSharingMode = 'standard' | 'high';
@@ -101,6 +103,7 @@ export interface LiveScreenEmbedBridge {
 export interface RemoteViewerTarget {
   deviceId: string;
   name: string;
+  displayId?: string;
   handoff?: string;
   screen?: RemoteViewerScreen;
 }
@@ -127,6 +130,15 @@ export interface RemoteViewerState {
   active: boolean;
   generation: number;
   resume?: boolean;
+  siblingDisplays?: string[];
+  ownedDisplays?: string[];
+  hasSiblingWindows?: boolean;
+  windowRole?: 'primary' | 'child';
+  dropTarget?: boolean;
+  activateDisplayId?: string;
+  activateDisplaySeq?: number;
+  audioOwner?: boolean;
+  preferences?: RemoteViewerPreferences;
 }
 export type RemoteViewerReply = { ok: true; result: unknown } | { ok: false; code: string };
 export interface RemoteViewerPreferences {
@@ -137,6 +149,9 @@ export interface RemoteViewerPreferences {
   lockOnExit: boolean;
   idleTimeoutMinutes: number;
   connectionRoute: RemoteDesktopConnectionRoute;
+  localIme: boolean;
+  smartKeyMapping: boolean;
+  captureSystemShortcuts: boolean;
 }
 export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   audio: true,
@@ -146,7 +161,37 @@ export const DEFAULT_VIEWER_PREFERENCES: RemoteViewerPreferences = {
   lockOnExit: false,
   idleTimeoutMinutes: REMOTE_DESKTOP_DEFAULT_IDLE_MINUTES,
   connectionRoute: 'auto',
+  localIme: false,
+  smartKeyMapping: true,
+  captureSystemShortcuts: true,
 };
+const DESKTOP_PLATFORMS = new Set(['darwin', 'win32', 'linux']);
+export function isCrossPlatformKeyMapping(
+  viewerPlatform: string | undefined,
+  hostPlatform: string | undefined,
+): boolean {
+  return (
+    typeof viewerPlatform === 'string' &&
+    typeof hostPlatform === 'string' &&
+    DESKTOP_PLATFORMS.has(viewerPlatform) &&
+    DESKTOP_PLATFORMS.has(hostPlatform) &&
+    (viewerPlatform === 'darwin') !== (hostPlatform === 'darwin')
+  );
+}
+export type RemoteViewerShortcutCaptureStatus = 'idle' | 'active' | 'permission' | 'unavailable';
+export type RemoteViewerSystemKeyEvent =
+  | {
+      kind: 'key';
+      code: string;
+      down: boolean;
+      ctrl: boolean;
+      alt: boolean;
+      shift: boolean;
+      meta: boolean;
+      repeat?: boolean;
+    }
+  | { kind: 'escape' }
+  | { kind: 'status'; status: RemoteViewerShortcutCaptureStatus };
 export interface RemoteViewerSafety {
   privacyActive: boolean;
   notice: string | null;
@@ -227,6 +272,8 @@ export interface RemoteDesktopViewerApi {
   onLocale(listener: (locale: string) => void): () => void;
   onCloseRequested(listener: (generation: number) => void): () => void;
   onHidden?(listener: (hidden: boolean) => void): () => void;
+  onSystemKey?(listener: (event: RemoteViewerSystemKeyEvent) => void): () => void;
+  openShortcutPermission?(): Promise<boolean>;
   inputFocus(generation: number, focused: boolean): Promise<void>;
   preferences?(
     generation: number,
@@ -246,4 +293,15 @@ export interface RemoteDesktopViewerApi {
     action: 'settings' | 'enable' | 'disable' | 'unlock' | 'biometric',
     enabled?: boolean,
   ): Promise<RemoteViewerCredentialState>;
+  openDisplay?(
+    generation: number,
+    displayId: string,
+    position?: { screenX: number; screenY: number },
+  ): Promise<void>;
+  mergeDisplay?(generation: number, displayId: string): Promise<void>;
+  mergeAllDisplays?(generation: number): Promise<void>;
+  dragDisplayHover?(
+    generation: number,
+    position: { screenX: number; screenY: number } | null,
+  ): Promise<boolean>;
 }

@@ -83,7 +83,7 @@ describe('Personalization & Memory UI / locale / help KB consistency', () => {
       <I18nextProvider i18n={i18n}>
         <ConfirmDialogProvider>
           <UserPromptSection />
-          <MemorySection />
+          <MemorySection openEntries={() => {}} />
         </ConfirmDialogProvider>
       </I18nextProvider>,
     );

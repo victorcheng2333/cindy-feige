@@ -203,7 +203,7 @@ describe('shared session event notifications', () => {
     );
   });
 
-  it('leaves the desktop toast of a remote device task to the main-process scope filter', () => {
+  it('keeps the execution host identity for a remote mobile alert without a local toast', () => {
     gates.feishu = true;
 
     sendSessionEventNotification('remote-1', 'Fix login', 'error', { remoteDevice: true, remoteDeviceId: 'host-b' });
@@ -265,7 +265,7 @@ describe('shared session event notifications', () => {
   it('keeps old-host remote completion calls unchanged', () => {
     applyRemoteSessionActivity('old-host', { sessionId: 'legacy', phase: 'completed', attention: true });
     sendSessionEventNotification('legacy', 'Task', 'done', { remoteDevice: true, remoteDeviceId: 'old-host' });
-    expect(showSessionEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'done', channels: { desktop: false, feishu: false, mobile: true } }));
+    expect(showSessionEvent).toHaveBeenCalledWith(expect.objectContaining({ kind: 'done', remoteDeviceId: 'old-host', channels: { desktop: false, feishu: false, mobile: true } }));
   });
 
   it('does not send external notifications while the user is already looking at Cindy', () => {

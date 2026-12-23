@@ -400,8 +400,8 @@ describe('ChatInput model source switching wiring', () => {
     expect(chatInputSource).toContain(
       'const unifiedModelPanelEnabled = !catalogDeviceId || !remoteProviders.unsupported || hasRemoteAgentRail;',
     );
-    expect(chatInputSource).toContain(
-      'const catalogDeviceId = modelCatalogKey(effectiveAgentDeviceId ?? deviceLinkDeviceId ?? undefined, catalogHostDeviceId);',
+    expect(chatInputSource).toMatch(
+      /const catalogDeviceId = modelCatalogKey\(\s*\(pluginEngineShareCatalogSkipped \? undefined : effectiveAgentDeviceId\) \?\? deviceLinkDeviceId \?\? undefined,\s*catalogHostDeviceId,\s*\);/,
     );
   });
 

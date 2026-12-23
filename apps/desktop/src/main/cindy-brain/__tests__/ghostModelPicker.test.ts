@@ -338,7 +338,7 @@ it('checks local and remote plugin-engine (acp) card and picker routes against o
   const sources = {
     localViews: async () => [],
     localAgents: () => [],
-    localPluginEngines: () => [localEngine],
+    localPluginEngines: vi.fn(async () => [localEngine]),
     locations: async () => ({ locations: [{ agentDeviceId: 'mac-mini' }] }),
     remoteViews: async () => [],
     remotePluginEngines: vi.fn(async () => [remoteEngine]),
@@ -349,6 +349,7 @@ it('checks local and remote plugin-engine (acp) card and picker routes against o
   expect(isPluginModelPickerRouteAvailable({ ...acpRoute, model: 'missing' }, [], [], [localEngine])).toBe(false);
   expect(isPluginModelPickerRouteAvailable(acpRoute, [], [], [{ ...localEngine, suspended: true }])).toBe(false);
   expect(await isGhostCardModelRouteAvailable(acpRoute, sources)).toBe(true);
+  expect(sources.localPluginEngines).toHaveBeenCalledWith(acpRoute.providerId);
   expect(await isGhostCardModelRouteAvailable({ ...acpRoute, model: 'gemini-remote', agentDeviceId: 'mac-mini' }, sources)).toBe(true);
   expect(await isGhostCardModelRouteAvailable({ ...acpRoute, model: 'gemini-4-neon', agentDeviceId: 'mac-mini' }, sources)).toBe(false);
   expect(await isGhostCardModelRouteAvailable({ ...acpRoute, model: 'gemini-remote', agentDeviceId: 'offline-mac' }, sources)).toBe(false);

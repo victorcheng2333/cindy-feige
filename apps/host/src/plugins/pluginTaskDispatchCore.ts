@@ -14,6 +14,8 @@ import { isSameSessionExecution, queuedInputBelongsTo, type SessionExecutionIden
 import type { PluginTaskRequest, PluginTaskRun, PluginTaskView } from '../../../desktop/src/shared/pluginTasks.js';
 import type { HostPluginTaskLifecycleHooks } from '../agent/coordinator-deps.js';
 import type { PluginTaskQueue } from '../agent/pluginTaskQueueCore.js';
+import type { InstalledGhost } from '../../../desktop/src/shared/ghost.js';
+import { pluginTaskDefaultsOf } from './pluginTaskDefaultRouteCore.js';
 
 const deliverAttachments = createPluginMessageAttachmentsDeliverer({
   blobStore: hostBlobStore,
@@ -109,6 +111,8 @@ export function createPluginTaskDispatch() {
     readSession(id: string): Promise<PluginTaskView | null>;
     readLiveSession: PluginTaskServiceDeps['readLiveSession'];
     modelRouteSources: RuntimePluginHostPorts['modelRouteSources'];
+    getGhost(id: string): InstalledGhost | null;
+    scheduleAutoTitle?(taskId: string, text: string, assertCurrent: () => void): void;
   }) {
     const { request, pluginId, client, queue } = input;
     if (request.lane !== undefined || (request.kind === 'send' && (request.relay !== undefined
@@ -116,9 +120,13 @@ export function createPluginTaskDispatch() {
     input.check();
     const read = () => readPluginTaskConfig(pluginId, { allowMigrate: false });
     const config = read();
+    const defaults = () => pluginTaskDefaultsOf(input.getGhost(pluginId), read());
+    const projected = defaults();
     const check = () => {
       input.check();
-      if (!isDeepStrictEqual(config, read())) throw new PluginTaskError('PERMISSION_DENIED', 'Task policy changed');
+      if (!isDeepStrictEqual(config, read()) || !isDeepStrictEqual(projected, defaults())) {
+        throw new PluginTaskError('PERMISSION_DENIED', 'Task policy changed');
+      }
     };
     const store = createPluginTaskStore(client);
     const service: PluginTaskService = createPluginTaskService({
@@ -140,8 +148,15 @@ export function createPluginTaskDispatch() {
         check();
         if (id !== pluginId) throw new PluginTaskError('PERMISSION_DENIED', 'Plugin changed');
       },
-      readPermissionMode: () => clampPluginTaskPermissionMode(config.permissionMode),
-      readModelPreference: () => config,
+      readPermissionMode: () => clampPluginTaskPermissionMode(defaults()?.permissionMode),
+      readModelPreference: () => defaults() ?? {},
+      ...(input.scheduleAutoTitle ? {
+        scheduleAutoTitle(id: string, taskId: string, text: string) {
+          check();
+          if (id !== pluginId) unavailable();
+          input.scheduleAutoTitle!(taskId, text, input.check);
+        },
+      } : {}),
       createSession: unavailable,
       readLiveSession: input.readLiveSession,
       async readSession(id) {

@@ -114,7 +114,7 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
       return;
     }
     const explicitBudget = normalizeContextWindowBudget(opts.contextWindowBudget);
-    const storedBudget = explicitBudget ?? await readStoredSessionContextWindowBudget(sessionId);
+    const storedBudget = explicitBudget ?? normalizeContextWindowBudget(await readStoredSessionContextWindowBudget(sessionId));
     if (typeof opts.model !== 'string' || opts.model.length === 0) {
       delete opts.contextWindowBudget;
       return;
@@ -128,11 +128,14 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
       delete opts.contextWindowBudget;
       return;
     }
+    if (contextWindowBudgetSettledElsewhere(opts)) {
+      opts.contextWindowBudget = requestedBudget;
+      return;
+    }
     const resolvedBudget = resolveConfiguredContextWindow(
       catalog, opts.agentKind, opts.providerId ?? null, opts.model, requestedBudget,
     );
     if (resolvedBudget !== null) opts.contextWindowBudget = resolvedBudget;
-    else if (settledElsewhere) opts.contextWindowBudget = requestedBudget;
     else delete opts.contextWindowBudget;
   }
 

@@ -10,6 +10,9 @@ import {
 } from './antigravity-accounts.js';
 import { isAgyAccountProviderId } from '@cindy/maker-shared';
 import { loadManagedClaudeModels, refreshManagedClaudeModels } from './claude-account-models.js';
+import { PI_GOOGLE_AI_ULTRA_PROVIDER } from '../../shared/piGoogleAiUltra.js';
+import { withPiGoogleAiUltra } from './pi-google-ai-ultra-catalog.js';
+import { piGoogleAiUltraAuthFile } from './pi-google-ai-ultra.desktop.js';
 import { listEvaluationModels } from '../cindy-evaluate/models.js';
 import { createXaiProviderTokenReader } from './xaiProviderToken.js';
 import { createCatalogCache } from './catalogCache.js';
@@ -841,7 +844,7 @@ export function getDesktopSelectableCatalog(): Catalog {
 }
 
 function getDesktopSelectableBaseCatalog(): Catalog {
-  return filterProviderCatalogForAccount(getActiveCatalog(), {
+  return filterProviderCatalogForAccount(withPiGoogleAiUltra(getActiveCatalog()), {
     canUseCindyGateway: getAppCapabilities().canUseCindyGateway,
   });
 }
@@ -1028,7 +1031,7 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
     getCatalog: getDesktopSelectableBaseCatalog,
     refreshPickerPools: (providers, options) => refreshProviderPools(providers.map(provider => provider.id), options),
     projectCatalog: (catalog, routingCatalog, include, includeLastConfirmed) => {
-      const projected = projectSubscriptionPoolCatalog(catalog, routingCatalog, include, includeLastConfirmed);
+      const projected = projectSubscriptionPoolCatalog(withPiGoogleAiUltra(catalog), routingCatalog, include, includeLastConfirmed);
       return routingCatalog ? projected : filterLegacyGptContextProfiles(projected);
     },
     connection: {
@@ -1069,7 +1072,8 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
       },
       xai: () => hasGrokOAuthLogin(),
     },
-    genericOAuthConnected: (providerId) => hasGenericOAuthLogin(storedCustomProviderId(providerId)),
+    genericOAuthConnected: (providerId) => providerId === PI_GOOGLE_AI_ULTRA_PROVIDER
+      ? !!piGoogleAiUltraAuthFile() : hasGenericOAuthLogin(storedCustomProviderId(providerId)),
     codexAccountConnected: (providerId, options) => resolveSubscriptionPoolProvider(providerId)
       ? hasConnectedSubscriptionPool(providerId, options) : codexAccountState(providerId).authenticated,
     subscriptionPoolConnected: hasConnectedSubscriptionPool,

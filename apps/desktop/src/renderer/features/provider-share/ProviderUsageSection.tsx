@@ -59,6 +59,7 @@ import { ProviderUsageSortHeader } from './ProviderUsageSortHeader';
 import { nextProviderUsageSort, sortProviderUsageItems, type ProviderUsageSort, type ProviderUsageSortKey } from './providerUsageSort';
 import {
   ShareMemberMenu,
+  ShareOwnerMenu,
   ShareMemberReshares,
   ShareMemberStatus,
   type ProviderShareMemberActions,
@@ -96,6 +97,7 @@ export function ProviderUsageSection({
   legacyOwn,
   members,
   memberActions,
+  ownerActions,
   selfDeviceName,
   ownerDeviceId,
   groupConfig,
@@ -108,6 +110,7 @@ export function ProviderUsageSection({
   legacyOwn: ProviderOwnUsageView | null;
   members: readonly ProviderShareMemberView[];
   memberActions?: ProviderShareMemberActions;
+  ownerActions?: { disabled?: boolean; onOpen: (trigger: HTMLButtonElement | null) => void };
   selfDeviceName: string | null;
   ownerDeviceId?: string;
   groupConfig?: ProviderGroupConfig | null;
@@ -467,6 +470,7 @@ export function ProviderUsageSection({
               selected={party}
               onToggle={toggleParty}
               memberActions={memberActions}
+              ownerActions={ownerActions}
               time={time}
               sort={tableSort}
               onSort={sortTable}
@@ -627,6 +631,7 @@ function PartyTable({
   selected,
   onToggle,
   memberActions,
+  ownerActions,
   time,
   sort,
   onSort,
@@ -641,6 +646,7 @@ function PartyTable({
   selected: string;
   onToggle: (key: string) => void;
   memberActions?: ProviderShareMemberActions;
+  ownerActions?: { disabled?: boolean; onOpen: (trigger: HTMLButtonElement | null) => void };
   time: ShareTimeFormat;
   sort: ProviderUsageSort | null;
   onSort: (key: ProviderUsageSortKey) => void;
@@ -665,7 +671,7 @@ function PartyTable({
   const grand = summarizeUsageRows(allRows);
   const grandToday = items.reduce((sum, item) => sum + item.today, 0);
   const grandComputers = usedComputerCount(allRows);
-  const actionColumn = parties.some((party) => party.member);
+  const actionColumn = parties.some((party) => party.member) || Boolean(ownerActions && parties.some((party) => party.key === SELF_PARTY));
   const columns = 6 + (showToday ? 1 : 0) + (showComputers ? 1 : 0) + (actionColumn ? 1 : 0);
   return (
     <>
@@ -802,6 +808,9 @@ function PartyTable({
                             onModelAccess={memberActions.onModelAccess ? (trigger) => memberActions.onModelAccess!(member, trigger) : undefined}
                             onTokenLimit={memberActions.onTokenLimit ? (trigger) => memberActions.onTokenLimit!(member, trigger) : undefined}
                           />
+                        )}
+                        {!member && party.key === SELF_PARTY && ownerActions && (
+                          <ShareOwnerMenu disabled={ownerActions.disabled} onOpen={ownerActions.onOpen} />
                         )}
                       </td>
                     )}

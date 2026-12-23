@@ -17,6 +17,7 @@ export function taskInboxListedFilter(): SQL | undefined {
       eq(sessions.source, 'bot'),
     ),
     or(isNull(sessions.orcaRole), ne(sessions.orcaRole, 'worker')),
+    isNull(sessions.orcaRemoteLead),
     sql.raw(remoteVisibleSessionSql('sessions')),
   );
 }

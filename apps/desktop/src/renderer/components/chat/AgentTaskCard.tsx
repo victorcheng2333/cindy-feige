@@ -332,6 +332,9 @@ export const AgentTaskCard = memo(function AgentTaskCard({
       : resultIsHiddenLaunchReceipt
         ? detailText(update?.summary)
         : detailText(result, update?.summary);
+  const showEmptyCodexDetails = isSubagent && provider === 'codex'
+    && !description && !summary && !update?.recentActivities?.length
+    && !update?.lastToolName && !update?.outputFile;
   const piResultNeedsCollapse = Boolean(
     (isPiDurableSubagent || isAgySubagent)
       && summary
@@ -652,6 +655,7 @@ export const AgentTaskCard = memo(function AgentTaskCard({
                   expanded={expanded}
                 />
               )}
+              {showEmptyCodexDetails && <p>{t('chat.agentTask.noDetailsAvailable')}</p>}
               {description && <p className="mb-1">{description}</p>}
               {summary && (
                 <>

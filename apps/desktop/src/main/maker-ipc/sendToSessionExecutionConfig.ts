@@ -486,7 +486,7 @@ export async function resolveSendToSessionCreateRoute(
     isSelfDeviceId: (deviceId: string) => boolean;
     readLocalRouting: (agentKind: AgentKind) => Promise<SendToSessionRoutingSnapshot>;
     readDeviceRouting: (deviceId: string, agentKind: AgentKind) => Promise<SendToSessionRoutingSnapshot>;
-    readLocalPluginEngines?: () => readonly PluginEngineView[];
+    readLocalPluginEngines?: (providerId?: string | null) => readonly PluginEngineView[] | Promise<readonly PluginEngineView[]>;
     readDevicePluginEngines?: (deviceId: string) => Promise<readonly PluginEngineView[]>;
   },
 ): Promise<SendToSessionCreateRouteResult> {
@@ -552,7 +552,7 @@ export async function resolveSendToSessionCreateRoute(
           message: 'plugin engines are unavailable in this host',
         };
       }
-      engines = deps.readLocalPluginEngines();
+      engines = await deps.readLocalPluginEngines((overrides.providerId ?? params.source.providerId)?.trim());
     } else {
       if (!deps.readDevicePluginEngines) {
         return {

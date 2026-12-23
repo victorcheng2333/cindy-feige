@@ -508,6 +508,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
           interactionDelivery?.release();
         };
         let teammateBotId: string | undefined;
+        let teammateLinkToCanonical: boolean | undefined;
         let postDrainPreviewReady = false;
         let detail: string | undefined = remoteDeviceId && kind === 'done'
           ? deps.remoteSessionSummary?.(remoteDeviceId, sessionId)
@@ -525,7 +526,14 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
           };
           const routeRead = kind !== 'done'
             ? readSessionNotificationPreview(sessionId, false, true).then(
-              async (identity) => { if (!finished) { teammateBotId = identity.teammateBotId; preview = identity; await readAvatar(identity); } },
+              async (identity) => {
+                if (!finished) {
+                  teammateBotId = identity.teammateBotId;
+                  teammateLinkToCanonical = identity.linkToTeammate;
+                  preview = identity;
+                  await readAvatar(identity);
+                }
+              },
               () => undefined)
             : undefined;
           try {
@@ -533,9 +541,15 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
               Promise.all([(async () => {
                 if (kind !== 'done') return;
                 if (kind === 'done') {
-                  const identity = await readSessionNotificationPreview(sessionId, false);
-                  preview = { teammateName: identity.teammateName };
+                  const identity = await readSessionNotificationPreview(sessionId, false, true);
+                  preview = {
+                    teammateName: identity.teammateName,
+                    ...(identity.teammateAvatar ? { teammateAvatar: identity.teammateAvatar } : {}),
+                    ...(identity.linkToTeammate === false ? { linkToTeammate: false } : {}),
+                  };
                   teammateBotId = identity.teammateBotId;
+                  teammateLinkToCanonical = identity.linkToTeammate;
+                  if (identity.teammateAvatar) await readAvatar(identity);
                 }
                 if (finished || !isDataOwnerBroadcastScopeCurrent(ownerScope)) return;
                 await drainPersistQueue();
@@ -598,6 +612,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
           ? notificationPreview(detail ?? '', 240, getNotificationImageLabel()) || fallbackBody
           : undefined;
         const mobileTeammateBotId = preview?.teammateBotId ?? teammateBotId;
+        const mobileLinkToTeammate = preview?.linkToTeammate ?? teammateLinkToCanonical;
         const inflightPartner = pendingAlert
           ? inflightCrossWindowPartner(desktopKey, pendingAlert)
           : undefined;
@@ -664,6 +679,7 @@ export function initNotificationService(deps: NotificationServiceDeps): void {
               ...(kind === 'done' ? { reply: true } : {}),
               ...(mobileTeammateBotId ? { teammateBotId: mobileTeammateBotId } : {}),
               ...(preview?.teammateAvatar ? { teammateAvatar: preview.teammateAvatar } : {}),
+              ...(mobileLinkToTeammate === false ? { linkToTeammate: false } : {}),
               ...(markAttention ? {} : { muteExempt: true }),
             });
             if (kind === 'done' && accepted) {

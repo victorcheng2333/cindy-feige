@@ -1,10 +1,11 @@
-import { useState, type ComponentProps } from 'react';
+import { useMemo, useState, type ComponentProps } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tip } from '@/components/ui/tooltip';
 import { useAntigravityAutoCompactPct } from '@/hooks/useAntigravityAutoCompactPct';
 import { useCodexContextWindow } from '@/hooks/useCodexContextWindow';
 import { getModelsForVendor } from '@/lib/modelDefinitions';
 import { antigravityAutoCompactTokens, resolveDisplayContextWindow } from '@/lib/contextWindow';
+import { resolveRouteContextWindowBounds } from '../../../shared/sessionContextWindow';
 import { ContextWindowBudgetChip } from './ContextWindowBudgetChip';
 import type { SessionCacheStats } from './sessionCacheMetrics';
 import { ContextBreakdownSection } from './ContextBreakdownSection';
@@ -49,6 +50,7 @@ export function ContextCapacityRing({
   verifiedContextWindow,
   deviceId,
   hideLocalPricing,
+  agentDeviceId,
   remoteHostId,
   onCompact,
   providers,
@@ -67,6 +69,7 @@ export function ContextCapacityRing({
   verifiedContextWindow?: number | null;
   deviceId?: string;
   hideLocalPricing?: boolean;
+  agentDeviceId?: string;
   remoteHostId?: string | null;
   onCompact?: () => void;
   providers?: ComponentProps<typeof ContextWindowBudgetChip>['providers'];
@@ -82,21 +85,27 @@ export function ContextCapacityRing({
     sessionId,
     deviceId,
     reportedWindow: sdkContextWindow,
-    refreshKey: `${isRunning}:${contextInspection}`,
+    refreshKey: `${agentDeviceId ?? ''}:${isRunning}:${contextInspection}`,
   });
   const agyAutoCompactPct = useAntigravityAutoCompactPct(
     visible && !reportedOnly && vendorKey === 'antigravity' && !remoteHostId,
     `${isRunning}:${contextInspection}`,
     { deviceId, modelId: model },
   );
+  const executionModelWindow = useMemo(() => {
+    if (!agentDeviceId || !providers || reportedOnly || vendorKey === 'codex') return undefined;
+    return resolveRouteContextWindowBounds(
+      providers, vendorKey === 'cc' ? 'claude-code' : vendorKey, providerId, model, 'remote',
+    )?.defaultWindow;
+  }, [agentDeviceId, providers, reportedOnly, vendorKey, providerId, model]);
   const contextWindow = reportedOnly ? sdkContextWindow : resolveDisplayContextWindow({
     sdkContextWindow,
-    verifiedContextWindow,
+    verifiedContextWindow: agentDeviceId ? undefined : verifiedContextWindow,
     runtimeWindowAuthoritative: vendorKey === 'codex',
     allowDefaultWindow: vendorKey !== 'antigravity',
     nativeContextWindow: codexContext?.contextWindow,
     nativeContextPending: codexContext?.pendingApply,
-    modelContextWindow: getModelContextWindow(model, vendorKey, deviceId),
+    modelContextWindow: agentDeviceId ? executionModelWindow : getModelContextWindow(model, vendorKey, deviceId),
   });
   const hasUsage = contextWindow > 0 && Number.isFinite(contextTokens)
     && (contextTokens > 0 || (reportedOnly && contextTokens === 0));
@@ -341,6 +350,7 @@ export function ContextCapacityRing({
         providers={providers}
         deviceId={deviceId}
         hideLocalPricing={hideLocalPricing}
+        agentDeviceId={agentDeviceId}
         disabled={disabled}
         details={details}
         onInspect={() => setContextInspection((n) => n + 1)}

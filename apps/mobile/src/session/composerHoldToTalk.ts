@@ -80,7 +80,7 @@ export function resolveHoldToTalkAction(outcome: HoldToTalkOutcome): HoldToTalkA
     case 'edit':
     case 'interrupted': {
       const text = outcome.text.trim();
-      if (!text) return outcome.kind === 'interrupted' ? { type: 'none' } : { type: 'notice', notice: 'notHeard' };
+      if (!text) return { type: 'none' };
       if (outcome.kind === 'send') return { type: 'send', text };
       if (outcome.kind === 'edit') return { type: 'edit', text };
       return { type: 'restore', text };
@@ -94,6 +94,7 @@ export function resolveHoldToTalkAction(outcome: HoldToTalkOutcome): HoldToTalkA
       if (outcome.reason === 'unsupported') return { type: 'notice', notice: 'unsupported' };
       if (outcome.reason === 'rateLimited') return { type: 'notice', notice: 'rateLimited' };
       return { type: 'notice', notice: 'failed' };
+    case 'empty':
     case 'cancelled':
       return { type: 'none' };
   }

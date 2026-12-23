@@ -183,6 +183,7 @@ import { readModelGroupSessionBinding } from '../model-groups/sessionBindings.js
 import { verifiedPluginGroupMember } from '../provider-group/pluginGroupSessionEligibility.js';
 import { isPluginGroupProviderId } from '../../shared/pluginGroupIdentity.js';
 import { createSubscriptionFastPolicy } from './subscription-fast-policy.js';
+import { isSharedGuestTurnActive } from './sharedGuestTurnRegistry.js';
 import { getProviderGroupGuestSwitch } from '../provider-group/guestSwitch.js';
 import { tapWindowBroadcast } from '../device-link/broadcast-tap.js';
 import { onHarnessPreferencesChanged, selectableHarnesses, setRegisteredHarnessSource } from './harness-preferences-store.js';
@@ -338,7 +339,7 @@ import { isSharedChannelSession, noteSessionStartAccountIndex } from '../im/shar
 import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js';
 import { withholdAccountMemoryIndexInSharedConversation } from './shared-conversation-memory.js';
 import {
-  getCodexBudgetRequestId,
+  getCodexBudgetResponse,
   hasCodexUpstreamServerError,
   getRejectedCodexDownshiftModel,
   getObservedCodexUpstreamCapacity,
@@ -369,11 +370,13 @@ import {
 } from './codex-proxy-host.desktop.js';
 import { createDesktopMcpProviders } from '../mcp-integrations/mcp-providers.js';
 import { clearHostToolProviders } from '../mcp-integrations/hostToolCaller.js';
-import { appendPluginMarketDiscoveryPolicy, getGhostRosterPrompt } from '../mcp-integrations/ghost.desktop.js';
+import { appendPluginMarketDiscoveryPolicy, getGhostRosterSnapshot } from '../mcp-integrations/ghost.desktop.js';
 
-const getEngineGhostRosterPrompt = (ctx: { workingDir?: string }): string => (
-  ctx.workingDir?.trim() ? appendPluginMarketDiscoveryPolicy(getGhostRosterPrompt(ctx)) : ''
-);
+const getEngineGhostRosterSnapshot = (ctx: { workingDir?: string }): { prompt: string; visibleCount: number | null } => {
+  const snapshot = getGhostRosterSnapshot(ctx);
+  return ctx.workingDir?.trim() ? { ...snapshot, prompt: appendPluginMarketDiscoveryPolicy(snapshot.prompt) } : snapshot;
+};
+const getEngineGhostRosterPrompt = (ctx: { workingDir?: string }): string => getEngineGhostRosterSnapshot(ctx).prompt;
 import { STARTUP_GHOST_TOOLS_OWNER_KEY } from '../cindy-brain/startupGhostTool.js';
 import { getSessionRowSnapshotStrict } from '../localDb/sessionDispatchSnapshot.js';
 import { isManagedDialogueWorkspace } from '../localDb/dialogueWorkspace.js';
@@ -922,7 +925,9 @@ function createDesktopBotCapabilityService() {
       agentKind: companionToolAgentKind(input.agentKind),
     }),
     markOfficialSkills: markCindyOfficialSkills,
-    isOwnerInput: isActiveInputOwnerAuthored,
+    isOwnerInput: (sessionId: string) =>
+      !isSharedGuestTurnActive(sessionId)
+      && (isActiveInputOwnerAuthored(sessionId) || isActiveInputAccountScoped(sessionId)),
     confirmGroupAccess: (sessionId, input) => confirmTaskAction(sessionId, 'configure_teammate_imessage_group', input),
     iMessageGroup: async (...args) => {
       if (!_iMessageGroup) throw new Error('HOST_NOT_READY');
@@ -1169,7 +1174,9 @@ export function getMaker(): Maker {
           turnRunning: session.isTurnRunning(),
           turnOrigin: session.getCurrentTurnOrigin(),
           route: getActiveInteractionRoute(session),
-          ownerAuthoredInput: () => isActiveInputOwnerAuthored(sessionId),
+          ownerAuthoredInput: () =>
+            !isSharedGuestTurnActive(sessionId)
+            && (isActiveInputOwnerAuthored(sessionId) || isActiveInputAccountScoped(sessionId)),
         }) ? 'owner' : 'not-owner';
       },
       countOtherRunningTasks: (callerSessionId) => (_maker?.listActiveSessions() ?? [])
@@ -1832,7 +1839,7 @@ export function getMaker(): Maker {
         }),
       getCodexSubagentIdentity: ({ childThreadId }) =>
         getObservedCodexSubagentIdentity(childThreadId),
-      getCodexBudgetRequestId,
+      getCodexBudgetResponse,
       hasCodexUpstreamServerError,
       getRejectedCodexDownshiftModel,
       getObservedCodexUpstreamCapacity,
@@ -2051,6 +2058,7 @@ export function getMaker(): Maker {
         await settleLocalPiPackageRuntimeSnapshot(maker, snapshot, callerSessionId, publishOutcome, createRetirementFailureEvent);
       },
       getGhostRosterPrompt: getEngineGhostRosterPrompt,
+      getGhostRosterSnapshot: getEngineGhostRosterSnapshot,
       probeRemotePiProviderEndpoint: async (remoteHostId, baseUrl) => {
         const host = getRemoteSshPool().get(remoteHostId);
         if (!host || host.getStatus() !== 'ready') return false;

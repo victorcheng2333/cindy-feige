@@ -38,6 +38,6 @@ export function useComposerPillOpen(enabled: boolean, focus: () => void) {
     finishOpening,
     onCollapsedPress: active ? onCollapsedPress : undefined,
     openForEdit: enabled ? open : undefined,
-    expandToken: active ? String(openCount) : undefined,
+    expandToken: enabled ? String(openCount) : undefined,
   };
 }

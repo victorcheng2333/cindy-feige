@@ -1,3 +1,5 @@
+import { modelCatalogKey } from '../../shared/controlledModelCatalog';
+
 export const DEFAULT_CONTEXT_WINDOW = 200_000;
 
 export const ANTIGRAVITY_NATIVE_COMPACT_TOKENS = 512_000;
@@ -11,6 +13,25 @@ export function antigravityAutoCompactTokens(
     return Math.min(contextWindow, Math.max(1, Math.round((contextWindow * autoCompactPct) / 100)));
   }
   return Math.min(ANTIGRAVITY_NATIVE_COMPACT_TOKENS, contextWindow);
+}
+
+export function resolveContextWindowCatalogRoute(input: {
+  taskDeviceId?: string;
+  agentDeviceId?: string | null;
+  remoteHostId?: string | null;
+  controlledAgentLocation: boolean;
+  catalogHostDeviceId?: string;
+}) {
+  const executor = input.agentDeviceId;
+  if (input.remoteHostId || !executor || executor === input.taskDeviceId) {
+    return { agentDeviceId: undefined, catalogDeviceId: input.taskDeviceId };
+  }
+  return {
+    agentDeviceId: executor,
+    catalogDeviceId: input.taskDeviceId && !input.controlledAgentLocation
+      ? null
+      : modelCatalogKey(executor, input.catalogHostDeviceId),
+  };
 }
 
 interface ResolveDisplayContextWindowOptions {

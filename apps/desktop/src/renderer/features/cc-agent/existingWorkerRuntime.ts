@@ -10,7 +10,7 @@ import { resolveModelGroup } from '@/features/model-groups/modelGroupsClient';
 import { extractIpcError, extractRemoteOptionalReadMiss } from '@/utils/ipcError';
 import { isMakerEngineKind } from '../../../shared/agentKindConversion';
 import {
-  isModelGroupTaskEffort, modelGroupSelectionForOwner,
+  findModelGroupRoute, isModelGroupTaskEffort, modelGroupSelectionForOwner, type ModelGroupsConfig,
   type ModelGroupBindSessionResult, type ModelGroupDeferredChoice, type ModelGroupSelection, type ModelGroupSessionBindingView,
 } from '../../../shared/modelGroups';
 import { isActiveWorkerStatus } from '../../../shared/orca-worker-status';
@@ -43,6 +43,7 @@ export type WorkerRuntimeRead = {
   binding: ModelGroupSessionBindingView | null;
   groupSupport: 'available' | 'unsupported' | 'loadFailed';
   intentKnown: boolean;
+  intentFailed: boolean;
 };
 
 export class WorkerRuntimeUnavailable extends Error {
@@ -160,15 +161,15 @@ export async function readWorkerRuntime(target: WorkerRuntimeTarget, team: Worke
     ? binding.taskEffortLevel : null;
   const future = session.runtimePending?.profile;
   const switchIntent = intent.status === 'fulfilled' ? intent.value : null;
-  const pending = future ? {
-    ...effective, ...future, agentKind: workerRuntimeAgentKind(future.agentKind),
-    agentDeviceId: future.agentDeviceId === undefined ? effective.agentDeviceId : future.agentDeviceId,
-  }
-    : switchIntent ? {
-        ...effective, agentKind: workerRuntimeAgentKind(switchIntent.targetAgentKind), model: switchIntent.model, providerId: switchIntent.providerId,
-        agentDeviceId: 'agentDeviceId' in switchIntent ? (switchIntent.agentDeviceId as string | null) ?? null : effective.agentDeviceId,
-        effort: switchIntent.effort ?? effective.effort, fastMode: switchIntent.fastMode ?? effective.fastMode,
-      } : binding?.pendingSwitch ? effective : null;
+  const intentFailed = !!switchIntent && 'preparation' in switchIntent && switchIntent.preparation === 'failed';
+  const pending = switchIntent && (!future || !intentFailed) ? {
+    ...effective, agentKind: workerRuntimeAgentKind(switchIntent.targetAgentKind), model: switchIntent.model, providerId: switchIntent.providerId,
+    agentDeviceId: 'agentDeviceId' in switchIntent ? (switchIntent.agentDeviceId as string | null) ?? null : effective.agentDeviceId,
+    effort: switchIntent.effort ?? (future ? null : effective.effort),
+    fastMode: switchIntent.fastMode ?? (future ? false : effective.fastMode),
+  } : future ? {
+    ...effective, ...future, agentKind: workerRuntimeAgentKind(future.agentKind), agentDeviceId: future.agentDeviceId === undefined ? effective.agentDeviceId : future.agentDeviceId,
+  } : binding?.pendingSwitch ? effective : null;
   return {
     session, effective,
     pending: pending && binding?.pendingSwitch ? {
@@ -179,6 +180,7 @@ export async function readWorkerRuntime(target: WorkerRuntimeTarget, team: Worke
       fastMode: binding.deferredFastMode ?? pending.fastMode,
     } : pending,
     binding,
+    intentFailed,
     groupSupport: group.status === 'fulfilled' ? 'available' : extractRemoteOptionalReadMiss(group.reason, 'model-groups:get-session-binding') !== null ? 'unsupported' : 'loadFailed',
     intentKnown: intent.status === 'fulfilled' || extractRemoteOptionalReadMiss(intent.reason, 'maker:get-session-agent-switch-intent') !== null,
   };
@@ -215,6 +217,16 @@ export function workerRuntimeFeatures(
 
 export function sameWorkerModelGroup(a: ModelGroupSelection | null, b: ModelGroupSelection | null): boolean {
   return a?.type === b?.type && a?.id === b?.id && (a?.deviceId ?? null) === (b?.deviceId ?? null);
+}
+
+export function pendingWorkerSourceRoute(read: WorkerRuntimeRead | undefined, groups: ModelGroupsConfig | null | undefined) {
+  const binding = read?.binding;
+  if (!read?.pending?.group || !binding?.pendingSwitch || !binding.isSourceRoute
+    || !sameWorkerModelGroup(read.pending.group, binding.selection)) return undefined;
+  const route = groups && findModelGroupRoute(groups, binding.selection);
+  const model = route?.candidates.some(candidate => !candidate.off && candidate.agentKind !== 'acp')
+    ? route.parent?.model : undefined;
+  return { binding, model };
 }
 
 export function sameWorkerModelLocation(a: WorkerRuntimeSelection, b: WorkerRuntimeSelection): boolean {
@@ -261,6 +273,8 @@ export function pickWorkerMergedRoute(
 export function confirmWorkerRuntimeWrite(
   read: WorkerRuntimeRead, write: WorkerRuntimeWrite,
 ): WorkerRuntimeDecision {
+  if (!read.intentKnown) throw new WorkerRuntimeUnavailable('loadFailed');
+  if (read.intentFailed) throw new Error('[CONFLICT]');
   const selection = write.selection;
   const matches = (candidate: WorkerRuntimeSelection) =>
     sameWorkerRuntime({
