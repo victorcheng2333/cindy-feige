@@ -4,7 +4,8 @@
 // after Send, never on tab selection or panel open.
 (async()=>{
   const $=id=>document.getElementById(id),U=globalThis.CindyUI;
-  globalThis.CindyComposerInput.create($('question'),{onRemove:(id,how)=>removeQuote(id,how),onRestore:chip=>restoreQuote(chip)});
+  globalThis.CindyComposerInput.create($('question'),{onRemove:(id,how)=>removeQuote(id,how),onRestore:chip=>restoreQuote(chip),
+    onTitled:()=>{paintCount();scheduleDraft();},steady:()=>!!delayedSend});
   $('question').disabled=true;
   // Lucide outlines, the icon set of the Cindy app.
   const paths={
@@ -915,7 +916,7 @@
     if(chat.queue.length){setStatus(copy.editQueuedFirst,true);return;}
     const item=chat.messages.findLast(m=>m.role==='user'),available=chat.editAvailability;
     if(!item||!available||chat.approval){setStatus(copy.editChanged,true);return;}
-    const form=el('form','composer turn-edit'),box=globalThis.CindyComposerInput.create(el('div'),{onRemove:id=>{retained.quotes=retained.quotes.filter(i=>'q'+i!==id);hideTip();},onRestore:chip=>{retained.quotes=[...retained.quotes,Number(chip.dataset.quoteId.slice(1))].sort((a,b)=>a-b);}}),context=el('div','context');
+    const form=el('form','composer turn-edit'),box=globalThis.CindyComposerInput.create(el('div'),{onRemove:id=>{retained.quotes=retained.quotes.filter(i=>'q'+i!==id);hideTip();},onRestore:chip=>{retained.quotes=[...retained.quotes,Number(chip.dataset.quoteId.slice(1))].sort((a,b)=>a-b);},onTitled:()=>size()}),context=el('div','context');
     form.dataset.chatCopyExclude='';
     box.value=retry?.question??item.text;box.maxLength=$('question').maxLength;box.setAttribute('aria-label',copy.edit);
     const retained={quotes:[],images:[],tabs:[]};

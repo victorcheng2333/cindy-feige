@@ -114,8 +114,9 @@
         const answer=next?.role==='assistant'?next.text||'':'';
         const plain=answer.includes('cindy-ui')?globalThis.CindyRichAnswer.text(answer):answer;
         const linked=globalThis.CindyChatView.answeredQuestion(message,chat.messages[index-1]);
-        const question=linked?clean(linked.question+' · '+linked.answer):clean(message.text);
-        const preview=linked?question:globalThis.CindyQuotes.promptPreviewLine(message.text,true)||question;
+        const said=globalThis.CindySessionLink?.plain(message.text||'')??message.text;
+        const question=linked?clean(linked.question+' · '+linked.answer):clean(said);
+        const preview=linked?question:globalThis.CindyQuotes.promptPreviewLine(said,true)||question;
         if(row.getBoundingClientRect().top<=top+40)anchor=entries.length;
         entries.push({index:entries.length,row,question,preview,answer:readable(plain)});
       }

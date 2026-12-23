@@ -1,13 +1,30 @@
-// The side panel's question box: plain text with quotes sitting inside it, as in the app. It answers to
-// the parts of a textarea the panel uses (value, selectionStart, setSelectionRange, placeholder…);
-// value is the words alone, and quotes says where in them each quote sits.
+// The side panel's question box: plain text with quotes and links to Cindy tasks sitting inside it, as in
+// the app. It answers to the parts of a textarea the panel uses (value, selectionStart, setSelectionRange,
+// placeholder…); value is the words alone, a task link among them written out, and quotes says where in
+// them each quote sits.
 (()=>{
   // After each quote there is always a spot for the caret, which value leaves out.
   const GAP='\u200b';
   const words=text=>text.replaceAll(GAP,'');
   const isChip=node=>node?.nodeType===1&&node.dataset.quoteId!==undefined;
+  const isLink=node=>node?.nodeType===1&&node.dataset.words!==undefined;
+  const escape=text=>text.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const linksIn=text=>globalThis.CindySessionLink?.find(text)||[];
+  // The text as the box holds it, its task links as pills with a caret spot after each.
+  function pieces(text,links=linksIn(text)){
+    const out=[];let from=0,gap='';
+    for(const link of links){
+      out.push({text:gap+text.slice(from,link.start)},{pill:globalThis.CindySessionLink.draft({...link,words:text.slice(link.start,link.end)})});
+      from=link.end;gap=GAP;
+    }
+    return [...out,{text:gap+text.slice(from)}].filter(p=>p.pill||p.text);
+  }
+  function nodeOf({text,pill}){
+    if(!pill)return document.createTextNode(text);
+    const holder=document.createElement('template');holder.innerHTML=pill;return document.importNode(holder.content,true).firstChild;
+  }
 
-  function create(box,{onRemove=()=>{},onRestore=()=>{}}={}){
+  function create(box,{onRemove=()=>{},onRestore=()=>{},onTitled=()=>{},steady=()=>false}={}){
     let saved=null,pressed=false,disabled=false,readOnly=false,maxLength=4000,known=new Set();
     const editable=()=>{box.contentEditable=disabled||readOnly?'false':'plaintext-only';box.setAttribute('aria-disabled',String(disabled));box.tabIndex=disabled?-1:0;};
     box.setAttribute('role','textbox');box.setAttribute('aria-multiline','true');box.classList.add('composer-input');editable();
@@ -16,6 +33,7 @@
       const list=[];
       const visit=parent=>{for(const node of parent.childNodes){
         if(isChip(node))list.push({chip:node,text:''});
+        else if(isLink(node))list.push({chip:node,link:true,text:node.dataset.words});
         else if(node.nodeType===3)list.push({node,text:words(node.data)});
         else if(node.nodeName==='BR')list.push({node,text:'\n'});
         else visit(node);
@@ -27,7 +45,9 @@
     // A line break that ends the box only opens the empty line after it once another follows.
     const textOf=list=>list.map(p=>p.text).join('').replace(/\n$/,'');
     const value=()=>textOf(parts());
-    const chips=()=>parts().filter(p=>p.chip).map(p=>p.chip);
+    const quoted=list=>list.filter(p=>p.chip&&!p.link);
+    const chips=()=>quoted(parts()).map(p=>p.chip);
+    const placeOf=node=>[...node.parentNode.childNodes].indexOf(node);
     const holds=range=>!!range&&box.contains(range.startContainer)&&box.contains(range.endContainer);
     const selected=()=>{const s=getSelection();return s.rangeCount&&holds(s.getRangeAt(0))?s.getRangeAt(0):null;};
     const caret=()=>selected()||(holds(saved)?saved:null);
@@ -36,16 +56,18 @@
       const point=document.createRange();point.setStart(node,offset);let at=0;
       for(const part of parts()){
         if(part.node===node&&node.nodeType===3)return at+words(node.data.slice(0,offset)).length;
-        if(point.comparePoint((part.chip||part.node).parentNode,[...(part.chip||part.node).parentNode.childNodes].indexOf(part.chip||part.node))>=0)return at;
+        const own=part.chip||part.node;
+        if(point.comparePoint(own.parentNode,placeOf(own))>=0)return at;
         at+=part.text.length;
       }
       return at;
     }
-    // The caret spot for an offset in the words, after any quote that sits there.
+    // The caret spot for an offset in the words, after any quote that sits there; never inside a link.
     function spot(offset){
       let found=null;
       for(const part of parts()){
         if(part.at>offset)break;
+        if(part.link&&offset>part.at)found=[part.chip.parentNode,placeOf(part.chip)+1];
         if(part.node?.nodeType!==3||offset>part.at+part.text.length)continue;
         let index=0,left=offset-part.at;const data=part.node.data;
         while(index<data.length&&(left>0||data[index]===GAP)){if(data[index]!==GAP)left--;index++;}
@@ -65,7 +87,7 @@
     const tail=text=>text.endsWith('\n')?text+'\n':text;
     function setValue(text){
       const kept=chips();
-      box.replaceChildren(...kept.flatMap(c=>[c,document.createTextNode(GAP)]),...(text?[document.createTextNode(tail(text))]:[]));
+      box.replaceChildren(...kept.flatMap(c=>[c,document.createTextNode(GAP)]),...pieces(tail(text)).map(nodeOf));
       choose(rangeAt(spot(text.length)));refresh();
     }
     function insertQuote(chip,at){
@@ -93,7 +115,20 @@
         node=back?node.previousSibling:node.nextSibling;
       }else node=node.childNodes[back?offset-1:offset];
       while(node?.nodeType===3&&!words(node.data))node=back?node.previousSibling:node.nextSibling;
-      return isChip(node)?node:null;
+      return isChip(node)||isLink(node)?node:null;
+    }
+    // Through the browser's own editing, so undo brings the link back and takes a pasted one out.
+    function removeLink(link){
+      const next=link.nextSibling;
+      choose(rangeAt([link.parentNode,placeOf(link)],next?.nodeType===3&&next.data.startsWith(GAP)?[next,1]:[link.parentNode,placeOf(link)+1]));
+      document.execCommand('delete');
+    }
+    function insertLinks(text,links){
+      const range=selected(),end=(range?offsetOf(range.startContainer,range.startOffset):0)+text.length;
+      box.contentEditable='true';
+      try{document.execCommand('insertHTML',false,pieces(text,links).map(p=>p.pill||escape(p.text)).join(''));}finally{editable();}
+      // The browser may leave the caret before a pill that cannot be selected.
+      choose(rangeAt(spot(end)));
     }
 
     document.addEventListener('selectionchange',()=>{const range=selected();if(range)saved=range.cloneRange();});
@@ -107,18 +142,34 @@
       if(!back&&event.key!=='Delete'&&event.key!=='ArrowRight')return;
       const chip=beside(back);if(!chip)return;
       event.preventDefault();event.stopImmediatePropagation();
-      if(event.key==='Backspace'||event.key==='Delete')onRemove(chip.dataset.quoteId);
-      else choose(back?rangeAt([box,[...box.childNodes].indexOf(chip)]):rangeAt(chip.nextSibling?.nodeType===3?[chip.nextSibling,1]:[box,[...box.childNodes].indexOf(chip)+1]));
+      if(event.key==='Backspace'||event.key==='Delete'){if(isLink(chip))removeLink(chip);else onRemove(chip.dataset.quoteId);}
+      else choose(back?rangeAt([chip.parentNode,placeOf(chip)]):rangeAt(chip.nextSibling?.nodeType===3?[chip.nextSibling,1]:[chip.parentNode,placeOf(chip)+1]));
+    });
+    // Puts in as much of the text as there is room for, unless the browser can do it all by itself.
+    function take(event,text,links=[]){
+      const range=selected(),taken=range?offsetOf(range.endContainer,range.endOffset)-offsetOf(range.startContainer,range.startOffset):0;
+      const room=Math.max(0,maxLength-value().length+taken);
+      if(!links.length&&text.length<=room)return;
+      event.preventDefault();
+      // A link that does not fit whole would name another task.
+      const cut=links.find(link=>link.start<room&&link.end>room)?.start??room;
+      const part=text.slice(0,cut).replace(/[\uD800-\uDBFF]$/,''),whole=links.filter(link=>link.end<=cut);
+      if(whole.length)insertLinks(part,whole);
+      else if(part)document.execCommand('insertText',false,part);
+    }
+    box.addEventListener('paste',event=>{
+      if(disabled||readOnly)return;
+      const text=(event.clipboardData?.getData('text/plain')||'').replace(/\r\n?/g,'\n'),links=linksIn(text);
+      if(links.length)take(event,text,links);
     });
     box.addEventListener('beforeinput',event=>{
       if(event.isComposing||!event.inputType.startsWith('insert')||event.inputType==='insertCompositionText')return;
       const text=event.data??event.dataTransfer?.getData('text/plain')??(/^insert(?:LineBreak|Paragraph)$/.test(event.inputType)?'\n':'');
-      const range=selected(),taken=range?offsetOf(range.endContainer,range.endOffset)-offsetOf(range.startContainer,range.startOffset):0;
-      const room=maxLength-value().length+taken;
-      if(text.length<=room)return;
-      event.preventDefault();
-      const part=text.slice(0,Math.max(0,room)).replace(/[\uD800-\uDBFF]$/,'');
-      if(part)document.execCommand('insertText',false,part);
+      take(event,text,event.inputType==='insertFromDrop'?linksIn(text):[]);
+    });
+    box.addEventListener('session-link-titled',event=>{
+      if(disabled||readOnly||steady())return;
+      event.target.dataset.words=event.detail;onTitled();
     });
     // Quotes typed over or cut leave the question; one brought back by undo joins it again.
     box.addEventListener('input',()=>{
@@ -128,7 +179,7 @@
     });
     for(const type of ['copy','cut'])box.addEventListener(type,event=>{
       const range=selected();if(!range||range.collapsed)return;
-      event.preventDefault();event.clipboardData.setData('text/plain',words(getSelection().toString()));
+      event.preventDefault();event.clipboardData.setData('text/plain',parts().map(p=>p.text).join('').slice(offsetOf(range.startContainer,range.startOffset),offsetOf(range.endContainer,range.endOffset)));
       if(type==='cut'&&!disabled&&!readOnly)document.execCommand('delete');
     });
 
@@ -144,7 +195,7 @@
       setSelectionRange:{value:(start,end=start)=>choose(rangeAt(spot(start),spot(end)))},
       focus:{value:options=>{focus(options);settle();}},
       chips:{get:chips},
-      quotes:{get:()=>{const length=value().length;return parts().filter(p=>p.chip).map(p=>({id:p.chip.dataset.quoteId,at:Math.min(p.at,length)}));}},
+      quotes:{get:()=>{const length=value().length;return quoted(parts()).map(p=>({id:p.chip.dataset.quoteId,at:Math.min(p.at,length)}));}},
       insertQuote:{value:insertQuote},
       removeQuote:{value:removeQuote},
       refreshQuotes:{value:refresh},

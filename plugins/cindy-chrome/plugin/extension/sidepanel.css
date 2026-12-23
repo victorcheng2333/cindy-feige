@@ -918,6 +918,8 @@ body.dropping .composer::after{content:attr(data-drop);position:absolute;inset:0
 .session-link:focus-visible{outline:2px solid var(--sp-focus);outline-offset:1px}
 .session-link-icon{flex:none;width:14px;height:14px}
 .session-link-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer-input .session-link{top:0;max-width:min(132px,45%);gap:4px;margin:0 3px;vertical-align:top;text-decoration:none;user-select:none;-webkit-user-select:none;cursor:default}
+.composer-input .session-link:hover{background:var(--sp-chip)}
 .message.user .session-link{background:var(--sp-user-chip,var(--sp-chip));border-color:var(--sp-user-chip-border,var(--sp-border));color:inherit}
 .md-file{display:inline;color:inherit;text-decoration:underline dotted;text-underline-offset:3px;overflow-wrap:anywhere;text-align:left}
 .md-fnref,.md-footnote sup{color:var(--sp-secondary);font-size:11px}

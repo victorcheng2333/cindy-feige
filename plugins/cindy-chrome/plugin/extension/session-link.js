@@ -33,11 +33,19 @@
     if(target?.messageClientId)return {target,label:given||words().message,title:title||given||words().message};
     return {target,label:given||title||words().task,title:given||title||words().task,wanted:!given&&!title};
   }
+  const picture=target=>`<svg class="session-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[target.messageClientId?'message':'task']}</svg>`;
   function html(href,label){
     const {target,label:name,title,wanted}=shown(href,label);if(!target)return escape(label||href);
     if(wanted)queueMicrotask(()=>void lookUp(href,target));
     // Not a button element: like the app's pill, its words belong to the text around it when that is quoted.
-    return `<span class="session-link" role="button" tabindex="0" data-session-link="${escape(href)}"${wanted?' data-untitled':''} title="${escape(words().open.replace('{{title}}',()=>title))}"><svg class="session-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[target.messageClientId?'message':'task']}</svg><span class="session-link-text">${escape(name)}</span></span>`;
+    return `<span class="session-link" role="button" tabindex="0" data-session-link="${escape(href)}"${wanted?' data-untitled':''} title="${escape(words().open.replace('{{title}}',()=>title))}">${picture(target)}<span class="session-link-text">${escape(name)}</span></span>`;
+  }
+  // In a box being written in, the pill stands for the words it was made from and does not open. A link
+  // without a title is asked about even when the title is known: the words change only after the box is set.
+  function draft({href,label,words}){
+    const {target,label:name,title}=shown(href,label),untitled=!label&&!target.messageClientId;
+    if(untitled)queueMicrotask(()=>void lookUp(href,target));
+    return `<span class="session-link" contenteditable="false" data-session-link="${escape(href)}" data-words="${escape(words)}"${untitled?' data-untitled':''} title="${escape(title)}">${picture(target)}<span class="session-link-text">${escape(name)}</span></span>`;
   }
   function node(href,label){const box=document.createElement('template');box.innerHTML=html(href,label);return box.content.firstChild;}
   // The words alone, for places that show one plain line.
@@ -49,21 +57,29 @@
 
   // A link that came without a title takes the task's own once Cindy says what it is.
   async function lookUp(href,target){
-    const key=keyOf(target);if(titles.has(key)||!config.title)return;
+    const key=keyOf(target);if(titles.get(key)){name(key);return;}
+    if(titles.has(key)||!config.title)return;
     titles.set(key,'');
     const title=await Promise.resolve(config.title(href)).catch(()=>'');
     if(typeof title!=='string'||!title.trim()){setTimeout(()=>{if(!titles.get(key))titles.delete(key);},60000);return;}
-    titles.set(key,title.trim());
+    titles.set(key,title.trim());name(key);
+  }
+  function name(key){
+    const title=titles.get(key);
     for(const link of document.querySelectorAll('.session-link[data-untitled]')){
-      const other=parse(link.dataset.sessionLink);if(!other||keyOf(other)!==key)continue;
-      link.replaceWith(node(link.dataset.sessionLink,''));
+      const href=link.dataset.sessionLink,other=parse(href);if(!other||keyOf(other)!==key)continue;
+      if(link.dataset.words===undefined){link.replaceWith(node(href,''));continue;}
+      // Changed in place, so undo still knows the pill it put in; the words take the title as the app's do.
+      link.querySelector('.session-link-text').textContent=link.title=title;delete link.dataset.untitled;
+      const label=title.replace(/[[\]\\]/g,' ').replace(/@/g,'＠').replace(/\s+/g,' ').trim();
+      if(label)link.dispatchEvent(new CustomEvent('session-link-titled',{bubbles:true,detail:`[${label}](${href})`}));
     }
   }
-  const linkOf=event=>event.target instanceof Element?event.target.closest('.session-link'):null;
+  const linkOf=event=>event.target instanceof Element?event.target.closest('.session-link:not([data-words])'):null;
   document.addEventListener('click',event=>{const link=linkOf(event);if(link&&getSelection().isCollapsed)config.open?.(link.dataset.sessionLink);});
   document.addEventListener('keydown',event=>{
     const link=linkOf(event);if(!link||event.key!=='Enter'&&event.key!==' '||event.isComposing)return;
     event.preventDefault();if(!event.repeat)config.open?.(link.dataset.sessionLink);
   });
-  globalThis.CindySessionLink={configure:values=>Object.assign(config,values),parse,find,html,node,plain};
+  globalThis.CindySessionLink={configure:values=>Object.assign(config,values),parse,find,html,draft,node,plain};
 })();
