@@ -41,6 +41,13 @@ describe('mobile session Agent switch contract', () => {
     expect(canSwitchSessionToAntigravity({ ...task, remoteHostId: 'ssh' }, caps)).toBe(false);
     expect(sessionSwitchAgentKinds(available, 'codex')).toEqual(['codex']);
   });
+  it('offers agy in a companion conversation', () => {
+    const companion = { remoteHostId: null, agentDeviceId: null, orcaRole: null, orcaRemoteLead: null, source: 'bot' };
+    const caps = { supportsAntigravitySessionSwitch: true } as MobileAgentCapabilities;
+    expect(sessionSwitchAgentKinds(new Set(['claude-code', 'antigravity']), 'claude-code', canSwitchSessionToAntigravity(companion, caps)))
+      .toEqual(['claude-code', 'antigravity']);
+    expect(canSwitchSessionToAntigravity({ ...companion, orcaRole: 'worker' }, caps)).toBe(false);
+  });
   it('normalizes only the public pending intent fields', () => {
     expect(normalizeSessionAgentSwitchIntent({
       targetAgentKind: 'codex',
