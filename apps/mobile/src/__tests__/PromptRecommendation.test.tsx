@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   x: null as { value: number } | null,
   deferAnimation: false,
   pendingAnimation: null as ((finished: boolean) => void) | null,
+  platform: 'android',
+  glass: true,
 }));
 vi.mock('react-native', async () => {
   const { createElement } = await import('react');
@@ -22,11 +24,12 @@ vi.mock('react-native', async () => {
     View: (props: any) => createElement('div', { 'data-testid': props.testID }, props.children),
     StyleSheet: { create: (value: any) => value, hairlineWidth: 1 },
     useWindowDimensions: () => ({ width: 390 }),
+    Platform: { get OS() { return mocks.platform; }, isPad: false },
   };
 });
 vi.mock('@/components/AppText', async () => {
   const { createElement } = await import('react');
-  return { Text: (props: any) => createElement('span', {}, props.children) };
+  return { Text: (props: any) => createElement('span', { 'data-style': JSON.stringify(props.style), 'data-lines': props.numberOfLines }, props.children) };
 });
 vi.mock('lucide-react-native', () => ({
   ArrowDownRight: () => createElement('i', { 'data-icon': 'arrow-down-right' }),
@@ -84,6 +87,7 @@ async function render() {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.x = null; mocks.timings = []; mocks.reduceMotion = false;
   mocks.deferAnimation = false; mocks.pendingAnimation = null;
+  mocks.platform = 'android'; mocks.glass = true;
   container = document.createElement('div'); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); });

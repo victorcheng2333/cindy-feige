@@ -46,7 +46,7 @@ interface TaskAccount {
 function taskAccount(sessionId: string, row: PluginEngineFailoverSession | null): TaskAccount | null {
   if (!row || row.status === 'deleted' || row.remoteHostId || row.agentDeviceId) return null;
   const ref = parseAccountEngineProviderId(row.providerId);
-  if (!ref || row.agentKind !== (ref.builtin ? 'antigravity' : 'acp') || !pluginEngineHasAccountPool(ref.engineKey)) return null;
+  if (!ref || ref.hostProviderId || row.agentKind !== (ref.builtin ? 'antigravity' : 'acp') || !pluginEngineHasAccountPool(ref.engineKey)) return null;
   const legacy = ref.suffix !== null ? builtinAccountEngine(ref.engineKey)?.legacyAccount?.(ref.suffix) : undefined;
   const unboundAccountId = legacy ?? 'default';
   const binding = readPluginEngineTaskAccount(ref.engineKey, sessionId, row.sdkSessionId ?? undefined)

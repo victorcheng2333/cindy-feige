@@ -78,17 +78,20 @@ final class HoldToTalkPresenter {
     return UIImage(cgImage: cgImage)
   }
 
-  func dismiss(animated: Bool = true) {
+  func dismiss(animated: Bool = true, completion: (() -> Void)? = nil) {
     guard let window else { return }
     self.window = nil
+    window.isUserInteractionEnabled = false
     guard animated, !UIAccessibility.isReduceMotionEnabled else {
       window.isHidden = true
       window.rootViewController = nil
+      completion?()
       return
     }
     UIView.animate(withDuration: 0.18, animations: { window.alpha = 0 }, completion: { _ in
       window.isHidden = true
       window.rootViewController = nil
+      completion?()
     })
   }
 }
@@ -138,12 +141,48 @@ private struct HoldToTalkColors {
   var softShadow: Color { .black.opacity(dark ? 0.3 : 0.06) }
 }
 
+enum HoldToTalkLayout {
+  static let fade: CGFloat = 120
+  static let zoneSide: CGFloat = 60
+  static let zoneSideMax: CGFloat = 72
+  static let arcHeight: CGFloat = 78
+  static let rowMaxWidth: CGFloat = 520
+  static let bubbleMaxWidth: CGFloat = 640
+  static let bubbleMaxHeight: CGFloat = 240
+  static let bubbleOverlap: CGFloat = 24
+  static let minimizeDistance: CGFloat = 20
+
+  static func swipeMinimizes(from start: CGPoint, by translation: CGSize, panelTop: CGFloat?, bubble: CGRect) -> Bool {
+    if bubble.height >= bubbleMaxHeight, bubble.contains(start) { return false }
+    guard let panelTop, start.y >= panelTop else { return true }
+    return translation.height > abs(translation.width)
+  }
+}
+
 @available(iOS 18.0, *)
 struct HoldToTalkOverlay: View {
   let controller: HoldToTalkController
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @State private var shown = false
+  @State private var panelTop: CGFloat?
+  @State private var bubbleFrame = CGRect.zero
+
+  private var canMinimize: Bool { controller.minimizeSupported && !controller.closing }
+
+  private func solidTop(empty: Bool) -> CGFloat? {
+    guard let panelTop, controller.minimizeSupported, !empty, bubbleFrame.height > 0 else { return panelTop }
+    return min(panelTop, bubbleFrame.minY + HoldToTalkLayout.bubbleOverlap)
+  }
+
+  private var minimizeSwipe: some Gesture {
+    DragGesture(minimumDistance: HoldToTalkLayout.minimizeDistance, coordinateSpace: .global)
+      .onChanged { drag in
+        guard canMinimize, HoldToTalkLayout.swipeMinimizes(from: drag.startLocation, by: drag.translation,
+                                                           panelTop: panelTop, bubble: bubbleFrame) else { return }
+        controller.minimize()
+      }
+  }
 
   var body: some View {
     let zone = controller.zone
@@ -157,22 +196,13 @@ struct HoldToTalkOverlay: View {
         .ignoresSafeArea()
         .accessibilityHidden(true)
       VStack(spacing: 0) {
-        Color.clear
-          .frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
-          .contentShape(Rectangle())
-          .onTapGesture {
-            if interactiveTap && controller.minimizeSupported {
-              controller.minimize()
-            }
-          }
-          .allowsHitTesting(interactiveTap && controller.minimizeSupported)
-          .accessibilityHidden(true)
-        if interactiveTap && controller.minimizeSupported {
-          ZStack {
-            Color.clear
-              .contentShape(Rectangle())
-              .onTapGesture { controller.minimize() }
-              .accessibilityHidden(true)
+        VStack(spacing: 0) {
+          Color.clear
+            .frame(maxWidth: .infinity, minHeight: 80, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { if canMinimize { controller.minimize() } }
+            .accessibilityHidden(true)
+          if canMinimize {
             Button {
               controller.minimize()
             } label: {
@@ -181,16 +211,16 @@ struct HoldToTalkOverlay: View {
                 .foregroundStyle(colors.text)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
-                .frame(minHeight: 34)
+                .frame(minHeight: 44)
                 .background(colors.raised, in: Capsule())
                 .overlay(Capsule().strokeBorder(colors.border, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 10)
+            .accessibilityLabel(strings.minimize)
             .accessibilityIdentifier("holdToTalk.minimize")
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
           }
-          .frame(maxWidth: .infinity)
-          .fixedSize(horizontal: false, vertical: true)
         }
         HoldToTalkBubble(settled: controller.displaySettled,
                          pending: controller.displayPending,
@@ -199,6 +229,7 @@ struct HoldToTalkOverlay: View {
                          cancelling: cancelling,
                          closing: controller.closing,
                          colors: colors, strings: strings)
+          .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bubbleFrame = $0 }
           .padding(.horizontal, 28)
           .scaleEffect(settledIn ? 1 : 0.82, anchor: .bottom)
           .opacity(settledIn ? 1 : 0)
@@ -217,6 +248,7 @@ struct HoldToTalkOverlay: View {
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { controller.editFrame = $0 }
           .accessibilityIdentifier("holdToTalk.edit")
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { panelTop = $0 }
         .padding(.horizontal, 36)
         .padding(.top, 44)
         .opacity(settledIn ? 1 : 0)
@@ -239,6 +271,8 @@ struct HoldToTalkOverlay: View {
         }
         .offset(y: settledIn ? 0 : 56)
       }
+      .simultaneousGesture(minimizeSwipe, including: canMinimize ? .all : .subviews)
+      .offset(y: shown || reduceMotion ? 0 : 24)
     }
     .animation(.snappy(duration: 0.2), value: zone)
     .animation(.smooth(duration: 0.2), value: controller.closing)

@@ -104,6 +104,7 @@ function harness() {
     getInputHandoffService: () => undefined,
     usageLimitAutoResume: { noteUserAction: vi.fn() },
     networkRecoveryAutoResume: { noteUserAction: vi.fn() },
+    cancelCoveredStartupContinuation: vi.fn(),
     scheduleBotRemoteResourceChangedForSession: vi.fn(),
     pendingInteractionResolvers: entries,
     isKnownOrcaWorkerSession: (id: string) => id === 'worker',

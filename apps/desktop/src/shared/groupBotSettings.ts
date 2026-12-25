@@ -1,5 +1,6 @@
 import { isAgyAccountProviderId, isBuiltinAgyProviderId } from '@cindy/maker-shared/branding';
 import type { BotModelRoute } from './botModelChain.js';
+import type { ModelGroupsConfig } from './modelGroups.js';
 
 export type GroupBotProjectMode = 'follow' | 'project' | 'none';
 export type GroupBotWhoCanAsk = 'all' | 'trusted';
@@ -25,6 +26,18 @@ export function groupBotModelRoute(override: GroupBotModelRouteOverride): BotMod
     fastMode: override.fastMode ?? false,
     ...(override.agentDeviceId ? { agentDeviceId: override.agentDeviceId } : {}),
     ...(override.modelGroup ? { modelGroup: override.modelGroup } : {}),
+  };
+}
+
+export function groupBotModelRouteOverrideOf(route: BotModelRoute): GroupBotModelRouteOverride {
+  return {
+    agentKind: route.harness === 'claude' ? 'claude-code' : route.harness,
+    model: route.model,
+    providerId: route.providerId ?? null,
+    effort: route.effort || null,
+    ...(route.fastMode ? { fastMode: true } : {}),
+    agentDeviceId: route.agentDeviceId ?? null,
+    modelGroup: route.modelGroup ?? null,
   };
 }
 
@@ -63,6 +76,8 @@ export interface GroupBotProfileFallback {
   providerId?: string | null;
   agentDeviceId?: string | null;
   effort?: string | null;
+  fastMode?: boolean;
+  modelGroup?: string | null;
 }
 
 export function extractGroupBotProfileFallback(capabilities: unknown): GroupBotProfileFallback | undefined {
@@ -81,6 +96,8 @@ export function extractGroupBotProfileFallback(capabilities: unknown): GroupBotP
     providerId: typeof source.providerId === 'string' ? source.providerId : null,
     agentDeviceId: typeof source.agentDeviceId === 'string' ? source.agentDeviceId : null,
     effort: typeof source.effort === 'string' ? source.effort : null,
+    ...(typeof source.fastMode === 'boolean' ? { fastMode: source.fastMode } : {}),
+    ...(typeof source.modelGroup === 'string' && source.modelGroup.trim() ? { modelGroup: source.modelGroup.trim() } : {}),
   };
 }
 
@@ -90,6 +107,7 @@ export interface GroupBotSettingsView {
   effectiveProjectDir: string | null;
   availableProjects: GroupBotProjectOption[];
   botProfile?: GroupBotProfileFallback;
+  modelGroups?: ModelGroupsConfig;
 }
 
 export type GroupBotSettingsPatch = Partial<GroupBotSettings>;

@@ -41,6 +41,7 @@ export interface PendingQueueBubbleProps {
   retainedUnsent?: boolean;
   hideRetryDelivery?: boolean;
   localSend?: boolean;
+  missingWorkdirClientId?: string;
   simplifiedBotConversation?: boolean;
   onEdit(entry: QueuedMessage): void;
   onSteer?(clientId: string): Promise<boolean>;
@@ -51,7 +52,7 @@ export interface PendingQueueBubbleProps {
   onDiscardDelivery?(clientId: string, delivery: RemoteQueueDelivery): void;
 }
 
-function RemoteQueueStatus({ entry, readOnly, hideRetryDelivery, onRetryDelivery, onDiscardDelivery }: Pick<
+export function RemoteQueueStatus({ entry, readOnly, hideRetryDelivery, onRetryDelivery, onDiscardDelivery }: Pick<
   PendingQueueBubbleProps, 'entry' | 'readOnly' | 'hideRetryDelivery' | 'onRetryDelivery' | 'onDiscardDelivery'
 >) {
   const { t } = useTranslation();
@@ -121,6 +122,7 @@ export function PendingQueueBubble({
   retainedUnsent,
   hideRetryDelivery,
   localSend,
+  missingWorkdirClientId,
   simplifiedBotConversation = false,
   onEdit,
   onSteer,
@@ -143,15 +145,12 @@ export function PendingQueueBubble({
   const editing = editingClientId === entry.clientId;
   const holdRow = resolveQueueHoldRow(stopIndex, index, { held: entry.held === true, perMessage: holdPerMessage });
   const heldStatus = holdPerMessage && holdRow.isHeld;
-  const queueStatus = t(
-    heldStatus
-      ? 'newChat.pendingQueue.heldStatus'
-      : entry.waitingForRemoteAccount
-        ? 'newChat.pendingQueue.waitingForDevice'
-        : isIncomingTaskQueueEntry(entry)
-          ? 'newChat.pendingQueue.waitingForTurn'
-          : 'newChat.pendingQueue.queued',
-  );
+  const workdirMissing = !heldStatus && !entry.waitingForRemoteAccount && entry.clientId === missingWorkdirClientId;
+  const queueStatus = t(heldStatus
+    ? 'newChat.pendingQueue.heldStatus'
+    : entry.waitingForRemoteAccount
+      ? 'newChat.pendingQueue.waitingForDevice'
+      : workdirMissing ? 'newChat.pendingQueue.workdirMissing' : isIncomingTaskQueueEntry(entry) ? 'newChat.pendingQueue.waitingForTurn' : 'newChat.pendingQueue.queued');
   const sending = entry.isPendingEnqueue || steeringClientIds.includes(entry.clientId);
   const availability = buildQueueRowPresentation({
     item: entry,
@@ -232,7 +231,7 @@ export function PendingQueueBubble({
               aria-label={queueStatus}
               title={heldStatus ? t('newChat.pendingQueue.heldMessageHint') : undefined}
             >
-              {heldStatus ? <Pause size={14} /> : <ListEnd size={14} />}
+              {heldStatus ? <Pause size={14} /> : workdirMissing ? <CircleAlert size={14} /> : <ListEnd size={14} />}
               <span>{queueStatus}</span>
               {!menuDisabled && <ChevronDown size={12} />}
             </button>

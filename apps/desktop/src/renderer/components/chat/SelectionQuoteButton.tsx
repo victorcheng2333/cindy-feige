@@ -1,3 +1,4 @@
+export { readSelectionRangeText } from './selectionQuoteText';
 import { Button } from '@/components/ui/button';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -6,20 +7,129 @@ import { MessageSquarePlus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { composerDraftKeyForRightSidebarSession } from '@/features/cc-agent/newMakerDraftRightSidebar';
+import { useSelectionMenuPlacement, type SelectionMenuPlacement } from '@/hooks/useChatLayoutPreference';
 import type { ChatQuote } from '@/lib/chatQuotes';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import {
-  getFloatingAnchor,
-  getFloatingPosition,
   limitQuoteText,
   QUOTE_MAX_CHARS,
   readQuoteText,
   trimQuoteNewlines,
-  type FloatingAnchor,
 } from './selectionQuoteText';
 
-interface SelectionAnchor extends FloatingAnchor {
+interface SelectionAnchor {
   text: string;
+  x: number;
+  edge: DOMRect;
+  bounds: RectBounds;
+}
+
+const BUTTON_GAP_PX = 8;
+const BUTTON_HEIGHT_ESTIMATE_PX = 28;
+const BUTTON_MIN_TOP_PX = 44;
+const BUTTON_EDGE_MARGIN_PX = 8;
+
+interface RectBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function getSelectionDirection(selection: Selection): 'forward' | 'backward' {
+  if (!selection.anchorNode || !selection.focusNode) return 'forward';
+  if (selection.anchorNode === selection.focusNode) {
+    return selection.focusOffset >= selection.anchorOffset ? 'forward' : 'backward';
+  }
+
+  const position = selection.anchorNode.compareDocumentPosition(selection.focusNode);
+  if (position & Node.DOCUMENT_POSITION_FOLLOWING) return 'forward';
+  if (position & Node.DOCUMENT_POSITION_PRECEDING) return 'backward';
+  return 'forward';
+}
+
+function getRectBounds(rects: readonly DOMRect[]): RectBounds | null {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+
+  for (const rect of rects) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+
+  if (
+    !Number.isFinite(left) ||
+    !Number.isFinite(top) ||
+    !Number.isFinite(right) ||
+    !Number.isFinite(bottom)
+  ) {
+    return null;
+  }
+
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+function getFloatingAnchor(selection: Selection, range: Range): Omit<SelectionAnchor, 'text'> | null {
+  const rects = Array.from(range.getClientRects()).filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  if (rects.length === 0) return null;
+
+  const bounds = getRectBounds(rects);
+  if (!bounds) return null;
+
+  const direction = getSelectionDirection(selection);
+  const edgeRect = direction === 'forward' ? rects[rects.length - 1] : rects[0];
+  if (!edgeRect) return null;
+
+  return {
+    x: direction === 'forward' ? edgeRect.right : edgeRect.left,
+    edge: edgeRect,
+    bounds,
+  };
+}
+
+const scopeSelector = '[data-selection-quote-scope]';
+const bodySelector = '[data-selection-quote-body]';
+
+function getMenuTop({ edge, bounds }: SelectionAnchor, placement: SelectionMenuPlacement, height: number): number {
+  const maxTop = Math.max(BUTTON_MIN_TOP_PX, window.innerHeight - height - BUTTON_EDGE_MARGIN_PX);
+  if (placement === 'below') {
+    const below = bounds.bottom + BUTTON_GAP_PX;
+    if (below <= maxTop) return below;
+    const above = bounds.top - BUTTON_GAP_PX - height;
+    if (above >= BUTTON_MIN_TOP_PX) return above;
+  }
+
+  const above = edge.top - BUTTON_GAP_PX - height;
+  const below = edge.bottom + BUTTON_GAP_PX;
+  const lowerEdge = edge.top + edge.height / 2 > bounds.top + bounds.height / 2;
+  return clamp((lowerEdge && below <= maxTop) || above < BUTTON_MIN_TOP_PX ? below : above, BUTTON_MIN_TOP_PX, maxTop);
+}
+
+function dropEmptyTail(range: Range, container: HTMLElement): Range {
+  if (range.endOffset > 0 || !container.contains(range.startContainer) || container.contains(range.endContainer)) return range;
+  const inside = range.cloneRange();
+  inside.setEnd(container, container.childNodes.length);
+  return inside;
 }
 
 export function SelectionQuoteButton({
@@ -30,8 +140,10 @@ export function SelectionQuoteButton({
   sourcePath,
   getQuoteText,
   getQuoteMetadata,
+  onAddToChat,
   onAskInSideChat,
 }: {
+  onAddToChat?: () => void;
   onAskInSideChat?: (quote: string) => Promise<boolean>;
   sessionId: string;
   draftKey?: string;
@@ -42,12 +154,15 @@ export function SelectionQuoteButton({
   containerRef: React.RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
+  const placement = useSelectionMenuPlacement();
   const [anchor, setAnchor] = useState<SelectionAnchor | null>(null);
   const [openingSideChat, setOpeningSideChat] = useState(false);
   const pillRef = useRef<HTMLDivElement>(null);
-  const [pillWidth, setPillWidth] = useState(200);
+  const [pillSize, setPillSize] = useState({ width: 200, height: BUTTON_HEIGHT_ESTIMATE_PX });
   useLayoutEffect(() => {
-    if (anchor && pillRef.current) setPillWidth(pillRef.current.getBoundingClientRect().width);
+    if (!anchor || !pillRef.current) return;
+    const { width, height } = pillRef.current.getBoundingClientRect();
+    setPillSize(size => size.width === width && size.height === height ? size : { width, height });
   }, [anchor, openingSideChat, onAskInSideChat, t]);
   const anchorRef = useRef<SelectionAnchor | null>(null);
   anchorRef.current = anchor;
@@ -55,13 +170,14 @@ export function SelectionQuoteButton({
   const commitQuote = useCallback((selectionAnchor: SelectionAnchor) => {
     const text = limitQuoteText(selectionAnchor.text);
     const metadata = getQuoteMetadata?.() ?? null;
-    appendQuoteToDraft(
+    if (onAddToChat) onAddToChat();
+    else appendQuoteToDraft(
       composerDraftKeyForRightSidebarSession(draftKey),
       sourcePath ? { text, sourcePath, ...(metadata ?? {}) } : { text },
     );
     window.getSelection()?.removeAllRanges();
     setAnchor(null);
-  }, [draftKey, getQuoteMetadata, sourcePath]);
+  }, [draftKey, getQuoteMetadata, onAddToChat, sourcePath]);
 
   useEffect(() => {
     const readSelectionInStream = (): SelectionAnchor | null => {
@@ -69,7 +185,7 @@ export function SelectionQuoteButton({
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
       const container = containerRef.current;
       if (!container) return null;
-      const range = sel.getRangeAt(0);
+      const range = dropEmptyTail(sel.getRangeAt(0), container);
       if (
         !container.contains(range.startContainer) ||
         !container.contains(range.endContainer)
@@ -137,7 +253,11 @@ export function SelectionQuoteButton({
       ref={pillRef}
       onMouseDown={(e) => e.preventDefault()}
       className="fixed z-float-top flex w-max max-w-[calc(100vw-16px)] flex-wrap justify-center gap-1 rounded-full bg-popover p-1 shadow-[shadow:var(--shadow-menu)]"
-      style={getFloatingPosition(anchor, pillWidth)}
+      style={{
+        left: clamp(anchor.x, pillSize.width / 2 + BUTTON_EDGE_MARGIN_PX, window.innerWidth - pillSize.width / 2 - BUTTON_EDGE_MARGIN_PX),
+        top: getMenuTop(anchor, placement, pillSize.height),
+        transform: 'translateX(-50%)',
+      }}
     >
       <Button variant="secondary" size="sm" compact type="button" onClick={handleAdd}>
         <MessageSquarePlus className="h-3.5 w-3.5" />

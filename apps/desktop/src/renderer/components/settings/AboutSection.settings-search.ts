@@ -103,6 +103,7 @@ export const aboutSettings = defineSettings({
   },
   harnessShowInPicker: {
     id: 'settings.about.harnessShowInPicker',
+    sectionKey: 'settings.tabs.about',
     fallbackTargetId: 'settings-panel-about',
     tab: 'about',
     targetId: 'settings-search-settings-about-harnessShowInPicker',
@@ -114,6 +115,16 @@ export const aboutSettings = defineSettings({
       'settings.about.agyCli.description',
     ],
     aliases: ['Harness', 'Claude Code', 'Codex', 'Pi', 'Agy', 'Antigravity', '引擎', '隐藏 Harness', '模型选择器'],
+  },
+  engineRoot: {
+    id: 'settings.about.storage.engineRoot',
+    isVisible: ({ hostClientMode }) => !hostClientMode,
+    fallbackTargetId: 'settings-panel-about',
+    tab: 'about',
+    targetId: 'settings-search-settings-about-engineRoot',
+    titleKey: 'settings.about.storage.engineRoot',
+    descriptionKey: 'settings.about.storage.engineRootHint',
+    aliases: ['引擎目录', '引擎下载目录', '下载目录', 'engine directory', 'engine folder', 'download folder', 'Claude Code', 'Codex'],
     sectionKey: 'settings.tabs.about',
   },
   debugLogLabel: {

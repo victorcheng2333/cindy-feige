@@ -27,7 +27,7 @@ import {
   normalizeContextWindowBudget,
   resolveContextWindowBudgetTiers,
 } from '../../../shared/sessionContextWindowBudget';
-import { resolveRouteContextWindowBounds } from '../../../shared/sessionContextWindow';
+import { resolveRouteContextWindowBounds, resolveShareClientDefaultWindow } from '../../../shared/sessionContextWindow';
 import {
   normalizeSessionContextWindowBounds,
   type SessionContextWindowBounds,
@@ -36,9 +36,14 @@ import type { DbAgentKind, MakerAgentKindWire } from '../../../shared/agentKindC
 import { getModelPriceQuote } from '../../../shared/modelPriceQuote';
 import type { Catalog } from '@cindy/model-providers';
 import type { ModelPriceQuote } from '../../../shared/regionalMoney';
+import { providerShareIdOfAgentDeviceId } from '../../../shared/providerShare';
+import { PROVIDER_SHARE_RECEIVED_PARAM } from '@/features/provider-share/providerShareNavigation';
 
 export interface ContextWindowBudgetChipProps {
-  children: React.ReactNode;
+  children: React.ReactNode | ((sharedWindow: number | null) => {
+    ringContent: React.ReactNode;
+    details: React.ReactNode;
+  });
   details?: React.ReactNode;
   onInspect?: () => void;
   onCompact?: () => void;
@@ -81,7 +86,7 @@ function formatInputRange(min: number, max: number | undefined, locale: string |
 
 export function ContextWindowBudgetChip({
   children,
-  details,
+  details: staticDetails,
   onInspect,
   onCompact,
   sessionId,
@@ -181,11 +186,16 @@ export function ContextWindowBudgetChip({
     () => !supportsBudget || agentDeviceId ? undefined : getModelsForVendor(agentKind, deviceId).find((entry) => entry.id === model),
     [supportsBudget, agentKind, agentDeviceId, deviceId, model],
   );
+  const routeWindowSource = providerShareIdOfAgentDeviceId(agentDeviceId)
+    ? 'share'
+    : agentDeviceId
+      ? 'remote'
+      : 'catalog';
   const catalogBounds = useMemo(
     () => (supportsBudget && providers && (agentDeviceId || !deviceId)
-      ? resolveRouteContextWindowBounds(providers, makerAgent, providerId, model, agentDeviceId ? 'remote' : 'catalog')
+      ? resolveRouteContextWindowBounds(providers, makerAgent, providerId, model, routeWindowSource)
       : null),
-    [supportsBudget, providers, agentDeviceId, deviceId, makerAgent, providerId, model],
+    [supportsBudget, providers, agentDeviceId, deviceId, makerAgent, providerId, model, routeWindowSource],
   );
   const {
     bounds: taskBounds,
@@ -207,14 +217,25 @@ export function ContextWindowBudgetChip({
       ? modelEntry.contextWindow
       : null);
   const maxWindow = authoritativeBounds?.maxWindow ?? catalogBounds?.maxWindow ?? null;
+  const sharedProviderId = !deviceId ? providerShareIdOfAgentDeviceId(agentDeviceId) : null;
   const limitProviderId = authoritativeBounds?.providerId
     ?? catalogBounds?.providerId
     ?? (remoteModel ? null : providerId ?? null);
+  const canReadLocalScopeLimit = Boolean(model && limitProviderId && !deviceId && (!agentDeviceId || sharedProviderId));
   const modelLimitView = useModelContextLimit(
-    supportsBudget && model && limitProviderId && !remoteModel
-      ? { agent: makerAgent, providerId: limitProviderId, modelId: model }
+    supportsBudget && canReadLocalScopeLimit
+      ? {
+          agent: makerAgent,
+          providerId: limitProviderId!,
+          modelId: model,
+          ...(sharedProviderId && agentDeviceId ? { agentDeviceId } : {}),
+        }
       : null,
   );
+  const clientRemoteLimit = sharedProviderId
+    && typeof modelLimitView.limit === 'number' && modelLimitView.limit > 0
+    ? modelLimitView.limit
+    : null;
   const modelLimit = authoritativeBounds
     ? (authoritativeBounds.modelLimit ?? null)
     : (!remoteModel && typeof modelLimitView.limit === 'number' && modelLimitView.limit > 0
@@ -248,14 +269,14 @@ export function ContextWindowBudgetChip({
     options,
     selectedTokens,
   } = useMemo(() => resolveContextWindowBudgetTiers({
-    defaultWindow,
+    defaultWindow: resolveShareClientDefaultWindow(clientRemoteLimit, defaultWindow, maxWindow),
     maxWindow,
     modelLimit,
     effectiveWindowsReported,
     maxEffectiveWindow: authoritativeBounds?.maxEffectiveWindow ?? null,
     defaultEffectiveWindow: authoritativeBounds?.defaultEffectiveWindow ?? null,
     storedBudget,
-  }), [defaultWindow, maxWindow, modelLimit, effectiveWindowsReported,
+  }), [clientRemoteLimit, defaultWindow, maxWindow, modelLimit, effectiveWindowsReported,
     authoritativeBounds?.maxEffectiveWindow, authoritativeBounds?.defaultEffectiveWindow, storedBudget]);
 
   useEffect(() => {
@@ -345,8 +366,9 @@ export function ContextWindowBudgetChip({
   };
 
   const isDisabled = disabled || committing || remoteUnsupported;
-
-
+  const { ringContent, details } = typeof children === 'function'
+    ? children(sharedProviderId ? selectedTokens : null)
+    : { ringContent: children, details: staticDetails };
 
   return (
     <Popover
@@ -393,7 +415,7 @@ export function ContextWindowBudgetChip({
             isDisabled && 'cursor-default opacity-50',
           )}
         >
-          {children}
+          {ringContent}
         </button>
       </PopoverTrigger>
       <div ref={setCardPortalHost} className="contents" />
@@ -536,7 +558,7 @@ export function ContextWindowBudgetChip({
             )}
             {!disabled && limitProviderId && (
               <div className="mt-3 border-t border-[var(--border-default)] pt-3">
-                {remoteModel ? (
+                {remoteModel && !sharedProviderId ? (
                   <p className="text-12 leading-relaxed text-[var(--text-secondary)]">
                     {t('ccAgent.contextRingPanel.remoteModelSettings')}
                   </p>
@@ -545,12 +567,17 @@ export function ContextWindowBudgetChip({
                     <button
                       type="button"
                       onClick={() => {
-                        const params = new URLSearchParams({
-                          tab: 'providers',
-                          connect: limitProviderId,
-                          model,
-                          agent: makerAgent,
-                        });
+                        const params = sharedProviderId
+                          ? new URLSearchParams({
+                              tab: 'providers',
+                              [PROVIDER_SHARE_RECEIVED_PARAM]: sharedProviderId,
+                            })
+                          : new URLSearchParams({
+                              tab: 'providers',
+                              connect: limitProviderId,
+                              model,
+                              agent: makerAgent,
+                            });
                         closeCard();
                         navigate(`/settings?${params.toString()}`);
                       }}

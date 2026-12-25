@@ -49,6 +49,7 @@ import {
 import { app } from 'electron';
 import { onQuit } from '../lifecycle.js';
 import { onPowerMonitorEvent } from '../powerMonitorHub.js';
+import { getSystemPresence } from '../sleepAware.js';
 import { requireAppCapability } from '../appCapabilities.js';
 import { emptyUsageHistoryPayload, readUsageHistory } from '../usage/usageHistory.js';
 import { createUsageTaskDeltaCache, readUsageDeviceRows } from '../usage/usageDeviceRows.js';
@@ -80,7 +81,7 @@ import {
   recordXaiSubscriptionUsageSnapshot,
 } from '../usageBroadcaster.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
-import { isOpenAiSubscriptionProviderId } from '../maker-host/codex-account-auth.desktop.js';
+import { isCodexAccountProvider } from '../maker-host/codex-account-auth.desktop.js';
 import { desktopCodexAuthAdapter } from '../maker-host/auth-adapters.js';
 import { hasClaudeNativeLogin } from '../maker-host/claude-native-auth.js';
 import { peekClaudeCliLoginStatus } from '../maker-host/claude-native-cli-status.js';
@@ -154,6 +155,7 @@ const claudeSubscriptionUsageReader = createClaudeSubscriptionUsageReader({
   },
   readCachedSnapshot: readClaudeSubscriptionUsageSnapshot,
   now: () => Date.now(),
+  presence: getSystemPresence,
   onRefreshError: (err) => {
     log.warn('claude subscription usage refresh failed:', err instanceof Error ? err.message : String(err));
   },
@@ -228,7 +230,7 @@ export async function readXaiSubscriptionUsageSnapshotForDeviceLink(providerId?:
   return await readSubscriptionAccountUsage(providerId) as XaiSubscriptionUsageSnapshot | null;
 }
 
-export async function readClaudeSubscriptionUsageSnapshotForDeviceLink(providerId?: string, options?: { fresh?: boolean }): Promise<import('../../shared/claudeSubscriptionUsage.js').ClaudeSubscriptionUsageSnapshot | null> {
+export async function readClaudeSubscriptionUsageSnapshotForDeviceLink(providerId?: string, options?: { fresh?: boolean; background?: boolean }): Promise<import('../../shared/claudeSubscriptionUsage.js').ClaudeSubscriptionUsageSnapshot | null> {
   if (!providerId || providerId === 'anthropic') return claudeSubscriptionUsageReader.read(options);
   if (subscriptionAccountKind(providerId) !== 'claude') return null;
   return await readSubscriptionAccountUsage(providerId, options) as import('../../shared/claudeSubscriptionUsage.js').ClaudeSubscriptionUsageSnapshot | null;
@@ -242,7 +244,7 @@ export function syncXaiSubscriptionUsageForAuthChange(providerId?: string): Prom
 
 function normalizeCodexUsageProvider(providerId?: string): string | undefined {
   if (providerId === undefined || providerId === 'openai') return undefined;
-  if (!isOpenAiSubscriptionProviderId(providerId)) throw new Error('Unknown OpenAI account provider');
+  if (!isCodexAccountProvider(providerId)) throw new Error('Unknown OpenAI account provider');
   return providerId;
 }
 function normalizeCodexResetProvider(providerId?: string): string | undefined {
@@ -298,6 +300,9 @@ export function triggerCodexAccountUsageRefresh(
   providerId?: string,
   options?: { source?: 'turn' | 'poll' | 'manual' },
 ): void {
+  if (providerId !== undefined && providerId !== 'openai' && !isCodexAccountProvider(providerId)) {
+    return;
+  }
   const source = options?.source ?? 'turn';
   const readOptions = source === 'manual'
     ? { manual: true }

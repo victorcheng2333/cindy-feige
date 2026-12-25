@@ -1,7 +1,7 @@
 import { PI_GOOGLE_AI_ULTRA_PROVIDER } from '../../../shared/piGoogleAiUltra';
 import type { ProviderErrorCode } from '../../../shared/providerErrors';
 import { Select } from '@/components/ui/select';
-import { duplicateSubscriptionProviders, listedSourceFolds, openRouterDiscoveryCatalogUrl } from '@cindy/model-providers';
+import { duplicateSubscriptionProviders, isLoopbackProviderUrl, listedSourceFolds, openRouterDiscoveryCatalogUrl } from '@cindy/model-providers';
 import { isProviderConnectionIcon, isProviderLogoKind } from '@cindy/model-providers/branding';
 import { useSettingsSubpageBack } from './useSettingsEscape';
 import { useRoutingReturn } from './useRoutingReturn';
@@ -26,7 +26,7 @@ import { providerUsageReaderSource } from '../new-chat/useProviderWeeklyQuota';
 import { Activity, createContext, useContext, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useProvidersPageSource, type ProvidersPageSourceApi } from './providersPageSource';
+import { isHostWeb, useProvidersPageSource, type ProvidersPageSourceApi } from './providersPageSource';
 import {
   ArrowLeft,
   Copy,
@@ -94,7 +94,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { BILLING_CURRENCY, formatBillingAmount } from '@/features/billing/money';
+import { BILLING_CURRENCY, formatBillingAmount, formatOutstandingDebt } from '@/features/billing/money';
 import { canAccessBillingSettings } from './billingVisibility';
 import { resolveXdAssetModuleState } from './providerAssetModule';
 import { OpenSmartRoutingContext } from './RouteStrategyControl';
@@ -210,6 +210,7 @@ function providerHasModels(provider: ProviderView): boolean {
   return (
     provider.agents.some((a) => (provider.models[a]?.length ?? 0) > 0) ||
     (provider.source === 'organization' && !!provider.byokPluginEngine && Boolean(provider.byokPluginModels?.length)) ||
+    (provider.byokMediaModels?.some(model => !model.paused) ?? false) ||
     (provider.imageModels?.length ?? 0) > 0 ||
     (provider.videoModels?.length ?? 0) > 0 ||
     (provider.audioModels?.length ?? 0) > 0 ||
@@ -590,7 +591,7 @@ function ManagedProviderHeader({
   const alive = useRef(true);
   const byok = can('byok');
   const [state, setState] = useState<'ready' | 'pending' | 'unavailable'>(
-    provider.agents.length ? 'ready' : 'pending',
+    provider.agents.length || provider.availableMediaModelIds?.length ? 'ready' : 'pending',
   );
   useEffect(() => {
     if (!byok) return;
@@ -1394,7 +1395,7 @@ function OpenAiHeader({
   auth: ReturnType<typeof useCodexAuth>;
   reconnectRequired: boolean;
 }) {
-  const { api: pageApi, hooks: pageHooks, can } = useProvidersPageSource();
+  const { api: pageApi, hooks: pageHooks, can, target } = useProvidersPageSource();
   const { t } = useTranslation();
   const { confirm } = useConfirmDialog();
   const {
@@ -1516,7 +1517,7 @@ function OpenAiHeader({
           : t('settings.providers.openai.subtitle')
       }
       status={status}
-      primaryAction={(connected ? can('disconnect') : can('setup')) ? primaryAction : undefined}
+      primaryAction={(connected ? can('disconnect') : can('setup') || (target.kind === 'local' && isHostWeb() && !(reconnectRequired && credentialScope === 'system-shared'))) ? primaryAction : undefined}
       provider={provider}
       onDefaultLogin={refresh}
       detail={recoveryDetail}
@@ -2062,7 +2063,7 @@ function XdGatewayHeader({
   provider?: ProviderView;
   onChanged: () => void;
 }) {
-  const { api: pageApi, hooks: pageHooks, can, DeviceCredit } = useProvidersPageSource();
+  const { api: pageApi, hooks: pageHooks, can, target, DeviceCredit } = useProvidersPageSource();
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { confirm } = useConfirmDialog();
@@ -2079,6 +2080,7 @@ function XdGatewayHeader({
     membershipKind: user?.membershipKind ?? null,
   });
   const credit = pageHooks.useModelAccessCreditUsageResult(cindyCredit && billingAccessible);
+  const debt = formatOutstandingDebt(credit.usage, i18n.resolvedLanguage ?? i18n.language);
   const quotaAccessible =
     (connected || hasSavedKey) &&
     (mode === 'local' || (mode === 'cloud' && user?.membershipKind === 'org'));
@@ -2187,7 +2189,7 @@ function XdGatewayHeader({
           {t('settings.providers.xd.sync.refresh')}
         </DropdownMenuItem>
       )}
-      {serverManaged && (
+      {serverManaged && !(target.kind === 'local' && isHostWeb()) && (
         <DropdownMenuItem disabled={rotating} onClick={() => void handleRotate()}>
           <KeyRound size={14} className="mr-2.5 text-[var(--text-tertiary)]" />
           {rotating
@@ -2325,7 +2327,7 @@ function XdGatewayHeader({
                 className="mt-1.5 text-20 font-medium leading-[1.3] tracking-[-0.02em] tabular-nums"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {formatBillingAmount(
+                {debt ?? formatBillingAmount(
                   assetState.available,
                   BILLING_CURRENCY,
                   i18n.resolvedLanguage ?? i18n.language,
@@ -2609,7 +2611,7 @@ function ListRow({
   sortable: boolean;
   stateNote?: boolean;
 }) {
-  const { hooks: pageHooks } = useProvidersPageSource();
+  const { hooks: pageHooks, can } = useProvidersPageSource();
   const { t } = useTranslation();
   const management = useProviderManagement(provider);
   const { borrowedCatalog, remote } = pageHooks.useProviderBorrow(provider);
@@ -2656,7 +2658,7 @@ function ListRow({
       <Tip text={title} side="right" contentClassName="max-w-[360px] break-words">
         <ProviderListEntry data-settings-search-action="Select the provider whose details are displayed"
           title={title} icon={providerIcon(remote?.provider ?? provider, 14)} selected={selected} onSelect={onSelect}
-          onDoubleClick={remote || provider.id === 'xd' ? undefined : () => void management.rename()}
+          onDoubleClick={!can('rename') || provider.id === 'xd' ? undefined : () => void management.rename()}
           muted={provider.suspended}
           annotation={<>
           {reconnectRequired && !remote ? (
@@ -3072,6 +3074,7 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
 
   const persistVisibleProviderOrder = useCallback(
     (reorderedVisibleIds: string[]): void => {
+      if (!can('order')) return;
       const currentIds = listProviders.map((provider) => provider.id);
       if (reorderedVisibleIds.every((id, index) => id === currentIds[index])) return;
       if (ownerGeneration === null) return;
@@ -3104,7 +3107,7 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
           toast.error(t('settings.providers.order.saveFailed'));
         });
     },
-    [dataOwnerId, listProviders, ownerGeneration, refetch, selectedId, t],
+    [can, dataOwnerId, listProviders, ownerGeneration, refetch, selectedId, t],
   );
 
   const moveProviderWithKeyboard = useCallback(
@@ -3427,7 +3430,13 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
         let failureCode: ProviderErrorCode | undefined;
         let flashAccessRevoked = false;
         const refreshedAgents = new Set<AgentKind>();
-        let catalogsComplete = p.auth.method === 'apiKey';
+        const loopbackNoAuth = p.auth.method === 'none' && p.agents.length > 0 && p.agents.every((agent) => {
+          const routing = p.routing[agent];
+          return !!routing
+            && isLoopbackProviderUrl(routing.upstream)
+            && (routing.modelsUrl === undefined || isLoopbackProviderUrl(routing.modelsUrl));
+        });
+        let catalogsComplete = p.auth.method === 'apiKey' || loopbackNoAuth;
         let withdrawnSuspicious = false;
         const withdrawn = new Map<string, { id: string; name: string; agents: AgentKind[] }>();
         const absentByAgent = new Map<AgentKind, Set<string>>();
@@ -4203,6 +4212,7 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
               {renderRailStateGroup('hidden', hiddenLocalProviders, hiddenRemoteProviders, hiddenEngines, hiddenRemoteEngines)}
               {renderRailStateGroup('suspended', suspendedLocalProviders, suspendedRemoteProviders, suspendedEngines, suspendedRemoteEngines)}
             </div>
+            {(can('setup') || can('fileImport') || can('localAppImport')) && (
             <div id={providersSettings.addProvider.targetId}
               className="flex flex-col gap-2 border-t p-2"
               style={{ borderColor: 'var(--settings-theme-card-border)' }}
@@ -4225,7 +4235,7 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
                 onImported={setProviderImportId}
               />}
               {can('localAppImport') && <LocalProviderImportButton key={`local:${dataOwnerId}:${ownerGeneration}`} onImported={setProviderImportId} />}
-            </div>
+            </div>)}
           </div>
 
           </>}

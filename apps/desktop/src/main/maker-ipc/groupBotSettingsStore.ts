@@ -12,6 +12,7 @@ import {
   isLocalAgyGroupRoute,
   normalizeGroupBotRuntimeState,
   normalizeGroupBotSettings,
+  type GroupBotModelRouteOverride,
   type GroupBotProfileFallback,
   type GroupBotRuntimeState,
   type GroupBotSettings,
@@ -19,6 +20,7 @@ import {
   type GroupBotSettingsPatch,
   type GroupBotSettingsView,
 } from '../../shared/groupBotSettings.js';
+import type { ModelGroupsConfig } from '../../shared/modelGroups.js';
 import { ownerScopedUserDataPath } from '../appSessionState.js';
 import { validateGroupProjectDir } from '../mcp-integrations/projectManagementCore.js';
 import { atomicWriteFileSync, readAtomicFileSync } from '../utils/atomicWriteFile.js';
@@ -259,6 +261,8 @@ export interface GroupBotSettingsServicePorts {
   listVisibleProjectPaths(): Promise<readonly string[]>;
   validateProjectDir?: (dir: string) => Promise<{ ok: true; dir: string } | { ok: false; errorCode?: string }>;
   readBotProfileFallback?(botId: string): Promise<GroupBotProfileFallback | undefined>;
+  readModelGroups?(): ModelGroupsConfig | undefined;
+  fillModelGroupRoute?(route: GroupBotModelRouteOverride): Promise<GroupBotModelRouteOverride>;
 }
 
 export function createGroupBotSettingsService(ports: GroupBotSettingsServicePorts) {
@@ -288,12 +292,14 @@ export function createGroupBotSettingsService(ports: GroupBotSettingsServicePort
     const botProfile = ports.readBotProfileFallback
       ? await ports.readBotProfileFallback(botId).catch(() => undefined)
       : undefined;
+    const modelGroups = ports.readModelGroups ? ports.readModelGroups() : undefined;
     assertCurrent?.();
     return {
       ...current,
       effectiveProjectDir,
       availableProjects,
       ...(botProfile ? { botProfile } : {}),
+      ...(modelGroups ? { modelGroups } : {}),
     };
   };
 
@@ -317,6 +323,10 @@ export function createGroupBotSettingsService(ports: GroupBotSettingsServicePort
           if (!checked.ok) throwIpcError('INVALID_PARAMS', '所选项目目录不可用');
           patch.projectDir = checked.dir;
         }
+      }
+      if (patch.modelRoute?.modelGroup && ports.fillModelGroupRoute) {
+        patch.modelRoute = await ports.fillModelGroupRoute(patch.modelRoute);
+        assertCurrent?.();
       }
       assertCurrent?.();
       const entry = saveGroupBotSettingsPatch(groupId, botId, patch, root());

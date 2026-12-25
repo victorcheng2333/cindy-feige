@@ -73,6 +73,8 @@ export interface MenubarSourceCell {
   level: MenubarLevel;
   fill: number | null;
   cycleFill?: number | null;
+  shortFill?: number | null;
+  weekFill?: number | null;
   reserve: boolean;
   emphasized: boolean;
   active: boolean;

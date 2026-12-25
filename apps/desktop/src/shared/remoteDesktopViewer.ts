@@ -33,6 +33,8 @@ export const REMOTE_VIEWER = {
   SYSTEM_SHARING: 'remote-desktop-viewer:system-sharing',
   SET_SYSTEM_SHARING: 'remote-desktop-viewer:set-system-sharing',
   SYSTEM_SHARING_DEVICE: 'remote-desktop-viewer:system-sharing-device',
+  ACTIVE_TARGETS: 'remote-desktop-viewer:active-targets',
+  ACTIVE_TARGETS_CHANGED: 'remote-desktop-viewer:active-targets-changed',
   SYSTEM_KEY: 'remote-desktop-viewer:system-key',
   SHORTCUT_PERMISSION: 'remote-desktop-viewer:shortcut-permission',
 } as const;

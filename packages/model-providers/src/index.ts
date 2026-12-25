@@ -4,9 +4,11 @@ export { compactModelDisplayName } from './compactModelName.js';
 export { providerProtocolCandidates, type ProviderProtocolCandidate } from './providerProtocolProbe.js';
 export { remoteInvocationModels, withEffectiveModelContextWindows } from './remoteModels.js';
 export { discoveredVideoModelMaxOutput } from './videoModelLimits.js';
+export { isLegacyMiniMaxPlanSeed, isMiniMaxPlanDeepSeekFlash, miniMaxPlanModelMetadata } from './miniMaxPlanModelMetadata.js';
 
 export {
   BYOK_CREDENTIALS_PATH,
+  BYOK_MEDIA_PASSTHROUGH_CAPABILITY,
   BYOK_PLUGIN_ENGINES_CAPABILITY,
   BYOK_UPSTREAM_GUIDE_COPY_CAPABILITY,
   BYOK_PROVIDERS_PATH,
@@ -21,6 +23,7 @@ export {
 export type {
   ByokCredential,
   ByokPluginEngineBinding,
+  ByokMediaModel,
   ByokModel,
   ByokProvider,
   ByokProvidersResponse,
@@ -88,6 +91,8 @@ export {
   sortPresetsForRegion,
 } from "./catalog.js";
 export { expandPresetModels } from "./presetModels.js";
+export { catalogModelIdentity, type CatalogModelIdentity } from "./catalogModelIdentity.js";
+export { ORG_BYOK_PREFIX, stripContextWindowSuffix, type ModelIdentity, type ModelIdentityConfig, type ModelIdentityResolver } from "./modelIdentity/index.js";
 
 export {
   buildUserProvider,
@@ -352,6 +357,7 @@ export { alignModelApiRoute, providerWireProtocolForApi, providerBaseUrlForApi }
 export { VERTEX_SERVICE_ACCOUNT_PREFIX, parseVertexServiceAccountReference, vertexServiceAccountEndpoint, vertexServiceAccountOptions } from './vertexServiceAccount.js';
 export type { VertexServiceAccountReference } from './vertexServiceAccount.js';
 export { vertexArgonPayload } from './vertexArgon.js';
+export { defaultWireProtocol } from "./wireProtocol.js";
 
 export { availableModelInterfaces, modelWithInterface, MODEL_INTERFACE_CAPABILITIES } from './providerInterfaceRoutes.js';
 export * from './providerDetection.js';

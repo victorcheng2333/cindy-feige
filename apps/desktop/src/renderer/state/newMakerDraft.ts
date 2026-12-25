@@ -1545,6 +1545,7 @@ export function readLocalBuiltinFallbackRoute(draft: NewMakerDraft): ModelRoute 
 }
 
 export function readAppDefaultModelRoute(draft: NewMakerDraft): BotModelRoute | null {
+  const localModelGroup = draft.modelGroup?.type === 'route' && !draft.modelGroup.deviceId ? draft.modelGroup.id : undefined;
   if (draft.pluginEngine) {
     return {
       harness: 'acp',
@@ -1553,9 +1554,9 @@ export function readAppDefaultModelRoute(draft: NewMakerDraft): BotModelRoute | 
       effort: draft.pluginEngine.effort ?? '',
       fastMode: false,
       ...(draft.pluginEngine.deviceId ? { agentDeviceId: draft.pluginEngine.deviceId } : {}),
+      ...(localModelGroup ? { modelGroup: localModelGroup } : {}),
     };
   }
-  const localModelGroup = draft.modelGroup?.type === 'route' && !draft.modelGroup.deviceId ? draft.modelGroup.id : undefined;
   if (draft.remoteModelChoice) {
     const choice = draft.remoteModelChoice;
     if (choice.vendor === 'antigravity') return null;
@@ -1695,9 +1696,9 @@ export function applyAppDefaultModelSelection(selection: AppDefaultModelSelectio
       ...(base.vendor === 'orca' ? { vendor: 'cc' as const } : {}),
       localBuiltinVendor: preservedLocalVendor,
       pluginEngine,
-      pluginEngineSourcePinned: true,
+      pluginEngineSourcePinned: !nextModelGroup,
       pluginModel: null,
-      modelGroup: null,
+      modelGroup: nextModelGroup,
       remoteModelChoice: undefined,
       agentDeviceId: null,
       agentDeviceName: null,

@@ -100,7 +100,12 @@ export function parseSubscriptionAccountCommand(
   if (value.action === 'read' && value.taskId !== undefined) {
     if (typeof value.taskId !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(value.taskId))
       throwIpcError('INVALID_PARAMS', 'Invalid task');
-    return { action: 'read', providerId, taskId: value.taskId };
+    return {
+      action: 'read',
+      providerId,
+      taskId: value.taskId,
+      ...(value.forceRefresh === true ? { forceRefresh: true } : {}),
+    };
   }
   if (value.action === 'read') {
     if (value.refreshUsageAccountId !== undefined) {
@@ -116,7 +121,11 @@ export function parseSubscriptionAccountCommand(
       && (value.retryStatus === true || accountIdValid(value.retryStatus))) {
       return { action: 'read', providerId, retryStatus: value.retryStatus };
     }
-    return { action: 'read', providerId };
+    return {
+      action: 'read',
+      providerId,
+      ...(value.forceRefresh === true ? { forceRefresh: true } : {}),
+    };
   }
   if (value.action === 'preview' && isSubscriptionProvider(providerId)) return { action: 'preview', providerId };
   if (

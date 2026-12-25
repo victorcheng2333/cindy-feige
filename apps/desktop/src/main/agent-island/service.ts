@@ -6,8 +6,9 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { release as getOsRelease } from 'node:os';
 import { TASK_ACTIVITY_SNAPSHOT } from '@cindy/device-link';
-import { taskSnoozeUntil } from '@cindy/maker-shared/live-task-priority';
-import { keepInboxCountedTasks, projectHostTaskActivity } from '../device-link/taskActivity.js';
+import { taskInboxWakeAt } from '@cindy/maker-shared/live-task-priority';
+import { keepInboxCountedTasks, projectHostTaskActivity, type StartupInterruptedTask } from '../device-link/taskActivity.js';
+import { getCurrentDbClientSnapshot } from '../localDb/client/current.js';
 import { readSessionInboxFacts, type SessionInboxFacts } from '../localDb/sessionInboxFacts.js';
 import { SESSION_ACTIVITY_CHANNEL, type SessionActivityPayload } from '@cindy/device-link';
 import {
@@ -95,6 +96,7 @@ import {
   normalizeAgentIslandDisplayTarget,
   normalizeAgentIslandSoundChoice,
   normalizeAgentIslandSoundSettings,
+  normalizeAgentIslandSoundVolume,
   parseAgentIslandRemoteSessions,
   snapAgentIslandCompactHardwareContentWidth,
   AGENT_ISLAND_SESSION_SNAPSHOTS_CHANNEL,
@@ -115,7 +117,7 @@ import {
   type AgentIslandScreenLayoutMetrics,
 } from '../../shared/agentIsland.js';
 import { getSessionRowSnapshot, patchSessionMetaInDb } from '../localDb/ipc/sessions.js';
-import { isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
+import { isPersistedOrcaWorkerSessionSync, isSessionNotificationsMutedSync } from '../localDb/sessionFlagRegistry';
 import { isKnownOrcaWorkerSession } from '../maker-ipc/orcaManualInterrupt.js';
 import { shouldNotifyAgentIslandForSession } from './notificationPolicy.js';
 import { withSessionRouteLock } from '../localDb/sessionRouteLock.js';
@@ -155,6 +157,7 @@ import {
   buildAgentIslandDisplayState,
   buildAgentIslandTaskOverview,
   buildLocalAgentIslandTaskOverview,
+  buildRestoredUnreadTaskOverview,
   buildAllSessionActivitySnapshots,
   readSessionActivityFlags,
   buildDeviceSessionActivitySnapshots,
@@ -163,6 +166,7 @@ import {
   createAgentIslandUserPromptRollbackToken,
   createAgentIslandState,
   dismissAgentIslandActiveReveal,
+  dismissAgentIslandRollbackInteraction,
   getAgentIslandCompletionToken,
   getNextAgentIslandTimerAt,
   hasAgentIslandSessionAttention,
@@ -214,7 +218,7 @@ import {
   writeAgentIslandLayoutPreferences,
 } from './layoutPreferenceStore.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
-import { getActiveAppSession } from '../appSessionState.js';
+import { activeOwnerScopeKey, getActiveAppSession, isAppSessionBoundaryPending } from '../appSessionState.js';
 import { isDataOwnerPushStamp } from '../../shared/dataOwnerPush.js';
 import { assertTrustedAppRendererEvent } from '../security/trustedAppRenderer.js';
 import { isDeviceLinkInvoke } from '../device-link/invoke-context.js';
@@ -285,6 +289,7 @@ interface AgentIslandUserPromptDebugMeta {
   clientId?: string;
   notifiedAt?: number;
   replacesCurrentTurn?: boolean;
+  origin?: AgentEvent['turnOrigin'];
 }
 
 export interface AgentIslandServiceDeps {
@@ -294,7 +299,7 @@ export interface AgentIslandServiceDeps {
   isPlannedRemoteDaemonClose?: (sessionId: string) => boolean;
   onSessionActivityChange?: (activity: readonly AgentIslandSessionActivity[]) => void;
   onDeviceSessionEvent?: (event: AgentIslandDeviceSessionEvent) => void;
-  playSoundWithoutHelper?: (sound: AgentIslandSoundChoice) => void;
+  playSoundWithoutHelper?: (sound: AgentIslandSoundChoice, volume: number) => void;
   readSessionSidebarFacts?: (sessionId: string) => Promise<AgentIslandSessionSidebarFacts | null>;
   getManualUnreadStorageScope?: () => { userDataDir: string; ownerId: string } | null;
 }
@@ -309,7 +314,7 @@ interface AgentIslandNativeRenderer {
     frameOrFrames: AgentIslandNativeFrame | AgentIslandNativeFrame[],
     statesByDisplayId?: Record<string, AgentIslandDisplayState>,
   ): boolean;
-  playSound?(sound: AgentIslandSoundChoice): boolean;
+  playSound?(sound: AgentIslandSoundChoice, volume?: number): boolean;
   suspend?(): void;
 }
 
@@ -351,7 +356,8 @@ export function initAgentIslandService(deps: AgentIslandServiceDeps): AgentIslan
   setAgentIslandCompanionChangeSink({
     companionChanged: (botId) => service.handleCompanionProfileChanged(botId),
     groupChanged: (groupId) => service.handleBotGroupChanged(groupId),
-    inboxFactsChanged: (sessionId) => service.handleSessionInboxFactsChanged(sessionId),
+    inboxFactsChanged: (sessionId, turnInboxPolicy) =>
+      service.handleSessionInboxFactsChanged(sessionId, turnInboxPolicy),
   });
   service.registerDeviceSessionIpc();
   if (supportsNativeIsland) {
@@ -394,6 +400,15 @@ function canonicalSessionActivity(
     ...snapshot,
     workflow: snapshot.workflow ? { ...snapshot.workflow } : null,
   };
+}
+
+function isOrcaWorkerForActivity(sessionId: string): boolean {
+  return isKnownOrcaWorkerSession(sessionId) || isPersistedOrcaWorkerSessionSync(sessionId);
+}
+
+function isLocalActivitySuppressed(sessionId: string): boolean {
+  return isSessionNotificationsMutedSync(sessionId)
+    || !shouldNotifyAgentIslandForSession(AGENT_ISLAND_DISPLAY_CONFIG, isOrcaWorkerForActivity(sessionId));
 }
 
 export class AgentIslandService {
@@ -507,7 +522,7 @@ export class AgentIslandService {
   constructor(private readonly deps: AgentIslandServiceDeps) {
     this.sessionActivityRelay = new SessionActivityRelay((payload) => {
       tapWindowBroadcast(SESSION_ACTIVITY_CHANNEL, payload);
-    }, { isOrcaWorker: isKnownOrcaWorkerSession });
+    }, { isOrcaWorker: isOrcaWorkerForActivity });
     this.silencedRelayHolds = new SilencedRelayHoldRegistry(() => {
       this.publish();
     });
@@ -571,7 +586,7 @@ export class AgentIslandService {
       this.ensureLocalizedStrings();
       const changed = applyAgentIslandEvent(this.state, hydrated, event, now, {
         suppressCompletionAttention: true,
-        preserveCompletionAttention: this.hadAttentionBeforeSilencedRun(sessionId),
+        preserveCompletionAttention: !isOrcaWorkerForActivity(sessionId) && this.hadAttentionBeforeSilencedRun(sessionId),
       });
       if (!changed) return;
       this.mutedCompletionSoundSessionIds.add(sessionId);
@@ -1296,13 +1311,15 @@ export class AgentIslandService {
         });
       }
     }
-    const suppressCompletionAttention = this.isCompletionEventSilenced(hydrated.sessionId, event);
-    const preserveCompletionAttention = suppressCompletionAttention && !this.isGroupLaneEvent(hydrated.sessionId, event) && (
+    const isWorker = isOrcaWorkerForActivity(hydrated.sessionId);
+    const completionSilenced = this.isCompletionEventSilenced(hydrated.sessionId, event);
+    const suppressCompletionAttention = isWorker || completionSilenced;
+    const preserveCompletionAttention = !isWorker && completionSilenced && !this.isGroupLaneEvent(hydrated.sessionId, event) && (
       event.turnOrigin?.surface === 'im'
         ? hasAgentIslandSessionAttention(this.state, hydrated.sessionId)
         : this.hadAttentionBeforeSilencedCompletion(hydrated.sessionId)
     );
-    const inflightSilencedRunId = suppressCompletionAttention && !preserveCompletionAttention
+    const inflightSilencedRunId = completionSilenced && !preserveCompletionAttention
       ? this.getInflightSilencedRunId(hydrated.sessionId, event)
       : null;
     const preDoneRunningActivity = inflightSilencedRunId
@@ -1321,11 +1338,12 @@ export class AgentIslandService {
     const changed = applyAgentIslandEvent(this.state, hydrated, event, now, {
       suppressCompletionAttention,
       preserveCompletionAttention,
+      retainQuietCompletion: isWorker && !completionSilenced,
       allowCompletionAfterTerminalError:
         isRemoteDaemonClosedErrorEvent(event) &&
         this.deps.isPlannedRemoteDaemonClose?.(hydrated.sessionId) === true,
     });
-    if (suppressCompletionAttention) {
+    if (completionSilenced) {
       this.mutedCompletionSoundSessionIds.add(hydrated.sessionId);
     }
     if (!changed) {
@@ -1341,7 +1359,7 @@ export class AgentIslandService {
       this.forgetPersistedManualUnread(hydrated.sessionId);
     }
     this.ensureMetadata(hydrated.sessionId);
-    if (!suppressCompletionAttention) {
+    if (!completionSilenced && !(isWorker && nextSession?.phase === 'completed')) {
       this.syncSessionAttention(hydrated.sessionId);
     }
     if (this.state.remoteUnreadTerminals.has(hydrated.sessionId)) {
@@ -1361,6 +1379,9 @@ export class AgentIslandService {
   }
 
   handleScheduleEvent(event: SchedulerEvent): void {
+    if (event.type === 'changed' || event.type === 'skipped') {
+      for (const sessionId of [...this.inboxFacts.keys()]) this.handleSessionInboxFactsChanged(sessionId);
+    }
     if (event.type === 'silenced') {
       this.markSilencedScheduleRun(event.runId, event.sessionId);
       return;
@@ -1373,7 +1394,8 @@ export class AgentIslandService {
     }
     if (event.type === 'completed' && event.silenced) {
       const releasedHold = this.silencedRelayHolds.releaseByRun(event.runId, event.sessionId);
-      const hadPreviousAttention = event.sessionId ? this.hadAttentionBeforeSilencedCompletion(event.sessionId) : false;
+      const hadPreviousAttention = event.sessionId && !isOrcaWorkerForActivity(event.sessionId)
+        ? this.hadAttentionBeforeSilencedCompletion(event.sessionId) : false;
       if (event.sessionId) this.markSilencedScheduleRun(event.runId, event.sessionId);
       const changed = event.sessionId
         ? completeAgentIslandSessionWithoutAttention(this.state, event.sessionId, Date.now(), {
@@ -1443,7 +1465,7 @@ export class AgentIslandService {
       hydrated.sessionId,
       hasAgentIslandSessionAttention(this.state, hydrated.sessionId),
     );
-    const changed = applyAgentIslandUserPrompt(this.state, hydrated, prompt, receivedAt);
+    const changed = applyAgentIslandUserPrompt(this.state, hydrated, prompt, receivedAt, debugMeta.origin);
     if (!changed) {
       if (rollbackKey) this.userPromptRollbackTokens.delete(rollbackKey);
       if (wasStopped) {
@@ -1551,6 +1573,11 @@ export class AgentIslandService {
     this.permissionRequests.delete(requestId);
     const now = Date.now();
     applyAgentIslandInteractionDismissed(this.state, sessionId, requestId, now);
+    for (const [key, snapshot] of this.userPromptRollbackTokens) {
+      if (key.startsWith(`${sessionId}:`)) {
+        dismissAgentIslandRollbackInteraction(this.state, snapshot.state, requestId, now);
+      }
+    }
     this.restorePendingPermissionRequest(sessionId, now);
     this.publish();
   }
@@ -1682,6 +1709,7 @@ export class AgentIslandService {
       this.sidebarFactsLoading.delete(sessionId);
       this.forgetPersistedManualUnread(sessionId);
       removeAgentIslandSession(this.state, sessionId);
+      this.sessionActivityRelay.ensureSessionTerminalClear(sessionId, { sessionRemoved: true });
     }
     this.deletePermissionRequestsForSession(sessionId);
     this.publish();
@@ -2007,7 +2035,10 @@ export class AgentIslandService {
       ...(companion !== undefined ? { companion: companion?.companion ?? null } : {}),
     });
     const sidebarChanged = this.syncSidebarVisibilityState();
-    if (!patched && !sidebarChanged) return;
+    if (!patched && !sidebarChanged) {
+      if (this.state.remoteUnreadTerminals.has(sessionId)) this.notifyTaskOverview();
+      return;
+    }
     if (companion?.groupId && this.state.sessions.get(sessionId)?.phase === 'completed') {
       completeAgentIslandSessionWithoutAttention(this.state, sessionId, Date.now(), { preserveAttention: false });
     }
@@ -2130,7 +2161,7 @@ export class AgentIslandService {
   }
 
   private playConfiguredSound(event: AgentIslandSoundEvent, now: number): void {
-    if (!this.soundSettings.enabled) return;
+    if (!this.soundSettings.enabled || this.soundSettings.volume <= 0) return;
     const sound = this.soundSettings.sounds[event];
     if (!sound || isSilentAgentIslandSoundChoice(sound)) return;
     const cooldownUntil = this.soundCooldownUntilByEvent.get(event) ?? 0;
@@ -2139,12 +2170,14 @@ export class AgentIslandService {
     this.playSoundChoice(sound);
   }
 
-  private playSoundChoice(sound: AgentIslandSoundChoice): void {
+  private playSoundChoice(sound: AgentIslandSoundChoice, volume: number = this.soundSettings.volume): void {
+    const normalizedVolume = normalizeAgentIslandSoundVolume(volume);
+    if (normalizedVolume <= 0) return;
     if (this.isEnabled() || !this.deps.playSoundWithoutHelper) {
-      this.nativeHost.playSound?.(sound);
+      this.nativeHost.playSound?.(sound, normalizedVolume);
       return;
     }
-    this.deps.playSoundWithoutHelper(sound);
+    this.deps.playSoundWithoutHelper(sound, normalizedVolume);
   }
 
   private markSilencedScheduleRun(runId: string, sessionId: string): void {
@@ -2317,11 +2350,24 @@ export class AgentIslandService {
     return task !== undefined && task.sourceDeviceId === null && task.running && task.phase === 'running';
   }
 
+  private startupInterrupted: { scope: string; epoch: number | undefined; tasks: readonly StartupInterruptedTask[] } | undefined;
+
+  setStartupInterruptedTasks(tasks: readonly StartupInterruptedTask[]): void {
+    const scope = activeOwnerScopeKey();
+    const epoch = getCurrentDbClientSnapshot()?.clientEpoch;
+    if (this.startupInterrupted?.scope === scope && this.startupInterrupted.epoch === epoch
+      && JSON.stringify(this.startupInterrupted.tasks) === JSON.stringify(tasks)) return;
+    this.startupInterrupted = { scope, epoch, tasks };
+    this.notifyTaskOverview();
+  }
+
   private foregroundSummaryKey = '';
   private foregroundRevision = 0;
 
   getForegroundTaskActivity() {
-    const summary = projectHostTaskActivity(this.getLocalTaskOverview(), { includeCompanion: true });
+    const interrupted = !isAppSessionBoundaryPending() && this.startupInterrupted?.scope === activeOwnerScopeKey()
+      && this.startupInterrupted.epoch === getCurrentDbClientSnapshot()?.clientEpoch ? this.startupInterrupted.tasks : undefined;
+    const summary = projectHostTaskActivity(this.getLocalTaskOverview(), { includeCompanion: true, interrupted });
     const key = JSON.stringify(summary);
     if (key !== this.foregroundSummaryKey) {
       this.foregroundSummaryKey = key;
@@ -2337,9 +2383,18 @@ export class AgentIslandService {
 
   getLocalTaskOverview(): AgentIslandSessionSnapshot[] {
     const now = Date.now();
-    const rows = buildLocalAgentIslandTaskOverview(this.state, now, this.companionChatProjections());
+    this.ensureManualUnreadHydrated();
+    const restored = buildRestoredUnreadTaskOverview(this.state, now).flatMap((row) => {
+      if (this.archivedSessionIds.has(row.sessionId) || isLocalActivitySuppressed(row.sessionId)) return [];
+      const meta = this.metadataCache.get(row.sessionId);
+      if (meta?.companion === undefined) this.ensureMetadata(row.sessionId);
+      return meta?.companion !== undefined && !meta.companion?.groupId && meta.source !== 'plugin-page'
+        ? [{ ...row, title: meta.title ?? '' }] : [];
+    });
+    const rows = [...buildLocalAgentIslandTaskOverview(this.state, now, this.companionChatProjections()), ...restored];
     this.refreshInboxFacts(rows, now);
-    return keepInboxCountedTasks(rows, (sessionId) => this.inboxFacts.get(sessionId)?.facts, now);
+    return keepInboxCountedTasks(rows, (sessionId) => this.inboxFacts.get(sessionId)?.facts, now)
+      .filter((row) => !restored.includes(row) || this.inboxFacts.get(row.sessionId)?.facts);
   }
 
   private refreshInboxFacts(rows: readonly AgentIslandSessionSnapshot[], now: number): void {
@@ -2350,8 +2405,7 @@ export class AgentIslandService {
     for (const row of rows) {
       const stamp = row.phase === 'running' ? 'running' : `${row.phase}:${row.lastActivityAt}`;
       const cached = this.inboxFacts.get(row.sessionId);
-      const until = cached?.facts ? taskSnoozeUntil(cached.facts) : 0;
-      if (until > now) wakeAt = Math.min(wakeAt, until);
+      if (cached?.facts) wakeAt = Math.min(wakeAt, taskInboxWakeAt(cached.facts, cached.facts.autoRuns, now));
       if (cached?.stamp === stamp || this.inboxFactsLoading.get(row.sessionId) === stamp) continue;
       this.inboxFactsLoading.set(row.sessionId, stamp);
       void readSessionInboxFacts(row.sessionId)
@@ -2381,12 +2435,27 @@ export class AgentIslandService {
     }
   }
 
-  handleSessionInboxFactsChanged(sessionId: string): void {
+  handleSessionInboxFactsChanged(sessionId: string, turnInboxPolicy?: 'silent' | 'notify' | null): void {
+    let policyChanged = false;
+    if (turnInboxPolicy !== undefined) {
+      const prevPolicy = this.state.turnInboxPolicies.get(sessionId)?.policy ?? null;
+      if (turnInboxPolicy === 'silent' || turnInboxPolicy === 'notify') {
+        if (prevPolicy !== turnInboxPolicy) {
+          this.state.turnInboxPolicies.set(sessionId, { policy: turnInboxPolicy, at: Date.now() });
+          policyChanged = true;
+        }
+      } else if (this.state.turnInboxPolicies.delete(sessionId)) {
+        policyChanged = true;
+      }
+    }
     const cached = this.inboxFacts.get(sessionId);
-    if (!cached && !this.inboxFactsLoading.has(sessionId)) return;
     if (cached) this.inboxFacts.set(sessionId, { stamp: '', facts: cached.facts });
-    this.inboxFactsLoading.delete(sessionId);
-    this.notifyTaskOverview();
+    const hadCachedOrLoading = Boolean(cached) || this.inboxFactsLoading.delete(sessionId);
+    if (policyChanged) {
+      this.publish();
+    } else if (hadCachedOrLoading || this.startupInterrupted?.tasks.length) {
+      this.notifyTaskOverview();
+    }
   }
 
   getSessionActivitySnapshot(sessionId: string): SessionActivitySnapshot | null {
@@ -2524,10 +2593,7 @@ export class AgentIslandService {
       setAgentIslandSessionDisplaySuppressed(
         this.state,
         sessionId,
-        session.sourceDeviceId === null && (
-          isSessionNotificationsMutedSync(sessionId)
-          || !shouldNotifyAgentIslandForSession(AGENT_ISLAND_DISPLAY_CONFIG, isKnownOrcaWorkerSession(sessionId))
-        ),
+        session.sourceDeviceId === null && isLocalActivitySuppressed(sessionId),
       );
     }
     this.syncSidebarVisibilityState();

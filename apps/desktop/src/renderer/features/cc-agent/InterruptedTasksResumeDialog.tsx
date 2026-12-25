@@ -160,6 +160,7 @@ export function InterruptedTasksResumeDialog({ suspended = false, autoContinue =
   const [tasks, setTasks] = useState<InterruptedTask[]>([]);
   const [deselected, setDeselected] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState(false);
+  const [refreshOnReveal, setRefreshOnReveal] = useState(suspended);
 
   useEffect(() => {
     let active = true;
@@ -246,6 +247,28 @@ export function InterruptedTasksResumeDialog({ suspended = false, autoContinue =
       active = false;
     };
   }, [autoContinue, dataOwnerId, onPendingChange]);
+
+  useEffect(() => {
+    if (suspended) {
+      setRefreshOnReveal(true);
+      return;
+    }
+    if (!refreshOnReveal || !open || autoContinue === null || _handledOwnerIds.has(dataOwnerId)) return;
+
+    let active = true;
+    void listStillInterruptedIds().catch(() => null).then((fresh) => {
+      if (!active) return;
+      if (fresh !== null && !_handledOwnerIds.has(dataOwnerId)) {
+        const remaining = tasks.filter((task) => fresh.has(task.session.id));
+        if (_load?.ownerId === dataOwnerId) _load = { ownerId: dataOwnerId, promise: Promise.resolve(remaining) };
+        setTasks(remaining);
+        setOpen(remaining.length > 0);
+        onPendingChange?.(remaining.length > 0);
+      }
+      setRefreshOnReveal(false);
+    });
+    return () => { active = false; };
+  }, [suspended, refreshOnReveal, open, autoContinue, tasks, dataOwnerId, onPendingChange]);
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
@@ -354,7 +377,7 @@ export function InterruptedTasksResumeDialog({ suspended = false, autoContinue =
   return (
     <ConfirmDialog
       autoFocusConfirm
-      open={open && !suspended}
+      open={open && !suspended && !refreshOnReveal}
       onOpenChange={handleOpenChange}
       maxWidth={460}
       title={t('chat.interruptedResumeDialog.title')}

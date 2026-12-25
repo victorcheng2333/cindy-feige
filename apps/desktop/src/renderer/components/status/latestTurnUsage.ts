@@ -14,6 +14,7 @@ import {
   formatTurnCostUsd,
 } from '@/lib/usageFormat';
 import type { RegionalMoney } from '../../../shared/regionalMoney';
+import { hasSubscriptionEstimateSource } from '../../../shared/turnEstimateAmounts';
 import type { TurnUsageDetails } from '../../../shared/turnUsageDetails';
 import type { QuotaHoverCardTurnUsage } from './QuotaHoverCard';
 
@@ -21,6 +22,7 @@ export interface LatestTurnUsageSummary {
   money?: RegionalMoney;
   costUsd?: number;
   isEstimate?: boolean;
+  isSubscriptionValue?: boolean;
   isUserTurnTotal: boolean;
   details: TurnUsageDetails;
 }
@@ -61,6 +63,16 @@ export function findLatestTurnUsageSummary(
         ? message.userTurnCostUsd
         : undefined;
     const displayedMoney = userTurnMoney ?? message.turnMoney;
+    const isUserTurnTotal = Boolean(userTurnMoney || userTurnCostUsd != null);
+    const subscriptionSegments: boolean[] = [];
+    let coversDisplayedCost = !isUserTurnTotal;
+    for (let j = i; j >= 0 && (j === i || !coversDisplayedCost); j--) {
+      const { role, systemCardType, turnMoney, turnCostUsd, turnUsageDetails } = messages[j];
+      if (role === 'user' && systemCardType !== 'auto-resume') coversDisplayedCost = true;
+      const charged = Boolean(turnUsageDetails?.actualAmounts?.length);
+      if (role !== 'assistant' || !(turnMoney?.amount || turnCostUsd || charged || turnUsageDetails?.estimatedAmounts?.length)) continue;
+      subscriptionSegments.push(!charged && turnMoney?.kind !== 'actual-cost' && hasSubscriptionEstimateSource(turnMoney, turnUsageDetails));
+    }
     return {
       ...(userTurnMoney
         ? { money: userTurnMoney }
@@ -76,7 +88,9 @@ export function findLatestTurnUsageSummary(
         : message.turnCostIsEstimate) === true || displayedMoney?.kind === 'value-estimate'
         ? { isEstimate: true }
         : {}),
-      isUserTurnTotal: Boolean(userTurnMoney || userTurnCostUsd != null),
+      isSubscriptionValue: subscriptionSegments.every(Boolean)
+        && ((coversDisplayedCost && subscriptionSegments.length > 0) || hasSubscriptionEstimateSource(displayedMoney)),
+      isUserTurnTotal,
       details:
         aggregateAssistantTurnUsageDetails(messages, message.clientId) ??
         message.turnUsageDetails,
@@ -91,6 +105,9 @@ export function toQuotaHoverCardTurnUsage(
 ): QuotaHoverCardTurnUsage | null {
   if (!summary) return null;
   const { details } = summary;
+  const costIsEstimate = details.userTurnAmounts?.length
+    ? details.userTurnAmounts.some(money => money.kind === 'value-estimate')
+    : summary.isEstimate;
   const costText = details.userTurnAmounts?.length
     ? details.userTurnAmounts.map(formatTurnCostMoney).join(' + ')
     : summary.money
@@ -101,7 +118,13 @@ export function toQuotaHoverCardTurnUsage(
 
   return {
     costText,
-    costIsEstimate: summary.isEstimate,
+    costIsEstimate,
+    costIsSubscriptionValue: costIsEstimate
+      && summary.money?.kind !== 'actual-cost'
+      && !details.additionalCosts?.length
+      && !details.actualAmounts?.length
+      && !details.userTurnAmounts?.some(money => money.kind === 'actual-cost')
+      && (summary.isSubscriptionValue ?? hasSubscriptionEstimateSource(summary.money, details)),
     isUserTurnTotal: summary.isUserTurnTotal,
     totalTokensText: formatCompactTokens(Math.max(0, Math.floor(details.totalTokens))),
     inputTokensText: formatCompactTokens(getTurnUsageInputTokens(details)),

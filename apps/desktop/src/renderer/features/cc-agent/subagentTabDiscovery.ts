@@ -1,6 +1,5 @@
-import {
-  type SubagentRunsListResponse,
-} from '@cindy/maker-shared/subagent-workspace';
+import type { SubagentRunsListResponse } from '@cindy/maker-shared/subagent-workspace';
+import { scheduleAfterNextPaint } from '@/lib/afterNextPaint';
 
 import {
   createRemoteSubagentPoll,
@@ -28,6 +27,7 @@ export interface SubagentTabDiscoveryOptions {
   readonly pollMs?: number;
   readonly presencePollMs?: number;
   readonly pushFallbackPollMs?: number;
+  readonly deferInitialDiscovery?: boolean;
 }
 
 export function startSubagentTabDiscovery(options: SubagentTabDiscoveryOptions): () => void {
@@ -114,6 +114,7 @@ export function startSubagentTabDiscovery(options: SubagentTabDiscoveryOptions):
     });
   }
 
+  let cancelDeferredInitial: (() => void) | null = null;
   if (poll) {
     stopPolling = poll.start({
       read: discover,
@@ -121,12 +122,18 @@ export function startSubagentTabDiscovery(options: SubagentTabDiscoveryOptions):
       interval: () => remotePushDriven ? pushFallbackPollMs : observedRuns?.size ? presencePollMs : pollMs,
     });
   } else {
-    onChange();
+    if (options.deferInitialDiscovery) {
+      cancelDeferredInitial = scheduleAfterNextPaint(onChange);
+    } else {
+      onChange();
+    }
     unsubscribe = subscribeLocalChanges(onChange);
   }
 
   return () => {
     disposed = true;
+    cancelDeferredInitial?.();
+    cancelDeferredInitial = null;
     stopPolling?.();
     if (!options.remotePoll) poll?.dispose();
     unsubscribe?.();

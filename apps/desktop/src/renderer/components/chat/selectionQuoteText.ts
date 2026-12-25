@@ -160,6 +160,13 @@ export function readQuoteText(selection: Selection, range: Range): string {
     && !Array.from(element.querySelectorAll(scopeSelector)).some(node => range.intersectsNode(node))
   )) return selection.toString();
 
+  return readSelectionRangeText(range);
+}
+
+export function readSelectionRangeText(range: Range): string {
+  const common = range.commonAncestorContainer;
+  const scopeSelector = '[data-selection-quote-scope]';
+  const bodySelector = '[data-selection-quote-body]';
   let text = '';
   let pendingBreaks = 0;
   let pendingSpace = false;

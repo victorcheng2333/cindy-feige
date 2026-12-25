@@ -5,11 +5,12 @@ import { useAntigravityAutoCompactPct } from '@/hooks/useAntigravityAutoCompactP
 import { useCodexContextWindow } from '@/hooks/useCodexContextWindow';
 import { getModelsForVendor } from '@/lib/modelDefinitions';
 import { antigravityAutoCompactTokens, resolveDisplayContextWindow } from '@/lib/contextWindow';
+import { CODEX_MAX_COMPACTION_PCT, codexAutoCompactCeiling } from '../../../shared/modelContextLimit';
 import { resolveRouteContextWindowBounds } from '../../../shared/sessionContextWindow';
 import { ContextWindowBudgetChip } from './ContextWindowBudgetChip';
 import type { SessionCacheStats } from './sessionCacheMetrics';
 import { ContextBreakdownSection } from './ContextBreakdownSection';
-import appI18n from 'i18next';
+import appI18n, { type TFunction } from 'i18next';
 
 function formatCachePercent(rate: number): string {
   const pct = Math.min(100, Math.max(0, rate * 100));
@@ -37,26 +38,7 @@ export function getModelContextWindow(
   return found?.contextWindow;
 }
 
-export function ContextCapacityRing({
-  isRunning,
-  visible = true,
-  sessionId,
-  providerId,
-  contextTokens,
-  model,
-  vendorKey,
-  sdkContextWindow,
-  reportedOnly = false,
-  verifiedContextWindow,
-  deviceId,
-  hideLocalPricing,
-  agentDeviceId,
-  remoteHostId,
-  onCompact,
-  providers,
-  disabled,
-  cacheStats,
-}: {
+interface ContextCapacityRingProps {
   isRunning?: boolean;
   visible?: boolean;
   sessionId?: string;
@@ -75,7 +57,13 @@ export function ContextCapacityRing({
   providers?: ComponentProps<typeof ContextWindowBudgetChip>['providers'];
   disabled?: boolean;
   cacheStats?: SessionCacheStats | null;
-}) {
+}
+
+export function ContextCapacityRing(props: ContextCapacityRingProps) {
+  const {
+    isRunning, visible = true, sessionId, providerId, contextTokens, model, vendorKey, sdkContextWindow,
+    reportedOnly = false, verifiedContextWindow, deviceId, agentDeviceId, onCompact, providers, disabled, hideLocalPricing, remoteHostId,
+  } = props;
   const { t } = useTranslation();
   const [contextInspection, setContextInspection] = useState(0);
   const codexContext = useCodexContextWindow({
@@ -98,15 +86,78 @@ export function ContextCapacityRing({
       providers, vendorKey === 'cc' ? 'claude-code' : vendorKey, providerId, model, 'remote',
     )?.defaultWindow;
   }, [agentDeviceId, providers, reportedOnly, vendorKey, providerId, model]);
-  const contextWindow = reportedOnly ? sdkContextWindow : resolveDisplayContextWindow({
-    sdkContextWindow,
-    verifiedContextWindow: agentDeviceId ? undefined : verifiedContextWindow,
-    runtimeWindowAuthoritative: vendorKey === 'codex',
-    allowDefaultWindow: vendorKey !== 'antigravity',
-    nativeContextWindow: codexContext?.contextWindow,
-    nativeContextPending: codexContext?.pendingApply,
-    modelContextWindow: agentDeviceId ? executionModelWindow : getModelContextWindow(model, vendorKey, deviceId),
-  });
+  const windowFor = (sharedWindow: number | null) =>
+    reportedOnly ? sdkContextWindow : resolveDisplayContextWindow({
+      sdkContextWindow,
+      verifiedContextWindow: agentDeviceId ? undefined : verifiedContextWindow,
+      allowDefaultWindow: vendorKey !== 'antigravity',
+      runtimeWindowAuthoritative: vendorKey === 'codex',
+      nativeContextWindow: codexContext?.contextWindow,
+      nativeContextPending: codexContext?.pendingApply,
+      modelContextWindow: agentDeviceId
+        ? sharedWindow ?? executionModelWindow
+        : getModelContextWindow(model, vendorKey, deviceId),
+    });
+  const renderContent = (sharedWindow: number | null) => {
+    return renderCapacityContent(props, windowFor(sharedWindow), codexContext, contextInspection, t, agyAutoCompactPct);
+  };
+
+  if (sessionId && !reportedOnly) {
+    return (
+      <ContextWindowBudgetChip
+        sessionId={sessionId}
+        contextTokens={contextTokens}
+        model={model}
+        providerId={providerId}
+        agentKind={vendorKey}
+        providers={providers}
+        deviceId={deviceId}
+        agentDeviceId={agentDeviceId}
+        disabled={disabled}
+        displayContextWindow={vendorKey === 'antigravity' ? windowFor(null) : undefined}
+        hideLocalPricing={hideLocalPricing}
+        onInspect={() => setContextInspection((n) => n + 1)}
+        onCompact={onCompact}
+      >
+        {renderContent}
+      </ContextWindowBudgetChip>
+    );
+  }
+
+  const { ringContent, tooltipText } = renderContent(null);
+  return (
+    <Tip text={tooltipText}>
+      {onCompact ? (
+        <button
+          type="button"
+          onClick={onCompact}
+          aria-label={t('ccAgent.layout.contextRing.compactHint')}
+          className="flex shrink-0 cursor-pointer items-center gap-1 transition-opacity hover:opacity-75 active:opacity-60"
+        >
+          {ringContent}
+        </button>
+      ) : (
+        <div
+          className="flex shrink-0 items-center gap-1"
+          onMouseEnter={() => {
+            if (!reportedOnly && vendorKey === 'codex') setContextInspection((n) => n + 1);
+          }}
+        >
+          {ringContent}
+        </div>
+      )}
+    </Tip>
+  );
+}
+
+function renderCapacityContent(
+  { contextTokens, reportedOnly, vendorKey, sessionId, deviceId, remoteHostId, cacheStats }: ContextCapacityRingProps,
+  contextWindow: number,
+  codexContext: ReturnType<typeof useCodexContextWindow>,
+  contextInspection: number,
+  t: TFunction,
+  agyAutoCompactPct: number | null,
+) {
   const hasUsage = contextWindow > 0 && Number.isFinite(contextTokens)
     && (contextTokens > 0 || (reportedOnly && contextTokens === 0));
   const pct =
@@ -322,6 +373,11 @@ export function ContextCapacityRing({
                   })
                 : t('settings.providers.models.advanced.codexContextUnknown')}
             </p>
+            {codexContext && codexContext.autoCompactTokenLimit === codexAutoCompactCeiling(codexContext.contextWindow) && (
+              <p className="mt-1 leading-relaxed">
+                {t('settings.providers.models.advanced.compaction.codexCeiling', { max: CODEX_MAX_COMPACTION_PCT })}
+              </p>
+            )}
           </details>
         </div>
       )}
@@ -337,51 +393,5 @@ export function ContextCapacityRing({
       )}
     </div>
   );
-
-  if (sessionId && !reportedOnly) {
-    return (
-      <ContextWindowBudgetChip
-        sessionId={sessionId}
-        contextTokens={contextTokens}
-        displayContextWindow={contextWindow}
-        model={model}
-        providerId={providerId}
-        agentKind={vendorKey}
-        providers={providers}
-        deviceId={deviceId}
-        hideLocalPricing={hideLocalPricing}
-        agentDeviceId={agentDeviceId}
-        disabled={disabled}
-        details={details}
-        onInspect={() => setContextInspection((n) => n + 1)}
-        onCompact={onCompact}
-      >
-        {ringContent}
-      </ContextWindowBudgetChip>
-    );
-  }
-
-  return (
-    <Tip text={tooltipText}>
-      {onCompact ? (
-        <button
-          type="button"
-          onClick={onCompact}
-          aria-label={t('ccAgent.layout.contextRing.compactHint')}
-          className="flex shrink-0 cursor-pointer items-center gap-1 transition-opacity hover:opacity-75 active:opacity-60"
-        >
-          {ringContent}
-        </button>
-      ) : (
-        <div
-          className="flex shrink-0 items-center gap-1"
-          onMouseEnter={() => {
-            if (!reportedOnly && vendorKey === 'codex') setContextInspection((n) => n + 1);
-          }}
-        >
-          {ringContent}
-        </div>
-      )}
-    </Tip>
-  );
+  return { ringContent, details, tooltipText };
 }

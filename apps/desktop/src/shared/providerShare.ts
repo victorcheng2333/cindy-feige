@@ -271,3 +271,11 @@ export function isBlockedPluginAntigravityShare(
   if (isAntigravityProviderId(providerId, label)) return true;
   return pluginEngineKeyFromProviderId(providerId) !== null && /^agy$/i.test(label);
 }
+
+export const PROVIDER_SHARE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,121}$/;
+
+export function isRemoteAgentDeviceSource(value: string | null | undefined): boolean {
+  if (!value || value.trim() !== value) return false;
+  if (!isProviderShareAgentDeviceId(value)) return true;
+  return PROVIDER_SHARE_ID_PATTERN.test(providerShareIdOfAgentDeviceId(value) ?? '');
+}

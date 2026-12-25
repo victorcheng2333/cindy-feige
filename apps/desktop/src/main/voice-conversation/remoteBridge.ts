@@ -551,7 +551,8 @@ export class RemoteVoiceCallBridge {
       inner.type === 'dictation-suspended' ||
       inner.type === 'realtime-request-rejected' ||
       inner.type === 'realtime-idle-ended' ||
-      inner.type === 'realtime-reconnect-audio-lost'
+      inner.type === 'realtime-reconnect-audio-lost' ||
+      inner.type === 'realtime-model'
     ) {
       return;
     }

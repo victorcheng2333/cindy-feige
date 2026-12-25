@@ -69,12 +69,12 @@ export async function encodeScreenshotForModel(
 }
 
 export async function attachRequestedScreenshot(
-  result: ScreenshotToolResult,
+  result: InlineScreenshotToolResult,
   name: string,
   args: Record<string, unknown>,
   deps: InlineScreenshotDeps,
 ): Promise<InlineScreenshotToolResult> {
-  if (!requestsInlineScreenshot(name, args)) return result;
+  if (!requestsInlineScreenshot(name, args) || result.content.some(block => block.type === 'image')) return result;
   const [first, ...rest] = result.content;
   if (!first || first.type !== 'text') return result;
   let parsed: unknown;
