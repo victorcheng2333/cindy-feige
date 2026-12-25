@@ -826,8 +826,8 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
     syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'',at:askedAt,running:true}],cursor:'k1'};
     await wait(5300);
     const lastQuestionRow=()=>[...d().querySelectorAll('.turn.user')].at(-1);
-    check('a question asked in Cindy shows in the chat while it is still answered there',firstCursor==='k0'&&lastQuestionRow()?.querySelector('.user-text')?.textContent==='Asked in Cindy'&&lastQuestionRow()?.querySelector('.tag')?.textContent==='在 Cindy 中'&&!lastQuestionRow()?.querySelector('[aria-label="修改后重发"]')&&!!lastAnswer()?.querySelector('.in-cindy-running .cindy-running-logo')&&lastAnswer()?.querySelector('.in-cindy-running-text')?.textContent==='运行中'&&!lastAnswer()?.querySelector('.in-cindy-running .turn-resume'),[firstCursor,lastQuestionRow()?.innerHTML?.slice(0,200),lastAnswer()?.innerHTML?.slice(0,200)].join(' | '));
-    check('a turn still running in Cindy offers no copy or time yet',!lastAnswer()?.querySelector('.meta'));
+    check('a question asked in Cindy shows in the chat while it is still answered there',firstCursor==='k0'&&lastQuestionRow()?.querySelector('.user-text')?.textContent==='Asked in Cindy'&&lastQuestionRow()?.querySelector('.tag')?.textContent==='在 Cindy 中'&&!lastQuestionRow()?.querySelector('[aria-label="修改后重发"]')&&d().querySelector('.assistant-live .work.live')?.dataset.state==='thinking'&&d().querySelector('.assistant-live .work-label')?.textContent==='正在思考…'&&d().querySelectorAll('.assistant-live').length===1&&!d().querySelector('.in-cindy-running'),[firstCursor,lastQuestionRow()?.innerHTML?.slice(0,200),lastAnswer()?.innerHTML?.slice(0,200)].join(' | '));
+    check('a turn still running in Cindy offers no copy or time yet',!!d().querySelector('.assistant-live')&&!d().querySelector('.assistant-live .meta'));
     syncReply={ok:true,turns:[{id:'c1',question:'Asked in Cindy',answer:'',at:askedAt,running:true,waiting:true,timeline:[{type:'step',kind:'run',detail:'date',status:'running'}]}],cursor:'k1'};
     await wait(5300);
     check('a turn Cindy holds for the user says so, with its steps',lastAnswer()?.querySelector('.in-cindy-running.needs-user')?.firstChild?.textContent==='Cindy 里在等你确认，确认后才能继续。'&&lastAnswer()?.querySelector('.in-cindy-running .turn-resume')?.textContent==='去 Cindy 处理'&&!!lastAnswer()?.querySelector('.work.live'),lastAnswer()?.innerHTML?.slice(0,300));
@@ -945,7 +945,7 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       const report=async state=>{request.onProgress(state);await wait(30);};
       await report({stage:'model'});
       const summary=panel().querySelector('summary'),clock=panel().querySelector('.elapsed');
-      check('sent questions acknowledge the handoff before the first tool, saying what the app says without the model name',!!clock&&!!summary&&label()==='正在思考…'&&panel().textContent.includes('已发送')&&!/is thinking|Claude|Opus|默认模型/.test(label()));
+      check('a sent question thinks in one line before the first tool, with no delivery receipt and no model name',!!clock&&!!summary&&label()==='正在思考…'&&!panel().textContent.includes('已发送')&&panel().querySelector('.work').dataset.state==='thinking'&&!/is thinking|Claude|Opus|默认模型/.test(label()));
       await report({stage:'model',timeline:[{type:'think',ms:8000}]});
       check('a thinking duration never creates a second elapsed timer',panel().querySelectorAll('.elapsed').length===1);
       const read={type:'step',kind:'page',detail:'example.org · 8 页',status:'running'};
@@ -1630,11 +1630,11 @@ async function submit(f,text){await type(f,text);f.contentDocument.getElementByI
       await type(g,'和这个网页对比一下');g$('composer').requestSubmit();await until(()=>appSends.length===1);await wait(60);
       const said=JSON.parse(appSends[0].request.context);
       check('continuing sends the question and the page to that same task',said.appTask==='app-1'&&appSends[0].request.text.includes('Release notes')&&!appSends[0].request.route&&!g$('question').value,JSON.stringify(said));
-      check('a delivered question says so until Cindy shows it',gd().getElementById('messages').textContent.includes('已送达 Cindy'));
+      check('a delivered question keeps one thinking line until Cindy shows it',gd().querySelectorAll('.assistant-live').length===1&&gd().querySelector('.assistant-live .work-label').textContent==='正在思考…'&&!gd().getElementById('messages').textContent.includes('已送达 Cindy'));
       appRuntime={taskModel:{agentKind:'cc',providerId:'anthropic',model:'claude-opus-5-5',effort:'',fastMode:false},permission:'plan'};
       appTurns=[...appTurns,{id:'aq2',question:'和这个网页对比一下',answer:'两边一致。',at:Date.now(),answeredAt:Date.now()+1}];
       await until(()=>gd().getElementById('messages').textContent.includes('两边一致'),200);
-      check('the answer arrives without repeating the question',gd().querySelectorAll('.turn.user').length===2&&!gd().getElementById('messages').textContent.includes('已送达 Cindy'),String(gd().querySelectorAll('.turn.user').length));
+      check('the answer arrives without repeating the question',gd().querySelectorAll('.turn.user').length===2&&!gd().querySelector('.assistant-live'),String(gd().querySelectorAll('.turn.user').length));
       const ownModel=JSON.stringify([localStore.sidepanelModel,localStore.cindyAgentMode]);
       await until(()=>!g$('model').hidden,200);
       check('a Cindy task shows the model and permissions it runs on',g$('model').textContent.includes('Opus 5.5')&&!g$('act').hidden&&g$('act').title==='沿用这个任务自己的权限设置'&&g$('task-keeps').hidden,g$('model').textContent+g$('act').title);

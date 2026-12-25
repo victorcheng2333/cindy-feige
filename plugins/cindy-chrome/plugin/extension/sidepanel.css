@@ -249,8 +249,25 @@ footer{flex:none;padding:0 12px 10px}
 .message{margin:0 0 14px;font-size:var(--sp-font-size,15px);line-height:1.6}
 .turn.user{display:flex;flex-direction:column;align-items:flex-end;margin:0 0 14px}
 .message.user{margin:0;width:fit-content;max-width:86%;background:var(--sp-user-bg,var(--sp-user-surface));color:var(--sp-user-text,inherit);border:.5px solid var(--sp-user-border,var(--sp-border));border-radius:12px;padding:12px 16px;white-space:pre-wrap}
-.turn.user.fresh .message.user{animation:sent .2s cubic-bezier(.16,1,.3,1)}
-@keyframes sent{from{opacity:0;transform:translateY(8px) scale(.96)}}
+.turn.user.fresh .message.user{transform-origin:100% 100%;animation:sent .32s cubic-bezier(.16,1,.3,1)}
+@keyframes sent{from{opacity:0;transform:translateY(18px) scale(.97)}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes fade{from{opacity:0}}
+.assistant-live{animation:rise .3s cubic-bezier(.16,1,.3,1) .1s backwards}
+.assistant-live .elapsed{animation:fade .3s ease-out 2s backwards}
+.message.assistant[data-fresh=new]>.md,.message.assistant[data-fresh] .meta,.message.assistant[data-fresh] .answer-files{animation:fade .3s ease-out backwards}
+.work-tail .work-step.enter,.queued.enter,.app-line{animation:rise .22s cubic-bezier(.16,1,.3,1) backwards}
+#status:not(:empty){animation:fade .2s ease-out}
+.stop-square{animation:stop-in .2s cubic-bezier(.16,1,.3,1)}
+@keyframes stop-in{from{transform:scale(.4)}}
+.send.settling{animation:send-settle .24s ease-out}
+@keyframes send-settle{from{background:var(--sp-send);color:var(--sp-send-icon)}}
+.send.sending:disabled{background:var(--sp-send);color:var(--sp-send-icon);animation:send-wait 1.4s ease-in-out .5s infinite}
+@keyframes send-wait{0%,100%{opacity:1}50%{opacity:.55}}
+.app-line{display:flex;align-items:center;align-self:flex-end;gap:4px;margin-top:6px;color:var(--sp-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.assistant-live::after{content:'';display:block;height:24px;margin-top:8px}
+.live-cue{display:block;position:absolute;left:0;bottom:4px;width:16px;height:16px;color:var(--sp-secondary)}
+.live-cue[hidden]{display:none}
 .user-text.clamped{max-height:10lh;overflow:clip}
 .user-content a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .show-more[aria-expanded=true] svg{transform:rotate(180deg)}
@@ -461,7 +478,6 @@ footer:has(.project-row:not(.below) #project[aria-expanded=true]) .menu{bottom:c
 .history-more-state{padding:12px 8px}
 .history-scope-tab[hidden]{display:none}
 .task-keeps{flex:0 1 auto;min-width:0;margin-left:auto;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sp-tertiary);font-size:12px;line-height:20px}
-.in-cindy-running.app-sent{align-self:flex-end}
 #project.locked svg:last-child{display:none}
 .task-keeps[hidden],.model-trigger[hidden]{display:none}
 .model-trigger:disabled{opacity:.5;cursor:default}
@@ -569,7 +585,6 @@ footer{position:relative}
 .turn-error{margin:6px 0 0;font-size:12px;line-height:17px;color:var(--sp-danger)}
 .tag.failed{color:var(--sp-danger)}
 .in-cindy-running{display:flex;align-items:center;gap:6px;color:var(--sp-secondary);font-size:calc(13px + var(--sp-font-delta,0px));font-weight:500;line-height:20px}
-.cindy-running-logo{flex:none;color:var(--sp-secondary);animation:cindy-sparkle 1.8s ease-in-out infinite}
 @keyframes cindy-sparkle{0%,100%{opacity:.55;transform:scale(.94)}50%{opacity:1;transform:scale(1)}}
 .turn-actions .tag{align-self:center}
 /* Both match the app: the way down is a small pill, the way to the previous question sits in the corner. */
@@ -605,8 +620,6 @@ footer{position:relative}
 .work>summary::-webkit-details-marker{display:none}
 .work>summary:not([aria-disabled=true]):hover{color:var(--sp-text)}
 .assistant-live{position:relative}
-.activity-receipt{display:inline-flex;align-items:center;gap:3px;flex:none;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--sp-success) 12%,transparent);font-size:11px;line-height:18px;color:var(--sp-success);white-space:nowrap}
-.activity-receipt svg{color:var(--sp-success)}
 .work>summary[aria-disabled=true]{cursor:default}
 .work-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .work.live>summary{width:100%}
@@ -624,6 +637,11 @@ footer{position:relative}
 .work-glyph{position:relative;display:inline-block;flex:none;width:16px;height:16px}
 .work-glyph::before{content:'';position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.75}
 .work.live .work-glyph::before{left:2px;top:2px;width:12px;height:12px;box-sizing:border-box;background:none;opacity:1;border:1.5px solid var(--sp-rail);border-top-color:currentColor;animation:work-spin 1.1s linear infinite}
+.assistant-live .work.live .work-glyph::before{transition:opacity .2s ease-out}
+.assistant-live .work-glyph::after,.live-cue::after{content:'';position:absolute;inset:1px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'/%3E%3Cpath d='M19.5 1.6Q20.14 3.86 22.4 4.5Q20.14 5.14 19.5 7.4Q18.86 5.14 16.6 4.5Q18.86 3.86 19.5 1.6ZM4.5 17.2Q5.01 18.99 6.8 19.5Q5.01 20.01 4.5 21.8Q3.99 20.01 2.2 19.5Q3.99 18.99 4.5 17.2Z'/%3E%3C/svg%3E") center/14px 14px no-repeat}
+.assistant-live .work-glyph::after{opacity:0;transition:opacity .2s ease-out}
+.assistant-live .work[data-state=thinking] .work-glyph::before{opacity:0;animation:none}
+.assistant-live .work[data-state=thinking] .work-glyph::after,.live-cue::after{opacity:1;animation:cindy-sparkle 1.8s ease-in-out infinite}
 @keyframes work-spin{to{transform:rotate(360deg)}}
 .work-chevron{display:inline-flex;color:var(--sp-tertiary);transform:rotate(-90deg);transition:transform .15s cubic-bezier(.16,1,.3,1)}
 .work[open]>summary .work-chevron{transform:none}
@@ -709,12 +727,13 @@ footer{position:relative}
 .work-note .md{font-size:13px;line-height:20px}
 .work-note .md p{margin:0}
 .work-more{position:relative;padding:1px 0 1px 22px;font-size:12px;color:var(--sp-tertiary)}
-.work-tail{margin:0 0 8px;font-size:calc(14px + var(--sp-font-delta,0px));line-height:22px;color:var(--sp-secondary-mid)}
-.work-tail>.work-note{padding-left:0;margin:0 0 5px}
-.work-tail>.work-note .md{font-size:var(--sp-font-size,15px);line-height:1.6;color:var(--sp-body)}
+:is(.work-tail,.tail-leaving){margin:0 0 8px;font-size:calc(14px + var(--sp-font-delta,0px));line-height:22px;color:var(--sp-secondary-mid)}
+:is(.work-tail,.tail-leaving)>.work-note{padding-left:0;margin:0 0 5px}
+:is(.work-tail,.tail-leaving)>.work-note .md{font-size:var(--sp-font-size,15px);line-height:1.6;color:var(--sp-body)}
 .work-body .work-note .md{font-size:calc(13px + var(--sp-font-delta,0px));line-height:1.55;color:var(--sp-secondary)}
 .work-tail>.work-note .md p+p,.work-body .work-note .md p+p{margin-top:8px}
 .work-tail>.work-note:last-child{margin-bottom:0}
+.tail-leaving{overflow:clip}
 .waiting{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:8px 10px 8px 12px;border:1px solid var(--sp-border);border-radius:12px;background:var(--sp-elevated);color:var(--sp-text);font-size:13px;line-height:20px}
 .waiting>svg{flex:none;color:var(--sp-secondary)}
 .waiting-text{flex:1;min-width:0}
@@ -1018,7 +1037,6 @@ circle.rich-annotate-mark{fill:#e5484d}
 .turn.user[tabindex="-1"]:focus{outline:none}
 .tag.app-delivery{font-weight:500}
 .tag.app-delivery.steer{color:var(--sp-focus);background:color-mix(in srgb,var(--sp-focus) 12%,transparent)}
-.tag.app-delivery.queued{color:var(--sp-secondary);background:var(--sp-chip)}
 .queued.app-queued .queued-label{color:var(--sp-secondary)}
 .turn.user.nav-located>.message.user{outline:2px solid var(--sp-focus);outline-offset:2px}
 @media(prefers-reduced-motion:no-preference){.turn.user.nav-located>.message.user{animation:question-locate 1.2s ease-out forwards}

@@ -120,24 +120,45 @@
     return {start,text:[...parts,preview].join('\n\n')};
   }
 
+  function questionState(item,chat){
+    const {cindyId,at,appDirect,appQueueId,appSent,appQueued,appQueuePos,appQueueConsuming,appSteerFallback,appDelivery,inCindy,page,...shown}=item;
+    const steered=appDelivery==='steer';
+    return [shown,!!inCindy&&!chat.appTask,page?.brief,page?.kind,page?.url,
+      appSent&&(appQueued||steered)?[!!appQueued,appQueuePos,!!appSteerFallback,steered]:null];
+  }
+
   function create({list,messageRow,updateTurnAction,approvalCard}){
     let rows=[],stream=null,approval=null;
     function reset(){
       rows=[];stream=null;approval=null;
     }
-    function update(chat,{locale,ready,askedOn,animate}){
+    function update(chat,{locale,ready,askedOn,animate,live}){
       const {messages,pending}=chat;
       const lastAnswer=pending?-1:messages.findLastIndex(m=>m.role==='assistant');
       const lastQuestion=pending?-1:messages.findLastIndex(m=>m.role==='user');
+      const liveAt=live?.message?messages.indexOf(live.message):-1;
+      const ended=!live&&stream?messages.length-1:-1;
+      if(!live)stream=null;
+      else{
+        const turn=messages.findLastIndex((m,i)=>m.role==='user'&&(liveAt<0||i<liveAt)),run=pending?.id;
+        if(stream?.locale!==locale||stream.turn!==turn||run&&stream.run&&stream.run!==run){
+          const node=document.createElement('div');
+          node.className='message assistant-live';
+          node.dataset.selectionQuoteScope='';
+          stream={turn,locale,node};
+        }
+        if(run)stream.run=run;
+      }
       const nodes=[];
       let lastPage=null;
       rows=messages.map((item,index)=>{
         const user=item.role==='user',previous=rows[index];
+        if(index===liveAt){nodes.push(stream.node);return {live:true};}
         const last=index===messages.length-1&&!pending;
-        const state=[item,locale,last&&(item.failed||chat.widen)?ready:null,!!(last&&(item.failed||askedInApp(item))),last?chat.widen??null:null,
+        const state=[user?questionState(item,chat):item,locale,last&&(item.failed||chat.widen)?ready:null,!!(last&&(item.failed||askedInApp(item))),last?chat.widen??null:null,
           !!(user&&item.inCindy&&askedInApp(messages[index-1])),
           last&&item.failed==='TASK_PERMISSION_EXCEEDED'?[chat.settings?.full,chat.changing]:null];
-        const reuse=previous&&sameSnapshot(previous.state,state);
+        const reuse=previous?.row&&sameSnapshot(previous.state,state);
         let marker=null;
         if(user&&item.page?.url){
           const page=chatPageKey(item.page.url);
@@ -147,25 +168,16 @@
           }
           lastPage=page;
         }
-        const row=reuse?previous.row:messageRow(item,index,last,animate&&index>=rows.length);
-        if(!reuse&&Number.isFinite(item.at))row.dataset.turnAt=String(item.at);
+        const row=reuse?previous.row:messageRow(item,index,last,animate&&(index>=rows.length||!!previous?.live),index===ended&&!previous?{live:true}:previous);
+        if(Number.isFinite(item.at))row.dataset.turnAt=String(item.at);
         const question=messages[index-1],url=question?.page?.url;
         const retry=index===lastAnswer&&question?.role==='user'&&(!url||chatPageKey(url)===chatPageKey(chat.url));
         const action=user?index===lastQuestion:retry;
         if(!item.inCindy&&(!reuse||action!==previous.action||(!user&&action&&previous.ready!==ready)))updateTurnAction(row,user,action);
         nodes.push(row);
-        return {row,state,marker,action,ready};
+        return {row,item,locale,state,marker,action,ready};
       });
-      if(!pending)stream=null;
-      else{
-        if(stream?.id!==pending.id||stream.locale!==locale){
-          const node=document.createElement('div');
-          node.className='message assistant-live';
-          node.dataset.selectionQuoteScope='';
-          stream={id:pending.id,locale,node};
-        }
-        nodes.push(stream.node);
-      }
+      if(live&&liveAt<0)nodes.push(stream.node);
       if(!chat.approval)approval=null;
       else{
         const state=[chat.approval,!!pending,locale,ready];
