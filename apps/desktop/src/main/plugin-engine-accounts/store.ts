@@ -4,7 +4,7 @@ import { activeOwnerScopeKey, ownerScopedUserDataPath } from '../appSessionState
 import { createOverrideSettingsFile } from '../maker-host/override-settings-file.js';
 import { desktopMakerLogger } from '../maker-host/logger-adapter.js';
 import { DEFAULT_ROUTE_STRATEGY, routeStrategyOf, type RouteStrategy } from '../../shared/routeStrategy.js';
-import { MAX_SUBSCRIPTION_ACCOUNTS } from '../../shared/subscriptionAccounts.js';
+import { AGY_MAX_WARM_ACCOUNTS, MAX_SUBSCRIPTION_ACCOUNTS } from '../../shared/subscriptionAccounts.js';
 import { isPluginEngineAccountId, removePluginEngineAccountsOfPlugin } from './paths.js';
 
 export interface PluginEngineAccountConfig {
@@ -48,6 +48,14 @@ export const defaultPluginEnginePool = (): PluginEnginePoolConfig => ({
   accounts: [{ ...DEFAULT_PLUGIN_ENGINE_ACCOUNT }],
 });
 
+export function resolveWarmAgyAccountIds(pool: PluginEnginePoolConfig): string[] {
+  const active = pool.accounts.filter(account => !account.paused);
+  const chosen = active.filter(account => account.keepWarm === true);
+  const automatic = active.filter(account => account.keepWarm === undefined
+    && !!account.lastConfirmedIdentity && !account.reloginIdentity);
+  return [...chosen, ...automatic].slice(0, AGY_MAX_WARM_ACCOUNTS).map(account => account.id);
+}
+
 function strategyOf(value: unknown): RouteStrategy {
   return routeStrategyOf(value);
 }
@@ -61,7 +69,7 @@ function normalizeAccount(raw: unknown): PluginEngineAccountConfig | null {
   return {
     id: account.id,
     paused: account.paused === true,
-    ...(account.keepWarm === true ? { keepWarm: true as const } : {}),
+    ...(typeof account.keepWarm === 'boolean' ? { keepWarm: account.keepWarm } : {}),
     limit: Number.isInteger(account.limit) && account.limit! >= 1 && account.limit! <= 16 ? account.limit! : 4,
     ...(account.limitSet === true ? { limitSet: true as const } : {}),
     weight: Number.isInteger(account.weight) && account.weight! >= 1 && account.weight! <= 100 ? account.weight! : 1,

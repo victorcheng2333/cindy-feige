@@ -108,6 +108,7 @@ import {
   hasPluginEngineAccountBinding,
   readPluginEngineBinding,
   readPluginEnginePool,
+  resolveWarmAgyAccountIds,
   updatePluginEnginePool,
   writePluginEngineBindings,
   type PluginEngineAccountConfig,
@@ -827,6 +828,7 @@ async function rememberIdentity(engineKey: string, accountId: string, identity: 
           ...entry, lastConfirmedIdentity: identity, reloginIdentity: undefined,
         }),
     }));
+    if (engineKey === BUILTIN_AGY_ENGINE_KEY) changed(engineKey);
   } catch (error) {
     log.warn('plugin engine accounts: saving identity failed', { error: error instanceof Error ? error.name : typeof error });
   }
@@ -1954,7 +1956,7 @@ function pluginAccountKey(ref: PluginEngineProviderRef, fingerprint: string): st
 
 function accountView(
   state: AccountViewState, ref: PluginEngineProviderRef, account: PluginEngineAccountConfig,
-  includeCapacity = true,
+  includeCapacity = true, warmAccountIds: readonly string[] = [],
 ): SubscriptionAccountView {
   const key = accountKey(ref.engineKey, account.id);
   const snapshot = state.status.get(key);
@@ -1989,7 +1991,7 @@ function accountView(
       : signedInFor(snapshot, account) && snapshot?.status?.verification
         ? { authIssue: 'verification-required' as const, verificationUrl: snapshot.status.verification.url } : {}),
     running: state.running.get(key)?.size ?? 0,
-    ...(account.keepWarm === true ? { keepWarm: true } : {}),
+    ...(warmAccountIds.includes(account.id) ? { keepWarm: true } : {}),
     ...(usage ? { usage: { plugin: usage } } : {}),
     ...(includeCapacity && usage
       ? (() => {
@@ -2077,13 +2079,14 @@ function projectPluginEnginePool(
   statusReadOnly = false,
 ): SubscriptionPoolView {
   const bound = taskId ? readPluginEngineBinding(ref.engineKey, `task:${taskId}`) : undefined;
+  const warmAccountIds = ref.engineKey === BUILTIN_AGY_ENGINE_KEY ? resolveWarmAgyAccountIds(pool) : [];
   return {
     providerId: ref.providerId,
     configured: true,
     strategy: providerStrategy(pool, ref.suffix),
     ...(taskId !== undefined ? { boundAccountId: bound?.accountId ?? null } : {}),
     accounts: displayedPluginEngineAccounts(state, ref.engineKey, accounts, ref.suffix, bound?.accountId)
-      .map(account => accountView(state, ref, account, !statusReadOnly)),
+      .map(account => accountView(state, ref, account, !statusReadOnly, warmAccountIds)),
     pluginEngine: {
       engineKey: ref.engineKey,
       methods: engine.methods.map(method => ({ ...method })),
@@ -2440,7 +2443,7 @@ export async function runPluginEngineAccountCommand(
       }
       if (command.keepWarm === true && command.accountId !== undefined) {
         const currentWarmCount = pool.accounts.filter(
-          entry => entry.keepWarm === true && entry.id !== command.accountId,
+          entry => entry.keepWarm === true && !entry.paused && entry.id !== command.accountId,
         ).length;
         if (currentWarmCount >= AGY_MAX_WARM_ACCOUNTS) {
           throw new Error('Too many warm accounts');
@@ -2454,7 +2457,7 @@ export async function runPluginEngineAccountCommand(
         accounts: current.accounts.map(entry => entry.id !== command.accountId ? entry : {
           ...entry,
           ...(command.paused !== undefined ? { paused: command.paused } : {}),
-          ...(command.keepWarm === true ? { keepWarm: true } : command.keepWarm === false ? { keepWarm: undefined } : {}),
+          ...(command.keepWarm !== undefined ? { keepWarm: command.keepWarm } : {}),
           ...(command.limit !== undefined ? concurrencyLimitPatch(command.limit) : {}),
           ...(command.weight !== undefined ? { weight: command.weight } : {}),
           ...(command.label !== undefined ? { label: command.label ?? undefined } : {}),

@@ -71,7 +71,7 @@ import {
   resolveIdleResidentReclaimPolicy,
 } from '../remote-agent/host/idleReclaimPolicy.js';
 import { BUILTIN_AGY_ENGINE_KEY, parseAccountEngineProviderId } from '../plugin-engine-accounts/ids.js';
-import { effectivePluginEnginePool } from '../plugin-engine-accounts/store.js';
+import { effectivePluginEnginePool, resolveWarmAgyAccountIds } from '../plugin-engine-accounts/store.js';
 import { onPluginEngineAccountsChanged } from '../plugin-engine-accounts/runtime.js';
 import {
   clearPersistedObservedContextWindows,
@@ -212,10 +212,7 @@ function createWarmPoolMemoryPressureCheck(): () => Promise<boolean> {
 
 function readDesiredWarmAgyAccounts(): string[] {
   try {
-    const current = effectivePluginEnginePool(BUILTIN_AGY_ENGINE_KEY);
-    return current.accounts
-      .filter(account => account.keepWarm === true && !account.paused)
-      .map(account => account.id);
+    return resolveWarmAgyAccountIds(effectivePluginEnginePool(BUILTIN_AGY_ENGINE_KEY));
   } catch {
     return [];
   }

@@ -409,6 +409,46 @@ describe('models, identity and usage', () => {
     ]);
   });
 
+  it('keeps signed-in Agy accounts warm by default, including one removed and added again', async () => {
+    const warmIds = async () => (await poolView()).accounts.filter(a => a.keepWarm).map(a => a.id);
+    expect(await warmIds()).toEqual([]);
+
+    const firstId = await addAccount('first@example.com');
+    expect(await warmIds()).toEqual([firstId]);
+
+    await runPluginEngineAccountCommand({ action: 'remove', providerId: 'antigravity', accountId: firstId });
+    const readdedId = await addAccount('first@example.com', 'renewed-token');
+    expect(await warmIds()).toEqual([readdedId]);
+
+    const secondId = await addAccount('second@example.com');
+    const thirdId = await addAccount('third@example.com');
+    expect(await warmIds()).toEqual([readdedId, secondId]);
+
+    await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId: thirdId, keepWarm: true,
+    });
+    expect(await warmIds()).toEqual([readdedId, thirdId]);
+  });
+
+  it('remembers an Agy account whose keep-warm was turned off', async () => {
+    const accountId = await addAccount('first@example.com');
+    const view = await runPluginEngineAccountCommand({
+      action: 'configure', providerId: 'antigravity', accountId, keepWarm: false,
+    });
+    expect(view.accounts.find(a => a.id === accountId)?.keepWarm).toBeUndefined();
+    expect((await poolView()).accounts.find(a => a.id === accountId)?.keepWarm).toBeUndefined();
+  });
+
+  it('starts keeping the default Agy account warm once its sign-in is confirmed', async () => {
+    expect((await poolView()).accounts.some(a => a.keepWarm)).toBe(false);
+    fixture.ownConnected = true;
+    fixture.ownEmail = 'own@example.com';
+    await runPluginEngineAccountCommand({ action: 'read', providerId: 'antigravity', retryStatus: true });
+    await vi.waitFor(async () => {
+      expect((await poolView()).accounts.filter(a => a.keepWarm).map(a => a.id)).toEqual(['default']);
+    });
+  });
+
   it('persists keepWarm per Agy account and enforces the 2-account warm cap', async () => {
     fixture.ownConnected = true;
     fixture.ownEmail = 'own@example.com';
