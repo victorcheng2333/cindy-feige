@@ -3,6 +3,9 @@ import { BRAND_NAME } from '@cindy/maker-shared/branding';
 
 import headImageDark from '@/assets/head-image-dark.png';
 import headImageLight from '@/assets/head-image-light.png';
+import feizaiHeadDark from '@/assets/login/shiba/feizai-head-dark.webp';
+import feizaiHeadLight from '@/assets/login/shiba/feizai-head-light.webp';
+import { LOCAL_PREFERENCE_SHIBA_STAGE } from '@/components/login/shiba/preference';
 import { logoDark, logoLight } from '@/hooks/useBrandLogo';
 import { cn } from '@/lib/utils';
 import type { Theme, ThemeBrandAsset } from '@/themes/types';
@@ -79,7 +82,10 @@ export interface ThemeBrandLockupProps {
 
 export function ThemeBrandLockup({ theme, className, testId }: ThemeBrandLockupProps) {
   const dark = isDarkTheme(theme);
-  const defaultIcon: ThemeBrandAsset = { src: dark ? headImageDark : headImageLight };
+  const [darkHead, lightHead] = LOCAL_PREFERENCE_SHIBA_STAGE
+    ? [feizaiHeadDark, feizaiHeadLight]
+    : [headImageDark, headImageLight];
+  const defaultIcon: ThemeBrandAsset = { src: dark ? darkHead : lightHead };
   const defaultLogo: ThemeBrandAsset = { src: dark ? logoDark : logoLight };
   const customIcon = theme?.brand?.icon;
   const customLogo = theme?.brand?.logo;

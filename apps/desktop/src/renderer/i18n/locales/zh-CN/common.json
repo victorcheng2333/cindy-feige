@@ -12692,6 +12692,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "飞仔去看看有没有新版本…",
+      "updating": "飞仔正在给 Cindy 换新装…",
+      "updateDone": "换好了，马上重新打开…",
+      "checkingEnv": "飞仔正在检查装备…",
+      "downloading": "飞仔正在搬运行组件…",
+      "waking": "飞仔正在叫醒 Cindy…",
+      "envFailed": "飞仔没能叫醒 Cindy"
+    },
     "tips": {
       "checkingUpdate": "检查更新中…",
       "updating": "Cindy 更新中…",

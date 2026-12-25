@@ -33,6 +33,12 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { WindowControls } from '@/components/title-bar/WindowControls';
 import { desktopScale } from '@/components/login/loginScale';
 import { useViewportSize } from '@/components/login/LoginStage';
+import { LOCAL_PREFERENCE_SHIBA_STAGE } from '@/components/login/shiba/preference';
+import { SHIBA_CARD_SURFACE, ShibaCardBackdrop } from '@/components/login/shiba/ShibaCardBackdrop';
+import { ShibaSplashStatus } from '@/components/login/shiba/ShibaSplashStatus';
+import { shibaSplashTitle } from '@/components/login/shiba/shibaSplashTitle';
+import { shibaSplashCard } from '@/components/login/shiba/shibaStageLayout';
+import { useReportSplashCard } from '@/components/login/shiba/splashCardState';
 import {
   LoginPanel,
   LoginPrimaryButton,
@@ -379,6 +385,15 @@ export function SplashScreen() {
     }
   }, [handoff, splashCanUnmount]);
 
+  const splashCardOpen =
+    startupMaintenanceActive ||
+    displayPhase === 'splash_failed' ||
+    displayPhase === 'splash_manifest_failed' ||
+    displayPhase === 'splash_download_failed' ||
+    displayPhase === 'splash_spawn_failed' ||
+    (!fixture && (showManifestFailedDialog || showDownloadFailedDialog || showSpawnFailedDialog));
+  useReportSplashCard(LOCAL_PREFERENCE_SHIBA_STAGE && splashCardOpen && !splashCanUnmount);
+
   if (splashCanUnmount) {
     return null;
   }
@@ -393,7 +408,9 @@ export function SplashScreen() {
       ? t('splash.databaseCleanup.title')
       : activeDbMigrationProgress
         ? t('splash.databaseMigration.title')
-        : splashTitleFor(displayPhase, t, step, totalSteps);
+        : LOCAL_PREFERENCE_SHIBA_STAGE && displayPhase === 'splash_failed'
+          ? t('splash.feizai.envFailed')
+          : splashTitleFor(displayPhase, t, step, totalSteps);
   const isDownloading =
     !startupMaintenanceActive &&
     (fixture
@@ -445,6 +462,16 @@ export function SplashScreen() {
       && !isEnvFailed
       && handoff.brandLayout === 'splash',
   );
+  const shibaStage = LOCAL_PREFERENCE_SHIBA_STAGE && !orgSplash;
+  const shibaCard = shibaStage ? shibaSplashCard(width, height) : null;
+  const shibaDownloadDetails = [
+    `${statsPercent}%`,
+    ...(statsStatus ?? [
+      statsInfo.speed,
+      statsInfo.downloaded && statsInfo.total && `${statsInfo.downloaded} / ${statsInfo.total}`,
+      statsEta,
+    ]),
+  ].filter(Boolean);
   const workspaceMigrationPercent = workspaceMigrationProgress
     ? Math.round(Math.min(100, Math.max(0, workspaceMigrationProgress.progress)))
     : 0;
@@ -529,23 +556,44 @@ export function SplashScreen() {
             )}
           </div>
         </div>
+      ) : shibaStage && !splashCardOpen ? (
+        <ShibaSplashStatus
+          title={shibaSplashTitle(displayPhase, t, step, totalSteps)}
+          progress={isDownloading ? statsPercent : null}
+          details={shibaDownloadDetails.join(' · ')}
+          skipTransition={skipTransition}
+        />
       ) : (
+      <>
+      {shibaCard && <ShibaCardBackdrop rect={shibaCard.card} />}
       <div
         data-testid="splash-stage"
-        className="absolute left-1/2 top-1/2"
-        style={{
-          width: STAGE.width,
-          height: STAGE.height,
-          transform: `translate(-50%, -50%) scale(${scale})`,
-          transformOrigin: '50% 50%',
-        }}
+        className={shibaCard ? 'absolute' : 'absolute left-1/2 top-1/2'}
+        style={
+          shibaCard
+            ? {
+                ...SHIBA_CARD_SURFACE,
+                left: shibaCard.panel.centerX,
+                top: shibaCard.panel.topY,
+                width: LOGIN_GROUP.width,
+                height: SPLASH_PANEL.height,
+                transform: `translateX(-50%) scale(${shibaCard.panel.scale})`,
+                transformOrigin: 'top center',
+              }
+            : {
+                width: STAGE.width,
+                height: STAGE.height,
+                transform: `translate(-50%, -50%) scale(${scale})`,
+                transformOrigin: '50% 50%',
+              }
+        }
       >
         <div
           className="absolute"
           style={
             {
-              left: LOGIN_GROUP.x,
-              top: LOGIN_GROUP.yDefault,
+              left: shibaCard ? 0 : LOGIN_GROUP.x,
+              top: shibaCard ? 0 : LOGIN_GROUP.yDefault,
               width: LOGIN_GROUP.width,
               height: SPLASH_PANEL.height,
               WebkitAppRegion: 'no-drag',
@@ -570,7 +618,9 @@ export function SplashScreen() {
                             ? t('splash.downloadFailed.description')
                             : dialogKind === 'spawn'
                               ? t('splash.spawnFailed.description')
-                              : undefined
+                              : LOCAL_PREFERENCE_SHIBA_STAGE && isEnvFailed
+                                ? t('splash.envFailed.title')
+                                : undefined
                 }
               />
             )}
@@ -928,6 +978,7 @@ export function SplashScreen() {
           </LoginPanel>
         </div>
       </div>
+      </>
       )}
     </div>
   );

@@ -12755,6 +12755,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "Feizai is checking for a new version…",
+      "updating": "Feizai is getting Cindy a new outfit…",
+      "updateDone": "All set, reopening shortly…",
+      "checkingEnv": "Feizai is checking the gear…",
+      "downloading": "Feizai is fetching the runtime…",
+      "waking": "Feizai is waking Cindy…",
+      "envFailed": "Feizai couldn’t wake Cindy"
+    },
     "tips": {
       "checkingUpdate": "Checking for updates…",
       "updating": "Updating Cindy…",

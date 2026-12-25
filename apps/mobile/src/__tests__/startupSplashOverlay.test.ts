@@ -91,7 +91,7 @@ describe("startup splash overlay", () => {
     expect(overlay).toContain("handoffContext?.state.reducedMotion");
   });
 
-  it("keeps iOS unchanged while Android uses a theme-independent brand anchor", () => {
+  it("opens iOS on the Feizai backdrop green while Android uses a theme-independent brand anchor", () => {
     const appConfig = JSON.parse(read("app.json")) as {
       expo: { plugins: (string | [string, Record<string, unknown>])[] };
     };
@@ -114,12 +114,8 @@ describe("startup splash overlay", () => {
     };
 
     expect(splashConfig).not.toHaveProperty("image");
-    expect(splashConfig.backgroundColor).toBe(
-      lightColors.brandSplashBackground,
-    );
-    expect(splashConfig.dark).toEqual({
-      backgroundColor: darkColors.brandSplashBackground,
-    });
+    expect(splashConfig.backgroundColor).toBe("#A9B592");
+    expect(splashConfig.dark).toEqual({ backgroundColor: "#3F4B36" });
     expect(splashConfig.android).toEqual({
       backgroundColor: lightColors.brandSplashBackground,
       image: "./assets/login/login-hero@2x.png",

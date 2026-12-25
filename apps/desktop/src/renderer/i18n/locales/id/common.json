@@ -12739,6 +12739,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "Feizai sedang mengecek versi baru…",
+      "updating": "Feizai sedang memakaikan baju baru untuk Cindy…",
+      "updateDone": "Siap, segera dibuka kembali…",
+      "checkingEnv": "Feizai sedang memeriksa perlengkapan…",
+      "downloading": "Feizai sedang mengambil komponen…",
+      "waking": "Feizai sedang membangunkan Cindy…",
+      "envFailed": "Feizai tidak berhasil membangunkan Cindy"
+    },
     "tips": {
       "checkingUpdate": "Memeriksa pembaruan…",
       "updating": "Memperbarui Cindy…",

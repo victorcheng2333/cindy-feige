@@ -1,0 +1,42 @@
+.shiba-stage-item {
+  transform-origin: 0 0;
+}
+.shiba-lens {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
+}
+.shiba-lens-glint {
+  position: absolute;
+  top: 38%;
+  left: 0;
+  width: 15%;
+  height: 21%;
+  opacity: 0.72;
+  background: linear-gradient(90deg, transparent, var(--text-primary-on-dark) 50%, transparent);
+  transform: translateX(60%) skewX(-22deg);
+  animation: shiba-lens-sweep calc(var(--motion-spinner-cycle) * 2.4) var(--motion-ease-move) infinite;
+}
+@keyframes shiba-lens-sweep {
+  0%,
+  12% {
+    transform: translateX(60%) skewX(-22deg);
+  }
+  72%,
+  100% {
+    transform: translateX(560%) skewX(-22deg);
+  }
+}
+[data-app-hidden='true'] .shiba-lens-glint {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shiba-stage-item {
+    transition: none !important;
+  }
+  .shiba-lens-glint {
+    display: none;
+  }
+}

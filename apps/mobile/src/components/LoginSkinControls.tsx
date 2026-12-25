@@ -31,6 +31,7 @@ import {
   RESEND_COUNTDOWN_TICK_MS,
   resendCountdownRemaining,
 } from '@/auth/loginSkinLayout';
+import { LOCAL_PREFERENCE_FEIZAI_STAGE } from '@/auth/feizai/preference';
 import { parseLegalSegments } from '@/auth/legalText';
 import { Text, TextInput } from '@/components/AppText';
 import { hasNativeLoginButtons, LoginNativeButton } from './LoginNativeButton';
@@ -1378,7 +1379,7 @@ const makeStyles = (colors: ThemeColors) =>
   StyleSheet.create({
   panel: {
     backgroundColor: colors.login.panelBg,
-    borderColor: colors.login.panelBorder,
+    borderColor: LOCAL_PREFERENCE_FEIZAI_STAGE ? 'transparent' : colors.login.panelBorder,
     borderRadius: loginSizes.panelRadius,
     borderWidth: 1,
     height: loginSizes.panelHeight,

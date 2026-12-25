@@ -12692,6 +12692,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "飞仔往觇新版…",
+      "updating": "飞仔方为 Cindy 易新衣…",
+      "updateDone": "新衣既成，少顷重启…",
+      "checkingEnv": "飞仔方点检行装…",
+      "downloading": "飞仔方运诸物…",
+      "waking": "飞仔方唤 Cindy 起…",
+      "envFailed": "飞仔唤 Cindy 未醒"
+    },
     "tips": {
       "checkingUpdate": "方觇新版…",
       "updating": "Cindy 方脱胎换骨…",

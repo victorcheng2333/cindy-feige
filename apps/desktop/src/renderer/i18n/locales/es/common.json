@@ -12860,6 +12860,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "Feizai busca una nueva versión…",
+      "updating": "Feizai le pone a Cindy un traje nuevo…",
+      "updateDone": "Listo, se volverá a abrir en breve…",
+      "checkingEnv": "Feizai revisa el equipo…",
+      "downloading": "Feizai trae los componentes…",
+      "waking": "Feizai está despertando a Cindy…",
+      "envFailed": "Feizai no pudo despertar a Cindy"
+    },
     "tips": {
       "checkingUpdate": "Buscando actualizaciones…",
       "updating": "Actualizando Cindy…",

@@ -102,6 +102,23 @@ describe('ThemeBrandLockup', () => {
     );
   });
 
+  it('shows Feizai by default and still lets a theme bring its own icon', () => {
+    const src = (view: ReturnType<typeof render>) =>
+      view.getByTestId('brand-icon').querySelector('img')?.getAttribute('src');
+    const plain = { id: 'plain-local', name: 'Plain', colors: {} };
+    const view = render(<ThemeBrandLockup theme={{ ...plain, type: 'light' }} testId="brand" />);
+    expect(src(view)).toContain('feizai-head-light');
+    view.rerender(<ThemeBrandLockup theme={{ ...plain, type: 'dark' }} testId="brand" />);
+    expect(src(view)).toContain('feizai-head-dark');
+    view.rerender(
+      <ThemeBrandLockup
+        theme={{ ...plain, type: 'dark', brand: { icon: { src: 'own.png' } } }}
+        testId="brand"
+      />,
+    );
+    expect(src(view)).toBe('own.png');
+  });
+
   it('renders a theme signature statically in place of the logo', () => {
     const theme: Theme = { id: 'signed-local', name: 'Signed', type: 'light', colors: {},
       brand: { logo: { src: 'logo.png' } }, decorations: { signature } };

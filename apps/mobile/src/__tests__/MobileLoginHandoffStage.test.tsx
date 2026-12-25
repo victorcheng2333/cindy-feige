@@ -48,6 +48,8 @@ vi.mock('react-native', async () => {
     },
   };
 });
+vi.mock('@/auth/feizai/preference', () => ({ LOCAL_PREFERENCE_FEIZAI_STAGE: false }));
+vi.mock('@/components/feizai/FeizaiBrand', () => ({ FeizaiBrand: () => null }));
 vi.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 vi.mock('react-native-svg', async () => {
   const { createElement: el } = await import('react');

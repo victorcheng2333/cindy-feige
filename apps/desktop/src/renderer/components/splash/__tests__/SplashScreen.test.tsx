@@ -48,6 +48,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('@/components/login/shiba/preference', () => ({ LOCAL_PREFERENCE_SHIBA_STAGE: false }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));

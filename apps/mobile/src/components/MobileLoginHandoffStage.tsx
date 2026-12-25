@@ -29,6 +29,8 @@ import { resolveStartupSplashHandoff } from '@/auth/startupSplashContinuity';
 import { ThemeOverrideProvider, useTheme } from '@/theme';
 import { useAdaptiveWindow } from '@/platform/AdaptiveWindowContext';
 import { resolveLoginWindowSurface } from '@/auth/loginGroupPlacement';
+import { LOCAL_PREFERENCE_FEIZAI_STAGE } from '@/auth/feizai/preference';
+import { FeizaiBrand } from '@/components/feizai/FeizaiBrand';
 
 const heroAsset = require('../../assets/login/login-hero.webp');
 const sloganAsset = require('../../assets/login/login-slogan.png');
@@ -230,7 +232,14 @@ function MobileLoginHandoffStageInner({
       {Platform.OS === 'android' ? (
         <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
       ) : null}
-      {showBrand ? (
+      {showBrand && LOCAL_PREFERENCE_FEIZAI_STAGE ? (
+        <FeizaiBrand
+          dark={mode === 'dark'}
+          keyboardShiftPx={keyboardShiftPx}
+          phase={!staticBrand && handoff?.state.authenticated === true ? 'splash' : phase}
+          surface={stage}
+        />
+      ) : showBrand ? (
         <View
           pointerEvents="none"
           style={[

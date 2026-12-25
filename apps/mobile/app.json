@@ -95,9 +95,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#DF0C27",
+          "backgroundColor": "#A9B592",
           "dark": {
-            "backgroundColor": "#DF0C27"
+            "backgroundColor": "#3F4B36"
           },
           "android": {
             "backgroundColor": "#DF0C27",

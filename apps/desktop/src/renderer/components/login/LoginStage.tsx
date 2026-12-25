@@ -2,6 +2,10 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { panelPlacement } from './loginScale';
 import { LOGIN_GROUP, LOGIN_LOCAL_MODE } from './loginDesignTokens';
+import { LOCAL_PREFERENCE_SHIBA_STAGE } from './shiba/preference';
+import { SHIBA_CARD_SURFACE, ShibaCardBackdrop } from './shiba/ShibaCardBackdrop';
+import { shibaLoginCard, shibaLoginReserve } from './shiba/shibaStageLayout';
+import { useReportLoginReserve } from './shiba/splashCardState';
 
 export function useViewportSize(): { width: number; height: number } {
   const [size, setSize] = useState({ width: window.innerWidth, height: window.innerHeight });
@@ -28,17 +32,22 @@ export function LoginStage({
 }) {
   const { width, height } = useViewportSize();
   const groupY = ssoOrgGroupY ? LOGIN_GROUP.ySsoOrg : LOGIN_GROUP.yDefault;
-  const placement = panelPlacement(width, height, groupY, bottomReserve);
+  const shibaReserve = shibaLoginReserve(Boolean(footer), bottomReserve);
+  useReportLoginReserve(shibaReserve);
+  const shiba = LOCAL_PREFERENCE_SHIBA_STAGE ? shibaLoginCard(width, height, shibaReserve) : null;
+  const placement = shiba?.panel ?? panelPlacement(width, height, groupY, bottomReserve);
 
   return (
     <div
       className="fixed inset-0 overflow-hidden"
       data-testid="login-panel-stage-root"
     >
+      {shiba && <ShibaCardBackdrop rect={shiba.card} style={groupStyle} />}
       <div
         data-testid="login-stage"
         className="absolute"
         style={{
+          ...(shiba && SHIBA_CARD_SURFACE),
           left: placement.centerX,
           top: placement.topY,
           width: LOGIN_GROUP.width,

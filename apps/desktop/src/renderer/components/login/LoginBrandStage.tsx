@@ -25,6 +25,8 @@ import sloganDarkPng2x from '@/assets/login/slogan-dark@2x.png';
 import { brandPlacement, sloganShiftX, splashBrandPlacement } from './loginScale';
 import { HERO, LOGIN_COLORS, LOGIN_LOCAL_MODE, SLOGAN, STAGE, WORDMARK } from './loginDesignTokens';
 import { useViewportSize } from './LoginStage';
+import { LOCAL_PREFERENCE_SHIBA_STAGE } from './shiba/preference';
+import { ShibaBrandCanvas } from './shiba/ShibaBrandCanvas';
 
 export function LoginBrandStage() {
   const handoff = useLoginHandoff();
@@ -155,6 +157,23 @@ export function LoginBrandStage() {
                 : 'pointer-events-none h-full w-full select-none object-cover'
             }
             src={customSplashSrc}
+          />
+        ) : LOCAL_PREFERENCE_SHIBA_STAGE ? (
+          <ShibaBrandCanvas
+            isDark={isDark}
+            sloganSrc={isDark ? sloganDarkPng2x : sloganPng2x}
+            signature={
+              signature ? (
+                <ThemeSignature
+                  signature={signature}
+                  write={writeSignature && handoff.phase !== 'done' && handoff.brandLayout === 'splash'}
+                  label={BRAND_NAME}
+                  className="h-full w-full"
+                />
+              ) : null
+            }
+            assetRef={assetRef}
+            onAssetSettled={handleAssetSettled}
           />
         ) : (
         <div

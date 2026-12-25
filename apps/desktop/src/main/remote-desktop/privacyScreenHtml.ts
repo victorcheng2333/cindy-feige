@@ -1,4 +1,4 @@
-import illustration from '../../renderer/assets/splash/illustration.webp?inline';
+import illustration from '../../renderer/assets/login/shiba/feizai-portrait.webp?inline';
 import wordmark from '../../renderer/assets/splash/wordmark.png?inline';
 
 export const escapeHtml = (value: string) =>

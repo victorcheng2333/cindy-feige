@@ -110,6 +110,16 @@
   `node apps/desktop/scripts/generate-mac-icns.mjs` 与 `generate-win-ico.mjs`；上游原图保留为应用图标选项「Cindy 原版」（`cindy`）。
   同步上游时保留 fork 的这几张图。替换安装后 Dock 仍显示旧图标，是 macOS 图标缓存：对 `/Applications/Cindy.app`
   执行 `touch` 和 `lsregister -f`，再 `killall Dock`。
+- **启动页、登录页与新任务页头像用柴犬「飞仔」**：开关是 `apps/desktop/src/renderer/components/login/shiba/preference.ts` 的
+  `LOCAL_PREFERENCE_SHIBA_STAGE`，画面、布局和文案选择都在同目录，图片在 `assets/login/shiba/`，文案键是 `splash.feizai.*`。
+  上游原画面和测试保留（那三个测试文件里把开关设为 false），上游文件只有 `LoginBrandStage.tsx`、`LoginStage.tsx`、`SplashScreen.tsx` 和新任务页头像 `ThemeBrandLockup.tsx` 四处接入。
+  远控遮屏的插画（`privacyScreenHtml.ts`）和远程桌面设置页配图（`system-settings/remote-desktop.png`，由 `PermissionIcon.swift` 从应用图标生成）也换成了飞仔。
+  飞仔的耳朵、脸和项圈必须完整露出，卡片、文字和窗口边缘都不能遮挡。
+  同步上游后跑 `components/login/shiba` 的测试与 `pnpm ui:check --page shiba-splash --case all --theme all`。
+- **手机端和 Chrome 插件也用飞仔**：手机开关是 `apps/mobile/src/auth/feizai/preference.ts` 的 `LOCAL_PREFERENCE_FEIZAI_STAGE`，
+  布局在同目录，画面在 `src/components/feizai/`，图片在 `assets/login/feizai/`；接入点是 `MobileLoginHandoffStage.tsx` 与 `LoginSkinControls.tsx`。
+  应用图标 `apps/mobile/assets/icon.png` 与桌面母版同图，iOS 原生启动底色在 `app.json` 里改为绿色，Android 原生启动画面仍是上游的。
+  Chrome 插件图标由 `plugins/cindy-chrome/scripts/make-icons.sh` 从同一母版生成。同步上游后跑 `src/auth/feizai` 的测试。
 
 ## 七、飞书里的任务链接
 

@@ -12692,6 +12692,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "Feizai が新しいバージョンを確認中…",
+      "updating": "Feizai が Cindy を着替えさせています…",
+      "updateDone": "準備完了、まもなく開き直します…",
+      "checkingEnv": "Feizai が装備を点検中…",
+      "downloading": "Feizai が実行環境を運んでいます…",
+      "waking": "Feizai が Cindy を起こしています…",
+      "envFailed": "Feizai は Cindy を起こせませんでした"
+    },
     "tips": {
       "checkingUpdate": "更新を確認中…",
       "updating": "Cindyを更新中…",

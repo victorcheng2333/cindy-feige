@@ -12756,6 +12756,15 @@
     }
   },
   "splash": {
+    "feizai": {
+      "checkingUpdate": "Feizai sucht nach einer neuen Version…",
+      "updating": "Feizai zieht Cindy etwas Neues an…",
+      "updateDone": "Fertig, wird gleich wieder geöffnet…",
+      "checkingEnv": "Feizai prüft die Ausrüstung…",
+      "downloading": "Feizai holt die Komponenten…",
+      "waking": "Feizai weckt Cindy…",
+      "envFailed": "Feizai konnte Cindy nicht wecken"
+    },
     "tips": {
       "checkingUpdate": "Nach Updates wird gesucht…",
       "updating": "Cindy wird aktualisiert…",
