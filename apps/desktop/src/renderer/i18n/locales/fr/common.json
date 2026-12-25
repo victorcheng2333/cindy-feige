@@ -2830,7 +2830,8 @@
           "default": "Par défaut",
           "cat": "Chat noir",
           "wordmark": "Logotype Cindy",
-          "mark": "Symbole Cindy"
+          "mark": "Symbole Cindy",
+          "cindy": "Cindy d’origine"
         }
       },
       "liveView": {

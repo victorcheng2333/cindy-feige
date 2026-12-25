@@ -106,6 +106,10 @@
 - **Mac 菜单栏面板的「账号额度」二级页**：入口在额度标题行右侧，规则见 [macos-menu-bar-quota.md](../design-rules/macos-menu-bar-quota.md)。
   主进程在 `apps/desktop/src/main/quota-overview/accountCards.ts` 与 `accountCardsCore.ts`，原生页是
   `macos-menubar-helper.swift` 的 `AccountsPage`。同步上游后跑 `accountCards.test.ts` 与 `pnpm --filter desktop exec node native/menubar/test.mjs`。
+- **桌面端默认应用图标是戴墨镜的柴犬**：母版是 `apps/desktop/resources/icon-master-1024.png`，改图后运行
+  `node apps/desktop/scripts/generate-mac-icns.mjs` 与 `generate-win-ico.mjs`；上游原图保留为应用图标选项「Cindy 原版」（`cindy`）。
+  同步上游时保留 fork 的这几张图。替换安装后 Dock 仍显示旧图标，是 macOS 图标缓存：对 `/Applications/Cindy.app`
+  执行 `touch` 和 `lsregister -f`，再 `killall Dock`。
 
 ## 七、飞书里的任务链接
 

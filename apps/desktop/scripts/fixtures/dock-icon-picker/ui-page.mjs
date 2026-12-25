@@ -14,7 +14,7 @@ export default {
     hover: { about: 'Every icon-only option exposes its localized visible name on hover' },
   },
   async check(page, ui) {
-    const icons = ['default', 'cat', 'wordmark', 'mark'];
+    const icons = ['default', 'cat', 'wordmark', 'mark', 'cindy'];
     const option = async (icon) =>
       page.getByRole('radio', {
         name: await ui.t(`settings.appearance.appIcon.options.${icon}`),

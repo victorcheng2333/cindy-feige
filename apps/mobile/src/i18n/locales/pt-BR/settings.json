@@ -120,7 +120,8 @@
         "default": "Padrão",
         "cat": "Gato preto",
         "wordmark": "Logotipo do Cindy",
-        "mark": "Símbolo do Cindy"
+        "mark": "Símbolo do Cindy",
+        "cindy": "Cindy original"
       }
     },
     "readingScale": {

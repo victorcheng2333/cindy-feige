@@ -2781,7 +2781,8 @@
           "default": "Default",
           "cat": "Black cat",
           "wordmark": "Cindy wordmark",
-          "mark": "Cindy symbol"
+          "mark": "Cindy symbol",
+          "cindy": "Original Cindy"
         }
       },
       "liveView": {

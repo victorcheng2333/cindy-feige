@@ -2743,7 +2743,8 @@
           "default": "기본",
           "cat": "검은 고양이",
           "wordmark": "Cindy 워드마크",
-          "mark": "Cindy 심볼"
+          "mark": "Cindy 심볼",
+          "cindy": "오리지널 Cindy"
         }
       },
       "liveView": {

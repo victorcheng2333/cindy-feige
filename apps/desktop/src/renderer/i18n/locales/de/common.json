@@ -2781,7 +2781,8 @@
           "default": "Standard",
           "cat": "Schwarze Katze",
           "wordmark": "Cindy-Wortmarke",
-          "mark": "Cindy-Symbol"
+          "mark": "Cindy-Symbol",
+          "cindy": "Cindy Original"
         }
       },
       "liveView": {

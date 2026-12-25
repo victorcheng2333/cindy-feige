@@ -11,4 +11,5 @@ export const APP_ICON_PREVIEWS: Record<
   "cat": { light: require("../../assets/app-icons/cat.png"), dark: require("../../assets/app-icons/cat.png") },
   "wordmark": { light: require("../../assets/app-icons/wordmark-light.png"), dark: require("../../assets/app-icons/wordmark-dark.png") },
   "mark": { light: require("../../assets/app-icons/mark-light.png"), dark: require("../../assets/app-icons/mark-dark.png") },
+  "cindy": { light: require("../../assets/app-icons/cindy.png"), dark: require("../../assets/app-icons/cindy.png") },
 };
