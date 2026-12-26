@@ -60,13 +60,13 @@ function props(): ProjectNodeProps {
 }
 
 describe('project and task hierarchy in the list sidebar', () => {
-  it('gives the project heading a stronger weight and color than task rows', () => {
+  it('keeps the project heading at normal weight and muted color', () => {
     const { container } = render(<ProjectNode {...props()} />);
     const header = container.querySelector<HTMLElement>('[data-project-header]')!;
-    expect(header.classList.contains('font-semibold')).toBe(true);
-    expect(header.classList.contains('text-[var(--sidebar-nav-text)]')).toBe(true);
-    expect(header.classList.contains('font-normal')).toBe(false);
-    expect(header.classList.contains('text-[var(--sidebar-list-muted)]')).toBe(false);
+    expect(header.classList.contains('font-semibold')).toBe(false);
+    expect(header.classList.contains('text-[var(--sidebar-nav-text)]')).toBe(false);
+    expect(header.classList.contains('font-normal')).toBe(true);
+    expect(header.classList.contains('text-[var(--sidebar-list-muted)]')).toBe(true);
   });
 
   it('keeps the task group container without extra leading indent', () => {

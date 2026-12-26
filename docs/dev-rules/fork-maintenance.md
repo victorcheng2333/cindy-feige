@@ -97,6 +97,9 @@
   `apps/desktop/src/renderer/features/cc-agent/sidebar/TaskInboxSectionList.tsx`（`TASK_INBOX_SECTIONS` /
   `TASK_INBOX_PENDING_PREVIEW_LIMIT`）与 `TaskInbox.tsx`，手机端在 `apps/mobile/src/session/homeSections.ts`
   （`MOBILE_INBOX_PENDING_PREVIEW_LIMIT` / `sliceInboxPendingRows`）与 `HomeSurface.tsx`。
+- **桌面侧栏项目名保持常规字重和次级灰色**：不采用上游 #24995 的半粗深色标题。改在
+  `apps/desktop/src/renderer/features/cc-agent/sidebar/sections/ProjectNode.tsx` 的 `ProjectHeader`，
+  同步上游后跑同目录上层的 `__tests__/projectHierarchy.test.tsx` 验证。
 - **手机「用量概览」分「额度」「用量」两页**：默认「额度」页，按账号去重显示所有在线电脑上的 Claude / Antigravity / Codex 额度；
   Token 图表、年度回顾和电脑切换在「用量」页，其他来源与智能路由收在「额度」页底部。开关是
   `apps/mobile/src/widgets/quotaAccounts/preference.ts` 的 `LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS`，上游原布局保留。
