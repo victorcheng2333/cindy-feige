@@ -167,6 +167,7 @@ export function takeStoppedSharedReconnectOffer(error: unknown): (() => void) | 
 
 export interface PreparedRemoteMcp {
   servers: Map<string, LocalMcpTarget>;
+  customMcpServerNames?: ReadonlySet<string>;
   dispose(): void;
   closeSessionInstance?(): void;
   takeMcpToolResult?: import('@cindy/maker-core').TakeMcpToolResult;
@@ -746,6 +747,7 @@ async function prepareAndStartRemoteAgentSession(
     notice: message => controller?.onEvent({ type: 'error', source: kind, data: { message, isTerminal: false } }),
   }) : undefined;
   const router = createReverseHttpRouter({ executor, mcpTarget: name => mcp.servers.get(name), hostToolsOnly, attachments, fetch: deps.fetchMcp,
+    ...(mcp.customMcpServerNames ? { customMcpServerNames: mcp.customMcpServerNames } : {}),
     ...(toolApproval ? { approve: toolApproval.run.bind(toolApproval) } : {}) });
   let compactionPolicy = opts.compactionPolicy;
   let libraryRoot: string | null | undefined;

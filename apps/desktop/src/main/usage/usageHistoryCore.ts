@@ -405,7 +405,7 @@ export async function readUsageHistoryWith(
       );
       money = computePriceQuoteTurnMoney(row, quote) ?? money;
     }
-    if (money.amount > 0) {
+    if (money.amount > 0 && (!modelCutoff || row.day >= modelCutoff)) {
       available.add(money.currency);
     }
     return { ...row, money };

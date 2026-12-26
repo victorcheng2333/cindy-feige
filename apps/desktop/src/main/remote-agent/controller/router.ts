@@ -21,6 +21,7 @@ export interface ReverseHttpRouterDeps {
   approve?<T>(name: string, input: Record<string, unknown>, execute: (approved: Record<string, unknown>) => Promise<T>, signal?: AbortSignal, serverName?: string): Promise<T>;
   executor: RemoteExecutor;
   mcpTarget(name: string): LocalMcpTarget | undefined;
+  customMcpServerNames?: ReadonlySet<string>;
   fetch?: typeof fetch;
 }
 
@@ -166,7 +167,10 @@ export function createReverseHttpRouter(deps: ReverseHttpRouterDeps) {
             || typeof params.name !== 'string') continue;
           const resolved = resolveProjectQueryToolInput(
             `mcp__${name}__${params.name}`, params.arguments ?? {},
-            new Set([name]), projectQueryPolicy,
+            new Set([name]),
+            deps.customMcpServerNames?.size
+              ? { ...projectQueryPolicy, customMcpServerNames: deps.customMcpServerNames }
+              : projectQueryPolicy,
           );
           if (!resolved) {
             return json(403, {

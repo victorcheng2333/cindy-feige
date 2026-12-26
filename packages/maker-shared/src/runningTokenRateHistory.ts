@@ -336,7 +336,7 @@ export function recordTokenSpeed(
     } : {}),
     ...(speed.trace ? {
       marks: [
-        ...(sameMarkTurn ? previousMarks.filter((mark) => mark.durationMs <= baseOffset) : previousMarks),
+        ...(sameMarkTurn ? previousMarks.filter((mark) => mark.durationMs < baseOffset) : previousMarks),
         ...speed.trace.marks.map(([atMs, thinking, requests]) => ({
           durationMs: offset + atMs, thinkingTokens: thinking < 0 ? null : thinking, requests,
         })),
@@ -368,7 +368,7 @@ export function recordTokenSpeed(
     const settledTimes = new Set(speed.trace?.requestRateTimes);
     const points: RateSample[] = chart?.length
       ? [
-          ...history.samples.filter(sample => sample.durationMs <= baseOffset),
+          ...history.samples.filter(sample => sample.durationMs < baseOffset),
           ...chart.map(([atMs, rate]): RateSample => ({
             durationMs: baseOffset + atMs,
             rate,

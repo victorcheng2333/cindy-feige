@@ -203,12 +203,15 @@ export interface HookWorkspaceProviderSourceEntry {
   modelGroup?: string;
 }
 
+export type HookWorkspaceWorktreeMode = 'on-demand' | 'direct';
+
 export interface HookWorkspacePrefs {
   workspace: string;
   model: string | null;
   effort: string | null;
   agentKind: string | null;
   permissionMode: string | null;
+  worktreeMode?: HookWorkspaceWorktreeMode | null;
   teamId?: string | null;
 }
 
@@ -257,4 +260,5 @@ export interface HookPrefsPatch {
   effort?: string | null;
   agentKind?: string | null;
   permissionMode?: string | null;
+  worktreeMode?: HookWorkspaceWorktreeMode | null;
 }

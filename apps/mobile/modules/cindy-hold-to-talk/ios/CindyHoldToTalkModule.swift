@@ -357,6 +357,8 @@ final class CindyHoldToTalkTarget: ExpoView {
 
   var touchStartedAt: TimeInterval? { press.touchStartedAt }
 
+  var touchDiagnostics: [String: Any] { press.touchDiagnostics }
+
   static func textInputBlocker(in view: UIView) -> String? {
     if view.isHidden { return nil }
     if let text = view as? UITextView {
@@ -410,8 +412,10 @@ final class CindyHoldToTalkTarget: ExpoView {
       HoldToTalkTouchClaim.shared.release()
       if let reason = stopWaiting() {
         diagnostic("waitAbandoned", reason: reason)
+      } else if gesture.state == .cancelled && gesture.touchCancelled {
+        HoldToTalkDriver.shared.touchCancelled(owner: self)
       } else {
-        HoldToTalkDriver.shared.interrupt(owner: self, source: gesture.state == .failed ? .gestureFailed : (gesture.touchCancelled ? .touchCancelled : .gestureCancelled))
+        HoldToTalkDriver.shared.interrupt(owner: self, source: gesture.state == .failed ? .gestureFailed : .gestureCancelled)
       }
     default: break
     }
@@ -542,10 +546,11 @@ final class CindyHoldToTalkTarget: ExpoView {
         self?.onExternalAction(payload)
       }
       if started {
-        onHoldStart([
+        let payload: [String: Any] = [
           "tapMode": tapMode, "sessionId": sessionId,
           "interruptionDiagnosticsActive": HoldToTalkDriver.shared.onInterruption != nil
-        ])
+        ]
+        onHoldStart(payload.merging(touchDiagnostics) { kept, _ in kept })
       }
       return started
     }
@@ -618,11 +623,37 @@ final class HoldToTalkGesture: UIGestureRecognizer {
   private var origin: CGPoint = .zero
   private var touchedAt = Date()
   private var settled = false
+  private var latest: CGPoint = .zero
+  private var travel: CGFloat = 0
+  private var contactRadius: CGFloat = 0
+  private var touchCount = 0
   private var timer: Timer?
+
+  var touchDiagnostics: [String: Any] {
+    guard touchStartedAt != nil, let bounds = view?.bounds else { return [:] }
+    let values: [String: CGFloat] = [
+      "touchX": latest.x, "touchY": latest.y, "touchTravel": travel,
+      "touchRadius": contactRadius, "touchCount": CGFloat(touchCount),
+      "windowWidth": bounds.width, "windowHeight": bounds.height
+    ]
+    return values.mapValues { Int(max(0, $0.rounded())) }
+  }
+
+  private func track(_ touch: UITouch, with event: UIEvent) {
+    latest = touch.location(in: nil)
+    travel = max(travel, hypot(latest.x - origin.x, latest.y - origin.y))
+    contactRadius = max(contactRadius, touch.majorRadius)
+    count(event)
+  }
+
+  private func count(_ event: UIEvent) {
+    touchCount = max(touchCount, event.allTouches?.count ?? 1)
+  }
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesBegan(touches, with: event)
     guard finger == nil, let first = touches.first else {
+      count(event)
       touches.forEach { ignore($0, for: event) }
       return
     }
@@ -632,6 +663,7 @@ final class HoldToTalkGesture: UIGestureRecognizer {
     origin = first.location(in: nil)
     touchedAt = Date()
     settled = false
+    track(first, with: event)
     let timer = Timer(timeInterval: minimumDuration, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.state == .possible, self.finger != nil else { return }
@@ -646,10 +678,10 @@ final class HoldToTalkGesture: UIGestureRecognizer {
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesMoved(touches, with: event)
     guard let finger, touches.contains(finger) else { return }
+    track(finger, with: event)
     switch state {
     case .possible:
-      let point = finger.location(in: nil)
-      let distance = hypot(point.x - origin.x, point.y - origin.y)
+      let distance = hypot(latest.x - origin.x, latest.y - origin.y)
       if distance > allowableMovement { miss("movedTooFar", ["distance": Int(distance.rounded())]) }
     case .began, .changed:
       state = .changed
@@ -680,6 +712,7 @@ final class HoldToTalkGesture: UIGestureRecognizer {
     switch state {
     case .possible: miss("touchCancelled", [:])
     case .began, .changed:
+      track(finger, with: event)
       touchCancelled = true
       state = .cancelled
     default: break
@@ -697,6 +730,9 @@ final class HoldToTalkGesture: UIGestureRecognizer {
     finger = nil
     touchStartedAt = nil
     touchCancelled = false
+    travel = 0
+    contactRadius = 0
+    touchCount = 0
     settled = false
   }
 

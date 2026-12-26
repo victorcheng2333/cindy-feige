@@ -1867,7 +1867,7 @@ describe('piEnvironment per-session identity', () => {
 
     second?.disposeSessionCtx?.();
     expect(closeSessionInstance).toHaveBeenCalledTimes(1);
-    expect(closeSessionInstance).toHaveBeenCalledWith('inst-shared');
+    expect(closeSessionInstance).toHaveBeenCalledWith('inst-shared', 'task');
     await env.shutdownPiEnvironment();
   });
 

@@ -1008,9 +1008,10 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
     input: unknown,
     isSnapshot = false,
     mcpToolName?: string,
+    acpKind?: string,
   ): void {
     const map = getOrCreateSessionMap(toolUseInfoBySession, sessionId);
-    const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, input);
+    const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, input, acpKind);
     const resolvedHistoryToolName = resolveHistoryToolName(toolName, input);
     map.set(toolUseId, {
       toolName,
@@ -1493,11 +1494,12 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
     const acpPlan = acpTool && isSnapshot && toolName === 'update_plan' && toolUseId.startsWith('plan:');
     if (acpPlan && settledAcpPlanKeysBySession.get(sessionId)?.has(toolUseId)) return undefined;
     const mcpToolName = acpTool && typeof data.mcpToolName === 'string' ? data.mcpToolName : undefined;
+    const acpKind = acpTool && typeof data.acpKind === 'string' ? data.acpKind : undefined;
     const persistedInput = redactToolInputForUntrustedBoundary(toolName, data.input);
     const content = {
       toolUseId, toolName, input: persistedInput,
       ...(mcpToolName ? { mcpToolName } : {}),
-      ...(acpTool && typeof data.acpKind === 'string' ? { acpKind: data.acpKind } : {}),
+      ...(acpKind ? { acpKind } : {}),
       ...(acpTool && Array.isArray(data.acpLocations) ? { acpLocations: data.acpLocations } : {}),
     };
 
@@ -1506,7 +1508,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
       if (!persistId || (scope === 'background' && backgroundTurnPredatesSessionClear(sessionId, backgroundTurnStartedAt))) {
         return undefined;
       }
-      const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, persistedInput);
+      const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, persistedInput, acpKind);
       const resolvedHistoryToolName = resolveHistoryToolName(toolName, persistedInput);
       const patchedInfo = {
         toolName,
@@ -1555,7 +1557,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
         return undefined;
       }
       if (toolUseId && !isSnapshot) {
-        const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, persistedInput);
+        const commandImages = mcpToolName ? undefined : readCommandImageScope(toolName, persistedInput, acpKind);
         const state: BackgroundTurnPersistState = {
           createdAt,
           agentMeta,
@@ -1596,7 +1598,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
 
     if (toolUseId) {
       rememberToolUseId(sessionId, toolUseId, createdAt);
-      rememberToolUseInfo(sessionId, toolUseId, toolName, persistedInput, isSnapshot, mcpToolName);
+      rememberToolUseInfo(sessionId, toolUseId, toolName, persistedInput, isSnapshot, mcpToolName, acpKind);
     }
     const existingPersistId =
       acpPlan

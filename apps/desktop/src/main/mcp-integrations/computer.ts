@@ -233,7 +233,6 @@ function withStandardDriverProgress(
 }
 export interface ComputerRuntimePorts {
   downloadEdition: 'cn' | 'global' | 'dev';
-  separateWindowsMcpProbeTimeout?: boolean;
   assertAvailable?(): void;
   assertInputAvailable?(): void;
   beforeCall?(): Promise<void>;
@@ -2627,9 +2626,7 @@ function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
       return client.connect(transport);
     }
     const startupLabel = `cua-driver mcp session ${sessionId} startup`;
-    const connected = ports.separateWindowsMcpProbeTimeout && process.platform === 'win32'
-      ? connect(await withTimeout(probe, MCP_STARTUP_TIMEOUT_MS, startupLabel))
-      : probe.then(connect);
+    const connected = connect(await withTimeout(probe, MCP_STARTUP_TIMEOUT_MS, startupLabel));
     return withTimeout(
       connected.then(async () => {
         await loadCuaMcpTools(entry);
@@ -3008,7 +3005,10 @@ async function callCuaMcpToolWithTypeTextChunks(
       return windowsInputRefusal('SECURE_FIELD_CHECK_UNAVAILABLE');
     }
     const windowId = args.window_id === undefined
-      ? await resolveWindowsInputWindow(entry, args.pid, signal).catch(() => undefined)
+      ? await resolveWindowsInputWindow(entry, args.pid, signal).catch((error) => {
+          if (isMissingListWindowsToolError(error)) throw error;
+          return undefined;
+        })
       : args.window_id;
     signal?.throwIfAborted();
     if (windowId === 'ambiguous') {
@@ -4618,6 +4618,7 @@ async function callComputerDriverToolImpl(
       if (getComputerTool(name)?.readOnly !== true) {
         cleanupManagedWindowScreenshot();
         await cleanup.catch(() => undefined);
+        if (err instanceof ComputerContractError) throw err;
         if (isDriverDisconnectedBeforeSend(err)) {
           throw new ComputerDriverError('The driver connection had already closed, so this action was not sent. A new driver connection starts with the next call: take fresh state for this window, then retry the action.', 'STALE_SNAPSHOT');
         }

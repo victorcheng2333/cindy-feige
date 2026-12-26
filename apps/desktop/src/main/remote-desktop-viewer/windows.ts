@@ -844,12 +844,19 @@ export class RemoteDesktopViewerWindows {
       targetEntry.pendingActivate = { displayId, seq: ++this.activateSeq };
     }
     this.syncPeerGroup(deviceId);
-    targetEntry.controller.open(sender);
+    if (
+      targetEntry.window &&
+      !targetEntry.window.isDestroyed() &&
+      !targetEntry.window.webContents.isDestroyed()
+    ) {
+      targetEntry.controller.open(targetEntry.window.webContents);
+    } else {
+      targetEntry.controller.open(sender);
+    }
   }
   private async returnChildToPrimary(
     childEntry: Entry,
-    focusPrimary: boolean,
-    sender?: WebContents,
+    activateDisplay: boolean,
     activateDisplayId?: string,
   ): Promise<void> {
     const deviceId = childEntry.connection.target?.deviceId;
@@ -860,11 +867,18 @@ export class RemoteDesktopViewerWindows {
     const displayId = activateDisplayId ?? childEntry.connection.activeDisplayId ?? undefined;
     await this.closeChildEntry(childEntry);
     if (childEntry.connection.active) return;
-    if (focusPrimary && primary && primary.connection.active) {
-      if (displayId) primary.pendingActivate = { displayId, seq: ++this.activateSeq };
+    if (primary && primary.connection.active) {
+      if (activateDisplay && displayId) {
+        primary.pendingActivate = { displayId, seq: ++this.activateSeq };
+      }
       this.syncPeerGroup(deviceId);
-      if (sender) primary.controller.open(sender);
-      else if (primary.window && !primary.window.isDestroyed()) primary.window.focus();
+      if (
+        primary.window &&
+        !primary.window.isDestroyed() &&
+        !primary.window.webContents.isDestroyed()
+      ) {
+        primary.controller.open(primary.window.webContents);
+      }
       return;
     }
     this.syncPeerGroup(deviceId);
@@ -1015,7 +1029,7 @@ export class RemoteDesktopViewerWindows {
     const sourceOwned = this.ownedDisplaysFor(sourceEntry, group);
     if (sourceOwned.includes(normalizedDisplayId)) {
       if (sourceEntry.role === 'child') {
-        await this.returnChildToPrimary(sourceEntry, true, event.sender, normalizedDisplayId);
+        await this.returnChildToPrimary(sourceEntry, true, normalizedDisplayId);
         return;
       }
       return;
@@ -1037,7 +1051,7 @@ export class RemoteDesktopViewerWindows {
     const sourceTarget = sourceEntry.connection.target;
     if (!sourceTarget || sourceTarget.handoff || sourceTarget.screen) return;
     if (sourceEntry.role === 'child') {
-      await this.returnChildToPrimary(sourceEntry, true, event.sender);
+      await this.returnChildToPrimary(sourceEntry, true);
       return;
     }
     const siblings = this.activeDesktopEntries(sourceTarget.deviceId, sourceEntry);

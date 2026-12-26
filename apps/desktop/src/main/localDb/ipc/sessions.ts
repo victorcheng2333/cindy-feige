@@ -1026,6 +1026,7 @@ export async function clearSessionContextInDb(sessionId: string, atMs?: number):
   }
   void recomputePrRefsForSession(sessionId).catch(() => undefined);
   if (isOwnerScopeCurrent(ownerScope)) {
+    notifyAgentIslandSessionPatch(sessionId, { clearedAt: effectiveClearedAt });
     broadcastSessionPatched(
       sessionId,
       {
@@ -2328,26 +2329,15 @@ export async function deleteBotProfileAndDetachSessionsInDb(
 }
 
 async function removeHookAttachmentDir(sessionId: string, status: unknown, isCurrent: () => boolean): Promise<void> {
-  if (status === 'deleted') void recoverGeneratedImagesForHistory(sessionId).catch(() => undefined);
-  if (status !== 'deleted' && status !== 'archived') return;
-  if (status === 'deleted') {
-    await removeTurnChangeSetsForSession(sessionId).catch((err) => {
-      log.warn('turn change-set cleanup failed', {
-        sessionId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-  if (!isCurrent()) return;
-  const attachRoot = path.join(app.getPath('userData'), 'hook-attachments');
-  const attachDir = path.join(attachRoot, sessionId);
-  if (!attachDir.startsWith(attachRoot + path.sep)) return;
-  await fs.rm(attachDir, { recursive: true, force: true }).catch((err) => {
-    log.warn('hook attachment dir cleanup failed', {
+  if (status !== 'deleted') return;
+  void recoverGeneratedImagesForHistory(sessionId).catch(() => undefined);
+  await removeTurnChangeSetsForSession(sessionId).catch((err) => {
+    log.warn('turn change-set cleanup failed', {
       sessionId,
       err: err instanceof Error ? err.message : String(err),
     });
   });
+  await removeHookAttachmentsIfStillDeleted(sessionId, isCurrent);
 }
 
 async function piSubagentLauncherProvenStopped(sessionId: string): Promise<boolean> {
@@ -2500,37 +2490,56 @@ function removeImAttachmentsIfStillDeleted(sessionId: string, isCurrent?: () => 
   });
 }
 
+function removeHookAttachmentsIfStillDeleted(sessionId: string, isCurrent?: () => boolean): Promise<void> {
+  const ownerScope = captureOwnerScope();
+  const attachRoot = path.join(app.getPath('userData'), 'hook-attachments');
+  const attachDir = path.join(attachRoot, sessionId);
+  if (!attachDir.startsWith(attachRoot + path.sep)) return Promise.resolve();
+  return withSessionRouteLock(sessionId, async () => {
+    if (isCurrent?.() === false || !isOwnerScopeCurrent(ownerScope)) return;
+    let row: SessionRowSnapshot | null;
+    try {
+      row = await getSessionRowSnapshotStrict(sessionId);
+    } catch {
+      return;
+    }
+    if (row && row.status !== 'deleted') return;
+    if (isCurrent?.() === false || !isOwnerScopeCurrent(ownerScope)) return;
+    await fs.rm(attachDir, { recursive: true, force: true }).catch((err) => {
+      log.warn('hook attachment dir cleanup failed', {
+        sessionId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    });
+  });
+}
+
 function cleanupSessionTerminalArtifacts(
   sessionId: string, status: unknown, agyCleanup?: { workingDir?: string | null; ownerRoot: string },
 ): void {
-  if (status !== 'deleted' && status !== 'archived') return;
-  if (status === 'deleted') {
-    if (agyCleanup) {
-      void removeAntigravityTaskState(sessionId, agyCleanup.workingDir, agyCleanup.ownerRoot).catch(() => {
-        log.warn('Agy task state cleanup failed', { sessionId });
-      });
-    }
-    try { removeSessionModelInterface(sessionId); } catch (error) {
-      log.warn('session interface snapshot cleanup failed', { sessionId, error: String(error) });
-    }
-    void removeTurnChangeSetsForSession(sessionId).catch((err) => {
-      log.warn('turn change-set cleanup failed', {
-        sessionId,
-        err: err instanceof Error ? err.message : String(err),
-      });
-    });
-    scheduleDeletedPiSubagentCleanup(sessionId);
-    void removeImAttachmentsIfStillDeleted(sessionId).catch((err) => {
-      log.warn('IM session attachment cleanup failed', {
-        sessionId,
-        err: err instanceof Error ? err.message : String(err),
-      });
+  if (status !== 'deleted') return;
+  if (agyCleanup) {
+    void removeAntigravityTaskState(sessionId, agyCleanup.workingDir, agyCleanup.ownerRoot).catch(() => {
+      log.warn('Agy task state cleanup failed', { sessionId });
     });
   }
-  const attachRoot = path.join(app.getPath('userData'), 'hook-attachments');
-  const attachDir = path.join(attachRoot, sessionId);
-  if (!attachDir.startsWith(attachRoot + path.sep)) return;
-  void fs.rm(attachDir, { recursive: true, force: true }).catch((err) => {
+  try { removeSessionModelInterface(sessionId); } catch (error) {
+    log.warn('session interface snapshot cleanup failed', { sessionId, error: String(error) });
+  }
+  void removeTurnChangeSetsForSession(sessionId).catch((err) => {
+    log.warn('turn change-set cleanup failed', {
+      sessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  });
+  scheduleDeletedPiSubagentCleanup(sessionId);
+  void removeImAttachmentsIfStillDeleted(sessionId).catch((err) => {
+    log.warn('IM session attachment cleanup failed', {
+      sessionId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  });
+  void removeHookAttachmentsIfStillDeleted(sessionId).catch((err) => {
     log.warn('hook attachment dir cleanup failed', {
       sessionId,
       err: err instanceof Error ? err.message : String(err),
@@ -2611,6 +2620,8 @@ function selectSessionUsageRows(
       | 'contextWindow'
       | 'contextWindowRuntime'
       | 'agentKind'
+      | 'agentDeviceId'
+      | 'remoteHostId'
       | 'userSendAt'
       | 'updatedAt'
     >
@@ -2627,6 +2638,8 @@ function selectSessionUsageRows(
       contextWindow: sessions.contextWindow,
       contextWindowRuntime: sessions.contextWindowRuntime,
       agentKind: sessions.agentKind,
+      agentDeviceId: sessions.agentDeviceId,
+      remoteHostId: sessions.remoteHostId,
       userSendAt: sessions.userSendAt,
       updatedAt: sessions.updatedAt,
     })

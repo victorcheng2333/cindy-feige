@@ -97,6 +97,7 @@ function deriveKind(toolName: string | undefined, update: AgentTaskUpdate | unde
 
 function deriveTitle(
   kind: SessionTaskItem['kind'],
+  provider: SessionTaskItem['provider'],
   update: AgentTaskUpdate | undefined,
   toolInput: unknown,
 ): string {
@@ -124,8 +125,11 @@ function deriveTitle(
   return (
     compactText(
       update?.title ??
-        readInputString(toolInput, ['description', 'task', 'name', 'Role', 'role', 'TypeName']) ??
-        readInputString(toolInput, ['prompt', 'Prompt']),
+        readInputString(
+          toolInput,
+          provider === 'acp' ? ['name', 'description', 'task'] : ['description', 'task', 'name', 'Role', 'role', 'TypeName'],
+        ) ??
+        readInputString(toolInput, ['Prompt', 'prompt']),
       TITLE_MAX,
     ) ?? ''
   );
@@ -365,7 +369,7 @@ export function listSessionTasks(input: {
       key: taskId ?? toolUseId ?? msg.clientId,
       ...(taskId ? { taskId } : {}),
       kind,
-      title: deriveTitle(kind, update, toolInput),
+      title: deriveTitle(kind, provider, update, toolInput),
       status,
       provider,
       ...(update ? { update } : {}),
@@ -400,7 +404,7 @@ export function listSessionTasks(input: {
         key: update.taskId,
         taskId: update.taskId,
         kind,
-        title: deriveTitle(kind, update, undefined),
+        title: deriveTitle(kind, update.provider, update, undefined),
         status,
         provider: update.provider,
         update,

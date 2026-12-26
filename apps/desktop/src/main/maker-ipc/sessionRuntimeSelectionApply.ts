@@ -2,9 +2,10 @@ import { landedModelChoice, type SessionModelChoiceCommit } from '../localDb/ses
 import { isClaudeSubscriptionProviderId } from '../maker-host/subscription-account-kind.js';
 import { acpHarnessKeyFromProviderId, acpHostProviderIdFromProviderId, type AgentKind, type Maker, type Session, type SessionMeta } from '@cindy/maker-core';
 import { throwIpcError } from '../utils/ipcValidate.js';
+import { modelSwitchNamesSuffix } from '../../shared/modelSwitchNames.js';
 import { throwContextUsageUnknownError } from './contextUsageUnknownError.js';
 import { sessions } from '../localDb/schema.js';
-import { hasFreshCrossEngineHandoff } from '../localDb/agentHandoffPendingQueries.js';
+import { hasFreshPendingHandoff } from '../localDb/agentHandoffPendingQueries.js';
 import { getDeviceLinkInvokeContext, isDeviceLinkInvoke, readDeviceLinkModelSelectionOrigin, deviceLinkInvokeControllerSupports } from '../device-link/invoke-context.js';
 import { normalizeSessionProviderId, getSessionProvider, hasSessionProvider, setSessionProvider, hydrateSessionProvider, clearSessionProvider } from '../maker-host/session-provider-store.js';
 import { dbToMakerAgentKind } from '../../shared/agentKindConversion.js';
@@ -1068,6 +1069,22 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
       const targetRouteProviderId = targetProviderId;
       let currentRuntimeModel = liveSessionBeforeRouteChange?.model ??
         internalOptions.previousNativeRoute?.model ?? persistedSessionMeta?.model;
+      const rejectUnknownUsage: (message: string) => never = (message) => {
+        const code = localModelWindowSwitchErrorCode('MODEL_CONTEXT_USAGE_UNKNOWN');
+        if (code !== 'MODEL_CONTEXT_USAGE_UNKNOWN') throwContextUsageUnknownError(code, message);
+        const nameFor = (id: string | undefined | null, provider: string | null) => {
+          if (!id) return undefined;
+          const source = provider ?? actualSourceIdForModel(runtimeProviders, null, id, currentAgentKind);
+          return findCatalogModel(runtimeProviders.find(p => p.id === source), id, currentAgentKind, { exact: true })?.name;
+        };
+        const names = modelSwitchNamesSuffix(
+          internalOptions.configStaged && !liveSessionBeforeRouteChange && !internalOptions.previousNativeRoute
+            ? undefined
+            : nameFor(currentRuntimeModel, currentProviderId),
+          nameFor(model, targetRouteProviderId),
+        );
+        throwContextUsageUnknownError(code, message + names);
+      };
       let runtimeRouteChanged =
         currentRuntimeModel !== undefined &&
         (currentRuntimeModel !== model || currentProviderId !== targetRouteProviderId);
@@ -1385,7 +1402,7 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
         let rebuildFreshSwitchHandoff = false;
         if (shrinkingWithUnknownUsage && verifiedTargetWindow && !runtimeStatus.remoteHostId &&
             !runtimeStatus.agentDeviceId && !runtimeStatus.orcaRole && !parseOrcaRemoteLead(runtimeStatus.orcaRemoteLead)) {
-          rebuildFreshSwitchHandoff = await hasFreshCrossEngineHandoff(
+          rebuildFreshSwitchHandoff = await hasFreshPendingHandoff(
             sessionId,
             runtimeStatus.agentKind,
             Math.max(runtimeStatus.lastTurnEndedAt ?? 0, runtimeStatus.clearedAt ?? 0),
@@ -1483,10 +1500,7 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
             if (recoveringMissingCustomConnection && hasVerifiedTargetWindow) {
               forceMissingCustomConnectionRebuild = true;
             } else {
-              throwContextUsageUnknownError(
-                localModelWindowSwitchErrorCode('MODEL_CONTEXT_USAGE_UNKNOWN'),
-                'current context usage is unknown and the target window cannot be verified to retain it',
-              );
+              rejectUnknownUsage('current context usage is unknown and the target window cannot be verified to retain it');
             }
           }
         }
@@ -1569,10 +1583,7 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
               );
             }
             if (!confirmationContextTokens || confirmationContextTokens <= 0) {
-              throwContextUsageUnknownError(
-                localModelWindowSwitchErrorCode('MODEL_CONTEXT_USAGE_UNKNOWN'),
-                'verified model-window confirmation usage is unavailable',
-              );
+              rejectUnknownUsage('verified model-window confirmation usage is unavailable');
             }
             return {
               deferred: false,
@@ -1852,8 +1863,7 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
               ...(piConfigurationRefresh ? { refreshPiConfiguration: true } : {}),
               assertSessionCloseSupported: (piTargetWindow) => {
                 if (verifiedPiContextTokens !== undefined) {
-                  throwContextUsageUnknownError(localModelWindowSwitchErrorCode('MODEL_CONTEXT_USAGE_UNKNOWN'),
-                    'Pi cannot verify the replacement window before retiring the current runtime');
+                  rejectUnknownUsage('Pi cannot verify the replacement window before retiring the current runtime');
                 }
                 if (runtimeAgentKind !== 'pi' || runtimeRouteChanged || piConfigurationRefresh || !runtimeStatus.sdkSessionId) return;
                 const usage = liveSessionBeforeRouteChange?.getUsageSnapshot?.();
@@ -1976,8 +1986,7 @@ export function createHandleSetModel(bindPorts: () => SessionRuntimeSelectionPor
               !shouldSkipColdPiWindowRehydration({ contextTokens: verifiedPiContextTokens, targetContextWindow: finalPiWindow }))) {
             await closeRejectedPiRuntime('final context window could not be verified to retain the current context');
             if (finalPiWindow !== undefined) {
-              throwContextUsageUnknownError(localModelWindowSwitchErrorCode('MODEL_CONTEXT_USAGE_UNKNOWN'),
-                'the final Pi window cannot safely retain the current context');
+              rejectUnknownUsage('the final Pi window cannot safely retain the current context');
             }
             throwIpcError(
               localModelWindowSwitchErrorCode('MODEL_WINDOW_TARGET_CONTEXT_UNKNOWN'),

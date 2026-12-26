@@ -915,6 +915,7 @@ export function createHostScheduler(ports: HostSchedulerPorts) {
         supportsScheduleModelGroup: ready,
         supportsScheduleGroupDelivery: ready,
         supportsSchedulePluginEventTrigger: ready,
+        supportsScheduleWebhookMaxRuns: ready,
         supportsScheduleDesktopNotification,
       };
     },

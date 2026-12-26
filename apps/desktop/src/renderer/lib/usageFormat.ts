@@ -16,11 +16,15 @@ export function formatCompactUsd(n: number): string {
 }
 
 export function formatUsd(n: number): string {
-  return formatMoney({ amount: n, currency: 'USD', kind: 'actual-cost', approximate: false });
+  const display = displayMoney({ amount: n, currency: 'USD', kind: 'actual-cost', approximate: false } as const);
+  if (display.converted) return `≈ ${rawFormatMoney(display)}`;
+  return n < 10 ? `$${formatCents(n)}` : formatCompactUsd(n);
 }
 
 export function formatTurnCostUsd(n: number): string {
-  return formatTurnCostMoney({ amount: n, currency: 'USD', kind: 'actual-cost', approximate: false });
+  const display = displayMoney({ amount: n, currency: 'USD', kind: 'actual-cost', approximate: false } as const);
+  if (display.converted) return `≈ ${rawFormatTurnCostMoney(display)}`;
+  return n >= 0.01 ? `$${formatCents(n)}` : '<$0.01';
 }
 
 function moneyPrefix(money: RegionalMoney): string {
@@ -34,12 +38,19 @@ export function formatOriginalCompactMoney(money: RegionalMoney): string {
   return `${prefix}${fixed.endsWith('.00') ? fixed.slice(0, -3) : fixed}`;
 }
 
+const centsFormatter = new Intl.NumberFormat('en-US', {
+  useGrouping: false,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 function formatCents(amount: number): string {
-  return (Math.round(amount * 100 + 1e-9) / 100).toFixed(2);
+  if (amount === 0) return '0.00';
+  return centsFormatter.format(amount);
 }
 
 function rawFormatMoney(money: RegionalMoney): string {
-  if (money.amount < 10) return `${moneyPrefix(money)}${money.amount.toFixed(2)}`;
+  if (money.amount < 10) return `${moneyPrefix(money)}${formatCents(money.amount)}`;
   return formatOriginalCompactMoney(money);
 }
 
@@ -49,7 +60,7 @@ function rawFormatTurnCostMoney(money: RegionalMoney): string {
     return `${symbol}0.00`;
   }
   if (money.amount >= 0.01) {
-    return `${symbol}${money.amount.toFixed(2)}`;
+    return `${symbol}${formatCents(money.amount)}`;
   }
   return `<${symbol}0.01`;
 }
