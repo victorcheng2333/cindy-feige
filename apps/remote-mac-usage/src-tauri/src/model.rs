@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const CODEX_DEFAULT_LIMIT_BUCKET: &str = "__default__";
+pub const MAX_ACCOUNT_ORDER: usize = 200;
+pub const SIGNED_OUT_ERROR: &str = "这个账号需要在远端 Cindy 重新登录。";
+pub const STALE_READING_ERROR: &str = "本次刷新失败，显示上次读取的额度。";
 pub const STALE_BUCKET_GRACE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 const UNSAFE_BUCKET_KEYS: &[&str] = &["__proto__", "constructor", "prototype"];
 const GENERIC_BUCKET_KEYS_BY_PRIORITY: &[&str] = &["codex", CODEX_DEFAULT_LIMIT_BUCKET];
@@ -45,6 +48,15 @@ pub struct Account {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountOrderEntry {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,10 +146,16 @@ pub struct Snapshot {
     pub refreshing_account_ids: Vec<String>,
     pub devices: Vec<Device>,
     pub updated_at: Option<f64>,
+    #[serde(default)]
+    pub cached_at: Option<f64>,
     pub demo: bool,
     pub selected_device_ids: Vec<String>,
     pub device_order: Vec<String>,
     pub disabled_providers: Vec<String>,
+    #[serde(skip)]
+    pub account_order: Vec<AccountOrderEntry>,
+    #[serde(skip)]
+    pub cached_since: Option<f64>,
 }
 
 impl Snapshot {
@@ -151,11 +169,40 @@ impl Snapshot {
             refreshing_account_ids: Vec::new(),
             devices: Vec::new(),
             updated_at: None,
+            cached_at: None,
             demo: false,
             selected_device_ids: Vec::new(),
             device_order: Vec::new(),
             disabled_providers: Vec::new(),
+            account_order: Vec::new(),
+            cached_since: None,
         }
+    }
+
+    pub fn has_readable_device(&self) -> bool {
+        self.devices.iter().any(|d| d.online && d.remote_control_enabled)
+    }
+
+    pub fn update_accounts(&mut self, current_ms: f64) {
+        let accounts = if self.has_readable_device() {
+            deduplicate_accounts(&self.devices, current_ms)
+        } else {
+            if self.cached_at.is_none() {
+                self.cached_since = self.updated_at;
+            }
+            for account in self.devices.iter_mut().flat_map(|d| d.accounts.iter_mut()) {
+                account.cached = true;
+            }
+            let last: Vec<Device> = self
+                .devices
+                .iter()
+                .cloned()
+                .map(|d| Device { online: true, remote_control_enabled: true, ..d })
+                .collect();
+            deduplicate_accounts(&last, current_ms)
+        };
+        self.accounts = apply_account_order(accounts, &self.account_order);
+        self.cached_at = if self.accounts.iter().any(|a| a.cached) { self.cached_since } else { None };
     }
 }
 
@@ -177,6 +224,7 @@ pub enum Command {
     SsoVerify { code: String },
     SelectDevices { device_ids: Vec<String> },
     ReorderDevices { device_ids: Vec<String> },
+    ReorderAccounts { account_ids: Vec<String> },
     SetProviderEnabled { provider_id: String, enabled: bool },
 }
 
@@ -360,6 +408,7 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
             failed: false,
             error: None,
             identity: None,
+            cached: false,
         };
     }
     let pool_kind = p
@@ -384,6 +433,7 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
         failed: false,
         error: None,
         identity: None,
+        cached: false,
     }
 }
 
@@ -829,7 +879,7 @@ fn pool_member_account(
     if account.windows.is_empty() {
         account.failed = true;
         account.error = Some(if member.get("status").and_then(Value::as_str) == Some("signed-out") {
-            "这个账号需要在远端 Cindy 重新登录。".to_string()
+            SIGNED_OUT_ERROR.to_string()
         } else {
             "暂未读到这个账号的额度。".to_string()
         });
@@ -1004,6 +1054,20 @@ pub fn validate_command(value: &Value) -> Result<Command, String> {
                 device_ids: require_valid_device_ids(obj)?,
             })
         }
+        "reorder-accounts" => {
+            ensure_only_keys(obj, &["accountIds"])?;
+            let ids = obj
+                .get("accountIds")
+                .and_then(Value::as_array)
+                .filter(|list| list.len() <= MAX_ACCOUNT_ORDER)
+                .ok_or_else(|| "操作格式不正确".to_string())?;
+            let account_ids = ids
+                .iter()
+                .map(|id| id.as_str().filter(|s| !s.is_empty() && s.chars().count() <= 400).map(str::to_string))
+                .collect::<Option<Vec<String>>>()
+                .ok_or_else(|| "操作格式不正确".to_string())?;
+            Ok(Command::ReorderAccounts { account_ids })
+        }
         "set-provider-enabled" => {
             ensure_only_keys(obj, &["providerId", "enabled"])?;
             let enabled = obj
@@ -1118,7 +1182,7 @@ pub fn resolved_account_keys(devices: &[Device]) -> HashMap<(String, String), St
     resolved
 }
 
-fn account_rank_tuple(account: &Account, current_ms: f64) -> (u8, u8, u8, i64, usize) {
+fn account_rank_tuple(account: &Account, current_ms: f64) -> (u8, u8, u8, u8, i64, usize) {
     let has_live = !account.failed && account.windows.iter().any(|w| current_quota(Some(w), current_ms));
     let has_any = !account.failed && !account.windows.is_empty();
     let not_failed = !account.failed;
@@ -1127,6 +1191,7 @@ fn account_rank_tuple(account: &Account, current_ms: f64) -> (u8, u8, u8, i64, u
         u8::from(has_live),
         u8::from(has_any),
         u8::from(not_failed),
+        u8::from(!account.cached),
         updated,
         account.windows.len(),
     )
@@ -1283,6 +1348,117 @@ pub fn deduplicate_accounts(devices: &[Device], current_ms: f64) -> Vec<Account>
     merged
 }
 
+fn order_entry(account: &Account) -> AccountOrderEntry {
+    let alias = account
+        .identity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|email| format!("{:?}:{}", account.service, email.to_lowercase()));
+    AccountOrderEntry { id: account.id.clone(), alias }
+}
+
+fn saved_positions(accounts: &[Account], order: &[AccountOrderEntry]) -> HashMap<String, usize> {
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    let mut taken: HashSet<usize> = HashSet::new();
+    for account in accounts {
+        if let Some(index) = order.iter().position(|entry| entry.id == account.id) {
+            positions.insert(account.id.clone(), index);
+            taken.insert(index);
+        }
+    }
+    for account in accounts {
+        if positions.contains_key(&account.id) {
+            continue;
+        }
+        let Some(alias) = order_entry(account).alias else {
+            continue;
+        };
+        let found = order
+            .iter()
+            .enumerate()
+            .position(|(i, entry)| entry.alias.as_deref() == Some(alias.as_str()) && !taken.contains(&i));
+        if let Some(index) = found {
+            positions.insert(account.id.clone(), index);
+            taken.insert(index);
+        }
+    }
+    positions
+}
+
+pub fn apply_account_order(mut accounts: Vec<Account>, order: &[AccountOrderEntry]) -> Vec<Account> {
+    let positions = saved_positions(&accounts, order);
+    accounts.sort_by_key(|a| positions.get(&a.id).copied().unwrap_or(order.len()));
+    accounts
+}
+
+pub fn merge_account_order(
+    accounts: &[Account],
+    requested: &[String],
+    previous: &[AccountOrderEntry],
+) -> Vec<AccountOrderEntry> {
+    let mut next: Vec<AccountOrderEntry> = Vec::with_capacity(accounts.len());
+    let ids = requested.iter().chain(accounts.iter().map(|a| &a.id));
+    for id in ids {
+        if next.iter().any(|entry| &entry.id == id) {
+            continue;
+        }
+        if let Some(account) = accounts.iter().find(|a| &a.id == id) {
+            next.push(order_entry(account));
+        }
+    }
+    let visible: HashMap<usize, String> =
+        saved_positions(accounts, previous).into_iter().map(|(id, index)| (index, id)).collect();
+    let mut anchor: Option<String> = None;
+    for (index, entry) in previous.iter().enumerate() {
+        if let Some(id) = visible.get(&index) {
+            anchor = Some(id.clone());
+            continue;
+        }
+        let at = anchor
+            .as_ref()
+            .and_then(|id| next.iter().position(|item| &item.id == id))
+            .map_or(0, |i| i + 1);
+        next.insert(at, entry.clone());
+        anchor = Some(entry.id.clone());
+    }
+    next.truncate(MAX_ACCOUNT_ORDER);
+    next
+}
+
+pub fn keep_last_readings(previous: &[Account], next: Vec<Account>) -> Vec<Account> {
+    let differs = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(a), Some(b)) => a.trim().to_lowercase() != b.trim().to_lowercase(),
+        _ => false,
+    };
+    next.into_iter()
+        .map(|mut account| {
+            let Some(last) = previous.iter().find(|p| p.id == account.id) else {
+                return account;
+            };
+            if last.windows.is_empty()
+                || last.failed
+                || !account.windows.is_empty()
+                || account.error.as_deref() == Some(SIGNED_OUT_ERROR)
+                || differs(&last.identity, &account.identity)
+                || differs(&last.account_key, &account.account_key)
+            {
+                return account;
+            }
+            account.windows = last.windows.clone();
+            account.updated_at = last.updated_at;
+            account.failed = false;
+            account.error = Some(STALE_READING_ERROR.to_string());
+            account.identity = account.identity.or_else(|| last.identity.clone());
+            account.account_key = account.account_key.or_else(|| last.account_key.clone());
+            if account.plan.is_empty() {
+                account.plan = last.plan.clone();
+            }
+            account
+        })
+        .collect()
+}
+
 pub fn demo_snapshot() -> Snapshot {
     let now = now_ms();
     let reset = |hours: f64| now / 1000.0 + hours * 3600.0;
@@ -1298,6 +1474,7 @@ pub fn demo_snapshot() -> Snapshot {
         failed: false,
         error: None,
         identity: Some("work@example.com".to_string()),
+        cached: false,
         windows: vec![
             Quota {
                 minutes: Some(300),
@@ -1331,6 +1508,7 @@ pub fn demo_snapshot() -> Snapshot {
         failed: false,
         error: None,
         identity: Some("victor@gmail.com".into()),
+        cached: false,
         windows: [
             ("Gemini Models", 300, 99.0, 4.4),
             ("Gemini Models", 10080, 58.0, 114.0),
@@ -1358,6 +1536,7 @@ pub fn demo_snapshot() -> Snapshot {
         failed: false,
         error: None,
         identity: Some("personal@example.com".to_string()),
+        cached: false,
         windows: vec![
             Quota {
                 minutes: Some(300),
@@ -1385,6 +1564,9 @@ pub fn demo_snapshot() -> Snapshot {
         selected_device_ids: Vec::new(),
         device_order: Vec::new(),
         disabled_providers: Vec::new(),
+        cached_at: None,
+        account_order: Vec::new(),
+        cached_since: None,
         devices: vec![
             Device {
                 device_id: "demo-mbp".to_string(),

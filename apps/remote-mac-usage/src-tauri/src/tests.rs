@@ -136,6 +136,7 @@ async fn storage_preserves_corrupt_file_and_restores_legacy_view() {
             device_ids: vec!["fake-mac".to_string()],
             device_order: Vec::new(),
             disabled_providers: Vec::new(),
+            account_order: Vec::new(),
         })
     );
 }
@@ -938,6 +939,7 @@ async fn switched_off_providers_are_hidden_not_read_and_remembered() {
             device_ids: vec!["a".to_string()],
             device_order: Vec::new(),
             disabled_providers: vec!["openai".to_string()],
+            account_order: Vec::new(),
         })),
     });
     let auth = Arc::new(MockAuth {
@@ -1185,6 +1187,7 @@ async fn refresh_filters_unselected_devices_runs_providers_in_parallel_reuses_si
             device_ids: vec!["a".to_string()],
             device_order: Vec::new(),
             disabled_providers: Vec::new(),
+            account_order: Vec::new(),
         })),
     });
     let auth = Arc::new(MockAuth {
@@ -1465,6 +1468,7 @@ fn unidentified_raw_account_merges_into_matching_identified_account_by_weekly_wi
                 failed: false,
                 error: Some("本次刷新失败，显示上次读取的额度。".to_string()),
                 identity: None,
+                cached: false,
                 windows: vec![
                     Quota { minutes: Some(300), remaining: 100.0, resets_at: Some(reset_5h), label: Some("Gemini Models".into()) },
                     Quota { minutes: Some(10080), remaining: 99.6, resets_at: Some(reset_7d + 40.0), label: Some("Gemini Models".into()) },
@@ -1492,6 +1496,7 @@ fn unidentified_raw_account_merges_into_matching_identified_account_by_weekly_wi
                 failed: false,
                 error: None,
                 identity: Some("feicheng112401@gmail.com".to_string()),
+                cached: false,
                 windows: vec![
                     Quota { minutes: Some(300), remaining: 100.0, resets_at: Some(reset_5h + 7200.0), label: Some("Gemini Models".into()) },
                     Quota { minutes: Some(10080), remaining: 99.6, resets_at: Some(reset_7d), label: Some("Gemini Models".into()) },
@@ -1571,4 +1576,175 @@ fn custom_subscription_pool_without_native_auth_splits_each_account_and_skips_un
     assert_eq!(members[1].name, "Claude-68 · b@example.com");
     assert_eq!(members[1].plan, "Ultra");
     assert_eq!(members[1].windows[0].remaining, 40.0);
+}
+
+struct TwoAccountLink {
+    failing: AtomicBool,
+}
+
+#[async_trait]
+impl DeviceLinkSession for TwoAccountLink {
+    async fn wait_until_online(&self, _timeout: Duration) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_link(&self, _dst: &str, _timeout: Duration) -> Result<LinkAccept, String> {
+        Ok(LinkAccept {
+            capabilities: vec![CAPABILITY_BACKGROUND_LINK_V1.to_string()],
+            transport_stream_id: None,
+            transport_base_seq: None,
+        })
+    }
+    async fn invoke(&self, _dst: &str, channel: &str, args: Vec<Value>, _timeout: Duration) -> Result<InvokeOutcome, String> {
+        if self.failing.load(Ordering::SeqCst) {
+            return Err("unreachable".to_string());
+        }
+        let provider = args.first().and_then(|v| v.get("providerId")).and_then(Value::as_str).unwrap_or("");
+        let accounts: Vec<Value> = ["a", "b", "c"]
+            .iter()
+            .map(|id| json!({
+                "id": id, "identity": format!("{id}@example.com"), "status": "ready", "plan": "max",
+                "usage": { "claude": { "updatedAt": 1, "sevenDay": { "utilization": 10, "resetsAt": 4_000_000_000u64 } } }
+            }))
+            .collect();
+        let result = match channel {
+            "maker:provider:list" => json!({ "providers": [
+                { "id": "anthropic", "connected": true, "auth": { "method": "oauth", "native": "claude" } }
+            ] }),
+            "maker:subscription-accounts" if provider == "anthropic" => json!({
+                "providerId": "anthropic", "configured": true,
+                "accounts": accounts
+            }),
+            _ => {
+                return Ok(InvokeOutcome::Err {
+                    code: "CHANNEL_NOT_ALLOWED".to_string(),
+                    message: "old".to_string(),
+                })
+            }
+        };
+        Ok(InvokeOutcome::Ok(result))
+    }
+    fn close_link(&self, _dst: &str, _reason: &str) {}
+    fn stop(&self) {}
+}
+
+fn device_list(online: bool) -> Value {
+    json!({ "devices": [
+        { "deviceId": "mac", "name": "Mac", "online": online, "remoteControlEnabled": true, "platform": "darwin" }
+    ] })
+}
+
+fn two_account_service(dir: &TempDirGuard, online: bool, failing: bool) -> Arc<UsageService> {
+    let link = Arc::new(TwoAccountLink { failing: AtomicBool::new(failing) });
+    UsageService::new(UsageServiceDeps {
+        device_id: "self".to_string(),
+        device_link_base_url: "https://example.invalid".to_string(),
+        store: Arc::new(EncryptedSessionStore::new(&dir.0, FakeCipher::new(true))),
+        auth: Arc::new(MockAuth {
+            devices: StdMutex::new(device_list(online)),
+            offline_once: AtomicBool::new(false),
+            revoked: AtomicBool::new(false),
+        }),
+        open_url: Box::new(|_| Box::pin(async { Ok(()) })),
+        publish: Box::new(|_| {}),
+        create_link: Some(Box::new(move |_| link.clone())),
+    })
+}
+
+fn emails(snapshot: &crate::model::Snapshot) -> Vec<String> {
+    snapshot.accounts.iter().filter_map(|a| a.identity.clone()).collect()
+}
+
+#[tokio::test]
+async fn restart_shows_last_readings_in_the_saved_order_until_a_computer_answers() {
+    let dir = TempDirGuard::new("qcat-rust-cache");
+    EncryptedSessionStore::new(&dir.0, FakeCipher::new(true)).save(Some(fake_tokens("m"))).await.unwrap();
+    let first = two_account_service(&dir, true, false);
+    first.restore().await;
+    first.refresh().await;
+    let ids: Vec<String> = first.snapshot().await.accounts.iter().map(|a| a.id.clone()).collect();
+    let moved = first
+        .command(Command::ReorderAccounts { account_ids: vec![ids[2].clone(), ids[0].clone(), ids[1].clone()] })
+        .await;
+    let order = ["c@example.com", "a@example.com", "b@example.com"];
+    assert_eq!(emails(&moved), order);
+    assert!(moved.cached_at.is_none());
+
+    let unreachable = two_account_service(&dir, true, true);
+    unreachable.restore().await;
+    let restored = unreachable.snapshot().await;
+    assert_eq!(emails(&restored), order);
+    assert!(restored.accounts.iter().all(|a| a.cached && a.windows[0].remaining == 90.0));
+    assert_eq!(restored.cached_at, moved.updated_at);
+    unreachable.refresh().await;
+    let still = unreachable.snapshot().await;
+    assert_eq!(emails(&still), order);
+    assert_eq!((still.cached_at, still.updated_at), (moved.updated_at, moved.updated_at), "an unanswered refresh is not a new reading");
+
+    let offline = two_account_service(&dir, false, false);
+    offline.restore().await;
+    offline.refresh().await;
+    let away = offline.snapshot().await;
+    assert_eq!(emails(&away), order);
+    assert_eq!(away.cached_at, moved.updated_at);
+
+    let live = two_account_service(&dir, true, false);
+    live.restore().await;
+    live.refresh().await;
+    let fresh = live.snapshot().await;
+    assert_eq!(emails(&fresh), order);
+    assert!(fresh.cached_at.is_none() && fresh.accounts.iter().all(|a| !a.cached));
+
+    live.logout().await.unwrap();
+    assert!(!dir.0.join("quota-cache.json").exists() && !dir.0.join("view.json").exists());
+}
+
+#[tokio::test]
+async fn quota_cache_ignores_damage_age_and_other_users() {
+    let dir = TempDirGuard::new("qcat-rust-cache-bad");
+    let store = EncryptedSessionStore::new(&dir.0, FakeCipher::new(true));
+    store.save(Some(fake_tokens("m"))).await.unwrap();
+    std::fs::write(dir.0.join("quota-cache.json"), "{").unwrap();
+    assert_eq!(store.load_quota_cache().await.unwrap(), None);
+    let mut cache = crate::storage::QuotaCache {
+        owner_id: "someone-else".to_string(),
+        updated_at: crate::model::now_ms(),
+        devices: crate::model::demo_snapshot().devices,
+    };
+    store.save_quota_cache(cache.clone()).await.unwrap();
+    let svc = two_account_service(&dir, true, false);
+    svc.restore().await;
+    assert!(svc.snapshot().await.accounts.is_empty());
+    cache.updated_at -= 15.0 * 86_400_000.0;
+    store.save_quota_cache(cache).await.unwrap();
+    assert_eq!(store.load_quota_cache().await.unwrap(), None);
+}
+
+#[test]
+fn account_order_keeps_absent_accounts_in_place_and_follows_changed_ids() {
+    use crate::model::{apply_account_order, merge_account_order, Account};
+    let account = |id: &str, email: &str| Account {
+        id: id.to_string(),
+        provider_id: "openai".to_string(),
+        pool_account_id: None,
+        account_key: None,
+        name: "Codex".to_string(),
+        service: ServiceKind::ChatGPT,
+        plan: String::new(),
+        windows: Vec::new(),
+        updated_at: None,
+        failed: false,
+        error: None,
+        identity: Some(email.to_string()),
+        cached: false,
+    };
+    let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let shown = |list: Vec<Account>| list.into_iter().map(|a| a.id).collect::<Vec<_>>();
+    let all = vec![account("a", "a@x"), account("b", "b@x"), account("c", "c@x"), account("d", "d@x")];
+    let saved = merge_account_order(&all, &ids(&["a", "b", "c", "d"]), &[]);
+    let present = vec![all[0].clone(), all[2].clone(), all[3].clone()];
+    let next = merge_account_order(&present, &ids(&["d", "a", "c"]), &saved);
+    let mut renamed = all.clone();
+    renamed[3].id = "codex:key:d".to_string();
+    renamed.push(account("new", "new@x"));
+    assert_eq!(shown(apply_account_order(renamed, &next)), ids(&["codex:key:d", "a", "b", "c", "new"]));
 }

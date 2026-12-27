@@ -6,6 +6,7 @@ import manifest from '../package.json';
 import { execFileSync } from 'node:child_process';
 import { hostname } from 'node:os';
 import { antigravityProviders, composeViewerName, deduplicateAccounts, emptyAccount, parseAccount, parseDevices, record, subscriptionProviders, withAccountLabels, type Command, type ProviderEntry, type Snapshot } from './model';
+import { applyAccountOrder, mergeAccountOrder, type AccountOrder } from '../../../packages/maker-shared/src/quotaAccountsCache';
 import { loginSso } from './sso';
 import type { SessionStore } from './storage';
 
@@ -41,6 +42,7 @@ export class UsageService {
   private codeSentTo: string | null = null;
   private codeAfter = 0;
   private viewJob: Promise<void> = Promise.resolve();
+  private accountOrder: AccountOrder = [];
   private auth: CindyAuthClient;
   private fetcher: typeof fetch;
   constructor(private readonly deps: Dependencies) {
@@ -60,6 +62,7 @@ export class UsageService {
           this.state.selectedDeviceIds = view.deviceIds;
           this.state.deviceOrder = view.deviceOrder;
           this.state.disabledProviders = view.disabledProviders ?? [];
+          this.accountOrder = view.accountOrder ?? [];
         }
       }
     }
@@ -126,7 +129,7 @@ export class UsageService {
       const old = new Map(this.state.devices.map(d => [d.deviceId, d]));
       this.state.devices = devices.map(d => ({ ...d, accounts: old.get(d.deviceId)?.accounts ?? [], providers: old.get(d.deviceId)?.providers ?? [], checkedAt: old.get(d.deviceId)?.checkedAt ?? null }));
       this.state.selectedDeviceIds = this.state.selectedDeviceIds.filter(id => devices.some(d => d.deviceId === id));
-      this.state.accounts = deduplicateAccounts(this.state.devices);
+      this.state.accounts = this.orderedAccounts();
       this.emit();
       const targets = this.state.devices.filter(d => d.online && d.remoteControlEnabled);
       if (targets.length) {
@@ -200,7 +203,7 @@ export class UsageService {
               device.accounts = accounts.sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
               device.providers = withAccountLabels(entries, device.accounts, device.providers);
               device.checkedAt = Date.now(); device.error = null;
-              this.state.accounts = deduplicateAccounts(this.state.devices);
+              this.state.accounts = this.orderedAccounts();
             } catch (e) {
               if (epoch !== this.epoch) return;
               this.openedPeers.delete(device.deviceId);
@@ -254,7 +257,28 @@ export class UsageService {
     this.dispose(); this.refreshJob = null; this.refreshTokenJob = null; this.actionJob = null;
     this.pending = null; this.codeSentTo = null; this.state.devices = []; this.state.updatedAt = null;
     await this.deps.store.save(null);
-    this.tokens = null; this.freshAt = 0; this.state = initial(); this.emit();
+    this.tokens = null; this.freshAt = 0; this.accountOrder = []; this.state = initial(); this.emit();
+  }
+  private orderedAccounts() { return applyAccountOrder(deduplicateAccounts(this.state.devices), this.accountOrder); }
+  private async reorderAccounts(accountIds: string[]) {
+    const ownerId = this.tokens?.membership.id, epoch = this.epoch;
+    if (!ownerId) return;
+    const job = this.viewJob.catch(() => {}).then(async () => {
+      if (epoch !== this.epoch) return;
+      const previous = this.accountOrder;
+      this.accountOrder = mergeAccountOrder(this.state.accounts ?? [], accountIds, previous);
+      this.state.accounts = this.orderedAccounts(); this.emit();
+      try {
+        await this.deps.store.saveView({ ownerId, deviceIds: this.state.selectedDeviceIds, deviceOrder: this.state.deviceOrder,
+          disabledProviders: this.state.disabledProviders, accountOrder: [...this.accountOrder] });
+      } catch {
+        if (epoch !== this.epoch) return;
+        this.accountOrder = previous; this.state.accounts = this.orderedAccounts();
+        this.state.error = '无法保存账号顺序，请重试'; this.emit();
+      }
+    });
+    this.viewJob = job;
+    await job;
   }
   private async setProviderEnabled(providerId: string, enabled: boolean) {
     const ownerId = this.tokens?.membership.id, epoch = this.epoch;
@@ -267,7 +291,7 @@ export class UsageService {
       if (!enabled && (!known.has(providerId) || ![...known].some(id => id !== providerId && !current.includes(id)))) return;
       const disabledProviders = enabled ? current.filter(id => id !== providerId) : [...current, providerId];
       try {
-        await this.deps.store.saveView({ ownerId, deviceIds: this.state.selectedDeviceIds, deviceOrder: this.state.deviceOrder, disabledProviders });
+        await this.deps.store.saveView({ ownerId, deviceIds: this.state.selectedDeviceIds, deviceOrder: this.state.deviceOrder, disabledProviders, accountOrder: [...this.accountOrder] });
         if (epoch !== this.epoch) return;
         this.state.disabledProviders = disabledProviders;
         if (!enabled) for (const device of this.state.devices) device.accounts = device.accounts.filter(a => a.providerId !== providerId);
@@ -288,6 +312,7 @@ export class UsageService {
       return this.snapshot();
     }
     if (c.kind === 'refresh') { await this.refresh(); return this.snapshot(); }
+    if (c.kind === 'reorder-accounts') { await this.reorderAccounts(c.accountIds); return this.snapshot(); }
     if (c.kind === 'refresh-account') { await this.refresh(); return this.snapshot(); }
     if (c.kind === 'select-devices' || c.kind === 'reorder-devices') {
       const ownerId = this.tokens?.membership.id, epoch = this.epoch;
@@ -299,7 +324,7 @@ export class UsageService {
         const deviceIds = c.kind === 'select-devices' ? ids : this.state.selectedDeviceIds;
         const deviceOrder = c.kind === 'reorder-devices' ? ids : this.state.deviceOrder;
         try {
-          await this.deps.store.saveView({ ownerId, deviceIds, deviceOrder, disabledProviders: this.state.disabledProviders });
+          await this.deps.store.saveView({ ownerId, deviceIds, deviceOrder, disabledProviders: this.state.disabledProviders, accountOrder: [...this.accountOrder] });
           if (epoch === this.epoch) {
             const selected = c.kind === 'select-devices' ? deviceIds : this.state.selectedDeviceIds;
             this.state.selectedDeviceIds = selected.filter(id => this.state.devices.some(d => d.deviceId === id));

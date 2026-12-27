@@ -5,7 +5,7 @@ export interface Quota { minutes: number | null; remaining: number; resetsAt: nu
 export interface Account {
   id: string; providerId: string; poolAccountId?: string; accountKey?: string; name: string;
   service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
-  windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string; identity?: string;
+  windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string; identity?: string; cached?: boolean;
 }
 export interface ProviderEntry { id: string; name: string; service: Account['service']; accounts?: string[] }
 export interface Device {
@@ -20,12 +20,13 @@ export type LoginView =
 export interface Snapshot {
   signedIn: boolean; busy: boolean; error: string | null; login: LoginView;
   accounts?: Account[]; refreshingAccountIds?: string[];
-  devices: Device[]; updatedAt: number | null; demo: boolean; selectedDeviceIds: string[]; deviceOrder: string[];
+  devices: Device[]; updatedAt: number | null; cachedAt?: number | null; demo: boolean; selectedDeviceIds: string[]; deviceOrder: string[];
   disabledProviders: string[];
 }
 export type Command =
   | { kind: 'state' | 'refresh' | 'cancel' | 'logout' | 'hide' | 'quit' }
   | { kind: 'refresh-account'; id: string }
+  | { kind: 'reorder-accounts'; accountIds: string[] }
   | { kind: 'sso'; org: string }
   | { kind: 'select-devices' | 'reorder-devices'; deviceIds: string[] }
   | { kind: 'set-provider-enabled'; providerId: string; enabled: boolean }
@@ -198,7 +199,7 @@ export function validateCommand(value: unknown): Command {
   const fields: Record<string, string[]> = { state: [], refresh: [], 'refresh-account': ['id'], cancel: [], logout: [], hide: [], quit: [], sso: ['org'],
     connection: ['id'], account: ['id'], 'send-code': ['identifier'], 'verify-code': ['identifier', 'code'],
     'sso-send-code': [], 'sso-verify': ['code'], 'select-devices': ['deviceIds'], 'reorder-devices': ['deviceIds'],
-    'set-provider-enabled': ['providerId', 'enabled'] };
+    'set-provider-enabled': ['providerId', 'enabled'], 'reorder-accounts': ['accountIds'] };
   if (!Object.hasOwn(fields, kind)) throw Error('不支持的操作');
   if (Object.keys(c).some(k => k !== 'kind' && !fields[kind].includes(k))) throw Error('操作格式不正确');
   for (const key of fields[kind]) {
@@ -208,6 +209,10 @@ export function validateCommand(value: unknown): Command {
     }
     if ((kind === 'select-devices' || kind === 'reorder-devices') && key === 'deviceIds') {
       if (!Array.isArray(c[key]) || !c[key].every(id => typeof id === 'string' && id.trim() && id.length <= 254)) throw Error('请选择有效的电脑');
+      continue;
+    }
+    if (key === 'accountIds') {
+      if (!Array.isArray(c[key]) || c[key].length > 200 || !c[key].every(id => typeof id === 'string' && id && id.length <= 400)) throw Error('操作格式不正确');
       continue;
     }
     if (typeof c[key] !== 'string' || !c[key].trim() || c[key].length > 254) throw Error('请填写有效的登录信息');

@@ -1,6 +1,7 @@
 use aes::Aes128;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
+use crate::model::{now_ms, AccountOrderEntry, Device, MAX_ACCOUNT_ORDER};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
@@ -65,7 +66,21 @@ pub struct SavedView {
     pub device_order: Vec<String>,
     #[serde(default)]
     pub disabled_providers: Vec<String>,
+    #[serde(default)]
+    pub account_order: Vec<AccountOrderEntry>,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaCache {
+    pub owner_id: String,
+    pub updated_at: f64,
+    pub devices: Vec<Device>,
+}
+
+const QUOTA_CACHE_FILE: &str = "quota-cache.json";
+const MAX_QUOTA_CACHE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_QUOTA_CACHE_AGE_MS: f64 = 14.0 * 24.0 * 60.0 * 60.0 * 1000.0;
 
 #[async_trait]
 pub trait SessionStore: Send + Sync {
@@ -73,6 +88,12 @@ pub trait SessionStore: Send + Sync {
     async fn save(&self, value: Option<AuthTokenPair>) -> Result<(), String>;
     async fn load_view(&self) -> Result<Option<SavedView>, String>;
     async fn save_view(&self, value: SavedView) -> Result<(), String>;
+    async fn load_quota_cache(&self) -> Result<Option<QuotaCache>, String> {
+        Ok(None)
+    }
+    async fn save_quota_cache(&self, _value: QuotaCache) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub trait Cipher: Send + Sync {
@@ -316,12 +337,18 @@ impl SessionStore for EncryptedSessionStore {
             None => Some(Vec::new()),
         };
         let disabled_providers = dedup_valid_ids(obj.get("disabledProviders")).unwrap_or_default();
+        let account_order = obj
+            .get("accountOrder")
+            .and_then(|v| serde_json::from_value::<Vec<AccountOrderEntry>>(v.clone()).ok())
+            .map(|list| list.into_iter().take(MAX_ACCOUNT_ORDER).collect())
+            .unwrap_or_default();
         match (ids, order) {
             (Some(device_ids), Some(device_order)) => Ok(Some(SavedView {
                 owner_id: owner_id.to_string(),
                 device_ids,
                 device_order,
                 disabled_providers,
+                account_order,
             })),
             _ => Ok(None),
         }
@@ -334,6 +361,32 @@ impl SessionStore for EncryptedSessionStore {
         tokio::task::spawn_blocking(move || write_atomic_0600(&dir, "view", "view.json", &json))
             .await
             .map_err(|_| "无法保存电脑选择或顺序，请重试".to_string())?
+    }
+
+    async fn load_quota_cache(&self) -> Result<Option<QuotaCache>, String> {
+        let _guard = self.queue.lock().await;
+        let path = self.directory.join(QUOTA_CACHE_FILE);
+        match tokio::fs::metadata(&path).await {
+            Ok(meta) if meta.len() <= MAX_QUOTA_CACHE_BYTES => {}
+            _ => return Ok(None),
+        }
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            return Ok(None);
+        };
+        let now = now_ms();
+        Ok(serde_json::from_slice::<QuotaCache>(&bytes)
+            .ok()
+            .filter(|c| c.updated_at.is_finite() && now - c.updated_at <= MAX_QUOTA_CACHE_AGE_MS)
+            .map(|c| QuotaCache { updated_at: c.updated_at.min(now), ..c }))
+    }
+
+    async fn save_quota_cache(&self, value: QuotaCache) -> Result<(), String> {
+        let _guard = self.queue.lock().await;
+        let json = serde_json::to_vec(&value).map_err(|_| "无法序列化额度缓存".to_string())?;
+        let dir = self.directory.clone();
+        tokio::task::spawn_blocking(move || write_atomic_0600(&dir, "quota-cache", QUOTA_CACHE_FILE, &json))
+            .await
+            .map_err(|_| "无法保存额度缓存".to_string())?
     }
 
     async fn load(&self) -> Result<Option<AuthTokenPair>, String> {
@@ -364,6 +417,7 @@ impl SessionStore for EncryptedSessionStore {
         let dir = self.directory.clone();
         let Some(tokens) = value else {
             let _ = tokio::fs::remove_file(dir.join("view.json")).await;
+            let _ = tokio::fs::remove_file(dir.join(QUOTA_CACHE_FILE)).await;
             let _ = tokio::fs::remove_file(dir.join("session.enc")).await;
             return Ok(());
         };

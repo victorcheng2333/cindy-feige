@@ -102,6 +102,30 @@ try {
   await page.locator('.card-refresh').first().click();
   await page.waitForTimeout(420);
 
+  const emails = selector => page.locator(selector).allTextContents();
+  await page.getByRole('button', { name: '调整账号顺序' }).click();
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await check(`${theme}-sort`);
+  }
+  const rowAt = async index => { const b = await page.locator('.sort-row').nth(index).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  await page.mouse.move(...await rowAt(2));
+  await page.mouse.down();
+  const [dropX, dropY] = await rowAt(0);
+  await page.mouse.move(dropX, dropY + 20, { steps: 6 });
+  await page.waitForTimeout(220);
+  await page.screenshot({ path: join(qa, 'dark-sort-dragging.png') });
+  await page.mouse.move(dropX, dropY, { steps: 3 });
+  await page.mouse.up();
+  assert.deepEqual(await emails('.sort-email'), ['personal@example.com', 'work@example.com', 'victor@gmail.com']);
+  await page.locator('.sort-row').nth(1).focus();
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await emails('.sort-email'), ['personal@example.com', 'victor@gmail.com', 'work@example.com']);
+  assert.equal(await page.evaluate(() => document.activeElement.querySelector('.sort-email')?.textContent), 'work@example.com', 'moved row keeps focus');
+  await page.getByRole('button', { name: '完成', exact: true }).click();
+  assert.deepEqual(await emails('.card-email'), ['personal@example.com', 'victor@gmail.com', 'work@example.com']);
+  reports.push({ name: 'reorder-drag-and-keyboard' });
+
   const edgeState = {
     signedIn: true, busy: false, error: null, login: { kind: 'idle' }, updatedAt: Date.now(), demo: true,
     selectedDeviceIds: [], deviceOrder: [], disabledProviders: [], refreshingAccountIds: [],
@@ -130,6 +154,19 @@ try {
     await page.emulateMedia({ colorScheme: theme });
     await check(`${theme}-edge-states`);
   }
+
+  const lastState = { ...edgeState, demo: false, busy: true, updatedAt: Date.now() - 7200_000, cachedAt: Date.now() - 7200_000 };
+  lastState.devices = edgeState.devices.map(d => ({ ...d, accounts: d.accounts.map(a => ({ ...a, cached: true })) }));
+  const send = state => electron.evaluate(({ BrowserWindow }, state) => BrowserWindow.getAllWindows()[0].webContents.send('cat:state', state), state);
+  await send(lastState);
+  await page.getByText(/^上次的额度 · .+，正在更新…$/).waitFor();
+  for (const theme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForTimeout(200);
+    await check(`${theme}-last-reading`);
+  }
+  await send({ ...lastState, busy: false, accounts: lastState.devices[0].accounts, devices: lastState.devices.map(d => ({ ...d, online: false })) });
+  await page.getByText(/^电脑不在线，显示上次的额度 · /).waitFor();
 
   const emptyState = {
     signedIn: true, busy: false, error: null, login: { kind: 'idle' }, updatedAt: Date.now(), demo: false,

@@ -8,6 +8,7 @@ import {
   type Quota,
   type Snapshot,
 } from './model';
+import { applyAccountOrder, mergeAccountOrder, moveAccountId, type AccountOrder } from '../../../packages/maker-shared/src/quotaAccountsCache';
 import { demoSnapshot } from './demo';
 
 const root = document.getElementById('app')!;
@@ -15,6 +16,8 @@ let snapshot: Snapshot, latest: Snapshot, preview = false;
 let demoRefreshingIds = new Set<string>();
 let fields: Record<string, string> = { org: 'xd', identifier: '', code: '' };
 let codeSent = false, uiError = '';
+let sorting = false, held: Snapshot | null = null, localOrder: AccountOrder = [];
+let drag: { row: HTMLElement; rows: HTMLElement[]; ids: string[]; from: number; to: number; step: number; startY: number; scrollY: number } | null = null;
 
 const escape = (value: unknown) =>
   String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -27,6 +30,24 @@ const formatTime = (ms: number) =>
 
 const formatDateTime = (ms: number) =>
   new Date(ms).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+
+const formatReading = (ms: number) =>
+  new Date(ms).toDateString() === new Date().toDateString() ? formatTime(ms) : formatDateTime(ms);
+
+const SORT_SVG =
+  '<svg class="icon-sort" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M7 4v16"/><path d="m3.5 7.5 3.5-3.5 3.5 3.5"/><path d="M17 20V4"/><path d="m13.5 16.5 3.5 3.5 3.5-3.5"/>'
+  + '</svg>';
+
+const GRIP_SVG =
+  '<svg class="icon-grip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">'
+  + '<path d="M5 9h14"/><path d="M5 15h14"/>'
+  + '</svg>';
+
+const HISTORY_SVG =
+  '<svg class="icon-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M3 12a9 9 0 1 0 2.64-6.36"/><polyline points="3 3 3 9 9 9"/><path d="M12 7.5V12l3 2"/>'
+  + '</svg>';
 
 const REFRESH_SVG =
   '<svg class="icon-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
@@ -175,7 +196,7 @@ function accountCard(a: Account, now: number): string {
     : `<p class="card-message">${escape(a.error || '暂未读到额度，可点击右上角刷新。')}</p>`;
   const staleNotice = windows.length && a.error ? `<p class="card-note">${escape(a.error)}</p>` : '';
   const ariaRefresh = `刷新 ${brand.title}${subtitle ? ` (${subtitle})` : ''} 额度`;
-  return `<article class="account-card" data-account-id="${escape(a.id)}">`
+  return `<article class="account-card${a.cached ? ' cached' : ''}" data-account-id="${escape(a.id)}">`
     + `<div class="card-header">`
     + `<div class="card-title-group">`
     + `${brand.icon}`
@@ -206,16 +227,56 @@ function emptyCard(): string {
   return `<section class="empty-card"><p class="empty-title">还没有可显示的订阅账号</p><p class="empty-sub">在在线电脑的 Cindy 中登录 Claude、Antigravity 或 Codex 后会自动出现。</p></section>`;
 }
 
+function visibleAccounts(): Account[] {
+  const accounts = snapshot.accounts ?? deduplicateAccounts(snapshot.devices, Date.now());
+  return snapshot.demo ? applyAccountOrder(accounts, localOrder) : accounts;
+}
+
+function lastReadingNote(): string {
+  if (!snapshot.cachedAt) return '';
+  const at = formatReading(snapshot.cachedAt);
+  const online = snapshot.devices.some(d => d.online && d.remoteControlEnabled);
+  const text = snapshot.busy ? `上次的额度 · ${at}，正在更新…` : online ? `上次的额度 · ${at}` : `电脑不在线，显示上次的额度 · ${at}`;
+  return `<p class="last-note" role="status">${HISTORY_SVG}<span>${escape(text)}</span></p>`;
+}
+
+function sortView(): string {
+  const rows = visibleAccounts().map(a => {
+    const brand = brandMeta(a.service), subtitle = subtitleOf(a);
+    return `<button type="button" class="sort-row" id="order-${escape(a.id)}" data-sort-id="${escape(a.id)}" aria-label="${escape(`调整 ${brand.title}${subtitle ? ` (${subtitle})` : ''} 的顺序，按上下方向键移动`)}">`
+      + brand.icon
+      + `<span class="sort-copy"><span class="sort-title"><span class="card-brand">${escape(brand.title)}</span>${a.plan ? `<span class="card-plan">${escape(a.plan)}</span>` : ''}</span>`
+      + (subtitle ? `<span class="sort-email">${escape(subtitle)}</span>` : '')
+      + `</span>${GRIP_SVG}</button>`;
+  });
+  return `<header class="topbar"><span></span><h1 class="topbar-title">调整顺序</h1>`
+    + `<button type="button" class="done-btn" data-action="sort-done">完成</button></header>`
+    + alertBanner()
+    + `<section class="sort-list" aria-label="账号顺序">${rows.join('')}</section>`
+    + `<footer class="footer"><span>拖动调整，松手自动保存</span></footer>`;
+}
+
+function reorder(ids: string[]) {
+  const accounts = visibleAccounts();
+  const order = mergeAccountOrder(accounts, ids, snapshot.demo ? localOrder : []);
+  if (snapshot.demo) { localOrder = order; render(snapshot); return; }
+  render({ ...snapshot, accounts: applyAccountOrder(accounts, order) });
+  void command({ kind: 'reorder-accounts', accountIds: ids });
+}
+
 function dashboard(): string {
+  if (sorting) return sortView();
   const now = Date.now();
-  const accounts = snapshot.accounts ?? deduplicateAccounts(snapshot.devices, now);
+  const accounts = visibleAccounts();
   const statusText = snapshot.busy
     ? '正在刷新…'
     : snapshot.updatedAt
-      ? `更新于 ${formatTime(snapshot.updatedAt)}`
+      ? `更新于 ${formatReading(snapshot.updatedAt)}`
       : '等待刷新';
-  return `<header class="topbar">`
+  return `<header class="topbar"><div class="topbar-left">`
     + `<button type="button" class="icon-btn${snapshot.busy ? ' spinning' : ''}" data-action="refresh" aria-label="刷新全部额度" title="刷新全部"${snapshot.busy ? ' disabled' : ''}>${REFRESH_SVG}</button>`
+    + (accounts.length > 1 ? `<button type="button" class="icon-btn" data-action="sort" aria-label="调整账号顺序" title="调整顺序">${SORT_SVG}</button>` : '')
+    + `</div>`
     + `<h1 class="topbar-title">额度</h1>`
     + `<button type="button" class="done-btn" data-action="hide">完成</button>`
     + `</header>`
@@ -223,6 +284,7 @@ function dashboard(): string {
       ? `<div class="demo-bar"><span>演示模式 · 以下数据均为虚构</span>${preview ? button('退出演示', 'leave-demo', 'class="text-btn"') : ''}</div>`
       : '')
     + alertBanner()
+    + (accounts.length ? lastReadingNote() : '')
     + (accounts.length
       ? `<section class="account-list" aria-label="订阅账号列表">${accounts.map(a => accountCard(a, now)).join('')}</section>`
       : emptyCard())
@@ -255,12 +317,14 @@ function login(): string {
 }
 
 function render(next: Snapshot) {
+  if (drag) { held = next; return; }
   const focus = document.activeElement as HTMLInputElement | null;
   const focusedId = focus?.id;
   const start = focus?.selectionStart, end = focus?.selectionEnd;
   root.querySelectorAll<HTMLInputElement>('input').forEach(el => { fields[el.name] = el.value; });
   const opened = new Set(Array.from(root.querySelectorAll<HTMLDetailsElement>('details[open]')).map(el => el.dataset.key));
   snapshot = next;
+  if (sorting && (!snapshot.signedIn || visibleAccounts().length < 2)) sorting = false;
   root.innerHTML = snapshot.signedIn ? dashboard() : login();
   root.setAttribute('aria-busy', String(snapshot.busy));
   root.querySelectorAll<HTMLDetailsElement>('details').forEach(el => { el.open = opened.has(el.dataset.key); });
@@ -292,6 +356,7 @@ root.addEventListener('click', event => {
   const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
   if (!b || b.disabled) return;
   const action = b.dataset.action;
+  if (action === 'sort' || action === 'sort-done') { sorting = action === 'sort'; render(snapshot); return; }
   if (action === 'demo') { preview = true; render(demoSnapshot()); return; }
   if (action === 'leave-demo') { preview = false; render(latest); return; }
   if (action === 'refresh-account') {
@@ -325,7 +390,59 @@ root.addEventListener('input', event => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') void command({ kind: 'hide' });
+  if (event.key === 'Escape') {
+    if (drag) { finishDrag(false); return; }
+    if (sorting) { sorting = false; render(snapshot); return; }
+    void command({ kind: 'hide' });
+    return;
+  }
+  const id = (event.target as HTMLElement).dataset?.sortId;
+  if (!id || drag || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+  event.preventDefault();
+  const ids = visibleAccounts().map(a => a.id), from = ids.indexOf(id), to = from + (event.key === 'ArrowUp' ? -1 : 1);
+  if (from >= 0 && to >= 0 && to < ids.length) reorder(moveAccountId(ids, from, to));
+});
+
+root.addEventListener('pointerdown', event => {
+  const row = (event.target as HTMLElement).closest<HTMLElement>('[data-sort-id]');
+  if (!row || drag || event.button !== 0) return;
+  const rows = Array.from(root.querySelectorAll<HTMLElement>('[data-sort-id]'));
+  if (rows.length < 2) return;
+  const from = rows.indexOf(row);
+  drag = { row, rows, ids: rows.map(el => el.dataset.sortId!), from, to: from,
+    step: rows[1].offsetTop - rows[0].offsetTop, startY: event.clientY, scrollY: window.scrollY };
+  row.setPointerCapture(event.pointerId);
+  row.classList.add('lifted');
+});
+
+root.addEventListener('pointermove', event => {
+  if (!drag) return;
+  if (event.clientY < 90) window.scrollBy(0, -8);
+  else if (event.clientY > window.innerHeight - 40) window.scrollBy(0, 8);
+  const { from, step, rows } = drag;
+  const offset = Math.max(-from * step, Math.min((rows.length - 1 - from) * step, event.clientY - drag.startY + window.scrollY - drag.scrollY));
+  const to = drag.to = from + Math.round(offset / step);
+  rows.forEach((el, index) => {
+    const shift = index === from ? offset : from < index && index <= to ? -step : to <= index && index < from ? step : 0;
+    el.style.transform = shift ? `translateY(${shift}px)` : '';
+  });
+});
+
+function finishDrag(commit: boolean) {
+  if (!drag) return;
+  const { ids, from, to } = drag;
+  drag = null;
+  const next = held; held = null;
+  if (next) snapshot = next;
+  if (commit && from !== to) reorder(moveAccountId(ids, from, to));
+  else render(snapshot);
+}
+root.addEventListener('pointerup', () => finishDrag(true));
+root.addEventListener('pointercancel', () => finishDrag(false));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden || !sorting) return;
+  finishDrag(false);
+  sorting = false; render(snapshot);
 });
 
 window.cat.subscribe(next => { latest = next; if (!preview) render(next); });

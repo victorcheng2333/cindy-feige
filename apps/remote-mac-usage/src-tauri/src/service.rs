@@ -3,12 +3,12 @@ use crate::device_link::{
     DeviceLinkSession, InvokeOutcome, TokenProvider, WsDeviceLinkClient, CAPABILITY_BACKGROUND_LINK_V1,
 };
 use crate::model::{
-    antigravity_providers, attach_account_labels, deduplicate_accounts, empty_account, now_ms,
+    antigravity_providers, attach_account_labels, empty_account, keep_last_readings, merge_account_order, now_ms,
     parse_account, parse_devices, parse_pool_members, provider_account_key, provider_identity,
     reads_subscription_pool, resolved_account_keys, subscription_providers, Account, Command,
-    LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot,
+    LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot, STALE_READING_ERROR,
 };
-use crate::storage::{AuthTokenPair, SavedView, SessionStore};
+use crate::storage::{AuthTokenPair, QuotaCache, SavedView, SessionStore};
 use futures_util::future::join_all;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -103,13 +103,27 @@ impl UsageService {
                     guard.snapshot.signed_in = true;
                     drop(guard);
                     let view = self.deps.store.load_view().await.ok().flatten();
+                    let cache = self.deps.store.load_quota_cache().await.ok().flatten();
                     let mut guard = self.inner.lock().await;
                     if let Some(v) = view {
                         if v.owner_id == owner_id {
                             guard.snapshot.selected_device_ids = v.device_ids;
                             guard.snapshot.device_order = v.device_order;
                             guard.snapshot.disabled_providers = v.disabled_providers;
+                            guard.snapshot.account_order = v.account_order;
                         }
+                    }
+                    if let Some(cache) = cache.filter(|c| c.owner_id == owner_id) {
+                        guard.snapshot.updated_at = Some(cache.updated_at);
+                        guard.snapshot.cached_since = Some(cache.updated_at);
+                        guard.snapshot.devices = cache.devices;
+                        for device in guard.snapshot.devices.iter_mut() {
+                            device.error = None;
+                            for account in device.accounts.iter_mut() {
+                                account.cached = true;
+                            }
+                        }
+                        guard.snapshot.update_accounts(now_ms());
                     }
                     guard.snapshot.clone()
                 }
@@ -314,7 +328,27 @@ impl UsageService {
         }
     }
 
+    async fn save_quota_cache(&self, epoch: u64) {
+        let _view_lock = self.view_queue.lock().await;
+        let cache = {
+            let guard = self.inner.lock().await;
+            let (Some(tokens), Some(updated_at)) = (guard.tokens.as_ref(), guard.snapshot.updated_at) else {
+                return;
+            };
+            if guard.epoch != epoch || guard.logout_running {
+                return;
+            }
+            QuotaCache {
+                owner_id: tokens.membership.id.clone(),
+                updated_at,
+                devices: guard.snapshot.devices.clone(),
+            }
+        };
+        let _ = self.deps.store.save_quota_cache(cache).await;
+    }
+
     async fn refresh_now(self: &Arc<Self>, epoch: u64) -> Result<(), String> {
+        let started_at = now_ms();
         let Some(token) = self.access_token().await? else {
             return Err("操作已取消".to_string());
         };
@@ -383,7 +417,7 @@ impl UsageService {
                 .filter(|d| d.online && d.remote_control_enabled)
                 .map(|d| d.device_id.clone())
                 .collect();
-            guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
+            guard.snapshot.update_accounts(now_ms());
             let snap = guard.snapshot.clone();
             drop(guard);
             self.emit_snapshot(snap);
@@ -417,7 +451,16 @@ impl UsageService {
         if guard.epoch != epoch {
             return Err("操作已取消".to_string());
         }
-        guard.snapshot.updated_at = Some(now_ms());
+        let answered = guard
+            .snapshot
+            .devices
+            .iter()
+            .any(|d| d.checked_at.is_some_and(|at| at >= started_at));
+        if answered {
+            guard.snapshot.updated_at = Some(now_ms());
+            drop(guard);
+            self.save_quota_cache(epoch).await;
+        }
         Ok(())
     }
 
@@ -673,7 +716,8 @@ impl UsageService {
                             if !previous.is_empty() {
                                 accounts.retain(|a| a.service != ServiceKind::Antigravity);
                                 for mut stale in previous {
-                                    stale.error = Some("本次刷新失败，显示上次读取的额度。".to_string());
+                                    stale.error = Some(STALE_READING_ERROR.to_string());
+                                    stale.cached = false;
                                     accounts.push(stale);
                                 }
                             }
@@ -687,7 +731,7 @@ impl UsageService {
                             });
                         }
                         attach_account_labels(&mut entries, &accounts, &dev.providers);
-                        dev.accounts = accounts;
+                        dev.accounts = keep_last_readings(&dev.accounts, accounts);
                         dev.providers = entries;
                         dev.checked_at = Some(now_ms());
                         dev.error = None;
@@ -701,7 +745,7 @@ impl UsageService {
                     }
                 }
             }
-            guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
+            guard.snapshot.update_accounts(now_ms());
             Some(guard.snapshot.clone())
         };
         if let Some(snap) = maybe_snap {
@@ -753,6 +797,7 @@ impl UsageService {
             (epoch, sources)
         };
 
+        let mut refreshed = false;
         let link_res = self.connect_link(epoch).await;
         if let Ok(link) = link_res {
             for (device_id, source) in candidates {
@@ -760,6 +805,7 @@ impl UsageService {
                     break;
                 }
                 if self.refresh_single_account_on_device(epoch, link.clone(), &device_id, &source).await {
+                    refreshed = true;
                     break;
                 }
             }
@@ -769,8 +815,10 @@ impl UsageService {
             let mut guard = self.inner.lock().await;
             if guard.epoch == epoch {
                 guard.snapshot.refreshing_account_ids.retain(|id| id != &account_id);
-                guard.snapshot.accounts = deduplicate_accounts(&guard.snapshot.devices, now_ms());
-                guard.snapshot.updated_at = Some(now_ms());
+                guard.snapshot.update_accounts(now_ms());
+                if refreshed {
+                    guard.snapshot.updated_at = Some(now_ms());
+                }
                 Some(guard.snapshot.clone())
             } else {
                 None
@@ -778,6 +826,9 @@ impl UsageService {
         };
         if let Some(snap) = maybe_snap {
             self.emit_snapshot(snap);
+        }
+        if refreshed {
+            self.save_quota_cache(epoch).await;
         }
     }
 
@@ -1021,7 +1072,10 @@ impl UsageService {
             guard.snapshot.updated_at = None;
         }
 
-        let save_res = self.deps.store.save(None).await;
+        let save_res = {
+            let _view_lock = self.view_queue.lock().await;
+            self.deps.store.save(None).await
+        };
         let mut guard = self.inner.lock().await;
         guard.logout_running = false;
         if let Err(e) = save_res {
@@ -1138,6 +1192,9 @@ impl UsageService {
             self.refresh_account(id).await;
             return self.snapshot().await;
         }
+        if let Command::ReorderAccounts { account_ids } = cmd {
+            return self.reorder_accounts(account_ids).await;
+        }
         if let Command::SelectDevices { ref device_ids } | Command::ReorderDevices { ref device_ids } = cmd {
             let is_select = matches!(cmd, Command::SelectDevices { .. });
             let requested = dedup_preserve_order(device_ids);
@@ -1175,6 +1232,7 @@ impl UsageService {
                         device_ids: next_selected,
                         device_order: next_order,
                         disabled_providers: guard.snapshot.disabled_providers.clone(),
+                        account_order: guard.snapshot.account_order.clone(),
                     },
                 )
             };
@@ -1444,6 +1502,41 @@ impl UsageService {
         self.snapshot().await
     }
 
+    async fn reorder_accounts(&self, account_ids: Vec<String>) -> Snapshot {
+        let _view_lock = self.view_queue.lock().await;
+        let (epoch, previous, view, snap) = {
+            let mut guard = self.inner.lock().await;
+            let Some(owner_id) = guard.tokens.as_ref().map(|t| t.membership.id.clone()) else {
+                return guard.snapshot.clone();
+            };
+            let previous = guard.snapshot.account_order.clone();
+            let next = merge_account_order(&guard.snapshot.accounts, &account_ids, &previous);
+            guard.snapshot.account_order = next.clone();
+            guard.snapshot.update_accounts(now_ms());
+            let view = SavedView {
+                owner_id,
+                device_ids: guard.snapshot.selected_device_ids.clone(),
+                device_order: guard.snapshot.device_order.clone(),
+                disabled_providers: guard.snapshot.disabled_providers.clone(),
+                account_order: next,
+            };
+            (guard.epoch, previous, view, guard.snapshot.clone())
+        };
+        self.emit_snapshot(snap);
+        if self.deps.store.save_view(view).await.is_err() {
+            let mut guard = self.inner.lock().await;
+            if guard.epoch == epoch {
+                guard.snapshot.account_order = previous;
+                guard.snapshot.update_accounts(now_ms());
+                guard.snapshot.error = Some("无法保存账号顺序，请重试".to_string());
+                let snap = guard.snapshot.clone();
+                drop(guard);
+                self.emit_snapshot(snap);
+            }
+        }
+        self.snapshot().await
+    }
+
     async fn set_provider_enabled(self: &Arc<Self>, provider_id: String, enabled: bool) -> Snapshot {
         let _view_lock = self.view_queue.lock().await;
         let (epoch, next_view) = {
@@ -1483,6 +1576,7 @@ impl UsageService {
                     device_ids: guard.snapshot.selected_device_ids.clone(),
                     device_order: guard.snapshot.device_order.clone(),
                     disabled_providers: disabled,
+                    account_order: guard.snapshot.account_order.clone(),
                 },
             )
         };
