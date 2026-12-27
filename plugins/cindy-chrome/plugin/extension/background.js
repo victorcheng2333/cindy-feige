@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','page-reader.js','chat-service.js','agent-tabs.js','extension-update.js');
+if (typeof importScripts === 'function') importScripts('policy.js','network-guard.js','learning-core.js','vendor/chat-quotes.js','youtube-transcript.js','site-captions.js','page-reader.js','chat-service.js','agent-tabs.js','extension-update.js','bridge-connection.js');
 // A lexical `const chrome` masks Chromium's lazy API initialization; use a var alias.
 var chrome = globalThis.browser || globalThis.chrome;
 const P = globalThis.MyBrowserPolicy;
@@ -58,8 +58,14 @@ const memory = {};
 const sessionStore = chrome.storage.session || {async get(key) {return {[key]:memory[key]};},async set(values) {Object.assign(memory,values);}};
 let clientId;
 const family = /Edg\//.test(navigator.userAgent) ? 'edge' : /Safari\//.test(navigator.userAgent) && !/Chrom(?:e|ium)\//.test(navigator.userAgent) ? 'safari' : 'chrome';
+const connectionState = globalThis.CindyBridgeConnection.create({
+  chrome,
+  sessionStore,
+  meta: () => ({version:VERSION,browser:family,clientId}),
+});
 const restore = Promise.all([
   sessionStore.get('ownedTabs').then(({ownedTabs}) => {for (const [url,rec] of ownedTabs || []) owned.set(canonical(url),{created:true,...rec});}),
+  sessionStore.get('connection').then(({connection:saved}) => {connectionState.hydrate(saved);}).catch(() => {}),
   chrome.storage.local.get('clientId').then(async value => {clientId=value.clientId || crypto.randomUUID(); if (!value.clientId) await chrome.storage.local.set({clientId});})
 ]);
 const sleep = ms => new Promise(r => setTimeout(r,ms));
@@ -486,7 +492,7 @@ async function openAgentTask(tabId) {
     } catch (e) {
       if (['FORBIDDEN','INVALID_TASK'].includes(e?.message)) return {ok:false,error:e.message};
       if (['SESSION_CHANGED','BRIDGE_REQUEST_FAILED'].includes(e?.message) && bridge === target) {
-        bridge = null; closeBridgeSocket(); await connection({connected:false});
+        bridge = null; closeBridgeSocket(); await connectionState.markTransientLoss({error:e?.message});
       }
     }
   }
@@ -908,13 +914,6 @@ async function viewportOf(tab) {
     return Number.isFinite(size?.width) && Number.isFinite(size?.height) && size.width > 0 ? {width:Math.round(size.width),height:Math.round(size.height)} : null;
   } catch { return null; }
 }
-async function connection(state) {
-  await withDeadline(Promise.all([
-    sessionStore.set({connection:{...state,version:VERSION,browser:family,clientId}}),
-    chrome.action.setBadgeText({text:state.connected ? '' : '!'}),
-    chrome.action.setBadgeBackgroundColor({color:state.connected ? '#287ad7' : '#b87820'})
-  ]),2000,Error('CONNECTION_UI_TIMEOUT')).catch(() => {});
-}
 // One id per browser launch: storage.session survives the worker restarting but is cleared when the
 // browser restarts. Cindy drops the tab handles it remembered for this browser when the id changes,
 // because tab ids start over after a restart and an old handle could reach a restored tab.
@@ -956,28 +955,28 @@ function discover() {
 async function discoverBridge() {
   await withDeadline(restore,3000,Error('STORAGE_TIMEOUT'));
   if (bridge) return bridge;
+  await withDeadline(bootId(),1500,Error('STORAGE_TIMEOUT')).catch(() => '');
   wsCapable.clear();
   let auth=null;
   let diagnostic;
-  // Preserve the original ports first. Probe bounded batches so a silent firewall
-  // does not turn a larger fallback range into a minute-long serial scan.
-  for (let first = 18810; first <= 18909; first+=10) {
-    const candidates=await Promise.all(Array.from({length:10},async(_,offset)=>{
-      const port=first+offset,base='http://127.0.0.1:'+port;
+  const handshakeTimeout = connectionState.handshakeTimeoutMs;
+  for (const {ports,probeTimeoutMs} of connectionState.portBatches()) {
+    const candidates=await Promise.all(ports.map(async port=>{
+      const base='http://127.0.0.1:'+port;
       try{
-        let r=await fetchJSON(base,'/health',null,undefined,450,WIRE_VERSION);
-        if(r.auth_required){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;r=await fetchJSON(base,'/health',null,undefined,450,WIRE_VERSION,{publicKey:auth.publicKey});}
-        if(r.challenge){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;const proof=await withDeadline(auth.sign(r.challenge),2000,Error('AUTH_TIMEOUT'));r=await fetchJSON(base,'/health',null,undefined,450,WIRE_VERSION,{publicKey:auth.publicKey,proof});}
+        let r=await fetchJSON(base,'/health',null,undefined,probeTimeoutMs,WIRE_VERSION);
+        if(r.auth_required){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,WIRE_VERSION,{publicKey:auth.publicKey});}
+        if(r.challenge){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;const proof=await withDeadline(auth.sign(r.challenge),2000,Error('AUTH_TIMEOUT'));r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,WIRE_VERSION,{publicKey:auth.publicKey,proof});}
         if(r.plugin!=='my-browser'||r.protocol!==3||r.extensionId!==chrome.runtime.id)return null;
         if(r.version!==WIRE_VERSION&&!['0.4.0','0.4.1','0.4.2','0.4.3','0.4.4','0.4.5','0.4.6','0.4.7','0.4.8','0.4.9','0.4.10','0.4.11','0.4.12'].includes(r.version)&&!/^0\.3\.\d+$/.test(r.version)){diagnostic='UPDATE_CINDY_CHROME';return null;}
         const version=r.version;
-        if(version!==WIRE_VERSION){r=await fetchJSON(base,'/health',null,undefined,450,version);if(r.auth_required){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;r=await fetchJSON(base,'/health',null,undefined,450,version,{publicKey:auth.publicKey});}if(r.challenge){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;const proof=await withDeadline(auth.sign(r.challenge),2000,Error('AUTH_TIMEOUT'));if(!proof)return null;r=await fetchJSON(base,'/health',null,undefined,450,version,{publicKey:auth.publicKey,proof});}if(r.plugin!=='my-browser'||r.protocol!==3||r.extensionId!==chrome.runtime.id||r.version!==version)return null;}
+        if(version!==WIRE_VERSION){r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,version);if(r.auth_required){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,version,{publicKey:auth.publicKey});}if(r.challenge){auth=auth||await withDeadline(authReady(),3000,Error('AUTH_TIMEOUT')).catch(()=>null);if(!auth)return null;const proof=await withDeadline(auth.sign(r.challenge),2000,Error('AUTH_TIMEOUT'));if(!proof)return null;r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,version,{publicKey:auth.publicKey,proof});}if(r.plugin!=='my-browser'||r.protocol!==3||r.extensionId!==chrome.runtime.id||r.version!==version)return null;}
         if(r.native_binding_required){
           try {
             const registered=await Promise.race([chrome.runtime.sendNativeMessage('com.makecindy.browser',{port,clientId,publicKey:auth.publicKey}),sleep(10000).then(()=>{throw Error('NATIVE_BINDING_UNAVAILABLE');})]);
             if(!registered?.ok)throw Error('NATIVE_BINDING_UNAVAILABLE');
             const proof=await withDeadline(auth.sign(r.challenge),2000,Error('AUTH_TIMEOUT'));
-            r=await fetchJSON(base,'/health',null,undefined,1500,version,{publicKey:auth.publicKey,proof});
+            r=await fetchJSON(base,'/health',null,undefined,handshakeTimeout,version,{publicKey:auth.publicKey,proof});
           }catch{diagnostic='NATIVE_BINDING_UNAVAILABLE';return null;}
         }
         if(r.pairing_required){diagnostic='PAIRING_REQUIRED';return null;}
@@ -992,17 +991,14 @@ async function discoverBridge() {
         return {base,port,version,session:r.session,learning,openTask,learningPush,learningImage,learningImages,learningAnswer,auth,plugin:typeof r.installedVersion==='string'?r.installedVersion:''};
       }catch{return null;}
     }));
-    // Two copies of the plugin can run at once (the market one and a local build): the newest one answers
-    // for this extension, not whichever took the lower port when Cindy started (2026-12-10: after a
-    // restart the panel talked to the older copy until the user chose this one again in Cindy).
     const found=candidates.filter(Boolean).reduce((best,c)=>!best||newerPlugin(c.plugin,best.plugin)?c:best,null);
 
-    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connection({connected:true,port:found.port});
+    if(found){wireVersion=found.version;const ws=wsCapable.has(found.base+'|'+found.session);wsCapable.clear();bridge={base:found.base,port:found.port,session:found.session,learning:found.learning,ws,openTask:found.openTask,learningPush:found.learningPush,learningImage:found.learningImage,learningImages:found.learningImages,learningAnswer:found.learningAnswer};await connectionState.markConnected({port:found.port});
       void extensionUpdate.check();
       return bridge;}
   }
   wsCapable.clear();
-  await connection({connected:false,error:diagnostic||'CINDY_DISCONNECTED'});
+  await connectionState.markDiscoveryFailed({error:diagnostic||'CINDY_DISCONNECTED'});
   return null;
 }
 async function release(tabId) {
@@ -2332,13 +2328,15 @@ async function ensureBridgeSocket(target) {
       ws.onerror = () => { done(false); };
       ws.onclose = ev => {
         const wasCurrent = bridgeSocket === ws;
+        const wasReady = wasCurrent && bridgeSocketReady;
         if (wasCurrent) {
           bridgeSocket = null;
           bridgeSocketTarget = null;
           bridgeSocketReady = false;
         }
-        if ((ev?.code === 4403 || ev?.code === 4409) && bridge === target) {
+        if ((wasReady || ev?.code === 4403 || ev?.code === 4409) && bridge === target) {
           bridge = null;
+          void connectionState.markTransientLoss();
         }
         done(false);
         if (wasCurrent) {
@@ -2393,11 +2391,10 @@ async function heartbeat() {
   clearTimeout(heartbeatTimer);
   const target = bridge;
   try {
-    // An extension API call resets Chrome's service-worker idle timer. A cached
-    // bootId and plain fetch alone do not do that while the browser is idle.
-    await withDeadline(sessionStore.get('cindyBrowserBoot'),2000,Error('STORAGE_TIMEOUT'));
+    await withDeadline(sessionStore.get('cindyBrowserBoot'),2000,Error('STORAGE_TIMEOUT')).catch(() => {});
     if (target) {
       if (isBridgeSocketOpen(target) && Date.now() - lastWsActivity < 25000) {
+        await connectionState.ensureBadgeSynced(target.port);
         return;
       }
       if (isBridgeSocketOpen(target)) {
@@ -2406,11 +2403,14 @@ async function heartbeat() {
       const status = await fetchJSON(target.base,'/health',target.session,undefined,5000);
       if (status.plugin !== 'my-browser' || status.extensionId !== chrome.runtime.id ||
           status.protocol !== 3 || status.session !== target.session) throw Error('SESSION_CHANGED');
+      await connectionState.ensureBadgeSynced(target.port);
     }
   } catch {
-    // Keep the target captured by an already acknowledged job. Reconnect only
-    // the next poll; never resend that job to a new bridge or session.
-    if (target && bridge === target) { bridge = null; closeBridgeSocket(); }
+    if (target && bridge === target) {
+      bridge = null;
+      closeBridgeSocket();
+      void connectionState.markTransientLoss();
+    }
   } finally {
     heartbeatPending = false;
     heartbeatTimer = setTimeout(heartbeat,10000);
@@ -2431,7 +2431,7 @@ async function chain() {
       let target;
       try {
         target = await discover();
-        if (!target) { closeBridgeSocket(); cleanupInBackground(); await sleep(3000); continue; }
+        if (!target) { closeBridgeSocket(); cleanupInBackground(); await sleep(connectionState.inGracePeriod() ? 1000 : 3000); continue; }
         let wsReady = false;
         if (target.ws) {
           try { wsReady = await ensureBridgeSocket(target); }
@@ -2464,9 +2464,9 @@ async function chain() {
         catch (e) { result = e?.deadline ? fail('EXTENSION_TIMEOUT','The browser did not finish this action in time; it may still complete. Check the page before repeating it.','unknown') : fail('INVALID_JOB','The browser job was invalid. No action was executed.'); }
         await fetchJSON(target.base,'/result',target.session,{id:job.id,result});
       } catch {
-        // Never retry the browser operation after losing its response.
-        bridge = null; closeBridgeSocket(); await connection({connected:false,message:'Connection interrupted. Check any in-progress action before retrying.'});
-        await sleep(1500);
+        bridge = null; closeBridgeSocket();
+        await connectionState.markTransientLoss({message:'Connection interrupted. Check any in-progress action before retrying.'});
+        await sleep(connectionState.inGracePeriod() ? 300 : 1500);
       } finally { pageJobActive = false; }
     }
   } finally { running = false; }
@@ -2509,7 +2509,10 @@ chrome.runtime.onMessage.addListener((msg,_sender,sendResponse) => {
     return true;
   }
   if (msg.type !== 'connection-status') return;
-  discover().then(() => sessionStore.get('connection')).then(sendResponse).catch(() => sendResponse({connection:{connected:false}}));
+  discover().then(target => target
+    ? {connection:{connected:true,port:target.port,version:VERSION,browser:family,clientId}}
+    : {connection:{connected:false,error:connectionState.lastError() || 'CINDY_DISCONNECTED',version:VERSION,browser:family,clientId}}
+  ).then(sendResponse).catch(() => sendResponse({connection:{connected:false}}));
   return true;
 });
 
@@ -2569,7 +2572,7 @@ async function learningRequest(message,sender) {
   try {
     await restore;await checkCurrent();
     target=await discover();await checkCurrent();call.target=target;
-    if(!target)throw Error((await sessionStore.get('connection')).connection?.error||'CINDY_DISCONNECTED');
+    if(!target)throw Error(connectionState.lastError() || (await sessionStore.get('connection')).connection?.error || 'CINDY_DISCONNECTED');
     if(!target.learning)throw Error('UPDATE_CINDY_CHROME');
     const internal=sender.url?.startsWith(chrome.runtime.getURL(''));
     const request=globalThis.CindyLearning.validate(message.request);
@@ -2668,7 +2671,7 @@ async function learningRequest(message,sender) {
     }
     throw Error('TIMEOUT');
   } catch(error) {
-    if(['SESSION_CHANGED','BRIDGE_REQUEST_FAILED'].includes(error.message)&&bridge===target){bridge=null;closeBridgeSocket();await connection({connected:false});}
+    if(['SESSION_CHANGED','BRIDGE_REQUEST_FAILED'].includes(error.message)&&bridge===target){bridge=null;closeBridgeSocket();await connectionState.markTransientLoss({error:error.message});}
     if(target)await learningFetch(target,'/learning/cancel',{id},()=>Promise.resolve(),Date.now()+5000).catch(()=>{});
     throw error;
   } finally {learningCalls.delete(id);learningWakes.delete(id);learningWoken.delete(id);}
