@@ -241,7 +241,27 @@ enum StatusButtonTests {
     store.openDetail("account")
     store.back()
     check(store.page == .main, "detail opened from the main page returns there")
+    let accounts: ([String], Double?) -> [String: Any] = { ids, cachedAt in
+      var value: [String: Any] = ["reading": false, "cards": ids.map { card.merging(["id": $0]) { _, id in id } }]
+      if let cachedAt { value["cachedAtMs"] = cachedAt }
+      return ["accounts": value]
+    }
+    let shown = { store.orderedCards(store.view!.accounts!).map(\.id) }
+    store.apply(try view(extra: accounts(["a", "b", "c"], 5)))
+    check(store.view?.accounts?.cachedAtMs == 5, "account list knows when its last reading was taken")
     store.go(.accounts)
+    store.setSortingAccounts(true)
+    store.moveAccount("c", to: 0)
+    check(shown() == ["c", "a", "b"], "dropped account moves immediately")
+    store.apply(try view(extra: accounts(["a", "b", "c", "d"], nil)))
+    check(shown() == ["c", "a", "b", "d"], "a refresh in flight keeps the new order and appends new accounts")
+    store.apply(try view(extra: accounts(["c", "a", "b", "d"], nil)))
+    check(store.accountDraft == nil && shown() == ["c", "a", "b", "d"], "saved order replaces the local draft")
+    store.moveAccountBy("c", offset: -1)
+    check(store.accountDraft == nil, "first account cannot move further up")
+    check([-200, -20, 30, 90, 900].map { AccountSortList.target(from: 1, count: 4, offset: $0) } == [0, 1, 2, 3, 3], "drag lands on the nearest slot")
+    store.back()
+    check(store.page == .accounts && !store.sortingAccounts, "back leaves reordering before leaving the account list")
     store.apply(try view())
     check(store.page == .main, "account list closes when accounts are no longer available")
     check([30, 5_040, 11_160, 7_200, 183_600].map(AccountWindowRow.countdown) == ["1m", "1h 24m", "3h 6m", "2h", "2d 3h"], "account countdown units")

@@ -11,6 +11,10 @@ describe('parseHelperMessage', () => {
     expect(parseHelperMessage({ type: 'refresh', extra: 1 })).toEqual({ type: 'refresh' });
     expect(parseHelperMessage({ type: 'refresh-account', accountId: 'claude:email:a' })).toEqual({ type: 'refresh-account', accountId: 'claude:email:a' });
     expect(parseHelperMessage({ type: 'refresh-account' })).toBeNull();
+    expect(parseHelperMessage({ type: 'reorder-accounts', accountIds: ['b', 'a'] })).toEqual({ type: 'reorder-accounts', accountIds: ['b', 'a'] });
+    for (const accountIds of [undefined, 'a', [''], [1], Array(201).fill('a')]) {
+      expect(parseHelperMessage({ type: 'reorder-accounts', accountIds })).toBeNull();
+    }
     expect(parseHelperMessage({ type: 'open-device-management' })).toEqual({ type: 'open-device-management' });
   });
 

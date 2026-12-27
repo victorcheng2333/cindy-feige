@@ -389,12 +389,14 @@ struct MBAccountCard: Decodable, Identifiable, Equatable {
   let windows: [MBAccountWindow]
   let notice: String?
   let refreshing: Bool
+  let cached: Bool?
   let detailId: String?
 }
 
 struct MBAccounts: Decodable, Equatable {
   let reading: Bool
   let updatedAtMs: Double?
+  let cachedAtMs: Double?
   let cards: [MBAccountCard]
 }
 
@@ -922,6 +924,8 @@ final class MenubarStore: ObservableObject {
   @Published var tasksExpanded = false
   @Published var runningExpanded = false
   @Published var draftOrder: [String]?
+  @Published var accountDraft: [String]?
+  @Published var sortingAccounts = false
   @Published var mainContentHeight: CGFloat = 0
   @Published var narrowWidth: CGFloat = StatusController.narrowWidth
   @Published var detailContentHeight: CGFloat = 0
@@ -1004,6 +1008,11 @@ final class MenubarStore: ObservableObject {
     }
     if case .detail(let id) = page, next.details[id] == nil { page = .main }
     if page == .accounts, next.accounts == nil { page = .main }
+    if let draft = accountDraft {
+      let shown = next.accounts?.cards.map(\.id) ?? []
+      if shown.filter(draft.contains) == draft.filter(shown.contains) { accountDraft = nil }
+    }
+    if sortingAccounts, (next.accounts?.cards.count ?? 0) < 2 { sortingAccounts = false }
     if next.gate != nil, page == .usage { page = .main }
     if page == .devices, next.gate != nil || (next.devices ?? []).isEmpty { page = .main }
     reconcileRoute(next.routing, previous: previousRouting)
@@ -1096,6 +1105,10 @@ final class MenubarStore: ObservableObject {
   }
 
   func back() {
+    if page == .accounts, sortingAccounts {
+      setSortingAccounts(false)
+      return
+    }
     if case .detail = page, detailFromAccounts, view?.accounts != nil { go(.accounts) } else { go(.main) }
   }
 
@@ -1187,7 +1200,36 @@ final class MenubarStore: ObservableObject {
     return next.manage.map(\.id) == draft
   }
 
+  func orderedCards(_ accounts: MBAccounts) -> [MBAccountCard] {
+    guard let draft = accountDraft else { return accounts.cards }
+    let byId = Dictionary(accounts.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return draft.compactMap { byId[$0] } + accounts.cards.filter { !draft.contains($0.id) }
+  }
+
+  func moveAccount(_ id: String, to target: Int) {
+    guard let accounts = view?.accounts else { return }
+    var order = orderedCards(accounts).map(\.id)
+    guard let from = order.firstIndex(of: id), target != from, order.indices.contains(target) else { return }
+    order.remove(at: from)
+    order.insert(id, at: target)
+    accountDraft = order
+    Bridge.emit(["type": "reorder-accounts", "accountIds": order])
+  }
+
+  func moveAccountBy(_ id: String, offset: Int) {
+    guard let accounts = view?.accounts,
+          let from = orderedCards(accounts).firstIndex(where: { $0.id == id }) else { return }
+    let change = { self.moveAccount(id, to: from + offset) }
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() } else { withAnimation(Motion.quick, change) }
+  }
+
+  func setSortingAccounts(_ sorting: Bool) {
+    let change = { self.sortingAccounts = sorting }
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() } else { withAnimation(Motion.quick, change) }
+  }
+
   func go(_ next: Page) {
+    if next != .accounts, sortingAccounts { sortingAccounts = false }
     if next != .main { routeMotion = .open }
     withAnimation(Motion.page) { page = next }
   }
@@ -1515,6 +1557,8 @@ final class StatusController: NSObject, NSWindowDelegate {
         self.store.panelVisible = false
         self.store.page = .main
         self.store.draftOrder = nil
+        self.store.accountDraft = nil
+        self.store.sortingAccounts = false
       }
     })
     Bridge.emit(["type": "panel", "open": false])
@@ -1571,6 +1615,8 @@ final class StatusController: NSObject, NSWindowDelegate {
       store.panelVisible = false
       store.page = .main
       store.draftOrder = nil
+      store.accountDraft = nil
+      store.sortingAccounts = false
     }
     isOpen = false
     closing = false
@@ -5982,10 +6028,19 @@ struct AccountsPage: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 4) {
-        IconButton(systemName: "chevron.left", label: store.s("back")) { store.go(.main) }
-        Text(store.s("accountsTitle")).font(.system(size: 13, weight: .bold)).lineLimit(1)
+        IconButton(systemName: "chevron.left", label: store.s("back")) {
+          store.back()
+        }
+        Text(store.s(store.sortingAccounts ? "accountsReorder" : "accountsTitle")).font(.system(size: 13, weight: .bold)).lineLimit(1)
         Spacer(minLength: 0)
-        if accounts.reading || store.refreshing {
+        if store.sortingAccounts {
+          InkPillButton(title: store.s("accountsReorderDone"), height: 26) { store.setSortingAccounts(false) }
+        } else if accounts.cards.count > 1 {
+          IconButton(systemName: "arrow.up.arrow.down", label: store.s("accountsReorder")) { store.setSortingAccounts(true) }
+        }
+        if store.sortingAccounts {
+          EmptyView()
+        } else if accounts.reading || store.refreshing {
           ProgressView().controlSize(.small).frame(width: 28, height: 28)
         } else {
           IconButton(systemName: "arrow.clockwise", label: store.s("refresh"), help: store.s("refresh") + " ⌘R") { store.refresh() }
@@ -6026,15 +6081,107 @@ struct AccountsPage: View {
       .fixedSize(horizontal: false, vertical: true)
       .padding(EdgeInsets(top: 12, leading: 18, bottom: 22, trailing: 18))
       .frame(width: store.narrowWidth, alignment: .leading)
+    } else if store.sortingAccounts {
+      AccountSortList(store: store, cards: store.orderedCards(accounts))
+        .padding(EdgeInsets(top: 4, leading: 12, bottom: 14, trailing: 12))
+        .frame(width: store.narrowWidth)
     } else {
       TimelineView(.periodic(from: .now, by: 30)) { context in
         VStack(spacing: 8) {
-          ForEach(accounts.cards) { AccountCardView(store: store, card: $0, now: context.date) }
+          if let since = accounts.cachedAtMs {
+            HStack(spacing: 5) {
+              Image(systemName: "clock.arrow.circlepath").font(.system(size: 10, weight: .medium)).accessibilityHidden(true)
+              Text(store.s(accounts.reading ? "accountsLastUpdating" : "accountsLast", ["time": store.ago(since, now: context.date)]))
+                .font(.system(size: 11))
+              Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.ink2)
+            .padding(EdgeInsets(top: 0, leading: 12, bottom: 1, trailing: 12))
+          }
+          ForEach(store.orderedCards(accounts)) { AccountCardView(store: store, card: $0, now: context.date) }
         }
       }
       .padding(EdgeInsets(top: 4, leading: 12, bottom: 14, trailing: 12))
       .frame(width: store.narrowWidth)
     }
+  }
+}
+
+struct AccountSortList: View {
+  @ObservedObject var store: MenubarStore
+  let cards: [MBAccountCard]
+  @GestureState(resetTransaction: Transaction(animation: Motion.quick)) private var drag: (id: String, offset: CGFloat)?
+
+  static let rowHeight: CGFloat = 46
+  static let step: CGFloat = 52
+
+  static func target(from: Int, count: Int, offset: CGFloat) -> Int {
+    max(0, min(count - 1, from + Int((offset / step).rounded())))
+  }
+
+  private func shift(_ index: Int) -> CGFloat {
+    guard let drag, let from = cards.firstIndex(where: { $0.id == drag.id }) else { return 0 }
+    if index == from {
+      return max(-CGFloat(from) * Self.step, min(CGFloat(cards.count - 1 - from) * Self.step, drag.offset))
+    }
+    let to = Self.target(from: from, count: cards.count, offset: drag.offset)
+    if from < index, index <= to { return -Self.step }
+    if to <= index, index < from { return Self.step }
+    return 0
+  }
+
+  var body: some View {
+    VStack(spacing: Self.step - Self.rowHeight) {
+      ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+        let lifted = drag?.id == card.id
+        row(card, lifted: lifted)
+          .offset(y: shift(index))
+          .animation(lifted ? nil : Motion.quick, value: shift(index))
+          .zIndex(lifted ? 1 : 0)
+          .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+              .updating($drag) { value, state, _ in state = (card.id, value.translation.height) }
+              .onEnded { value in
+                guard let from = cards.firstIndex(where: { $0.id == card.id }) else { return }
+                withAnimation(Motion.quick) {
+                  store.moveAccount(card.id, to: Self.target(from: from, count: cards.count, offset: value.translation.height))
+                }
+              }
+          )
+          .contextMenu {
+            Button(store.s("moveUp")) { store.moveAccountBy(card.id, offset: -1) }.disabled(index == 0)
+            Button(store.s("moveDown")) { store.moveAccountBy(card.id, offset: 1) }.disabled(index == cards.count - 1)
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel([card.title, card.identity].filter { !$0.isEmpty }.joined(separator: ", "))
+          .accessibilityHint(store.s("reorderHint"))
+          .accessibilityAction(named: store.s("moveUp")) { store.moveAccountBy(card.id, offset: -1) }
+          .accessibilityAction(named: store.s("moveDown")) { store.moveAccountBy(card.id, offset: 1) }
+      }
+    }
+  }
+
+  private func row(_ card: MBAccountCard, lifted: Bool) -> some View {
+    HStack(spacing: 9) {
+      LogoView(svg: card.logoSvg, size: 13).frame(width: 16)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(card.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Palette.ink)
+          Text(card.plan).font(.system(size: 11)).foregroundStyle(Palette.ink3)
+        }
+        if !card.identity.isEmpty {
+          Text(card.identity).font(.system(size: 11)).foregroundStyle(Palette.ink3).truncationMode(.middle)
+        }
+      }
+      .lineLimit(1)
+      Spacer(minLength: 0)
+      Image(systemName: "line.3.horizontal").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.ink3)
+    }
+    .padding(.horizontal, 12)
+    .frame(height: Self.rowHeight)
+    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(lifted ? Palette.ink4 : Palette.tile))
+    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 0.5))
+    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
   }
 }
 
@@ -6072,7 +6219,7 @@ struct AccountCardView: View {
         if !card.windows.isEmpty {
           VStack(spacing: 5) {
             ForEach(Array(card.windows.enumerated()), id: \.offset) { index, window in
-              AccountWindowRow(window: window, now: now, awaiting: store.s("accountsAwaiting"), index: index, fillToken: store.fillToken)
+              AccountWindowRow(window: window, now: now, awaiting: store.s("accountsAwaiting"), index: index, fillToken: store.fillToken, cached: card.cached ?? false)
             }
           }
           .padding(.top, 8)
@@ -6124,6 +6271,7 @@ struct AccountWindowRow: View {
   let awaiting: String
   let index: Int
   let fillToken: Int
+  var cached = false
 
   private var remaining: TimeInterval? { window.resetsAtMs.map { $0 / 1000 - now.timeIntervalSince1970 } }
   private var expired: Bool { remaining.map { $0 <= 0 } ?? false }
@@ -6146,10 +6294,12 @@ struct AccountWindowRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       Text(when).font(.system(size: 11)).foregroundStyle(Palette.ink3).fixedSize()
       QuotaBar(fill: expired ? 0 : window.fill, level: window.level, drained: !expired && window.fill <= 0, index: index, fillToken: fillToken)
+        .grayscale(cached ? 1 : 0)
+        .opacity(cached ? 0.55 : 1)
         .frame(width: 72)
       Text(percent)
         .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(expired ? Palette.ink3 : Palette.level(window.level) ?? Palette.ink)
+        .foregroundStyle(expired || cached ? Palette.ink3 : Palette.level(window.level) ?? Palette.ink)
         .frame(width: 42, alignment: .trailing)
     }
     .monospacedDigit()
@@ -6724,6 +6874,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if value == "manage" { page = .manage }
       if value == "devices" { page = .devices }
       if value == "accounts" { page = .accounts }
+      if value == "accounts-sort" {
+        page = .accounts
+        store.sortingAccounts = true
+      }
       if value.hasPrefix("detail:") { page = .detail(String(value.dropFirst(7))) }
     }
     if args.contains("--short") { controller?.forceShort = true }

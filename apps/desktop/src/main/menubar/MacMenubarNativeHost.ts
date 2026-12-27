@@ -346,6 +346,10 @@ export function parseHelperMessage(input: unknown): MenubarHelperMessage | null 
       return typeof value.sessionId === 'string' && value.sessionId ? { type: 'open-session', sessionId: value.sessionId } : null;
     case 'refresh-account':
       return typeof value.accountId === 'string' && value.accountId ? { type: 'refresh-account', accountId: value.accountId } : null;
+    case 'reorder-accounts':
+      return Array.isArray(value.accountIds) && value.accountIds.length <= 200
+        && value.accountIds.every((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 400)
+        ? { type: 'reorder-accounts', accountIds: value.accountIds } : null;
     case 'detail-action':
       return typeof value.sourceId === 'string' && value.sourceId ? { type: 'detail-action', sourceId: value.sourceId } : null;
     case 'settings':

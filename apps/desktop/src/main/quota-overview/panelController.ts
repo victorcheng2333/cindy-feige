@@ -230,6 +230,9 @@ export class QuotaPanelController {
       case 'refresh-account':
         this.accountCards?.refreshOne(command.accountId);
         return;
+      case 'reorder-accounts':
+        this.accountCards?.reorder(command.accountIds);
+        return;
       case 'open-app':
         showMainWindow();
         return;

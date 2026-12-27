@@ -6,12 +6,20 @@ import {
   subtitleOf,
   type Account,
 } from '@cindy/maker-shared/subscription-quota-accounts';
-import type { QuotaAccountsState } from '@cindy/maker-shared/quota-accounts-store';
+import type { QuotaAccountsPersistence, QuotaAccountsState } from '@cindy/maker-shared/quota-accounts-store';
 
+import { atomicWriteFileSync } from '../utils/atomicWriteFile.js';
+import { readBoundedFileNoFollowSync } from '../utils/readBoundedFile.js';
 import type { MenubarAccountCard, MenubarAccounts } from '../../shared/menubarQuota.js';
 
 export const SELF_COMPUTER = 'self';
 const LOW_REMAINING_PERCENT = 20;
+const MAX_CACHE_BYTES = 2 * 1024 * 1024;
+
+export const accountCardsPersistence: QuotaAccountsPersistence = {
+  load: (filePath) => readBoundedFileNoFollowSync(filePath, MAX_CACHE_BYTES)?.toString('utf8') ?? null,
+  save: (filePath, value) => atomicWriteFileSync(filePath, value),
+};
 
 export type AccountLogos = Record<Account['service'], string>;
 
@@ -38,6 +46,7 @@ export function buildMenubarAccounts(
   return {
     reading: state.reading || state.onlineComputers === null,
     updatedAtMs: state.updatedAtMs,
+    cachedAtMs: state.cachedAtMs,
     cards: state.accounts.map((account) => {
       const detailId = (members.get(account.id) ?? [])
         .map((member) => detailIdOf(member.deviceId, member.account))
@@ -61,6 +70,7 @@ export function buildMenubarAccounts(
         }),
         notice: noticeOf(account),
         refreshing: state.refreshingIds.includes(account.id),
+        ...(account.cached ? { cached: true } : {}),
         ...(detailId ? { detailId } : {}),
       };
     }),

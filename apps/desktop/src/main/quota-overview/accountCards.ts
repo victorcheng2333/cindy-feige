@@ -2,7 +2,7 @@ import { createQuotaAccountsStore, type QuotaAccountsLink } from '@cindy/maker-s
 
 import type { MenubarAccounts, MenubarView } from '../../shared/menubarQuota.js';
 import { getAppCapabilities } from '../appCapabilities.js';
-import { getActiveAppSession } from '../appSessionState.js';
+import { getActiveAppSession, ownerScopedUserDataPath } from '../appSessionState.js';
 import { remoteBackgroundInvoke } from '../device-link/index.js';
 import { dispatchLocalInvoke } from '../device-link/invoke-registry.js';
 import { defaultDeps as deviceDirectoryDeps, handleListDevices } from '../device-link/ipc.js';
@@ -12,12 +12,13 @@ import { isRemoteQuotaDevice } from '../menubar/remoteSubscriptions.js';
 import { parseSubscriptionAccountCommand } from '../subscription-accounts/commands.js';
 import { executeSubscriptionAccountCommand } from '../subscription-accounts/service.js';
 import { SUBSCRIPTION_ACCOUNTS_CHANNEL } from '../../shared/subscriptionAccounts.js';
-import { buildMenubarAccounts, SELF_COMPUTER } from './accountCardsCore.js';
+import { accountCardsPersistence, buildMenubarAccounts, SELF_COMPUTER } from './accountCardsCore.js';
 
 const log = createLogger('account-cards');
 
 const REFRESH_INTERVAL_MS = 60_000;
 const WARM_UP_DELAY_MS = 20_000;
+const CACHE_FILE = 'quota-accounts.json';
 
 const LOGOS = {
   Claude: familyLogo('claude'),
@@ -59,22 +60,37 @@ export const quotaAccountsLink: QuotaAccountsLink = {
 };
 
 export class AccountCards {
-  private readonly store = createQuotaAccountsStore();
+  private readonly store = createQuotaAccountsStore(accountCardsPersistence);
   private readonly unsubscribe: () => void;
   private timer: ReturnType<typeof setInterval> | null = null;
   private startedAtMs = -Infinity;
+  private claiming = false;
   private readonly warmUp: ReturnType<typeof setTimeout>;
 
   constructor(onChange: () => void) {
-    this.unsubscribe = this.store.subscribe(onChange);
+    this.unsubscribe = this.store.subscribe(() => {
+      if (!this.claiming) onChange();
+    });
     this.warmUp = setTimeout(() => this.refresh(false), WARM_UP_DELAY_MS);
   }
 
   view(details: MenubarView['details']): MenubarAccounts | undefined {
+    if (!this.claimActiveOwner()) return undefined;
+    return buildMenubarAccounts(this.store.read(), this.store.members(), details, LOGOS);
+  }
+
+  private claimActiveOwner(): string | null {
     const { dataOwnerId, generation } = getActiveAppSession();
-    const state = this.store.read();
-    if (!dataOwnerId || state.owner !== `${dataOwnerId}:${generation}`) return undefined;
-    return buildMenubarAccounts(state, this.store.members(), details, LOGOS);
+    const owner = dataOwnerId ? `${dataOwnerId}:${generation}` : null;
+    if (this.store.read().owner === owner) return owner;
+    this.startedAtMs = -Infinity;
+    this.claiming = true;
+    try {
+      this.store.claim(owner, owner ? ownerScopedUserDataPath(CACHE_FILE) : null);
+    } finally {
+      this.claiming = false;
+    }
+    return owner;
   }
 
   setOpen(open: boolean): void {
@@ -86,12 +102,9 @@ export class AccountCards {
   }
 
   refresh(force: boolean): void {
-    const { dataOwnerId, generation } = getActiveAppSession();
-    const owner = dataOwnerId ? `${dataOwnerId}:${generation}` : null;
-    const changed = this.store.read().owner !== owner;
-    this.store.claim(owner);
+    const owner = this.claimActiveOwner();
     const now = Date.now();
-    if (!owner || (!force && !changed && now - this.startedAtMs < REFRESH_INTERVAL_MS - 1_000)) return;
+    if (!owner || (!force && now - this.startedAtMs < REFRESH_INTERVAL_MS - 1_000)) return;
     this.startedAtMs = now;
     void this.store.refreshAll(quotaAccountsLink).then(() => {
       const { accounts, onlineComputers } = this.store.read();
@@ -108,6 +121,10 @@ export class AccountCards {
 
   refreshOne(accountId: string): void {
     void this.store.refreshOne(quotaAccountsLink, accountId);
+  }
+
+  reorder(accountIds: readonly string[]): void {
+    this.store.reorder(accountIds);
   }
 
   dispose(): void {

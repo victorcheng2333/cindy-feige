@@ -348,12 +348,14 @@ export interface MenubarAccountCard {
   windows: MenubarAccountWindow[];
   notice: 'signed-out' | 'stale' | 'unread' | null;
   refreshing: boolean;
+  cached?: boolean;
   detailId?: string;
 }
 
 export interface MenubarAccounts {
   reading: boolean;
   updatedAtMs: number | null;
+  cachedAtMs: number | null;
   cards: MenubarAccountCard[];
 }
 
@@ -406,6 +408,7 @@ export type MenubarHelperMessage =
   | { type: 'panel'; open: boolean }
   | { type: 'refresh' }
   | { type: 'refresh-account'; accountId: string }
+  | { type: 'reorder-accounts'; accountIds: string[] }
   | { type: 'open-app' }
   | { type: 'open-session'; sessionId: string }
   | { type: 'detail-action'; sourceId: string }

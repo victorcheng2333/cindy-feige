@@ -1,7 +1,10 @@
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { createQuotaAccountsStore } from '@cindy/maker-shared/quota-accounts-store';
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildMenubarAccounts, SELF_COMPUTER } from '../accountCardsCore.js';
+import { accountCardsPersistence, buildMenubarAccounts, SELF_COMPUTER } from '../accountCardsCore.js';
 
 const LOGOS = { Claude: 'claude', Antigravity: 'agy', ChatGPT: 'codex' };
 const RESET = Math.floor(Date.now() / 1000) + 200_000;
@@ -87,5 +90,26 @@ describe('menu bar account cards', () => {
     await store.refreshAll(source);
     const { cards } = buildMenubarAccounts(store.read(), store.members(), {}, LOGOS);
     expect(cards.map(card => card.identity)).toEqual(['home@example.com', 'work@example.com']);
+  });
+
+  it('reopens with the last readings in the saved order before any computer answers', async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), 'account-cards-'));
+    try {
+      const file = path.join(directory, 'owner', 'quota-accounts.json');
+      const store = createQuotaAccountsStore(accountCardsPersistence);
+      store.claim('owner:1', file);
+      await store.refreshAll(link());
+      store.reorder(['claude:email:work@example.com']);
+      if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+
+      const reopened = createQuotaAccountsStore(accountCardsPersistence);
+      reopened.claim('owner:2', file);
+      const { cards, cachedAtMs, reading } = buildMenubarAccounts(reopened.read(), reopened.members(), {}, LOGOS);
+      expect(cards.map(card => card.identity)).toEqual(['work@example.com', 'home@example.com', 'me@example.com', 'you@example.com']);
+      expect(cards.every(card => card.cached)).toBe(true);
+      expect({ cachedAtMs, reading }).toEqual({ cachedAtMs: store.read().updatedAtMs, reading: true });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
