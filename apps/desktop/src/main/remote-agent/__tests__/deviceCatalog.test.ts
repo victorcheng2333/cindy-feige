@@ -93,6 +93,29 @@ describe('readDeviceProviderViews', () => {
       .resolves.toMatchObject({ model: { contextWindow: 200_000 }, verifiedContextWindow: expected });
   });
 
+  it.each([
+    { label: 'unverified Opus 5.6', model: 'claude-opus-5-6', expected: 1_000_000 },
+    { label: 'unverified Sonnet 5.6', model: 'claude-sonnet-5-6', expected: 1_000_000 },
+    { label: 'pooled account', model: 'claude-opus-5-6', view: { id: 'anthropic-e4166d18', subscriptionPool: 'anthropic' }, expected: 1_000_000 },
+    { label: 'smaller executor window', model: 'claude-opus-5-6', row: { contextWindow: 200_000 }, expected: 200_000 },
+    { label: 'verified executor window wins', model: 'claude-opus-5-6', row: { contextWindow: 300_000, contextWindowVerified: true }, expected: 300_000 },
+    { label: 'model unknown to this computer', model: 'claude-opus-99', expected: null },
+    { label: 'stale executor catalog', model: 'claude-opus-5-6', stale: true, expected: null },
+    { label: 'shared computer', model: 'claude-opus-5-6', device: 'share:s1', expected: null },
+    { label: 'API key source', model: 'claude-opus-5-6', view: { auth: { method: 'api-key' } }, expected: null },
+  ])('falls back to the local official Claude window ($label)', async ({ model, view, row, stale, device, expected }) => {
+    deviceLink.remoteBackgroundInvoke.mockResolvedValueOnce({ ok: true, result: {
+      providers: [provider({
+        id: 'anthropic', auth: { method: 'oauth', native: 'claude' }, remoteInvocationEnabled: true,
+        models: { 'claude-code': [{ id: model, contextWindow: 1_000_000, ...row }] }, ...view,
+      })],
+      ...(stale ? { providerContinuity: { stale: true, remainingMs: 1000 } } : {}),
+    } });
+    await expect(readRemoteProviderRoute({
+      agentDeviceId: device ?? 'device-b', agentKind: 'claude-code', providerId: view?.id ?? 'anthropic', model,
+    })).resolves.toMatchObject({ verifiedContextWindow: expected });
+  });
+
   it('asks the other computer for its provider list with the controller capabilities', async () => {
     const invoke = vi.fn(async () => ({ ok: true, result: { providers: [provider({ remoteInvocationEnabled: true })] } }));
     expect((await readDeviceProviderViews(invoke, 'device-b')).map((view) => view.id)).toEqual(['spark']);

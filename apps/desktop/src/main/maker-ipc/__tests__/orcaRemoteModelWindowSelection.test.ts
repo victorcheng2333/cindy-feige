@@ -23,7 +23,7 @@ beforeEach(() => {
 
 function setup(agent: 'cc' | 'codex' | 'pi' = 'codex', role: string | null = 'worker', cold = false) {
   const agentKind = agent === 'cc' ? 'claude-code' : agent;
-  const state = { tokens: 1000, window: 200000, verified: true, stale: false };
+  const state = { tokens: 1000, window: 200000, verified: true, stale: false, claudeModel: '' };
   const row = { source: null, status: 'active', orcaRole: role, agentKind: agent, model: 'old', providerId: 'provider',
     agentDeviceId: 'executor', effort: 'high', fastMode: false, remoteHostId: null, sdkSessionId: 'native', clearedAt: null };
   const runtime = { isTurnRunning: () => false, getUsageSnapshot: () => ({ contextTokens: state.tokens, contextWindow: 1000000 }),
@@ -48,8 +48,9 @@ function setup(agent: 'cc' | 'codex' | 'pi' = 'codex', role: string | null = 'wo
     stale: state.stale,
     views: [{
       id: 'provider', routing: { [agentKind]: {} }, models: { [agentKind]: [
-        { id: 'new', contextWindow: state.window, contextWindowVerified: state.verified },
+        { id: state.claudeModel || 'new', contextWindow: state.window, contextWindowVerified: state.verified },
       ] },
+      ...(state.claudeModel ? { auth: { method: 'oauth', native: 'claude' } } : {}),
     } as unknown as ProviderView],
   }));
   const persist = vi.fn(async () => {});
@@ -114,6 +115,17 @@ describe('Orca remote-Agent window protection at send', () => {
     h.state.verified = true;
     await h.send();
     expect(h.persist).toHaveBeenCalledOnce();
+    expect(h.pending.get('s1')).toBeUndefined();
+  });
+
+  it.each(['claude-opus-5-6', 'claude-sonnet-5-6'])('sends after a phone switches to %s that an older executor left unverified', async (model) => {
+    const h = setup('cc', null, true);
+    Object.assign(h.state, { claudeModel: model, window: 1_000_000, verified: false });
+    await runDeviceLinkInvokeContext({ controllerDeviceId: 'phone', channel: 'maker:switch-session-agent' },
+      () => h.stage(undefined, model));
+    await h.send();
+    expect(h.persist).toHaveBeenCalledOnce();
+    expect(h.rebuild).not.toHaveBeenCalled();
     expect(h.pending.get('s1')).toBeUndefined();
   });
 
