@@ -28,8 +28,13 @@ const deviceLink = vi.hoisted(() => ({
 }));
 vi.mock('@/device-link/DeviceLinkContext', () => ({ useDeviceLink: () => deviceLink }));
 
+vi.mock('@/session/FileBrowserSegmentedControl', () => ({ FileBrowserSegmentedControl: () => null }));
+vi.mock('@/widgets/quotaAccounts/QuotaAccountsPanel', () => ({ QuotaAccountsPanel: () => null }));
+vi.mock('@/widgets/quotaAccounts/preference', () => ({ LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS: false }));
 vi.mock('@/recap/RecapTicket', () => ({ RecapTicket: () => null }));
 vi.mock('expo-router', () => ({
+  useNavigation: () => ({}),
+  useLocalSearchParams: () => ({}),
   useRouter: () => ({ back: vi.fn(), canGoBack: () => true, replace: vi.fn() }),
   useIsFocused: () => true,
   Stack: { Toolbar: Object.assign(({ children }: { children?: ReactNode }) => children, { Button: () => null }) },
@@ -64,7 +69,7 @@ vi.mock('@/platform/chrome/NativePullDownMenu', async () => {
     },
   };
 });
-vi.mock('@/utils/backGuard', () => ({ goBackGuarded: vi.fn() }));
+vi.mock('@/utils/backGuard', () => ({ goBackGuarded: vi.fn(), coldStartWithHomeUnderneath: () => null }));
 vi.mock('@/widgets/UsageWidgetGuide', () => ({ UsageWidgetGuide: () => null }));
 vi.mock('@/components/MobilePrimitives', () => ({
   MainWindowEmptyState: ({ title, copy, testID, children }: { title: string; copy: string; testID?: string; children?: ReactNode }) => (

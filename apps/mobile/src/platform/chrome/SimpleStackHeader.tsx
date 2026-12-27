@@ -1,7 +1,7 @@
 import { Stack } from "expo-router";
 import { useTranslation } from 'react-i18next';
 import { QuietSyncIndicator } from '@/components/QuietSyncIndicator';
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import type { Edge } from "react-native-safe-area-context";
 import { Text } from "@/components/AppText";
@@ -110,6 +110,20 @@ export function SimpleStackHeader({
     ],
   );
 
+  const latestOnBack = useRef(onBack);
+  latestOnBack.current = onBack;
+  const showsBack = Boolean(onBack);
+  const backLabel = t('shared.back');
+  const backToolbar = useMemo(() => showsBack ? (
+    <Stack.Toolbar placement="left">
+      <Stack.Toolbar.Button
+        icon="chevron.backward"
+        onPress={() => latestOnBack.current?.()}
+        accessibilityLabel={backLabel}
+      />
+    </Stack.Toolbar>
+  ) : null, [backLabel, showsBack]);
+
   if (!usesNativeStackHeader()) {
     return (
       <ScreenHeader
@@ -130,9 +144,7 @@ export function SimpleStackHeader({
     <Stack.Screen options={screenOptions} />
     {scrollEdge && wallpaperVisible && headerHeight > 0 ? <SessionHeaderNativeBlur height={headerHeight} /> : null}
     {rightToolbar}
-    {onBack ? <Stack.Toolbar placement="left">
-      <Stack.Toolbar.Button icon="chevron.backward" onPress={onBack} accessibilityLabel={t('shared.back')} />
-    </Stack.Toolbar> : null}
+    {backToolbar}
     </>
   );
 }

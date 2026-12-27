@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
-import { ChevronRight, RotateCw } from 'lucide-react-native';
+import { ArrowUpDown, ChevronRight, History, RotateCw } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import {
   brandTitle,
@@ -18,11 +18,12 @@ import { playHaptic } from '@/platform/haptics';
 import { MobileProviderMark } from '@/session/MobileProviderMark';
 import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
 import { fontWeight, iconSize, iconStroke, radius, spacing, textStyles } from '@/theme/tokens';
+import { QUOTA_ACCOUNT_LOGO } from './accountLogo';
+import { QuotaAccountSortList } from './QuotaAccountSortList';
 import type { QuotaAccountsState } from './quotaAccountsStore';
 
 const LOW_REMAINING_PERCENT = 20;
 const CLOCK_INTERVAL_MS = 30_000;
-const LOGO = { Claude: 'anthropic', Antigravity: 'google', ChatGPT: 'openai' } as const;
 
 export function resetCountdown(quota: Quota, now: number): string | null {
   if (quota.reset === null) return null;
@@ -48,7 +49,7 @@ function QuotaRow({ account, quota, now }: { account: Account; quota: Quota; now
     ? resetCountdown(quota, now)
     : t('session.menu.usage.awaitingRefresh');
   const label = rowLabel(account, quota);
-  const fill = low ? colors.quotaBarWarn : colors.quotaWidgetPlenty;
+  const fill = account.cached ? colors.textTertiary : low ? colors.quotaBarWarn : colors.quotaWidgetPlenty;
   return (
     <View style={s.row} accessible accessibilityLabel={[label, percent, reset].filter(Boolean).join(', ')}>
       <Text style={s.rowLabel} numberOfLines={1}>{label}</Text>
@@ -56,7 +57,7 @@ function QuotaRow({ account, quota, now }: { account: Account; quota: Quota; now
       <View style={s.track}>
         {remaining > 0 ? <View style={[s.fill, { width: `${remaining}%`, backgroundColor: fill }]} /> : null}
       </View>
-      <Text style={[s.percent, !current && s.muted, empty && s.empty]} numberOfLines={1}>{percent}</Text>
+      <Text style={[s.percent, empty && s.empty, (!current || account.cached) && s.muted]} numberOfLines={1}>{percent}</Text>
     </View>
   );
 }
@@ -84,7 +85,7 @@ function AccountCard({ account, now, refreshing, onRefresh }: {
     <View style={s.card} testID={`usage.account.${account.id}`}>
       <View style={s.header}>
         <View style={s.mark}>
-          <MobileProviderMark name={title} color={colors.textPrimary} logoKind={LOGO[account.service]} />
+          <MobileProviderMark name={title} color={colors.textPrimary} logoKind={QUOTA_ACCOUNT_LOGO[account.service]} />
         </View>
         <View style={s.identity}>
           <View style={s.titleRow}>
@@ -122,9 +123,21 @@ function AccountCard({ account, now, refreshing, onRefresh }: {
   );
 }
 
-export function QuotaAccountsPanel({ state, onRefreshAccount, children }: {
+export function readingTime(ms: number, now: number, language: string): string {
+  const date = new Date(ms);
+  const sameDay = date.toDateString() === new Date(now).toDateString();
+  return date.toLocaleString(language, {
+    ...(sameDay ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function QuotaAccountsPanel({ state, onRefreshAccount, onReorder, onDragging, children }: {
   state: QuotaAccountsState | null;
   onRefreshAccount(id: string): void;
+  onReorder(ids: string[]): void;
+  onDragging(dragging: boolean): void;
   children?: ReactNode;
 }) {
   const { t, i18n } = useTranslation();
@@ -132,8 +145,12 @@ export function QuotaAccountsPanel({ state, onRefreshAccount, children }: {
   const s = useThemedStyles(styles);
   const [now, setNow] = useState(Date.now);
   const [othersOpen, setOthersOpen] = useState(false);
+  const [sortRequested, setSortRequested] = useState(false);
   const accounts = state?.accounts ?? [];
   const updatedAtMs = state?.updatedAtMs ?? null;
+  const cachedAtMs = state?.cachedAtMs ?? null;
+  const canSort = accounts.length > 1;
+  const sorting = sortRequested && canSort;
   useEffect(() => {
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), CLOCK_INTERVAL_MS);
@@ -169,7 +186,20 @@ export function QuotaAccountsPanel({ state, onRefreshAccount, children }: {
 
   return (
     <View style={s.list} testID="usage.accounts">
-      {accounts.length > 0
+      {cachedAtMs !== null && !sorting ? (
+        <View style={s.last} testID="usage.accounts.last">
+          <History size={iconSize.sm} color={colors.textSecondary} accessible={false} />
+          <Text style={[s.meta, s.lastText]}>
+            {t(state?.onlineComputers === 0
+              ? 'devices.quotaLastOffline'
+              : state?.reading ? 'devices.quotaLastUpdating' : 'devices.quotaLast',
+            { time: readingTime(cachedAtMs, now, i18n.language) })}
+          </Text>
+        </View>
+      ) : null}
+      {sorting ? (
+        <QuotaAccountSortList accounts={accounts} onReorder={onReorder} onDragging={onDragging} />
+      ) : accounts.length > 0
         ? accounts.map((account) => (
           <AccountCard
             key={account.id}
@@ -180,7 +210,32 @@ export function QuotaAccountsPanel({ state, onRefreshAccount, children }: {
           />
         ))
         : renderEmpty()}
-      {children ? (
+      <View style={s.footer}>
+        {updatedAtMs !== null && cachedAtMs === null && !sorting ? (
+          <Text style={s.meta}>
+            {t('session.menu.usage.lastUpdated', {
+              time: readingTime(updatedAtMs, now, i18n.language),
+            })}
+          </Text>
+        ) : null}
+        {canSort ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: sorting }}
+            hitSlop={spacing.md}
+            onPress={() => {
+              playHaptic('selection');
+              setSortRequested(!sorting);
+            }}
+            style={s.sortToggle}
+            testID="usage.accounts.sort"
+          >
+            {sorting ? null : <ArrowUpDown size={iconSize.xs} color={colors.textSecondary} accessible={false} />}
+            <Text style={sorting ? s.sortDone : s.meta}>{t(sorting ? 'devices.quotaReorderDone' : 'devices.quotaReorder')}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {children && !sorting ? (
         <View style={s.others}>
           <Pressable
             accessibilityRole="button"
@@ -195,19 +250,17 @@ export function QuotaAccountsPanel({ state, onRefreshAccount, children }: {
           {othersOpen ? children : null}
         </View>
       ) : null}
-      {updatedAtMs !== null ? (
-        <Text style={[s.meta, s.updated]}>
-          {t('session.menu.usage.lastUpdated', {
-            time: new Date(updatedAtMs).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' }),
-          })}
-        </Text>
-      ) : null}
     </View>
   );
 }
 
 const styles = (c: ThemeColors) => StyleSheet.create({
   list: { gap: spacing.md },
+  last: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
+  lastText: { flexShrink: 1, fontVariant: ['tabular-nums'] },
+  footer: { alignItems: 'center', columnGap: spacing.lg, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center' },
+  sortToggle: { alignItems: 'center', flexDirection: 'row', gap: spacing.xs },
+  sortDone: { ...textStyles.bodySmall, color: c.textPrimary, fontWeight: fontWeight.semibold, paddingHorizontal: spacing.lg },
   card: {
     backgroundColor: c.surfaceElevated,
     borderColor: c.borderTranslucent,
@@ -257,5 +310,4 @@ const styles = (c: ThemeColors) => StyleSheet.create({
   othersLabel: { ...textStyles.bodySmall, color: c.textPrimary },
   expanded: { transform: [{ rotate: '90deg' }] },
   meta: { ...textStyles.footnote, color: c.textSecondary },
-  updated: { textAlign: 'center' },
 });

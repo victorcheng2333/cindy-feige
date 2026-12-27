@@ -148,6 +148,7 @@ import { clearPersistedAutomationsCache } from '@/scheduler/automationsCacheStor
 import { clearFileBrowserCache } from '@/session/fileBrowserCache';
 import { clearCachedHomeListSnapshot } from '@/session/mobileHomeListCache';
 import { clearMobileModelQuotaCache } from '@/session/mobileModelQuotaCache';
+import { clearQuotaAccountsCache } from '@/widgets/quotaAccounts/quotaAccountsStore';
 import { clearPersistedRegisteredProjectsCache } from '@/session/registeredProjectsCache';
 import { clearWorktreeRepoCache } from '@/session/worktreeRepoCache';
 import { clearProjectIconDiskCache } from '@/session/projectIconDiskCacheExpo';
@@ -909,6 +910,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearPersistedAutomationsCache().catch(() => undefined),
       clearFileBrowserCache().catch(() => undefined),
       clearMobileModelQuotaCache().catch(() => undefined),
+      clearQuotaAccountsCache().catch(() => undefined),
       clearPersistedRegisteredProjectsCache().catch(() => undefined),
       clearCachedHomeListSnapshot().catch(() => undefined),
       clearProjectIconDiskCache().catch(() => undefined),
@@ -3232,6 +3234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPersistedAutomationsCache().catch(() => undefined),
         clearFileBrowserCache().catch(() => undefined),
         clearMobileModelQuotaCache().catch(() => undefined),
+        clearQuotaAccountsCache().catch(() => undefined),
         clearPersistedRegisteredProjectsCache().catch(() => undefined),
         clearCachedHomeListSnapshot().catch(() => undefined),
         clearProjectIconDiskCache().catch(() => undefined),

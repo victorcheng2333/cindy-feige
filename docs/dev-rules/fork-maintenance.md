@@ -105,7 +105,8 @@
   `apps/mobile/src/widgets/quotaAccounts/preference.ts` 的 `LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS`，上游原布局保留。
   解析与去重在 `packages/maker-shared/src/subscriptionQuotaAccounts.ts`，与 iOS 猫猫共用。
   iOS 小组件链接带 `view`：「订阅余量」进「额度」，「每日用量」进「用量」。
-  同步上游后跑 `quotaAccounts`、`usageQuotaTabs`、`nativeIntent`、`usageWidgetPlugin` 四个手机端测试验证。
+  账号顺序与上次读数的规则见 [macos-menu-bar-quota.md](../design-rules/macos-menu-bar-quota.md)，退出登录的清理接在 `AuthContext.tsx`。
+  同步上游后跑 `quotaAccounts`、`usageQuotaTabs`、`nativeIntent`、`usageWidgetPlugin` 四个手机端测试和 `maker-shared` 的 `quotaAccountsCache` 测试验证。
 - **Mac 菜单栏面板的「账号额度」二级页**：入口在额度标题行右侧，规则见 [macos-menu-bar-quota.md](../design-rules/macos-menu-bar-quota.md)。
   主进程在 `apps/desktop/src/main/quota-overview/accountCards.ts` 与 `accountCardsCore.ts`，原生页是
   `macos-menubar-helper.swift` 的 `AccountsPage`。同步上游后跑 `accountCards.test.ts` 与 `pnpm --filter desktop exec node native/menubar/test.mjs`。

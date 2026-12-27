@@ -4,6 +4,7 @@ import { clearPersistedAutomationsCache } from '@/scheduler/automationsCacheStor
 import { clearFileBrowserCache } from '@/session/fileBrowserCache';
 import { clearCachedHomeListSnapshot } from '@/session/mobileHomeListCache';
 import { clearMobileModelQuotaCache } from '@/session/mobileModelQuotaCache';
+import { clearQuotaAccountsCache } from '@/widgets/quotaAccounts/quotaAccountsStore';
 import { clearHomeSessionPrCache } from '@/session/homeSessionPrStore';
 import { clearPluginResultCardCache } from '@/session/pluginResultCardCache';
 import { clearCloudComputerEntryCache } from '@/device-link/cloudComputerEntry';
@@ -28,6 +29,7 @@ export function registerDevCacheMenu(): void {
         await clearPersistedDeviceDirectoryCache().catch(() => undefined);
         await clearPersistedAutomationsCache().catch(() => undefined);
         await clearMobileModelQuotaCache().catch(() => undefined);
+        await clearQuotaAccountsCache().catch(() => undefined);
         await clearPersistedRegisteredProjectsCache().catch(() => undefined);
         clearWorktreeRepoCache();
         await clearCloudComputerEntryCache();

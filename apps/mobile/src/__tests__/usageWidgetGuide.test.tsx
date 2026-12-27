@@ -10,6 +10,8 @@ const mock = vi.hoisted(() => ({
   supported: true,
   nativeButton: false,
   reset: vi.fn(),
+  navigation: {} as object,
+  navListeners: new Map<string, () => void>(),
   navState: { index: 1, routes: [{ key: 'index-1', name: 'index' }, { key: 'usage-1', name: 'usage' }], routeNames: ['index', 'usage'] },
 
   action: undefined as { onPress(): void } | undefined,
@@ -34,7 +36,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
 vi.mock('expo-router', () => ({
   useRouter: () => ({}),
-  useNavigation: () => ({ getState: () => mock.navState, reset: mock.reset }),
+  useNavigation: () => mock.navigation,
   useLocalSearchParams: () => ({}),
   useIsFocused: () => true,
   Stack: { Toolbar: Object.assign(({ children }: { children: ReactNode }) => children, {
@@ -84,7 +86,7 @@ vi.mock('lucide-react-native', () => ({ ChevronDown: () => null }));
 vi.mock('@/platform/chrome', () => ({
   SimpleStackHeader: ({ action, rightToolbar }: { action?: typeof mock.action; rightToolbar?: ReactNode }) => {
     if (rightToolbar) expect(action).toBeUndefined();
-    mock.action = action;
+    if (action) mock.action = action;
     return rightToolbar ?? null;
   },
   simpleScrollInsetProps: {}, simpleScrollScreenSafeAreaEdges: () => undefined,
@@ -102,7 +104,17 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   mock.supported = true;
   mock.nativeButton = false;
+  mock.action = undefined;
   mock.reset.mockClear();
+  mock.navListeners.clear();
+  mock.navigation = {
+    getState: () => mock.navState,
+    reset: mock.reset,
+    addListener: (event: string, listener: () => void) => {
+      mock.navListeners.set(event, listener);
+      return () => mock.navListeners.delete(event);
+    },
+  };
   mock.navState = { index: 1, routes: [{ key: 'index-1', name: 'index' }, { key: 'usage-1', name: 'usage' }], routeNames: ['index', 'usage'] };
   host = document.createElement('div');
   root = createRoot(host);
@@ -150,5 +162,16 @@ it('seeds index underneath usage on cold start so swipe-back returns to home', (
     stale: false,
     index: 1,
     routes: [{ name: 'index' }, { key: 'usage-cold', name: 'usage' }],
+  }));
+});
+
+it('puts home back underneath when the stack later collapses to the usage page alone', () => {
+  Object.assign(mock.platform, { OS: 'ios', Version: '18.1' });
+  act(() => root.render(<UsageScreen />));
+  expect(mock.reset).not.toHaveBeenCalled();
+  mock.navState = { index: 0, routes: [{ key: 'usage-1', name: 'usage' }], routeNames: ['index', 'usage'] };
+  act(() => mock.navListeners.get('state')!());
+  expect(mock.reset).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    index: 1, routes: [{ name: 'index' }, { key: 'usage-1', name: 'usage' }],
   }));
 });

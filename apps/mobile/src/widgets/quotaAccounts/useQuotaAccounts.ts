@@ -6,6 +6,7 @@ import {
   readQuotaAccounts,
   refreshQuotaAccount,
   refreshQuotaAccounts,
+  reorderQuotaAccounts,
   subscribeQuotaAccounts,
 } from './quotaAccountsStore';
 
@@ -21,8 +22,8 @@ export function useQuotaAccounts(active: boolean) {
   const reading = active && status === 'online' && owner !== null;
 
   useEffect(() => {
-    claimQuotaAccounts(owner);
-  }, [owner]);
+    claimQuotaAccounts(owner, user?.id ?? null);
+  }, [owner, user?.id]);
 
   useEffect(() => {
     if (!reading) return;
@@ -33,5 +34,5 @@ export function useQuotaAccounts(active: boolean) {
 
   const refreshAll = useCallback(() => refreshQuotaAccounts(linkRef.current), []);
   const refreshOne = useCallback((id: string) => refreshQuotaAccount(linkRef.current, id), []);
-  return { state: state.owner === owner ? state : null, refreshAll, refreshOne };
+  return { state: state.owner === owner ? state : null, refreshAll, refreshOne, reorder: reorderQuotaAccounts };
 }

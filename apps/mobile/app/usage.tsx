@@ -99,8 +99,17 @@ export default function UsageScreen() {
 
   useEffect(() => {
     if (!initialized || !isAuthenticated) return;
-    const nextState = coldStartWithHomeUnderneath(navigation.getState?.(), 'usage');
-    if (nextState) navigation.reset?.(nextState as never);
+    const putHomeUnderneath = () => {
+      const nextState = coldStartWithHomeUnderneath(navigation.getState?.(), 'usage');
+      if (nextState) navigation.reset?.(nextState as never);
+    };
+    putHomeUnderneath();
+    const stopFocus = navigation.addListener?.('focus', putHomeUnderneath);
+    const stopState = (navigation.addListener as ((event: 'state', listener: () => void) => () => void) | undefined)?.('state', putHomeUnderneath);
+    return () => {
+      stopFocus?.();
+      stopState?.();
+    };
   }, [initialized, isAuthenticated, navigation]);
 
   useEffect(() => {
@@ -214,6 +223,7 @@ export default function UsageScreen() {
   const showQuotaAccounts = LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS && tab === 'quota';
   const quotaAccounts = useQuotaAccounts(showQuotaAccounts && screenFocused && appActive);
   const [pullingQuota, setPullingQuota] = useState(false);
+  const [draggingAccount, setDraggingAccount] = useState(false);
   const refreshAllQuota = quotaAccounts.refreshAll;
   const [recapRefresh, setRecapRefresh] = useState(0);
   const handlePullRefresh = useCallback(() => {
@@ -261,9 +271,17 @@ export default function UsageScreen() {
   const instructions = Platform.OS === 'ios'
     ? t('devices.widgetGuideIOS', { picker: iosVersion >= 18 ? t('devices.widgetGuidePicker') : '+' })
     : t('devices.widgetGuideAndroid');
-  const widgetAction = canShowWidgetGuide ? {
-    label: t('devices.widgetGuideAction'), onPress: () => setGuideVisible(true), testID: 'usage.widgetGuide',
-  } : undefined;
+  const widgetGuideLabel = t('devices.widgetGuideAction');
+  const widgetAction = useMemo(() => canShowWidgetGuide ? {
+    label: widgetGuideLabel, onPress: () => setGuideVisible(true), testID: 'usage.widgetGuide',
+  } : undefined, [canShowWidgetGuide, widgetGuideLabel]);
+  const widgetToolbar = useMemo(() => Platform.OS === 'ios' && widgetAction ? (
+    <Stack.Toolbar placement="right">
+      <Stack.Toolbar.Button onPress={widgetAction.onPress} accessibilityLabel={widgetAction.label}>
+        {widgetAction.label}
+      </Stack.Toolbar.Button>
+    </Stack.Toolbar>
+  ) : undefined, [widgetAction]);
 
   const section = !LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS ? 'all' : showQuotaAccounts ? 'quota' : 'usage';
   const renderBody = () => {
@@ -348,15 +366,10 @@ export default function UsageScreen() {
     <SafeAreaView edges={simpleScrollScreenSafeAreaEdges()} style={{ flex: 1, backgroundColor: colors.surface }}>
       <SimpleStackHeader scrollEdge title={title} onBack={() => goBackGuarded(router)}
         action={Platform.OS === 'android' ? widgetAction : undefined}
-        rightToolbar={Platform.OS === 'ios' && widgetAction ? (
-          <Stack.Toolbar placement="right">
-            <Stack.Toolbar.Button onPress={widgetAction.onPress} accessibilityLabel={widgetAction.label}>
-              {widgetAction.label}
-            </Stack.Toolbar.Button>
-          </Stack.Toolbar>
-        ) : undefined} />
+        rightToolbar={widgetToolbar} />
       <ScrollView
         {...simpleScrollInsetProps}
+        scrollEnabled={!draggingAccount}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl
@@ -379,7 +392,8 @@ export default function UsageScreen() {
           />
         )}
         {showQuotaAccounts ? (
-          <QuotaAccountsPanel state={quotaAccounts.state} onRefreshAccount={(id) => void quotaAccounts.refreshOne(id)}>
+          <QuotaAccountsPanel state={quotaAccounts.state} onRefreshAccount={(id) => void quotaAccounts.refreshOne(id)}
+            onReorder={quotaAccounts.reorder} onDragging={setDraggingAccount}>
             <View style={styles.others}>{computerView}</View>
           </QuotaAccountsPanel>
         ) : computerView}
