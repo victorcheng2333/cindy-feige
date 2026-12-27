@@ -10,7 +10,32 @@ vi.mock("expo-secure-store", () => ({
     vault.delete(key);
   }),
 }));
-beforeEach(() => vault.clear());
+const files = vi.hoisted(() => new Map<string, string>());
+vi.mock("expo-file-system", () => ({
+  Paths: { document: "doc" },
+  File: class {
+    path: string;
+    constructor(...parts: string[]) {
+      this.path = parts.join("/");
+    }
+    get exists() {
+      return files.has(this.path);
+    }
+    textSync() {
+      return files.get(this.path)!;
+    }
+    write(value: string) {
+      files.set(this.path, value);
+    }
+    delete() {
+      files.delete(this.path);
+    }
+  },
+}));
+beforeEach(() => {
+  vault.clear();
+  files.clear();
+});
 import { Remote } from "./remote";
 import * as SecureStore from "expo-secure-store";
 import {
@@ -684,7 +709,7 @@ it("deduplicates accounts across computers and supports single-card refresh with
 
   claudeUsed = 45;
   const refreshed = await r.refreshAccount(all.accounts[0]!.id);
-  expect(refreshed[0]!.windows[0]!.left).toBe(55);
+  expect(refreshed.accounts[0]!.windows[0]!.left).toBe(55);
   expect(
     invoke.mock.calls.some(
       (c) =>
@@ -692,4 +717,52 @@ it("deduplicates accounts across computers and supports single-card refresh with
         c[1].args[0]?.refreshUsageAccountId === "default",
     ),
   ).toBe(true);
+});
+
+it("restores the last readings and the saved order after a restart and forgets them on logout", async () => {
+  vault.set("usage-cn-session", JSON.stringify(tokens));
+  const open = async (deviceOnline: boolean) => {
+    const { r, invoke } = make();
+    await r.restoreSession();
+    r.devices = vi.fn(async () => [
+      { deviceId: "mac", name: "Mac", online: deviceOnline, remoteControlEnabled: true, platform: "darwin" },
+    ]);
+    invoke.mockImplementation(async (_device, request) => {
+      if (request.channel === "maker:provider:list")
+        return {
+          ok: true,
+          result: { providers: ["a", "b"].map((id) => ({
+            id, name: id, connected: true, auth: { method: "oauth", native: "claude" },
+            subscriptionAccount: { identity: `${id}@example.com` },
+          })) },
+        };
+      if (request.channel === "maker:usage:claude-subscription")
+        return { ok: true, result: { providerId: request.args[0], sevenDay: { utilization: 30, resetsAt: 4_000_000_000 } } };
+      return { ok: false, error: { code: "CHANNEL_NOT_ALLOWED" } };
+    });
+    return r;
+  };
+  const emails = (accounts: { identity?: string }[]) => accounts.map((a) => a.identity);
+
+  const first = await open(true);
+  expect(first.overview().accounts).toEqual([]);
+  const read = await first.usageAll();
+  expect(emails(read.accounts)).toEqual(["a@example.com", "b@example.com"]);
+  first.reorderAccounts(read.accounts.map((a) => a.id).reverse());
+
+  const second = await open(false);
+  const restored = second.overview();
+  expect(emails(restored.accounts)).toEqual(["b@example.com", "a@example.com"]);
+  expect(restored).toMatchObject({ cachedAtMs: read.updatedAtMs, accounts: [{ cached: true, windows: [{ left: 70 }] }, {}] });
+  const offline = await second.usageAll();
+  expect(offline).toMatchObject({ onlineDevices: 0, cachedAtMs: read.updatedAtMs });
+  expect(emails(offline.accounts)).toEqual(["b@example.com", "a@example.com"]);
+
+  const third = await open(true);
+  const live = await third.usageAll();
+  expect(emails(live.accounts)).toEqual(["b@example.com", "a@example.com"]);
+  expect(live.cachedAtMs).toBeNull();
+  await third.logout();
+  expect(files.size).toBe(0);
+  expect(third.overview().accounts).toEqual([]);
 });

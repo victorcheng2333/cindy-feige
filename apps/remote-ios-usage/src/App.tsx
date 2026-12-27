@@ -20,11 +20,14 @@ import {
   sortedWindows,
   subtitleOf,
 } from "../../../packages/maker-shared/src/subscriptionQuotaAccounts";
+import { applyAccountOrder, mergeAccountOrder, type AccountOrder } from "../../../packages/maker-shared/src/quotaAccountsCache";
+import { AccountSortList } from "./AccountSortList";
 import { BrandMark } from "./BrandMarks";
 import {
   Remote,
   isCurrentQuota,
   type Account,
+  type Overview,
   type Quota,
 } from "./remote";
 import { loginSso } from "./sso";
@@ -115,6 +118,13 @@ function formatClock(ms: number): string {
   });
 }
 
+function formatReading(ms: number): string {
+  const date = new Date(ms);
+  return date.toDateString() === new Date().toDateString()
+    ? formatClock(ms)
+    : `${date.getMonth() + 1}/${date.getDate()} ${formatClock(ms)}`;
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
@@ -136,6 +146,7 @@ function UsageApp() {
         track: "#353532",
         bar: "#6ea2aa",
         barLow: "#df885e",
+        stale: "#76746d",
         danger: "#e87c7c",
         inverse: "#171716",
       }
@@ -149,6 +160,7 @@ function UsageApp() {
         track: "#ebe9e3",
         bar: "#47757d",
         barLow: "#c66a3d",
+        stale: "#a9a69c",
         danger: "#a83232",
         inverse: "#ffffff",
       };
@@ -159,6 +171,10 @@ function UsageApp() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [onlineDevices, setOnlineDevices] = useState<number | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const [sorting, setSorting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const demoOrder = useRef<AccountOrder>([]);
   const [refreshingIds, setRefreshingIds] = useState<string[]>([]);
   const [identifier, setIdentifier] = useState("");
   const [code, setCode] = useState("");
@@ -204,6 +220,7 @@ function UsageApp() {
           return;
         }
         setRemote(r);
+        if (r.tokens) show(r.overview());
         setSigned(!!r.tokens);
         setRestoring(false);
       })
@@ -220,6 +237,12 @@ function UsageApp() {
 
   useEffect(() => () => remote?.disconnect(), [remote]);
 
+  const show = (overview: Overview) => {
+    setAccounts(overview.accounts);
+    setUpdatedAt(overview.updatedAtMs);
+    setCachedAt(overview.cachedAtMs);
+  };
+
   const run = async (fn: () => Promise<void>) => {
     const g = epoch.current;
     setBusy(true);
@@ -234,6 +257,7 @@ function UsageApp() {
           setAccounts([]);
           setOnlineDevices(null);
           setUpdatedAt(null);
+          setCachedAt(null);
         }
       }
     } finally {
@@ -244,6 +268,7 @@ function UsageApp() {
   const accept = async (o: LoginOutcome) => {
     if (o.status === "ok") {
       await remote!.saveSession(o);
+      show(remote!.overview());
       setOutcome(null);
       setCode("");
       setSigned(true);
@@ -283,13 +308,12 @@ function UsageApp() {
       await run(async () => {
         const result = await remote.usageAll((partial) => {
           if (g === epoch.current) {
-            setAccounts(partial);
+            show(partial);
           }
         });
         if (g === epoch.current) {
-          setAccounts(result.accounts);
+          show(result);
           setOnlineDevices(result.onlineDevices);
-          setUpdatedAt(Date.now());
         }
       });
     } finally {
@@ -314,8 +338,7 @@ function UsageApp() {
     try {
       const next = await remote.refreshAccount(accountId);
       if (g === epoch.current) {
-        setAccounts(next);
-        setUpdatedAt(Date.now());
+        show(next);
       }
     } catch (e) {
       if (g === epoch.current) {
@@ -349,6 +372,9 @@ function UsageApp() {
     setAccounts([]);
     setOnlineDevices(null);
     setUpdatedAt(null);
+    setCachedAt(null);
+    setSorting(false);
+    demoOrder.current = [];
     setRefreshingIds([]);
     setOutcome(null);
     setSent(false);
@@ -364,6 +390,17 @@ function UsageApp() {
       clearLoginView();
     });
   };
+
+  const reorder = (ids: string[]) => {
+    if (demo) {
+      demoOrder.current = mergeAccountOrder(accounts, ids, demoOrder.current);
+      setAccounts(applyAccountOrder(accounts, demoOrder.current));
+    } else if (remote) {
+      show(remote.reorderAccounts(ids));
+    }
+  };
+  const sortable = accounts.length > 1;
+  const sortMode = sorting && sortable;
 
   const txt = (s: string, style: any = {}, extraProps: any = {}) => (
     <Text
@@ -469,12 +506,14 @@ function UsageApp() {
               const resetText = resetShort(q, now);
               const exhausted = valid && remaining <= 0;
               const low = valid && remaining > 0 && remaining <= 20;
-              const fillColor = exhausted
+              const fillColor = a.cached
+                ? c.stale
+                : exhausted
                 ? c.danger
                 : low
                   ? c.barLow
                   : c.bar;
-              const pctColor = !valid
+              const pctColor = !valid || a.cached
                 ? c.muted
                 : exhausted
                   ? c.danger
@@ -565,8 +604,9 @@ function UsageApp() {
         contentContainerStyle={styles.page}
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical={signed || demo}
+        scrollEnabled={!dragging}
         refreshControl={
-          signed && !demo ? (
+          signed && !demo && !sortMode ? (
             <RefreshControl
               refreshing={pulling}
               tintColor={c.muted}
@@ -589,13 +629,17 @@ function UsageApp() {
         {signed || demo ? (
           <>
             <View style={styles.topbar}>
+              {sortMode ? (
+                <View style={styles.topbarSide} />
+              ) : (
+              <View style={styles.topbarSide}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="刷新全部额度"
                 disabled={busy}
                 onPress={() => {
                   if (demo) {
-                    setAccounts(buildDemoAccounts());
+                    setAccounts(applyAccountOrder(buildDemoAccounts(), demoOrder.current));
                     setUpdatedAt(Date.now());
                     return;
                   }
@@ -616,32 +660,53 @@ function UsageApp() {
                   txt("↻", { fontSize: 18, lineHeight: 20, color: c.text })
                 )}
               </Pressable>
-              {txt("额度", {
+              {sortable ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="调整账号顺序"
+                  onPress={() => setSorting(true)}
+                  style={({ pressed }) => [
+                    styles.circleBtn,
+                    {
+                      backgroundColor: c.card,
+                      borderColor: dark ? c.line : "rgba(24,24,22,0.06)",
+                      opacity: pressed ? 0.55 : 1,
+                    },
+                  ]}
+                >
+                  {txt("⇅", { fontSize: 16, lineHeight: 20, color: c.text })}
+                </Pressable>
+              ) : null}
+              </View>
+              )}
+              {txt(sortMode ? "调整顺序" : "额度", {
                 fontSize: 17,
                 lineHeight: 22,
                 fontWeight: "600",
                 textAlign: "center",
               })}
+              <View style={[styles.topbarSide, { justifyContent: "flex-end" }]}>
               <Pressable
                 accessibilityRole="button"
-                disabled={busy}
-                onPress={demo ? clearLoginView : logout}
+                disabled={busy && !sortMode}
+                onPress={sortMode ? () => setSorting(false) : demo ? clearLoginView : logout}
                 style={({ pressed }) => [
                   styles.topPillBtn,
                   {
                     backgroundColor: c.card,
                     borderColor: dark ? c.line : "rgba(24,24,22,0.06)",
-                    opacity: pressed || busy ? 0.55 : 1,
+                    opacity: pressed || (busy && !sortMode) ? 0.55 : 1,
                   },
                 ]}
               >
-                {txt(demo ? "退出演示" : "退出登录", {
+                {txt(sortMode ? "完成" : demo ? "退出演示" : "退出登录", {
                   fontSize: 13.5,
                   lineHeight: 18,
                   fontWeight: "500",
                   color: c.text,
                 })}
               </Pressable>
+              </View>
             </View>
 
             {demo ? (
@@ -675,7 +740,32 @@ function UsageApp() {
               </View>
             ) : null}
 
-            {accounts.length ? (
+            {cachedAt !== null && accounts.length && !sortMode
+              ? txt(
+                  busy
+                    ? `上次的额度 · ${formatReading(cachedAt)}，正在更新…`
+                    : onlineDevices === 0
+                      ? `电脑不在线，显示上次的额度 · ${formatReading(cachedAt)}`
+                      : `上次的额度 · ${formatReading(cachedAt)}`,
+                  {
+                    fontSize: 12.5,
+                    lineHeight: 18,
+                    color: c.muted,
+                    fontVariant: ["tabular-nums"],
+                    marginLeft: 4,
+                    marginBottom: 10,
+                  },
+                )
+              : null}
+
+            {sortMode ? (
+              <AccountSortList
+                accounts={accounts}
+                colors={{ card: c.card, lifted: c.track, line: dark ? c.line : "rgba(24,24,22,0.04)", text: c.text, muted: c.muted }}
+                onReorder={reorder}
+                onDragging={setDragging}
+              />
+            ) : accounts.length ? (
               <View style={styles.cardList}>{accounts.map(renderCard)}</View>
             ) : (
               <View
@@ -717,10 +807,12 @@ function UsageApp() {
 
             <View style={styles.footer}>
               {txt(
-                busy
+                sortMode
+                  ? "按住拖动，松手自动保存"
+                  : busy
                   ? "正在刷新…"
                   : updatedAt
-                    ? `更新于 ${formatClock(updatedAt)}`
+                    ? `更新于 ${formatReading(updatedAt)}`
                     : "下拉刷新额度",
                 { fontSize: 12, color: c.muted },
               )}
@@ -999,6 +1091,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 14,
+  },
+  topbarSide: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 8,
   },
   circleBtn: {
     width: 38,

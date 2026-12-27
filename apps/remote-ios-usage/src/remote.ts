@@ -12,6 +12,16 @@ import * as SecureStore from "expo-secure-store";
 import endpoints from "../../../config/endpoint.json";
 import { createRnWebSocket } from "./socket";
 import {
+  applyAccountOrder,
+  keepLastReadings,
+  markCached,
+  mergeAccountOrder,
+  parseQuotaAccountsCache,
+  serializeQuotaAccountsCache,
+  type AccountOrder,
+} from "../../../packages/maker-shared/src/quotaAccountsCache";
+import { deleteQuotaCache, readQuotaCache, writeQuotaCache } from "./quotaCache";
+import {
   deduplicateAccounts,
   readDeviceAccounts,
   refreshCandidates,
@@ -63,6 +73,12 @@ function withIssueText(account: SharedAccount): Account {
   return rest.issue ? { ...rest, error: ISSUE_TEXT[rest.issue] } : rest;
 }
 
+export type Overview = {
+  accounts: Account[];
+  updatedAtMs: number | null;
+  cachedAtMs: number | null;
+};
+
 export class Remote {
   tokens: AuthTokenPair | null = null;
   link: DeviceLinkClient | null = null;
@@ -73,6 +89,9 @@ export class Remote {
   private agyByDevice = new Map<string, Account[]>();
   private openedDevices = new Set<string>();
   private deviceSnapshots = new Map<string, DeviceAccountsEntry>();
+  private accountOrder: AccountOrder = [];
+  private updatedAtMs: number | null = null;
+  private cachedSince: number | null = null;
 
   constructor(readonly auth: CindyAuthClient) {}
 
@@ -134,8 +153,9 @@ export class Remote {
     );
     if (generation !== this.generation) throw Error("登录已取消");
     if (this.tokens?.membership.id !== tokens.membership.id) {
-      this.agyByDevice.clear();
-      this.deviceSnapshots.clear();
+      this.clearReadings();
+      this.tokens = tokens;
+      this.restoreReadings();
     }
     this.tokens = tokens;
     this.refreshedAt = Date.now();
@@ -149,7 +169,78 @@ export class Remote {
       this.tokens = tokenPairSchema.parse(JSON.parse(saved));
     } catch {
       await store(() => SecureStore.deleteItemAsync(SESSION_KEY));
+      return;
     }
+    this.restoreReadings();
+  }
+
+  private clearReadings() {
+    this.agyByDevice.clear();
+    this.deviceSnapshots.clear();
+    this.accountOrder = [];
+    this.updatedAtMs = null;
+    this.cachedSince = null;
+  }
+
+  private restoreReadings() {
+    const ownerId = this.tokens?.membership.id;
+    const cached = ownerId ? parseQuotaAccountsCache(readQuotaCache(ownerId)) : null;
+    if (!cached) return;
+    this.accountOrder = cached.order;
+    this.updatedAtMs = this.cachedSince = cached.updatedAtMs;
+    for (const { deviceId, accounts } of cached.devices) {
+      this.deviceSnapshots.set(deviceId, {
+        deviceId,
+        online: true,
+        remoteControlEnabled: true,
+        accounts: markCached(accounts).map(withIssueText),
+      });
+      const agy = accounts.filter(
+        (a) => a.service === "Antigravity" && !a.failed && a.windows.length > 0,
+      );
+      if (agy.length) this.agyByDevice.set(deviceId, agy);
+    }
+  }
+
+  private saveReadings() {
+    const ownerId = this.tokens?.membership.id;
+    if (!ownerId || this.loggingOut) return;
+    writeQuotaCache(
+      ownerId,
+      serializeQuotaAccountsCache({
+        order: [...this.accountOrder],
+        updatedAtMs: this.updatedAtMs,
+        devices: [...this.deviceSnapshots.values()],
+      }),
+    );
+  }
+
+  overview(): Overview {
+    const entries = [...this.deviceSnapshots.values()];
+    const live = entries.some((e) => e.online && e.remoteControlEnabled);
+    const accounts = applyAccountOrder(
+      deduplicateAccounts(
+        live
+          ? entries
+          : entries.map((e) => ({ ...e, online: true, remoteControlEnabled: true })),
+      ),
+      this.accountOrder,
+    );
+    return {
+      accounts,
+      updatedAtMs: this.updatedAtMs,
+      cachedAtMs: accounts.some((a) => a.cached) ? this.cachedSince : null,
+    };
+  }
+
+  reorderAccounts(accountIds: readonly string[]): Overview {
+    this.accountOrder = mergeAccountOrder(
+      this.overview().accounts,
+      accountIds,
+      this.accountOrder,
+    );
+    this.saveReadings();
+    return this.overview();
   }
 
   disconnect() {
@@ -223,8 +314,8 @@ export class Remote {
         await SecureStore.deleteItemAsync(LAST_DEVICE_KEY);
         await SecureStore.deleteItemAsync(SESSION_KEY);
       });
-      this.agyByDevice.clear();
-      this.deviceSnapshots.clear();
+      deleteQuotaCache();
+      this.clearReadings();
       this.tokens = null;
       this.refreshedAt = 0;
     } catch {
@@ -266,7 +357,7 @@ export class Remote {
         getHello: () => ({
           deviceName: "猫猫 iOS",
           platform: "ios",
-          appVersion: "0.2.0",
+          appVersion: "0.2.1",
           remoteControlEnabled: false,
           busy: false,
         }),
@@ -296,7 +387,7 @@ export class Remote {
       {
         controllerName: "猫猫 iOS",
         protocolVersion: PROTOCOL_VERSION,
-        appVersion: "0.2.0",
+        appVersion: "0.2.1",
       },
       15000,
     );
@@ -355,8 +446,8 @@ export class Remote {
   }
 
   async usageAll(
-    onProgress?: (accounts: Account[]) => void,
-  ): Promise<{ accounts: Account[]; onlineDevices: number; devices: Device[] }> {
+    onProgress?: (overview: Overview) => void,
+  ): Promise<Overview & { onlineDevices: number; devices: Device[] }> {
     const generation = this.generation;
     const devices = await this.devices();
     if (generation !== this.generation) throw Error("连接已结束");
@@ -375,12 +466,17 @@ export class Remote {
     }
     const targets = devices.filter((d) => d.online && d.remoteControlEnabled);
     if (!targets.length) {
-      return { accounts: [], onlineDevices: 0, devices };
+      if (this.overview().cachedAtMs === null) this.cachedSince = this.updatedAtMs;
+      for (const entry of this.deviceSnapshots.values())
+        entry.accounts = markCached(entry.accounts);
+      return { ...this.overview(), onlineDevices: 0, devices };
     }
+    onProgress?.(this.overview());
     await this.connect();
     if (generation !== this.generation) throw Error("连接已结束");
 
     let cursor = 0;
+    let answered = false;
     const workers = Math.min(MAX_CONCURRENT_DEVICES, targets.length);
     await Promise.all(
       Array.from({ length: workers }, async () => {
@@ -394,9 +490,13 @@ export class Remote {
               deviceId: target.deviceId,
               online: true,
               remoteControlEnabled: true,
-              accounts: list,
+              accounts: keepLastReadings(
+                this.deviceSnapshots.get(target.deviceId)?.accounts ?? [],
+                list,
+              ).map(withIssueText),
             });
-            onProgress?.(deduplicateAccounts([...this.deviceSnapshots.values()]));
+            answered = true;
+            onProgress?.(this.overview());
           } catch {
             if (generation !== this.generation) return;
           }
@@ -404,21 +504,25 @@ export class Remote {
       }),
     );
     if (generation !== this.generation) throw Error("连接已结束");
+    if (answered) {
+      this.updatedAtMs = Date.now();
+      this.saveReadings();
+    }
     return {
-      accounts: deduplicateAccounts([...this.deviceSnapshots.values()]),
+      ...this.overview(),
       onlineDevices: targets.length,
       devices,
     };
   }
 
-  async refreshAccount(accountId: string): Promise<Account[]> {
+  async refreshAccount(accountId: string): Promise<Overview> {
     const generation = this.generation;
     const candidates = refreshCandidates(
       [...this.deviceSnapshots.values()],
       accountId,
     );
     if (!candidates.length) {
-      return (await this.usageAll()).accounts;
+      return this.usageAll();
     }
     const link = await this.connect();
     for (const { deviceId, account: source } of candidates) {
@@ -429,10 +533,14 @@ export class Remote {
         source,
         generation,
       );
-      if (ok) break;
+      if (ok) {
+        this.updatedAtMs = Date.now();
+        this.saveReadings();
+        break;
+      }
     }
     if (generation !== this.generation) throw Error("连接已结束");
-    return deduplicateAccounts([...this.deviceSnapshots.values()]);
+    return this.overview();
   }
 
   private async refreshSingleAccountOnDevice(
@@ -477,7 +585,7 @@ export class Remote {
       entry?.accounts ?? [],
     );
     if (!next) return false;
-    if (entry) entry.accounts = next.map(withIssueText);
+    if (entry) entry.accounts = keepLastReadings(entry.accounts, next).map(withIssueText);
     return true;
   }
 }

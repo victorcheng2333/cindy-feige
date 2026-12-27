@@ -2,13 +2,13 @@
   "expo": {
     "name": "猫猫",
     "slug": "remote-ios-usage",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.chengfei.remoteiosusage",
       "supportsTablet": true,
-      "buildNumber": "22"
+      "buildNumber": "23"
     },
     "plugins": [
       "expo-secure-store",

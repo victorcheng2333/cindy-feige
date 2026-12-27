@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => ({
   disconnect: vi.fn(),
   usageAll: vi.fn(),
   refreshAccount: vi.fn(),
+  overview: vi.fn(),
+  reorderAccounts: vi.fn(),
   impact: vi.fn(),
   appState: {
     currentState: "active" as string,
@@ -24,6 +26,13 @@ vi.mock("./remote", () => ({
   Remote: { create: async () => fake },
   isCurrentQuota: (q: { reset: number | null } | undefined, now = Date.now()) =>
     !!q && (q.reset === null || q.reset * 1000 > now),
+}));
+vi.mock("./AccountSortList", () => ({
+  AccountSortList: ({ accounts, onReorder }: any) => (
+    <button onClick={() => onReorder(accounts.map((a: any) => a.id).reverse())}>
+      测试排序
+    </button>
+  ),
 }));
 vi.mock("./sso", () => ({ loginSso: vi.fn() }));
 vi.mock("react-native", () => ({
@@ -77,6 +86,7 @@ vi.mock("react-native-safe-area-context", () => ({
 import App from "./App";
 
 let root: Root, host: HTMLDivElement;
+const none = { accounts: [], updatedAtMs: null, cachedAtMs: null };
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -90,6 +100,8 @@ beforeEach(() => {
   fake.impact.mockReset().mockResolvedValue(undefined);
   fake.usageAll.mockReset().mockResolvedValue({
     onlineDevices: 2,
+    updatedAtMs: Date.now(),
+    cachedAtMs: null,
     devices: [],
     accounts: [
       {
@@ -136,7 +148,9 @@ beforeEach(() => {
       },
     ],
   });
-  fake.refreshAccount.mockReset().mockResolvedValue([]);
+  fake.refreshAccount.mockReset().mockResolvedValue(none);
+  fake.overview.mockReset().mockReturnValue(none);
+  fake.reorderAccounts.mockReset();
   host = document.createElement("div");
   root = createRoot(host);
 });
@@ -170,7 +184,7 @@ it("opens directly to deduplicated account cards with emails, plans, and compact
 });
 
 it("refreshes a single card via refreshAccount with haptic feedback", async () => {
-  fake.refreshAccount.mockResolvedValueOnce([
+  fake.refreshAccount.mockResolvedValueOnce({ updatedAtMs: Date.now(), cachedAtMs: null, accounts: [
     {
       id: "claude:email:work@example.com",
       name: "Claude",
@@ -181,7 +195,7 @@ it("refreshes a single card via refreshAccount with haptic feedback", async () =
       failed: false,
       updated: Date.now(),
     },
-  ]);
+  ] });
   await act(async () => root.render(<App />));
   await click("刷新 Claude (work@example.com) 额度");
   expect(fake.refreshAccount).toHaveBeenCalledWith(
@@ -205,6 +219,8 @@ it.each([false, true])(
               ? reject(Error("刷新失败"))
               : resolve({
                   onlineDevices: 1,
+                  updatedAtMs: Date.now(),
+                  cachedAtMs: null,
                   devices: [],
                   accounts: [
                     {
@@ -268,6 +284,8 @@ it("supports demo preview entry and exit without calling remote APIs", async () 
 it("shows empty online computer message and expired window waiting state", async () => {
   fake.usageAll.mockResolvedValueOnce({
     onlineDevices: 0,
+    updatedAtMs: Date.now(),
+    cachedAtMs: null,
     devices: [],
     accounts: [],
   });
@@ -276,6 +294,8 @@ it("shows empty online computer message and expired window waiting state", async
 
   fake.usageAll.mockResolvedValueOnce({
     onlineDevices: 1,
+    updatedAtMs: Date.now(),
+    cachedAtMs: null,
     devices: [],
     accounts: [
       {
@@ -293,4 +313,51 @@ it("shows empty online computer message and expired window waiting state", async
   await click("刷新全部额度");
   expect(host.textContent).toContain("待刷新");
   expect(host.textContent).toContain("—");
+});
+
+const lastReading = () => ({
+  id: "claude:email:last@example.com",
+  name: "Claude",
+  service: "Claude",
+  plan: "Max 5×",
+  identity: "last@example.com",
+  windows: [{ minutes: 10080, left: 42, reset: Date.now() / 1000 + 86400 }],
+  failed: false,
+  updated: Date.now(),
+  cached: true,
+});
+
+it("shows the last reading at once after a restart and says it is not live yet", async () => {
+  const last = { accounts: [lastReading()], updatedAtMs: Date.now(), cachedAtMs: Date.now() };
+  fake.overview.mockReturnValue(last);
+  let finish!: (value: unknown) => void;
+  fake.usageAll.mockReset().mockImplementationOnce(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  await act(async () => root.render(<App />));
+  expect(host.textContent).toContain("last@example.com");
+  expect(host.textContent).toContain("42%");
+  expect(host.textContent).toMatch(/上次的额度 · .+，正在更新/);
+  await act(async () => finish({ ...last, onlineDevices: 0, devices: [] }));
+  expect(host.textContent).toContain("电脑不在线，显示上次的额度");
+  expect(host.textContent).not.toContain("当前没有在线电脑");
+});
+
+it("reorders accounts from the sorting view", async () => {
+  await act(async () => root.render(<App />));
+  const order = () => ["work@example.com", "victor@gmail.com"].map((e) => host.textContent!.indexOf(e));
+  expect(order()[0]).toBeLessThan(order()[1]!);
+  fake.reorderAccounts.mockImplementation((ids: string[]) => ({
+    updatedAtMs: Date.now(),
+    cachedAtMs: null,
+    accounts: ids.map((id) => ({ ...lastReading(), cached: undefined, id, identity: id.split(":").pop() })),
+  }));
+  await click("调整账号顺序");
+  await click("测试排序");
+  expect(fake.reorderAccounts).toHaveBeenCalledWith([
+    "agy:email:victor@gmail.com",
+    "claude:email:work@example.com",
+  ]);
+  await click("完成");
+  expect(order()[1]).toBeLessThan(order()[0]!);
 });
