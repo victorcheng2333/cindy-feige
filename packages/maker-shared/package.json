@@ -11,6 +11,7 @@
     "./money-display": "./src/moneyDisplay.ts",
     "./subscription-quota-accounts": "./src/subscriptionQuotaAccounts.ts",
     "./quota-accounts-store": "./src/quotaAccountsStore.ts",
+    "./quota-accounts-cache": "./src/quotaAccountsCache.ts",
     "./orca-saved-teams": "./src/orcaSavedTeams.ts",
     "./plugin-market-categories": "./src/pluginMarketCategories.ts",
     "./model-route": "./src/modelRoute.ts",

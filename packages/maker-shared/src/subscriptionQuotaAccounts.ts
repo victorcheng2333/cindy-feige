@@ -28,6 +28,7 @@ export type Account = {
   windows: Quota[];
   updated: number | null;
   failed: boolean;
+  cached?: true;
 };
 
 const SHA256_K = [
@@ -556,7 +557,7 @@ export function deduplicateAccounts(entries: readonly DeviceAccountsEntry[], now
     const hasLive = !a.failed && a.windows.some((w) => isCurrentQuota(w, now)) ? 1 : 0;
     const hasAny = !a.failed && a.windows.length > 0 ? 1 : 0;
     const notFailed = a.failed ? 0 : 1;
-    return [hasLive, hasAny, notFailed, a.updated ?? -1, a.windows.length] as const;
+    return [hasLive, hasAny, notFailed, a.cached ? 0 : 1, a.updated ?? -1, a.windows.length] as const;
   };
   const compareRank = (left: readonly number[], right: readonly number[]): number => {
     for (let i = 0; i < left.length; i++) {

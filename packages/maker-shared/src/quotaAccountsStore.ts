@@ -8,6 +8,15 @@ import {
   type DeviceAccountsEntry,
   type QuotaRead,
 } from './subscriptionQuotaAccounts.js';
+import {
+  applyAccountOrder,
+  keepLastReadings,
+  markCached,
+  mergeAccountOrder,
+  parseQuotaAccountsCache,
+  serializeQuotaAccountsCache,
+  type AccountOrder,
+} from './quotaAccountsCache.js';
 
 const MAX_CONCURRENT_DEVICES = 4;
 const QUOTA_VIEWER_DEVICE_PREFIX = 'quota-cat-';
@@ -17,11 +26,17 @@ export interface QuotaAccountsLink {
   invoke(deviceId: string, channel: string, args: unknown[]): Promise<unknown>;
 }
 
+export interface QuotaAccountsPersistence {
+  load(key: string): string | null | Promise<string | null>;
+  save(key: string, value: string): void | Promise<void>;
+}
+
 export interface QuotaAccountsState {
   owner: string | null;
   accounts: Account[];
   onlineComputers: number | null;
   updatedAtMs: number | null;
+  cachedAtMs: number | null;
   reading: boolean;
   refreshingIds: readonly string[];
 }
@@ -31,12 +46,17 @@ const EMPTY: QuotaAccountsState = {
   accounts: [],
   onlineComputers: null,
   updatedAtMs: null,
+  cachedAtMs: null,
   reading: false,
   refreshingIds: [],
 };
 
-export function createQuotaAccountsStore() {
+export function createQuotaAccountsStore(persistence?: QuotaAccountsPersistence) {
   let state = EMPTY;
+  let order: AccountOrder = [];
+  let cacheKey: string | null = null;
+  let cachedSince: number | null = null;
+  let hydration: Promise<void> | null = null;
   let entries = new Map<string, DeviceAccountsEntry>();
   let agyCaches = new Map<string, Account[]>();
   let inFlight: Promise<void> | null = null;
@@ -45,6 +65,55 @@ export function createQuotaAccountsStore() {
   function publish(patch: Partial<QuotaAccountsState>) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
+  }
+
+  function accountsPatch(): Pick<QuotaAccountsState, 'accounts' | 'cachedAtMs'> {
+    const accounts = applyAccountOrder(deduplicateAccounts([...entries.values()]), order);
+    return { accounts, cachedAtMs: accounts.some((account) => account.cached) ? cachedSince : null };
+  }
+
+  function restore(owner: string, serialized: string | null) {
+    if (state.owner !== owner) return;
+    const cached = parseQuotaAccountsCache(serialized);
+    if (!cached) return;
+    order = cached.order;
+    for (const { deviceId, accounts } of cached.devices) {
+      if (entries.has(deviceId)) continue;
+      entries.set(deviceId, { deviceId, online: true, remoteControlEnabled: true, accounts: markCached(accounts) });
+      const agy = accounts.filter((account) =>
+        account.service === 'Antigravity' && !account.failed && account.windows.length > 0);
+      if (agy.length) agyCaches.set(deviceId, agy);
+    }
+    cachedSince = cached.updatedAtMs;
+    publish({ ...accountsPatch(), updatedAtMs: cached.updatedAtMs });
+  }
+
+  function hydrate(owner: string, key: string) {
+    if (!persistence) return;
+    try {
+      const loaded = persistence.load(key);
+      if (loaded === null || typeof loaded === 'string') {
+        restore(owner, loaded);
+        return;
+      }
+      const pending = loaded.then((value) => restore(owner, value)).catch(() => undefined).then(() => {
+        if (hydration === pending) hydration = null;
+      });
+      hydration = pending;
+    } catch {
+      return;
+    }
+  }
+
+  function persist() {
+    const key = cacheKey;
+    if (!persistence || !key || hydration) return;
+    const serialized = serializeQuotaAccountsCache({
+      order: [...order],
+      updatedAtMs: state.updatedAtMs,
+      devices: [...entries.values()],
+    });
+    void (async () => persistence.save(key, serialized))().catch(() => undefined);
   }
 
   function reader(link: QuotaAccountsLink, deviceId: string, owner: string): QuotaRead {
@@ -63,14 +132,20 @@ export function createQuotaAccountsStore() {
   }
 
   async function readAll(link: QuotaAccountsLink, owner: string) {
+    await hydration;
+    if (state.owner !== owner) return;
     const listed = await link.listComputers();
     if (state.owner !== owner) return;
     const targets = listed.deviceIds.filter((id) => !id.startsWith(QUOTA_VIEWER_DEVICE_PREFIX));
-    if (listed.complete) {
+    if (listed.complete && targets.length > 0) {
       const online = new Set(targets);
       for (const id of [...entries.keys()]) if (!online.has(id)) entries.delete(id);
     }
-    publish({ onlineComputers: targets.length, accounts: deduplicateAccounts([...entries.values()]) });
+    if (listed.complete && targets.length === 0) {
+      if (state.cachedAtMs === null) cachedSince = state.updatedAtMs;
+      for (const [id, entry] of entries) entries.set(id, { ...entry, accounts: markCached(entry.accounts) });
+    }
+    publish({ onlineComputers: targets.length, ...accountsPatch() });
     let cursor = 0;
     let answered = false;
     await Promise.all(
@@ -88,17 +163,19 @@ export function createQuotaAccountsStore() {
               deviceId,
               online: true,
               remoteControlEnabled: true,
-              accounts: result.accounts,
+              accounts: keepLastReadings(entries.get(deviceId)?.accounts ?? [], result.accounts),
             });
             answered = true;
-            publish({ accounts: deduplicateAccounts([...entries.values()]) });
+            publish(accountsPatch());
           } catch {
             continue;
           }
         }
       }),
     );
-    if (answered && state.owner === owner) publish({ updatedAtMs: Date.now() });
+    if (!answered || state.owner !== owner) return;
+    publish({ updatedAtMs: Date.now() });
+    persist();
   }
 
   return {
@@ -111,12 +188,24 @@ export function createQuotaAccountsStore() {
       };
     },
 
-    claim(owner: string | null) {
+    claim(owner: string | null, key: string | null = owner) {
       if (state.owner === owner) return;
       entries = new Map();
       agyCaches = new Map();
       inFlight = null;
+      order = [];
+      hydration = null;
+      cacheKey = owner ? key : null;
+      cachedSince = null;
       publish({ ...EMPTY, owner });
+      if (owner && key) hydrate(owner, key);
+    },
+
+    reorder(accountIds: readonly string[]) {
+      if (!state.owner || !state.accounts.length) return;
+      order = mergeAccountOrder(state.accounts, accountIds, order);
+      publish(accountsPatch());
+      persist();
     },
 
     members(): Map<string, Array<{ deviceId: string; account: Account }>> {
@@ -153,8 +242,9 @@ export function createQuotaAccountsStore() {
           if (state.owner !== owner) return;
           const entry = entries.get(deviceId);
           if (!next || !entry) continue;
-          entries.set(deviceId, { ...entry, accounts: next });
-          publish({ accounts: deduplicateAccounts([...entries.values()]), updatedAtMs: Date.now() });
+          entries.set(deviceId, { ...entry, accounts: keepLastReadings(entry.accounts, next) });
+          publish({ ...accountsPatch(), updatedAtMs: Date.now() });
+          persist();
           return;
         }
       } finally {
