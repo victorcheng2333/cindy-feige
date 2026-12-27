@@ -306,6 +306,7 @@ export function shadowAliases(
   const mirrorRoot = started.mirrorRoot?.replace(/\\/g, '/').replace(/\/+$/, '');
   const realPath = /^[A-Za-z]:|^\\\\/.test(workingDir) ? path.win32 : path.posix;
   if (!mirrorRoot) return [...aliases, { from: started.shadowDir, to: workingDir }];
+  const workspaceContainer = started.virtualWorkspace ? `${mirrorRoot}/workspace` : null;
   for (const { dir, ...direction } of workspaces) {
     let shadow = dir;
     let real = workingDir;
@@ -313,7 +314,8 @@ export function shadowAliases(
     for (;;) {
       const nextShadow = parentOf(shadow);
       const nextReal = realPath.dirname(real);
-      if (!nextShadow || nextReal === real || realPath.dirname(nextReal) === nextReal || !nextShadow.startsWith(`${mirrorRoot}/`)) break;
+      if (!nextShadow || nextReal === real || realPath.dirname(nextReal) === nextReal
+        || !nextShadow.startsWith(`${mirrorRoot}/`) || nextShadow === workspaceContainer) break;
       shadow = nextShadow;
       real = nextReal;
       aliases.push({ from: shadow, to: real, ...direction });
@@ -1348,7 +1350,7 @@ async function prepareAndStartRemoteAgentSession(
   }
 
   function openOptions(reconnect: boolean): StartSessionOptions {
-    if (!reconnect || !controller) return toolApproval ? { ...opts, permissionMode: 'default' } : opts;
+    if (!reconnect || !controller) return toolApproval ? { ...opts, permissionMode: 'default' } : { ...opts };
     const state = controller.readState();
     const resumeId = hasHistory && isNativeSessionId(controller.handle.id) ? controller.handle.id : undefined;
     const vendor = { ...vendorOptions };
@@ -1453,6 +1455,7 @@ async function prepareAndStartRemoteAgentSession(
     ]);
     requireOpen();
     if (reservePercent !== undefined) startOptions.subscriptionReservePercent = reservePercent;
+    else delete startOptions.subscriptionReservePercent;
     const collectedPersonal = await timing
       .measure(
         'personal-config',

@@ -51,6 +51,8 @@ import {
   sshAccessErrorCode,
   SSH_TUNNEL_CHANNEL,
   sshTunnelErrorCode,
+  WEB_TUNNEL_CHANNEL,
+  webTunnelErrorCode,
   TASK_MIGRATION_CHANNEL,
   encodeSessionTagCatalog,
   decodeSessionTagCatalog,
@@ -547,6 +549,7 @@ export interface InboundDispatchPorts {
   remoteWorkingDirRejectionToIpcError: typeof remoteWorkingDirRejectionToIpcError;
   sshAccessTarget?: () => SshAccessDispatchTarget | null;
   sshTunnel?: () => SshTunnelDispatchTarget | null;
+  webTunnel?: () => WebTunnelDispatchTarget | null;
   remoteVoiceCall?: () => RemoteVoiceCallDispatchTarget | null;
   remoteTerminal?: () => RemoteTerminalDispatchTarget | null;
 }
@@ -559,6 +562,10 @@ export interface SshTunnelDispatchTarget {
   handle(controller: string, raw: unknown): Promise<unknown>;
   controllerGone(controller: string): void;
   closeAll(): void;
+}
+
+export interface WebTunnelDispatchTarget extends SshTunnelDispatchTarget {
+  sessionEnded(sessionId: string): void;
 }
 
 export interface RemoteVoiceCallDispatchTarget {
@@ -659,6 +666,7 @@ export function createInboundDispatch(ports: InboundDispatchPorts) {
     remoteWorkingDirRejectionToIpcError,
     sshAccessTarget,
     sshTunnel,
+    webTunnel,
     remoteVoiceCall,
     remoteTerminal,
   } = ports;
@@ -1287,7 +1295,6 @@ function projectInvokeResultForTunnel(
         ...(typeof row.activityCompletionToken === 'string' && row.activityCompletionToken.length > 0 && row.activityCompletionToken.length <= 128
           ? { activityCompletionToken: row.activityCompletionToken } : {}),
         ...(typeof row.activityStartedAtMs === 'number' ? { activityStartedAtMs: row.activityStartedAtMs } : {}),
-        ...(typeof row.activityAutoRunStartedAtMs === 'number' ? { activityAutoRunStartedAtMs: row.activityAutoRunStartedAtMs } : {}),
         ...(typeof row.activityLastActivityAtMs === 'number' ? { activityLastActivityAtMs: row.activityLastActivityAtMs } : {}),
         ...(typeof row.activityCurrentActionSummary === 'string' && row.activityCurrentActionSummary.trim()
           ? { activityCurrentActionSummary: row.activityCurrentActionSummary.trim().slice(0, 120) } : {}),
@@ -3190,7 +3197,14 @@ function forwardProviderGroupChange(
   }
 }
 
+function endWebTunnelsForClosedTask(channel: string, payload: unknown): void {
+  if (channel !== 'local-db:sessions:patched') return;
+  const { sessionId, patch } = (payload ?? {}) as Partial<SessionPatch>;
+  if (sessionId && (patch?.status === 'archived' || patch?.status === 'deleted')) webTunnel?.()?.sessionEnded(sessionId);
+}
+
 function forwardPush(channel: string, payload: unknown, ownerStamp?: PushOwnerStamp): boolean | void {
+  endWebTunnelsForClosedTask(channel, payload);
   if ((channel === MAKER_PUSH.INTERACTION_REQUEST || channel === MAKER_PUSH.INTERACTION_DISMISSED)
       && payload && typeof payload === 'object' && 'publisherConfirmation' in payload) {
     const { publisherConfirmation, ...event } = payload as { publisherConfirmation: unknown; sessionId?: string };
@@ -3723,6 +3737,7 @@ function dropAllControllers(
   );
   remoteVoiceCall?.()?.endAll();
   sshTunnel?.()?.closeAll();
+  webTunnel?.()?.closeAll();
   invalidateRemoteTerminalAuthorization();
   remoteTerminal?.()?.closeAll(
     reason === 'shutdown' ? 'host-shutdown' : reason === 'toggle-off' ? 'disabled' : 'closed',
@@ -3822,6 +3837,7 @@ function deactivateControllerState(
     remoteVoiceCall?.()?.controllerGone(deviceId);
     remoteTerminal?.()?.controllerGone(deviceId);
     sshTunnel?.()?.controllerGone(deviceId);
+    webTunnel?.()?.controllerGone(deviceId);
   }
   void remoteCredentialHost?.close(deviceId).catch(() => remoteCredentialHost?.dispose());
   changed = controllerConnectionEpochByDevice.delete(deviceId) || changed;
@@ -4159,6 +4175,7 @@ function purgeRevokedController(
   remoteVoiceCall?.()?.controllerGone(deviceId);
   remoteTerminal?.()?.controllerGone(deviceId);
   sshTunnel?.()?.controllerGone(deviceId);
+  webTunnel?.()?.controllerGone(deviceId);
   invalidateRemoteTerminalAuthorizationForDevice(deviceId);
   const changed = deactivateControllerState(deviceId, undefined, undefined, false, preservePendingOpen);
   controllerRetainedStateVersion.delete(deviceId);
@@ -5764,6 +5781,7 @@ function sendInvokeResultSafe(
     && !transientAdmission
     && channel !== REMOTE_AGENT_CHANNEL
     && channel !== SSH_TUNNEL_CHANNEL
+    && channel !== WEB_TUNNEL_CHANNEL
     && channel !== PROVIDER_SHARE_INSIGHTS_CHANNEL
     && channel !== PROVIDER_SHARE_RECEIVED_CATALOGS_CHANNEL
     && channel !== COMPANION_LIVE_CHANNEL
@@ -7752,6 +7770,21 @@ async function executeRemoteInvoke(src: string, payload: InvokePayload | undefin
     } catch (error) {
       const code = sshTunnelErrorCode(error instanceof Error ? error.message : '') ?? 'SSH_TUNNEL_UNAVAILABLE';
       return { ok: false, error: { code: 'IPC_ERROR', message: `[${code}] ssh tunnel request failed` } };
+    }
+  }
+  if (payload.channel === WEB_TUNNEL_CHANNEL) {
+    if (!isSameAccountController(src) || isMobilePlatform(getControllerPlatform(src))) return channelNotAllowed(payload.channel);
+    const tunnels = webTunnel?.() ?? null;
+    if (!tunnels) return { ok: false, error: { code: 'IPC_ERROR', message: '[WEB_TUNNEL_UNAVAILABLE] web pages cannot be opened from this computer' } };
+    try {
+      const result = await runDeviceLinkInvokeContext(
+        { controllerDeviceId: src, channel: payload.channel },
+        () => tunnels.handle(src, payload.args?.[0]),
+      );
+      return { ok: true, result };
+    } catch (error) {
+      const code = webTunnelErrorCode(error instanceof Error ? error.message : '') ?? 'WEB_TUNNEL_UNAVAILABLE';
+      return { ok: false, error: { code: 'IPC_ERROR', message: `[${code}] web tunnel request failed` } };
     }
   }
   if (payload.channel === PEER_APP_UPDATE_CHANNEL) {

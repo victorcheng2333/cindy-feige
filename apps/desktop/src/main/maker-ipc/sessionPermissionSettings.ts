@@ -21,6 +21,7 @@ export async function commitSessionPermissionModeWith(
     assertPermissionSettingsEditable: (sessionId: string) => Promise<void>;
     broadcastSessionPatched: BroadcastSessionPatched;
     syncBotLinkedLanePermissions: (canonicalSessionId: string) => Promise<void>;
+    onBotPermissionChanged: (botId: string) => void;
     markRemoteSettingPersistedInsideHandler: MarkRemoteSettingPersistedInsideHandler;
     log: Logger;
   },
@@ -31,7 +32,7 @@ export async function commitSessionPermissionModeWith(
 ) {
   const {
     maker, assertPermissionSettingsEditable, broadcastSessionPatched, syncBotLinkedLanePermissions,
-    markRemoteSettingPersistedInsideHandler, log,
+    onBotPermissionChanged, markRemoteSettingPersistedInsideHandler, log,
   } = ports;
   const snapshot = getCurrentDbClientSnapshot();
   const assertOwnerCurrent = () => {
@@ -64,6 +65,7 @@ export async function commitSessionPermissionModeWith(
     const sess = maker.getSession(sessionId);
     if (changed) invalidateSessionPermissionRecoveries(sessionId);
     let runtimeChanged = false;
+    let changedBotId: string | undefined;
     try {
       if (sess && !crossPluginTemp) {
         await sess.setPermissionMode(mode as PermissionMode);
@@ -73,6 +75,7 @@ export async function commitSessionPermissionModeWith(
       assertOwnerCurrent();
       const saved = await snapshot!.client.tx('bots.persistSessionPermission', {sessionId, mode});
       if (!saved.updated) throwIpcError('NOT_FOUND', 'session not found');
+      changedBotId = saved.changedBotId;
       assertOwnerCurrent();
     } catch (error) {
       if (runtimeChanged && sess && snapshot === getCurrentDbClientSnapshot()) {
@@ -84,6 +87,7 @@ export async function commitSessionPermissionModeWith(
     }
     if (changed) forgetCredentialGrants(sessionId);
     broadcastSessionPatched(sessionId, { permissionMode: mode });
+    if (changedBotId) onBotPermissionChanged(changedBotId);
     await syncBotLinkedLanePermissions(sessionId);
     if (remote) {
       const result = {};

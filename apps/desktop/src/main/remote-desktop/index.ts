@@ -568,7 +568,7 @@ function warnIfXWaylandCapture(): void {
 let privacyExcluded: number[] = [];
 let overlayExcluded: number[] = [];
 let awayExcluded: number[] = [];
-let preparingPrivacy = false;
+let preparingPrivacyCount = 0;
 const hasExcludedWindows = () =>
   privacyExcluded.length > 0 || overlayExcluded.length > 0 || awayExcluded.length > 0;
 const switchHostToNativeVideo = () => {
@@ -594,7 +594,8 @@ const switchHostToNativeVideo = () => {
 const applyExcludedWindows = (switchToNative = true) => {
   const excluded = [...privacyExcluded, ...overlayExcluded, ...awayExcluded];
   for (const slot of slots) slot.nativeCapture.setExcludedWindows(excluded);
-  if (switchToNative && !preparingPrivacy && excluded.length > 0) switchHostToNativeVideo();
+  if (switchToNative && preparingPrivacyCount === 0 && excluded.length > 0)
+    switchHostToNativeVideo();
 };
 export function setAwayCaptureExcludedWindows(ids: number[]): void {
   awayExcluded = ids;
@@ -610,7 +611,7 @@ const pauseInputForPrivacy = (): Promise<() => Promise<void>> =>
 const privacyScreen = new PrivacyScreen(
   (ids) => {
     privacyExcluded = ids;
-    applyExcludedWindows(!preparingPrivacy);
+    applyExcludedWindows(preparingPrivacyCount === 0);
   },
   () => {
     return remoteDesktop
@@ -1736,7 +1737,7 @@ function liveScreenDeps(): Pick<DesktopControllerDeps, 'liveScreens'> {
   return {
     liveScreens: {
       list: () => liveScreenSource().list(),
-      open: async (plugin, id, ended, identity) => {
+      open: async (plugin, id, ended, identity, options) => {
         const provider = liveScreenSource();
         const source = {
           open: (p: string, key: string) => provider.open(p, key, identity, { reconnect: true }),
@@ -1744,7 +1745,9 @@ function liveScreenDeps(): Pick<DesktopControllerDeps, 'liveScreens'> {
           control: (p: string, key: string, options: Parameters<typeof provider.control>[2]) => provider.control(p, key, options, identity),
           close: (p: string, key: string) => provider.close(p, key, identity),
         };
-        const listed = (await provider.list()).find(
+        const listed = (
+          await provider.list(options?.resume ? undefined : { bypassBackoffFor: plugin })
+        ).find(
           (item) => item.plugin === plugin && item.id === id && (identity === undefined || item.pluginIdentity === identity),
         );
         if (!listed) throw new Error('DESKTOP_SCREEN_NOT_FOUND');
@@ -1893,8 +1896,10 @@ const standbyRemoteDesktopRouter = createStandbyRemoteDesktopRouter({
       throw new Error('DESKTOP_HANDOFF_ENDED');
     }
   },
-  preflightScreen: async (target) => {
-    const listed = (await liveScreenSource().list()).find(
+  preflightScreen: async (target, options) => {
+    const listed = (
+      await liveScreenSource().list(options?.resume ? undefined : { bypassBackoffFor: target.plugin })
+    ).find(
       (item) =>
         item.plugin === target.plugin &&
         item.id === target.id &&
@@ -2389,7 +2394,7 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       enabled &&
       (process.platform === 'darwin' || (process.platform === 'linux' && isX11Desktop())) &&
       Array.from(slots).some((slot) => Boolean(slot.videoLease && slot.nativeDisplay));
-    if (prepareNative) preparingPrivacy = true;
+    if (prepareNative) preparingPrivacyCount++;
     let restoreOverlay = !enabled;
     try {
       if (enabled) {
@@ -2416,8 +2421,8 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       throw error;
     } finally {
       if (prepareNative) {
-        preparingPrivacy = false;
-        if (hasExcludedWindows()) switchHostToNativeVideo();
+        preparingPrivacyCount--;
+        if (preparingPrivacyCount === 0 && hasExcludedWindows()) switchHostToNativeVideo();
       }
       if (restoreOverlay && current()) {
         privacyRequested = false;
@@ -2922,7 +2927,7 @@ export function registerRemoteDesktopIpc(
       if (isRetiringCaptureSender(event)) return null;
       throwIpcError('PERMISSION_DENIED', 'Invalid desktop capture lease');
     }
-    if (slot.videoPaused || preparingPrivacy) return null;
+    if (slot.videoPaused || preparingPrivacyCount > 0) return null;
     const generation = slot.offerGeneration;
     const current = () =>
       generation === slot.offerGeneration &&

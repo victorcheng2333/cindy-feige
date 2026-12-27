@@ -142,6 +142,26 @@ describe('run_steps named targets', () => {
     }
   });
 
+  it('keeps an unverified action unknown when a later named step cannot find its target', async () => {
+    const callTool = vi.fn(async (name: string) => name === 'get_window_state'
+      ? { snapshot_id: 'empty', tree_markdown: 'No targets', elements: [] }
+      : { effect: 'unverifiable' });
+    const h = await harness(callTool, 'named-partial-delivery');
+    try {
+      const result = await h.runSteps({ pid: 10, window_id: 1, steps: [
+        { press_key: { key: 'Tab' } },
+        { click: { name: 'Missing', timeout_ms: 0 } },
+      ] });
+      expect(result).toMatchObject({
+        ok: false, errorCode: 'TARGET_NOT_FOUND', outcome: { status: 'unknown', next_step: 'fresh_state' },
+        data: { outcome_unknown: true, unverified_steps: [0], stopped_at_step: 1 },
+      });
+      expect(callTool.mock.calls.map(([name]) => name)).toEqual(['press_key', 'get_window_state', 'get_window_state']);
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   it('waits for a target that appears after the previous step', async () => {
     let reads = 0;
     const callTool = driver(() => (reads++ === 0 ? elements.slice(0, 1) : elements));

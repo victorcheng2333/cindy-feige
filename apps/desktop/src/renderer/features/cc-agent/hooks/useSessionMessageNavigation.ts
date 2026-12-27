@@ -97,6 +97,14 @@ export function useSessionMessageNavigation(
           current,
         );
         if (!current()) return false;
+        if (!result && clientId.startsWith('cloud-history:') && locateCloudMessage) {
+          const found = await locateCloudMessage(clientId);
+          if (!current()) return false;
+          if (found) {
+            changeReadingLocation(null);
+            return true;
+          }
+        }
         if (!result) {
           toast.error(t('ccAgent.search.jumpFailed'));
           return false;
@@ -111,7 +119,7 @@ export function useSessionMessageNavigation(
         return false;
       }
     },
-    [sessionId, searchBoundary, changeReadingLocation, t],
+    [sessionId, searchBoundary, changeReadingLocation, locateCloudMessage, t],
   );
   const resumeTimeline = useCallback(async () => {
     const reading = readingRef.current;

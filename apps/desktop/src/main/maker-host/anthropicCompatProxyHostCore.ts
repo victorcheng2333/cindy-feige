@@ -40,7 +40,7 @@ import {
 
 import { CLAUDE_PROVIDER_AUTH_PLACEHOLDER_KEY, anthropicCatalogModelIds, isAnthropicWireModel } from './claude-gateway-config.js';
 import { getActiveCatalog } from './active-catalog.js';
-import { providerModelRecord, modelWithInterface, type Provider } from '@cindy/model-providers';
+import { providerModelRecord, modelWithInterface, type Provider, type ProviderModelRecord } from '@cindy/model-providers';
 import { invocationModelRecord, requiresNativeProviderAuth } from './pi-provider-transport.js';
 import { createClaudeProviderBridge } from './claude-provider-bridge.js';
 import { withCopilotModelForwardHeaders } from './copilot-account-url.js';
@@ -154,6 +154,24 @@ export interface AnthropicCompatProxyHostPorts {
   authorizeInbound?: import('@cindy/anthropic-compat-proxy').ProxyOptions['authorizeInbound'];
 }
 
+function omitProviderModelReasoning(row: ProviderModelRecord): ProviderModelRecord {
+  if (row.reasoning && row.execution.pi.compat?.requiresReasoningContentOnAssistantMessages === true) {
+    return {
+      ...row,
+      efforts: [],
+      defaultEffort: null,
+      execution: {
+        pi: {
+          ...row.execution.pi,
+          thinkingLevelMap: { ...row.execution.pi.thinkingLevelMap, off: null },
+          compat: { ...row.execution.pi.compat, thinkingFormat: 'openai', supportsReasoningEffort: false },
+        },
+      },
+    };
+  }
+  return { ...row, reasoning: false, efforts: [], defaultEffort: null };
+}
+
 export function createAnthropicCompatProxyHost(ports: AnthropicCompatProxyHostPorts) {
 const imagePreprocessor = createInlineImagePreprocessor();
 const { createAttachmentRecovery, createRequestSizeController, outboundFetch, isOpenAiSubscriptionProviderId, createPiWebSocketRequestPreparer, resolvePiWebSocketUpstream, piWebSocketTransforms, isClaudeSubscriptionProviderId, isXaiSubscriptionProviderId, getPiNativeSubscriptionHandler, getResponsesBridgeHandler, subscriptionRequestAllowsFast, withSubscriptionFastRequestPolicy, resolveDesktopOutboundProxy, claudeUpstreamEndpoint, readSilentEncryptedRetrySettings } = ports;
@@ -183,7 +201,10 @@ function attachClaudeProviderBridge(route: RoutingDecision, providerId: string, 
     const base = route.upstreamOverride ?? routing.upstream;
     const protocol = routing.wireProtocol === 'openai-responses' ? 'openai-responses' : 'openai-chat';
     const requestPath = routing.requestPath ?? (protocol === 'openai-chat' ? '/chat/completions' : '/responses');
-    const row = nativeRow ?? providerModelRecord(model.id, base, protocol);
+    const rawRow = nativeRow ?? providerModelRecord(model.id, base, protocol);
+    const row = !nativeRow && rawRow && model.reasoningOverride === 'omit'
+      ? omitProviderModelReasoning(rawRow)
+      : rawRow;
     const thinkingFormat = row?.execution.pi.compat?.thinkingFormat;
     const handler = createClaudeProviderBridge({
       url: `${base.replace(/\/+$/, '')}/${requestPath.replace(/^\/+/, '')}`,
@@ -195,7 +216,8 @@ function attachClaudeProviderBridge(route: RoutingDecision, providerId: string, 
       ...(row && (protocol === 'openai-chat' || model.api) ? { model: row, nativeUpstream: base } : {}),
       capabilities: {
         ...(model.supportsImageInput ? { imageInput: 'image_url' as const } : {}),
-        reasoningField: thinkingFormat === 'qwen' ? 'enable_thinking'
+        reasoningField: model.reasoningOverride === 'omit' ? 'none'
+          : thinkingFormat === 'qwen' ? 'enable_thinking'
           : thinkingFormat === 'zai' ? 'thinking.type' : 'reasoning_effort',
       },
       fetchImpl: outboundFetch,

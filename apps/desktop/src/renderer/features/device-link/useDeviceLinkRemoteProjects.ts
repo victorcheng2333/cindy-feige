@@ -1689,6 +1689,7 @@ export function useDeviceLinkRemoteProjects(
           remoteProjectsStore.markDeviceDisconnected(deviceId);
           remoteProjectAliases.suspend(deviceId);
         } else if (peerReadable(deviceId)) {
+          invalidateModelCatalogTransportProbe(deviceId);
           if (!revokedDevicesStore.has(deviceId)) recoverDevice(deviceId, 'data-path');
           else if (!linkOnline) void reseed();
         }
@@ -1752,6 +1753,7 @@ export function useDeviceLinkRemoteProjects(
         for (const deviceId of eligible.keys()) recoverDevice(deviceId, 'online');
         return;
       }
+      invalidateModelCatalogTransportProbe();
       if (!p.dataPathChangedDeviceId) {
         for (const deviceId of unverifiedCatalogs.keys()) {
           if (!directDataDevices.has(deviceId)) unverifiedCatalogs.set(deviceId, performance.now());

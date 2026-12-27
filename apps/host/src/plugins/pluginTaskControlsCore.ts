@@ -1,5 +1,5 @@
 import { isPluginModelSelection } from '@cindy/device-link';
-import { connectedProvidersForAgent } from '@cindy/model-providers';
+import { connectedProvidersForAgent, isModelVisible } from '@cindy/model-providers';
 import { eq } from 'drizzle-orm';
 import {
   isGhostCardModelRouteAvailable,
@@ -24,6 +24,7 @@ import {
 import { createPluginTaskService, PluginTaskError } from '../../../desktop/src/main/maker-ipc/pluginTaskService.js';
 import { createPluginTaskStore } from '../../../desktop/src/main/maker-ipc/pluginTaskStore.js';
 import type { PluginTaskRequest, PluginTaskRoute, PluginTaskView } from '../../../desktop/src/shared/pluginTasks.js';
+import { readHostModelVisibility } from '../ipc-bindings/model-visibility.js';
 import type { HostPluginTaskExecutionPorts } from './pluginTaskCreationCore.js';
 
 type SessionControl = ReturnType<typeof createSessionControlService>;
@@ -157,9 +158,11 @@ export async function listHostPluginTaskModels(sources: ModelRouteSources, check
   const agents = sources.localAgents();
   const models: HostPluginTaskModelOption[] = [];
   for (const provider of views) {
+    if (provider.modelDiscoveryFailure) continue;
     for (const agent of LOCAL_AGENTS) {
       if (!connectedProvidersForAgent([provider], agent).length) continue;
       for (const model of provider.models[agent] ?? []) {
+        if (!isModelVisible(readHostModelVisibility(agent, provider.id, model.id), model.defaultEnabled)) continue;
         const route = {
           agentKind: agent === 'claude-code' ? 'cc' as const : agent,
           providerId: provider.id,

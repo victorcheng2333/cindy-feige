@@ -1,6 +1,8 @@
 import { parsePluginSessionFilter, type PluginSessionFilter } from '@cindy/maker-shared/mcp-apps';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { waitForSelfHostedRelayRoute } from '@/device-link/selfHostedRelayRouting';
+import { getHomeDeviceDirectoryScopeKey } from './homeDeviceDirectoryScope';
 import type { HomeListSortBy, HomeStatusFilter } from './homeListPriority';
 import type { HomeProjectOrder } from './homeProjectOrder';
 import {
@@ -85,9 +87,14 @@ export interface HomeViewPreferencePatch {
   taskInfoFields?: HomeTaskInfoField[];
   selectedDevice?: { deviceId: string; name: string } | null;
   selectedDeviceOwner?: string;
+  selectedDeviceDirectory?: string;
 }
 
 export async function readHomeViewPreferences(owner: string, deviceOwnerKey = ''): Promise<HomeViewPreferences> {
+  if (deviceOwnerKey) {
+    await waitForSelfHostedRelayRoute();
+    await writeChain;
+  }
   const raw = await AsyncStorage.getItem(STORAGE_KEY);
   if (!raw) return emptyPreferences();
   try {
@@ -130,6 +137,7 @@ export function clearHomeDeviceSelection(
   ownerKey: string,
   deviceId: string,
   isCurrent: () => boolean,
+  directoryKey?: string,
 ): Promise<void> {
   if (!ownerKey || !deviceId) return Promise.resolve();
   const clear = async () => {
@@ -138,7 +146,9 @@ export function clearHomeDeviceSelection(
     if (!raw || !isCurrent()) return;
     const record = parseStoredRecord(raw);
     const selectedOwner = readDeviceSelectionOwner(record, deviceId);
-    if (readString(record.deviceId) !== deviceId || (selectedOwner && selectedOwner !== ownerKey)) return;
+    if (readString(record.deviceId) !== deviceId
+      || (selectedOwner && selectedOwner.accountKey !== ownerKey)
+      || (selectedOwner?.directory && directoryKey && selectedOwner.directory !== directoryKey)) return;
     delete record.deviceId;
     delete record.deviceName;
     delete record.deviceSelectionOwner;
@@ -229,7 +239,10 @@ async function writeHomeViewPreferences(patch: HomeViewPreferencePatch, filterMo
       record.deviceId = device.deviceId;
       record.deviceName = device.name;
       const owner = readString(patch.selectedDeviceOwner);
-      if (owner) record.deviceSelectionOwner = { accountKey: owner, deviceId: device.deviceId };
+      const directory = readString(patch.selectedDeviceDirectory);
+      if (owner) record.deviceSelectionOwner = {
+        accountKey: owner, deviceId: device.deviceId, ...(directory ? { directory } : {}),
+      };
     } else {
       delete record.deviceId;
       delete record.deviceName;
@@ -323,9 +336,11 @@ function readTaskInfo(record: Record<string, unknown>): HomeTaskInfoField[] {
   return fields.includes('project') ? fields : [...fields, 'project'];
 }
 
-function readDeviceSelectionOwner(record: Record<string, unknown>, deviceId: string | null): string | null {
+function readDeviceSelectionOwner(record: Record<string, unknown>, deviceId: string | null): { accountKey: string; directory: string | null } | null {
   const owner = readRecord(record.deviceSelectionOwner);
-  return owner && owner.deviceId === deviceId ? readString(owner.accountKey) : null;
+  if (!owner || owner.deviceId !== deviceId) return null;
+  const accountKey = readString(owner.accountKey);
+  return accountKey ? { accountKey, directory: readString(owner.directory) } : null;
 }
 
 function normalizeStoredPreferences(value: unknown, owner: string, deviceOwnerKey: string): HomeViewPreferences {
@@ -335,6 +350,10 @@ function normalizeStoredPreferences(value: unknown, owner: string, deviceOwnerKe
   const deviceId = readString(record.deviceId);
   const deviceName = readString(record.deviceName);
   const selectedOwner = readDeviceSelectionOwner(record, deviceId);
+  const matchesDeviceOwner = !selectedOwner || (
+    selectedOwner.accountKey === deviceOwnerKey
+    && (!selectedOwner.directory || selectedOwner.directory === getHomeDeviceDirectoryScopeKey(deviceOwnerKey))
+  );
   return {
     groupByProject: typeof record.groupByProject === 'boolean'
       ? record.groupByProject
@@ -347,7 +366,7 @@ function normalizeStoredPreferences(value: unknown, owner: string, deviceOwnerKe
     groupAutomation: record.groupAutomation !== false,
     groupIm: record.groupIm !== false,
     groupChrome: record.groupChrome !== false,
-    selectedDevice: deviceId && (!selectedOwner || selectedOwner === deviceOwnerKey)
+    selectedDevice: deviceId && matchesDeviceOwner
       ? { deviceId, name: deviceName || deviceId }
       : null,
     sortBy: record.sortBy === 'priority' || record.sortBy === 'created' ? record.sortBy : 'recency',

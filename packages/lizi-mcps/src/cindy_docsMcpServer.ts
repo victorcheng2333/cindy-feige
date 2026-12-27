@@ -166,7 +166,7 @@ function createCindyDocsRegistry(
     registerMakePptxTool(registry, sessionCtx, deps.writeDocsOutput);
     registerMakeXlsxTool(registry, sessionCtx, deps.writeDocsOutput);
   }
-  registerReadSheetTool(registry, sessionCtx);
+  registerReadSheetTool(registry, sessionCtx, deps.logger);
   if (deps.renderHtmlToPdf && deps.writeDocsOutput) {
     registerRenderPdfTool(
       registry,

@@ -6,7 +6,8 @@ import { breatheTrack, RUNNING_BREATH_CYCLE_MS, RUNNING_BREATH_TRACKS } from '@/
 import { MobileVendorIcon } from '@/components/MobileVendorIcon';
 import { useLoopingAnimation } from '@/hooks/useLoopingAnimation';
 import { getCachedReduceMotionEnabled } from '@/hooks/useReduceMotion';
-import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
+import { useTheme, type ThemeColors } from '@/theme';
+import { useReadingThemedStyles, type ReadingLayout } from '@/theme/useReadingStyles';
 import { spacing, radius, typeScale, lineHeight, fontWeight, iconSize, iconStroke, motionDuration, motionEasing } from '@/theme/tokens';
 import { sessionAgentRunsOnOtherComputer } from './sessionAgentSwitch';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,7 @@ import {
 import type { PluginSessionSource } from '@cindy/maker-shared/mcp-apps';
 import type { RemoteResourceHostTarget } from '@/device-link/remoteResources';
 import { useRemoteResourceList } from './useRemoteResourceList';
+import { homeSessionRowMetrics, type HomeSessionRowMetrics } from './homeSessionRowMetrics';
 import { getMobileAuthOwner } from '@/auth/authOwnerGeneration';
 
 type PluginRoster = ReadonlyMap<string, { name: string; icon?: string }>;
@@ -70,8 +72,6 @@ function PluginSessionMark({ item, color }: { item: RemoteSessionListItem; color
         resizeMode="contain" source={{ uri: icon }} style={{ width: iconSize.lg, height: iconSize.lg }} />
     : <Puzzle accessibilityLabel={name} color={color} size={iconSize.lg} strokeWidth={iconStroke.thin} />;
 }
-export const HOME_SESSION_ROW_HEIGHT = 70;
-export const HOME_SESSION_SINGLE_LINE_ROW_HEIGHT = 52;
 export const HOME_PROJECT_ROW_MIN_HEIGHT = 48;
 export const HOME_GROUP_CHEVRON_SIZE = iconSize.md;
 export const HOME_GROUP_ICON_SIZE = iconSize.lg;
@@ -95,7 +95,7 @@ export function SessionStatusMark({
   running: boolean;
   showDraftIndicator: boolean;
 }) {
-  const styles = useThemedStyles(makeStyles);
+  const styles = useReadingThemedStyles(makeStyles);
   const { colors } = useTheme();
   const archived = item.session.status === 'archived';
   const showArchivedIcon = archived && !suppressArchivedIcon;
@@ -173,7 +173,7 @@ const projectRingExitEasing = Easing.bezier(...motionEasing.in);
 
 function ProjectIconRunningRing({ children, running }: { children: ReactNode; running: boolean }) {
   const { colors } = useTheme();
-  const styles = useThemedStyles(makeStyles);
+  const styles = useReadingThemedStyles(makeStyles);
   const presence = useRef(new Animated.Value(running ? 1 : 0)).current;
   const [ringMounted, setRingMounted] = useState(running);
   const animate = useLoopingAnimation(running || ringMounted);
@@ -260,22 +260,30 @@ function isClaudeCodeAgentKind(agentKind: string): boolean {
   return agentKind === 'cc' || agentKind === 'claude-code';
 }
 
-export const homeListStyles = (colors: ThemeColors, listSurface: string = colors.surface) => StyleSheet.create({
+export const homeListStyles = (colors: ThemeColors, reading: ReadingLayout, listSurface: string = colors.surface) =>
+  makeHomeListStyles(colors, reading, homeSessionRowMetrics(reading), listSurface);
+
+const makeHomeListStyles = (
+  colors: ThemeColors,
+  reading: ReadingLayout,
+  row: HomeSessionRowMetrics,
+  listSurface: string,
+) => StyleSheet.create({
   sessionListRow: {
     alignItems: 'stretch',
     backgroundColor: listSurface,
     flexDirection: 'row',
     gap: spacing.md,
-    height: HOME_SESSION_ROW_HEIGHT,
+    height: row.height,
     paddingLeft: spacing.md,
   },
   sessionListRowSingleLine: {
-    height: HOME_SESSION_SINGLE_LINE_ROW_HEIGHT,
+    height: row.singleLineHeight,
   },
   sessionIconCell: {
     alignItems: 'center',
     justifyContent: 'flex-start',
-    paddingTop: 15,
+    paddingTop: row.iconTop,
     width: 24,
   },
   sessionIconCellSingleLine: {
@@ -308,9 +316,9 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     flex: 1,
     justifyContent: 'center',
     minWidth: 0,
-    paddingBottom: 6,
+    paddingBottom: row.verticalPadding,
     paddingRight: spacing.lg,
-    paddingTop: 6,
+    paddingTop: row.verticalPadding,
   },
   sessionListContentNoDivider: {
     borderBottomWidth: 0,
@@ -319,7 +327,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.sm,
-    minHeight: lineHeight.listTitle,
+    minHeight: reading.scale(lineHeight.listTitle),
   },
   sessionStatusMark: {
     alignItems: 'center',
@@ -360,7 +368,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     alignItems: 'center',
     flexDirection: 'row',
     gap: spacing.sm,
-    minHeight: lineHeight.caption,
+    minHeight: reading.scale(lineHeight.caption),
   },
   sessionPreview: {
     color: colors.textSecondary,
@@ -375,7 +383,7 @@ export const homeListStyles = (colors: ThemeColors, listSurface: string = colors
     flexDirection: 'row',
     gap: spacing.sm,
     justifyContent: 'flex-end',
-    minHeight: lineHeight.caption,
+    minHeight: reading.scale(lineHeight.caption),
   },
   sessionInlineIcons: {
     alignItems: 'center',

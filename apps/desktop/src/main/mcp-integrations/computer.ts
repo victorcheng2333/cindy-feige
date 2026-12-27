@@ -2634,7 +2634,7 @@ function createCuaMcpSession(sessionId: string): CuaMcpSessionEntry {
         const packedOnly = tools.has('apps') && tools.has('computer')
           && !Array.from(tools.keys()).some((name) => getComputerTool(name));
         if (!packedOnly) return;
-        if (probeFailed && (process.platform === 'win32' || process.platform === 'darwin')) {
+        if (probeFailed) {
           throw new ComputerContractError('Installed driver advertises only packed MCP tools after its help probe failed. Request the window list again to re-probe the driver; if the tools are still missing, check for an update or reinstall a compatible driver.');
         }
         if (legacyRequested || probeFailed) return;

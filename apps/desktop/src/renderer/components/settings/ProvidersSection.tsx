@@ -24,7 +24,8 @@ import { CodexResetCredits } from '../status/CodexResetCredits';
 import { providerUsageReaderSource } from '../new-chat/useProviderWeeklyQuota';
 
 import { Activity, createContext, useContext, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useSettingsSearchParams } from './settingsSearchContext';
 import { useTranslation } from 'react-i18next';
 import { isHostWeb, useProvidersPageSource, type ProvidersPageSourceApi } from './providersPageSource';
 import {
@@ -1654,7 +1655,7 @@ function XaiHeader({
     <DetailHeader
       children={children}
       detail={
-        !connected && (!loggingIn || deviceLogin) ? (
+        can('setup') && !connected && (!loggingIn || deviceLogin) ? (
           deviceLogin ? (
             <OAuthDeviceCodeCard deviceCode={deviceCode} />
           ) : (
@@ -1837,7 +1838,8 @@ export function GenericOAuthHeader({
     }
   }, [onChanged, pageApi, provider.id, t]);
   const detail =
-    loggingIn && (deviceFlow || xaiDeviceLogin) ? (
+    !can('setup') ? undefined
+    : loggingIn && (deviceFlow || xaiDeviceLogin) ? (
       <OAuthDeviceCodeCard deviceCode={deviceCode} />
     ) : loggingIn && browserUrl ? (
       <OAuthBrowserLink url={browserUrl} />
@@ -3133,7 +3135,7 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     [byId, listProviders, persistVisibleProviderOrder, t],
   );
 
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams, replaceSearchParams] = useSettingsSearchParams();
   useEffect(() => {
     const target = searchParams.get(PROVIDER_SHARE_MANAGE_PARAM);
     if (!target) return;
@@ -3142,8 +3144,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     setShareManageRemoteEngine(null);
     const next = new URLSearchParams(searchParams);
     next.delete(PROVIDER_SHARE_MANAGE_PARAM);
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+    replaceSearchParams(next);
+  }, [searchParams, replaceSearchParams]);
   useEffect(() => {
     if (!searchParams.has('route')) return;
     const routeId = searchParams.get('route')?.trim() ?? '';
@@ -3154,16 +3156,16 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
       next.delete('section');
       next.set('tab', 'model-groups');
     }
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, routing]);
+    replaceSearchParams(next);
+  }, [searchParams, replaceSearchParams, routing]);
   useEffect(() => {
     const deviceId = searchParams.get('buddyDevice');
     if (!routing || !deviceId) return;
     setRoutingBuddyFocus({ deviceId });
     const next = new URLSearchParams(searchParams);
     next.delete('buddyDevice');
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, routing]);
+    replaceSearchParams(next);
+  }, [searchParams, replaceSearchParams, routing]);
   const selectionKey = `${selectedId ?? ''}\n${selectedShareId ?? ''}\n${selectedRemoteKey ?? ''}\n${selectedEngineKey ?? ''}`;
   const smartRouting = can('smartRouting');
   const [openOnRouting, setOpenOnRouting] = useState(() => smartRouting && !routing && Boolean(onRoutingChange)
@@ -3274,8 +3276,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     }
     const next = new URLSearchParams(searchParams);
     next.delete(PROVIDER_SHARE_RECEIVED_PARAM);
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, receivedSharesLoaded, receivedShares, selectShare, selectionKey]);
+    replaceSearchParams(next);
+  }, [searchParams, replaceSearchParams, receivedSharesLoaded, receivedShares, selectShare, selectionKey]);
   const pluginEnginesSettled = pageHooks.usePluginEnginesSettled(can('pluginEngines')) || !can('pluginEngines');
   const pluginEngineWaitRef = useRef<string | null>(null);
   useEffect(() => {
@@ -3298,8 +3300,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     }
     const next = new URLSearchParams(searchParams);
     next.delete(PLUGIN_ENGINE_SETTINGS_PARAM);
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams, pluginEngines, pluginEnginesSettled, selectEngine, selectionKey]);
+    replaceSearchParams(next);
+  }, [searchParams, replaceSearchParams, pluginEngines, pluginEnginesSettled, selectEngine, selectionKey]);
   useEffect(() => {
     if (loading) return;
     const connect = searchParams.get('connect');
@@ -3342,8 +3344,8 @@ export function ProvidersSection({ routing = false, onRoutingChange }: {
     next.delete('model');
     next.delete('agent');
     next.delete('import');
-    setSearchParams(next, { replace: true });
-  }, [loading, searchParams, setSearchParams, byId, listProviders, selectProvider]);
+    replaceSearchParams(next);
+  }, [loading, searchParams, replaceSearchParams, byId, listProviders, selectProvider]);
 
   const showCindySignin = !byId.has('xd');
   const cindySigninActive =

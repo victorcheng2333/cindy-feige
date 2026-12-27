@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { composerDraftKeyForRightSidebarSession } from '@/features/cc-agent/newMakerDraftRightSidebar';
 import { useSelectionMenuPlacement, type SelectionMenuPlacement } from '@/hooks/useChatLayoutPreference';
+import { PluginUiSelectionActions } from '@/cindy-brain/PluginUiContributions';
 import type { ChatQuote } from '@/lib/chatQuotes';
 import { appendQuoteToDraft } from '@/lib/composerDraftStore';
 import {
@@ -17,8 +18,11 @@ import {
   trimQuoteNewlines,
 } from './selectionQuoteText';
 
+const SELECTION_MAX_CHARS = 128000;
+
 interface SelectionAnchor {
   text: string;
+  selection: string | null;
   x: number;
   edge: DOMRect;
   bounds: RectBounds;
@@ -87,7 +91,7 @@ function getRectBounds(rects: readonly DOMRect[]): RectBounds | null {
   };
 }
 
-function getFloatingAnchor(selection: Selection, range: Range): Omit<SelectionAnchor, 'text'> | null {
+function getFloatingAnchor(selection: Selection, range: Range): Omit<SelectionAnchor, 'text' | 'selection'> | null {
   const rects = Array.from(range.getClientRects()).filter(
     (rect) => rect.width > 0 && rect.height > 0,
   );
@@ -125,6 +129,15 @@ function getMenuTop({ edge, bounds }: SelectionAnchor, placement: SelectionMenuP
   return clamp((lowerEdge && below <= maxTop) || above < BUTTON_MIN_TOP_PX ? below : above, BUTTON_MIN_TOP_PX, maxTop);
 }
 
+function isAssistantBodySelection(range: Range, container: HTMLElement): boolean {
+  const start = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+  const end = range.endContainer instanceof Element ? range.endContainer : range.endContainer.parentElement;
+  const startBody = start?.closest(bodySelector);
+  const endBody = end?.closest(bodySelector);
+  return !!startBody && startBody === endBody &&
+    startBody.getAttribute('data-selection-quote-role') === 'assistant' &&
+    container.contains(startBody);
+}
 function dropEmptyTail(range: Range, container: HTMLElement): Range {
   if (range.endOffset > 0 || !container.contains(range.startContainer) || container.contains(range.endContainer)) return range;
   const inside = range.cloneRange();
@@ -179,6 +192,11 @@ export function SelectionQuoteButton({
     setAnchor(null);
   }, [draftKey, getQuoteMetadata, onAddToChat, sourcePath]);
 
+  const dismissSelection = useCallback(() => {
+    window.getSelection()?.removeAllRanges();
+    setAnchor(null);
+  }, []);
+
   useEffect(() => {
     const readSelectionInStream = (): SelectionAnchor | null => {
       const sel = window.getSelection();
@@ -197,8 +215,10 @@ export function SelectionQuoteButton({
       const text = trimQuoteNewlines(raw);
       const floatingAnchor = getFloatingAnchor(sel, range);
       if (!floatingAnchor) return null;
+      const selection = isAssistantBodySelection(range, container)
+        ? text.slice(0, SELECTION_MAX_CHARS) : null;
 
-      return { text, ...floatingAnchor };
+      return { text, selection, ...floatingAnchor };
     };
 
     let selectionFrame = 0;
@@ -212,7 +232,14 @@ export function SelectionQuoteButton({
     };
     const onSelectionChange = () => {
       const sel = window.getSelection();
-      if ((!sel || sel.isCollapsed) && anchorRef.current) setAnchor(null);
+      if (!sel || sel.isCollapsed) {
+        cancelAnimationFrame(selectionFrame);
+        if (anchorRef.current) setAnchor(null);
+        return;
+      }
+      if (!anchorRef.current) return;
+      cancelAnimationFrame(selectionFrame);
+      setAnchor(readSelectionInStream());
     };
     const onScrollOrResize = () => {
       if (anchorRef.current) setAnchor(null);
@@ -282,6 +309,9 @@ export function SelectionQuoteButton({
         }}>
         {t(openingSideChat ? 'chat.sideChat.opening' : 'chat.sideChat.title')}
       </Button>}
+      {anchor.selection !== null && (
+        <PluginUiSelectionActions sessionId={sessionId} selection={anchor.selection} onDone={dismissSelection} />
+      )}
     </div>,
     document.body,
   );

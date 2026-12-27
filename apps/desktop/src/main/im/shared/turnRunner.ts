@@ -212,6 +212,8 @@ import {
   isChannelFallbackCandidateError,
   isChannelOverloadError,
   isChannelOverloadRetryable,
+  isPoisonedAcpRuntimeCatalogError,
+  poisonedAcpCloseWarning,
   isPreDispatchAccountSwitchError,
   isPreDispatchFallbackCandidateError,
   requiresAcpTransientRuntimeRebuild,
@@ -2672,7 +2674,10 @@ export function createTurnRunner(
         }
         if (item.claim && !acceptedAt) item.checkNew?.();
         item.queuedFor = undefined;
-        const localizedStartupError = subscriptionAccountErrorNotice(startupErrorData, readLocalSignInEngineForSession(state));
+        const startupEngine = state.providerId === undefined && state.makerSession.agentKind === 'acp'
+          ? await readLocalSignInEngineAsync(state)
+          : readLocalSignInEngineForSession(state);
+        const localizedStartupError = subscriptionAccountErrorNotice(startupErrorData, startupEngine);
         const rejectedBeforeDispatch = outcome.reason === 'provider-rejected-before-dispatch';
         const category = rejectedBeforeDispatch
           ? remoteAgentFailureLogReason(startupErrorData)
@@ -2870,7 +2875,10 @@ export function createTurnRunner(
           }
         }
       }
-      const rejection = formatPreDispatchRejection(err, normalized, readLocalSignInEngineForSession(state));
+      const rejectionEngine = state.providerId === undefined && state.makerSession.agentKind === 'acp'
+        ? await readLocalSignInEngineAsync(state)
+        : readLocalSignInEngineForSession(state);
+      const rejection = formatPreDispatchRejection(err, normalized, rejectionEngine);
       await handleSendPreDispatchFailure(state, userId, {
         turn: item.turn,
         source: normalized.source,
@@ -4383,7 +4391,7 @@ export function createTurnRunner(
         return void finalizeTranspond(state, null, event);
       case 'error':
         if (isTerminalAgentErrorEvent(event)) {
-          return void finalizeTranspond(state, actionRequiredNotice(event.data, readLocalSignInEngineForSession(state)) ?? terminalErrorText(event.data));
+          return void finalizeTranspond(state, event);
         }
         {
           const notice = turnRetryNotice(event.data, { channel });
@@ -4397,13 +4405,13 @@ export function createTurnRunner(
     }
   }
 
-  async function finalizeTranspond(state: SessionState, errMsg: string | null, completion?: AgentEvent): Promise<void> {
+  async function finalizeTranspond(state: SessionState, failure: string | AgentEvent | null, completion?: AgentEvent): Promise<void> {
     const deliveryGeneration = captureImAccountGeneration();
     const t = state.scheduledTranspond;
     if (!t) return;
     const mirrorLocal = state.mirrorLocalTurn;
     state.scheduledTranspond = null;
-    const silenced = !errMsg && state.botLane !== 'channel' &&
+    const silenced = !failure && state.botLane !== 'channel' &&
       isSilencedTurnEvent(state.makerSession.id, completion ?? { turnOrigin: t.origin });
     state.pendingTranspondFinals += 1;
     clearSilentStopSettleWait(t);
@@ -4420,7 +4428,7 @@ export function createTurnRunner(
     if (Array.isArray(completionPlan)) applyPlanTerminalSnapshot(t.activity, completionPlan);
     try {
       if (mirrorLocal) {
-        if (errMsg || aborted) return;
+        if (failure || aborted) return;
         const body = composeOutboundBody(t.buffer, true).trim();
         if (!body) return;
         const peerId = state.userId;
@@ -4439,6 +4447,17 @@ export function createTurnRunner(
           log.warn(`mirrored local reply send failed (non-fatal): ${code}`);
         }
         return;
+      }
+      let errMsg: string | null = null;
+      if (failure && typeof failure !== 'string') {
+        const engine = state.providerId === undefined && state.makerSession.agentKind === 'acp'
+          ? await readLocalSignInEngineAsync(state)
+          : readLocalSignInEngineForSession(state);
+        errMsg = actionRequiredNotice(failure.data, engine)
+          ?? (engine ? subscriptionAccountErrorNotice(failure.data, engine) : null)
+          ?? terminalErrorText(failure.data);
+      } else {
+        errMsg = failure;
       }
       if (silenced && !t.streamingHandlePromise) return;
       if (t.planHistoryReady) await t.planHistoryReady;
@@ -4727,6 +4746,33 @@ export function createTurnRunner(
     }
   }
 
+  async function readLocalSignInEngineAsync(state: SessionState, session = state.makerSession) {
+    if (session.agentDeviceId || session.remoteHostId) return undefined;
+    if (state.providerId === undefined && session.agentKind === 'acp') {
+      const rowId = session.id;
+      const persisted = await repo.peekSessionById(rowId).catch(() => null);
+      const dbRow = persisted
+        ? null
+        : await getDbClient()
+            .drizzle.select({ providerId: sessionsTable.providerId })
+            .from(sessionsTable)
+            .where(eq(sessionsTable.id, rowId))
+            .limit(1)
+            .then((rows) => rows[0] ?? null)
+            .catch(() => null);
+      const providerId = persisted?.providerId ?? dbRow?.providerId ?? null;
+      if (sessionStates.get(rowId) === state && state.providerId === undefined) {
+        state.providerId = providerId;
+      }
+      return readLocalSignInEngine({
+        providerId,
+        remoteHostId: session.remoteHostId,
+        agentDeviceId: session.agentDeviceId,
+      });
+    }
+    return readLocalSignInEngineForSession(state, session);
+  }
+
   async function formatPersonalImFailureMessage(
     errData: unknown,
     sessionId: string,
@@ -4797,8 +4843,14 @@ export function createTurnRunner(
     if (index >= 0) {
       state.queue.splice(index, 1);
     }
+    const engine = state.providerId === undefined && state.makerSession.agentKind === 'acp'
+      ? await readLocalSignInEngineAsync(state)
+      : readLocalSignInEngineForSession(state);
     if (failure.recordFailure && !claimed) {
-      await recordDispatchError(state.makerSession.id, failure.source, failure.category ?? failure.reason, failure.rawError, failure.turn.recordTopicError);
+      await recordDispatchError(
+        state.makerSession.id, failure.source, failure.category ?? failure.reason,
+        failure.rawError, failure.turn.recordTopicError, engine,
+      );
     }
     if (!claimed) await completeTurnCallbackAfterAck(failure.turn);
     if (failure.turn.queueMode === 'internal') {
@@ -4813,8 +4865,7 @@ export function createTurnRunner(
         const friendlyError =
           !movedNotice && !policyUnsupported && failure.rawError !== undefined
             ? await formatPersonalImFailureMessage(
-              failure.rawError, state.makerSession.id, undefined,
-              readLocalSignInEngineForSession(state),
+              failure.rawError, state.makerSession.id, undefined, engine,
             ).catch(() => null)
             : null;
         const message = movedNotice
@@ -4924,7 +4975,7 @@ export function createTurnRunner(
     log.error(`${channel} ${stage} failed before dispatch`, {
       kind: 'session-dispatch', source, sessionId: hashLogSessionId(row.id), reason, error: normalized.error,
     });
-    if (!args.protectedContent && !unavailable) await recordDispatchError(row.id, source, reason, err, args.recordTopicError);
+    if (!args.protectedContent && !unavailable) await recordDispatchError(row.id, source, reason, err, args.recordTopicError, engine);
     if (!isCurrent()) return { kind: 'rejected', reason: 'aborted' };
     if (args.queueMode === 'internal') {
       try {
@@ -4941,14 +4992,21 @@ export function createTurnRunner(
     });
   }
 
-  async function recordDispatchError(sessionId: string, source: string, reason: string, error: unknown, recordTopicError?: RecordTopicError): Promise<void> {
+  async function recordDispatchError(
+    sessionId: string,
+    source: string,
+    reason: string,
+    error: unknown,
+    recordTopicError?: RecordTopicError,
+    engine?: ReturnType<typeof readLocalSignInEngine>,
+  ): Promise<void> {
     try {
       const remoteCode = extractRemoteAgentErrorCode(error);
       const policyNotice = reason.startsWith('TURN_PERMISSION_POLICY_UNSUPPORTED:agent:')
         ? adapter.ui.error?.agentUnsupported : undefined;
       const message = policyNotice ?? terminalErrorNotice(readAcpStartupActionRequired(error) ?? (remoteCode ? `[${remoteCode}]` : error), {
         surface: 'personal', supportsModelCommand: richIm !== null,
-      }) ?? dispatchFailureNotice(reason);
+      }, engine) ?? dispatchFailureNotice(reason);
       if (recordTopicError) return recordTopicError(message, { source, reason });
       await runtime.persistDispatchError(sessionId, { source, reason, message });
     } catch {
@@ -6007,9 +6065,8 @@ export function createTurnRunner(
     if (!turn) return;
     userId = turn.userId;
     const failedSession = state.makerSession;
-    const engine = readLocalSignInEngineForSession(state, failedSession);
-    const actionRequired = actionRequiredNotice(errData, engine);
-    const reconnect = actionRequired === null && !failedSession.remoteHostId && !failedSession.agentDeviceId
+    const isActionRequired = actionRequiredNotice(errData) !== null;
+    const reconnect = !isActionRequired && !failedSession.remoteHostId && !failedSession.agentDeviceId
       ? openAiSubscriptionReconnectNotice(errData, getSessionProvider(failedSession.id)) : null;
     if (reconnect && deps.acquirePendingAgentSwitch) {
       state.waitingForAuthRetry = true;
@@ -6020,7 +6077,7 @@ export function createTurnRunner(
       errData && typeof errData === 'object' && 'message' in errData
         ? String((errData as { message: unknown }).message)
         : String(errData);
-    if (actionRequired === null) log.error(`turn error: ${rawMsg}`);
+    if (!isActionRequired) log.error(`turn error: ${rawMsg}`);
     if (turn) clearOverloadRetryTimer(turn);
     if (turn) clearSilentStopSettleWait(turn);
     if (turn) clearPendingInteractionNotices(turn);
@@ -6038,6 +6095,10 @@ export function createTurnRunner(
       } catch {
       }
     }
+    const engine = state.providerId === undefined && failedSession.agentKind === 'acp'
+      ? await readLocalSignInEngineAsync(state, failedSession)
+      : readLocalSignInEngineForSession(state, failedSession);
+    const actionRequired = isActionRequired ? actionRequiredNotice(errData, engine) : null;
     const msg = actionRequired ?? reconnect ?? subscriptionAccountErrorNotice(errData, engine) ?? terminalErrorText(
       errData,
       isQuotaExhaustionFailure(errData) || isRemoteAgentFailure(errData) ? {
@@ -6097,6 +6158,18 @@ export function createTurnRunner(
       }
     }
     if (turn) settleTurnTerminal(turn);
+    if (
+      deps.acquirePendingAgentSwitch &&
+      !failedSession.remoteHostId &&
+      !failedSession.agentDeviceId &&
+      isPoisonedAcpRuntimeCatalogError(errData, undefined, state.providerId)
+    ) {
+      const maker = getMaker();
+      if (typeof maker.closeSessionIfCurrent === 'function') {
+        await maker.closeSessionIfCurrent(failedSession, 'runtime-refresh', { afterCurrentTurn: true })
+          .catch((error: unknown) => log.warn(poisonedAcpCloseWarning('closeSessionIfCurrent', error)));
+      }
+    }
     if (finishDeferredDetachIfIdle(state)) return;
     if (forgetIfClosedAndIdle(state, 'maker session closed after terminal turn error')) return;
     maybeDispatchNextQueued(state, userId);
