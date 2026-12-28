@@ -165,8 +165,11 @@ export function refreshAntigravityProxyRouting(): void {
   resetAgyAccountCaches();
   refreshAgyAccountConnections();
 }
+
+const AGY_PLATFORMS: ReadonlySet<NodeJS.Platform> = new Set(['darwin', 'linux']);
+
 function binaryPath(): string | undefined {
-  if (process.platform !== 'darwin') return undefined;
+  if (!AGY_PLATFORMS.has(process.platform)) return undefined;
   const configured = process.env.CINDY_AGY_BIN?.trim();
   const candidates = configured ? [configured] : [
     path.join(homedir(), '.local/bin/agy'),
@@ -501,7 +504,7 @@ export function antigravityCliManifestUrl(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string | null {
-  if (platform !== 'darwin') return null;
+  if (!AGY_PLATFORMS.has(platform)) return null;
   const goArch = arch === 'arm64' ? 'arm64' : arch === 'x64' ? 'amd64' : null;
   if (!goArch) return null;
   return `${AGY_CLI_UPDATER_ORIGIN}/manifests/${platform}_${goArch}.json`;
@@ -1423,13 +1426,8 @@ export function buildAntigravityAgent(
         }
       };
 
-      const warmEligible = !opts.deviceHosted
-        && !opts.resumeSessionId
-        && !(opts.extraDirs && opts.extraDirs.length > 0);
-      if (!warmEligible) {
-        const reason = opts.deviceHosted ? 'hosted' : opts.resumeSessionId ? 'resume' : 'extra-dirs';
-        return prepareCold(reason);
-      }
+      if (opts.resumeSessionId) return prepareCold('resume');
+      if (!opts.deviceHosted && opts.extraDirs && opts.extraDirs.length > 0) return prepareCold('extra-dirs');
 
       let claimed: Awaited<ReturnType<typeof pool.claim>>;
       try {
@@ -1444,7 +1442,7 @@ export function buildAntigravityAgent(
       if (!claimed.hit) return prepareCold(claimed.reason);
 
       const release = retainAntigravityTaskState(sessionId);
-      const bridgePromise = takeMcpBridge();
+      const bridgePromise = opts.deviceHosted ? undefined : takeMcpBridge();
       try {
         if (owner !== getActiveAppSession().generation) {
           throw new Error('The Agy task owner changed during startup.');

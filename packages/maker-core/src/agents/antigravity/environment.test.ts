@@ -23,6 +23,16 @@ describe('Antigravity child environment', () => {
     expect(parent.HTTPS_PROXY).toBe('http://proxy.example:8080');
   });
 
+  it('passes the desktop session to Agy on Linux only, so sign-in can reach the keyring and the browser', () => {
+    const session = { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus', XDG_RUNTIME_DIR: '/run/user/1000', DISPLAY: ':0' };
+    const parent = { ...session, CINDY_API_TOKEN: 'host-token' };
+    const linux = antigravityEnv(parent, { platform: 'linux' });
+    expect(linux).toMatchObject(session);
+    expect(linux.CINDY_API_TOKEN).toBeUndefined();
+    const mac = antigravityEnv(parent, { platform: 'darwin' });
+    for (const key of Object.keys(session)) expect(mac[key]).toBeUndefined();
+  });
+
   it('deduplicates NO_PROXY and no_proxy entries across repeated invocations', () => {
     const first = antigravityEnv({
       CINDY_AGY_PROXY: 'http://127.0.0.1:7897',

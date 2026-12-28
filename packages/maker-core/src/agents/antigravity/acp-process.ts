@@ -333,12 +333,15 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const SYSTEMD_USER_MANAGER = /^(?:\/\S*\/)?systemd --user(?:\s|$)/;
+
 export function findOrphanedAgyProcesses(
   rows: readonly AgyProcessRow[],
   options: { binary: string; ownersRoot: string },
 ): AgyProcessRow[] {
   const stateDir = new RegExp(`--gemini_dir=${escapeRegExp(options.ownersRoot.replace(/[\\/]+$/, ''))}/[A-Za-z0-9_-]+/antigravity/`);
-  return rows.filter(row => row.ppid === 1
+  const reapers = new Set([1, ...rows.filter(row => SYSTEMD_USER_MANAGER.test(row.command)).map(row => row.pid)]);
+  return rows.filter(row => reapers.has(row.ppid)
     && row.pid > 1
     && (row.command === options.binary || row.command.startsWith(`${options.binary} `))
     && stateDir.test(row.command));

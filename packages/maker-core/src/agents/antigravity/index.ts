@@ -338,6 +338,8 @@ export class AntigravityAgent extends BaseAgent {
     let bridge: AgyPreparedBridge | undefined;
     let remoteWorkspace: Awaited<ReturnType<typeof prepareAntigravityRemoteWorkspaceDir>> | undefined;
     let warmup: McpWarmup | undefined;
+    const startMcpWarmup = (servers: AcpMcpServer[]) =>
+      warmMcpServers(servers, { log: text => this.agyDeps.logger.info(`antigravity: ${text}`) });
     let endpoint: AgyAcpProcessHandle | undefined;
     let releaseStoppedResources: Promise<void> | undefined;
     let sessionCommitted = false;
@@ -368,7 +370,7 @@ export class AntigravityAgent extends BaseAgent {
       const cwd = await realpath(opts.workingDir);
       const hostedMcp = hosted ? buildAntigravityHostedMcpServers(hosted) : undefined;
       if (hostedMcp) {
-        warmup = warmMcpServers(hostedMcp.servers, { log: text => this.agyDeps.logger.info(`antigravity: ${text}`) });
+        warmup = startMcpWarmup(hostedMcp.servers);
       }
       const manager = this.agyDeps.makerMemory;
       const memoryEnabled = hosted
@@ -548,7 +550,6 @@ export class AntigravityAgent extends BaseAgent {
 
         const canAdoptPrewarmed = allowPrewarmed
           && !!currentBridge.prewarmed
-          && !hosted
           && !resumeSessionId
           && !(readOnlySandboxDirs && readOnlySandboxDirs.length > 0);
 
@@ -566,6 +567,9 @@ export class AntigravityAgent extends BaseAgent {
           launchEndpoint = currentBridge.prewarmed.endpoint;
           preinitialized = currentBridge.prewarmed.preinitialized;
           logCursor = currentBridge.prewarmed.logCursor;
+          if (hostedMcp) {
+            remoteWorkspace = await prepareAntigravityRemoteWorkspaceDir(stateDir, hostedMcp.serverNames);
+          }
         } else {
           const agyEnv = { ...this.agyDeps.getEnv(), ...(currentBridge.env ?? {}) };
           const nativeHomeDir = agyEnv.HOME ?? agyEnv.USERPROFILE;
@@ -716,6 +720,7 @@ export class AntigravityAgent extends BaseAgent {
         } else {
           activeBridge.dispose();
         }
+        if (hostedMcp) warmup = startMcpWarmup(hostedMcp.servers);
         activeBridge = await activeBridge.fallbackColdPrepare!();
         bridge = activeBridge;
         fallbackCold = true;
@@ -766,6 +771,7 @@ export class AntigravityAgent extends BaseAgent {
       activeBridge.onSessionStarted?.();
       const configureMs = Math.round(performance.now() - configureBegin);
       this.agyDeps.logger.info('antigravity: session startup timing', {
+        hosted: !!hosted,
         warmHit,
         warmReason,
         fallbackCold,
@@ -860,6 +866,8 @@ export class AntigravityAgent extends BaseAgent {
         await warmup?.close();
         await remoteWorkspace?.cleanup();
         if (!sessionCommitted && bridge?.prewarmed) {
+          await bridge.prewarmed.preinitialized.close().catch(() => {});
+          await bridge.prewarmed.endpoint.transport.close().catch(() => {});
           await bridge.discardPrewarmed?.().catch(() => {});
         }
         bridge?.dispose();

@@ -1067,6 +1067,17 @@ describe('orphaned Agy process sweep', () => {
     expect(findOrphanedAgyProcesses(parseAgyPsRows(ps), { binary: BIN, ownersRoot: ROOT }).map(row => row.pid)).toEqual([501, 610]);
   });
 
+  it('counts the Linux systemd user manager, but not a living Cindy, as a lost parent', () => {
+    const linux = [
+      '    1     0     1 /sbin/init',
+      ' 2187     1  2187 /usr/lib/systemd/systemd --user',
+      ' 4242  2187  4242 /opt/cindy/Cindy',
+      ` 5001  2187  5001 ${BIN} acp --gemini_dir=${task}`,
+      ` 5002  4242  5002 ${BIN} acp --gemini_dir=${task}`,
+    ].join('\n');
+    expect(findOrphanedAgyProcesses(parseAgyPsRows(linux), { binary: BIN, ownersRoot: ROOT }).map(row => row.pid)).toEqual([5001]);
+  });
+
   it('stops a whole orphaned group, then force-kills what survived', async () => {
     const signals: Array<[number, string | 0]> = [];
     const alive = new Set([501, 610]);

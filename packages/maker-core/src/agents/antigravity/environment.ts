@@ -12,6 +12,22 @@ const gcpAdcKeys = [
   'CLOUDSDK_CONFIG',
 ] as const;
 
+const linuxDesktopSessionKeys = [
+  'DBUS_SESSION_BUS_ADDRESS',
+  'XDG_RUNTIME_DIR',
+  'XDG_CURRENT_DESKTOP',
+  'XDG_SESSION_TYPE',
+  'XDG_CONFIG_HOME',
+  'XDG_CONFIG_DIRS',
+  'XDG_DATA_HOME',
+  'XDG_DATA_DIRS',
+  'DESKTOP_SESSION',
+  'DISPLAY',
+  'WAYLAND_DISPLAY',
+  'XAUTHORITY',
+  'BROWSER',
+] as const;
+
 function mergeNoProxy(...values: (string | undefined)[]): string {
   const seen = new Set<string>();
   const entries: string[] = [];
@@ -31,11 +47,16 @@ function mergeNoProxy(...values: (string | undefined)[]): string {
 
 export function antigravityEnv(
   inherited: NodeJS.ProcessEnv = process.env,
-  options: { pathPrepends?: readonly string[] } = {},
+  options: { pathPrepends?: readonly string[]; platform?: NodeJS.Platform } = {},
 ): NodeJS.ProcessEnv {
   const env = Object.fromEntries(Object.entries(inherited).filter(([key]) =>
     /^(HOME|USER|LOGNAME|PATH|SHELL|TMPDIR|LANG|LC_\w+|SSL_CERT_FILE|SSL_CERT_DIR)$/.test(key),
   ));
+  if ((options.platform ?? process.platform) === 'linux') {
+    for (const key of linuxDesktopSessionKeys) {
+      if (inherited[key]) env[key] = inherited[key];
+    }
+  }
   if (inherited.AGY_ADC_AUTH?.trim().toLowerCase() === 'true') {
     for (const key of gcpAdcKeys) {
       if (inherited[key]) env[key] = inherited[key];

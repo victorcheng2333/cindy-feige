@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -11,7 +11,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createConsoleLogger } from '../../interfaces/logger.js';
 import type { AgentEvent } from '../../types/events.js';
 import type { AgentSessionHandle, DeviceHostedSession, StartSessionOptions } from '../base-agent.js';
-import { AntigravityAgent } from './index.js';
+import { initializeAcpConnection } from '../agy-acp/session.js';
+import { agyClientInfo, markAgyLogs, startAgyAcpProcess } from './acp-process.js';
+import { AntigravityAgent, type AgyPreparedBridge } from './index.js';
 import {
   buildAntigravityHostedMcpServers,
   buildAntigravityRemoteHookMatcher,
@@ -123,8 +125,7 @@ class FakeRemoteAgyProcess extends EventEmitter {
         break;
       case 'session/prompt':
         if (this.hooksLoaded) {
-          const index = spawnMock.mock.results.findIndex(result => result.value === this);
-          const cwd = (spawnMock.mock.calls[index]?.[2] as { cwd: string }).cwd;
+          const cwd = this.incoming.find(entry => entry.method === 'session/new')?.params?.cwd as string;
           writeFileSync(path.join(cwd, '.agents', 'cindy-hooks-loaded'), '');
         }
         if (this.onPrompt) {
@@ -285,7 +286,7 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
   async function createHarness(cliVersion: string | null = '1.5.20') {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'cindy-agy-remote-e2e-'));
     const stateDir = path.join(dir, 'state');
-    const prepareAcp = vi.fn(async () => ({ stateDir, servers: [{ type: 'http' as const, name: 'local_only', url: 'http://127.0.0.1:1/mcp', headers: [] }], dispose: vi.fn() }));
+    const prepareAcp = vi.fn(async (): Promise<AgyPreparedBridge> => ({ stateDir, servers: [{ type: 'http' as const, name: 'local_only', url: 'http://127.0.0.1:1/mcp', headers: [] }], dispose: vi.fn() }));
     const agent = new AntigravityAgent({
       binaryPath: '/test/agy',
       logger: createConsoleLogger('agy-remote-test'),
@@ -526,6 +527,95 @@ describe('AntigravityAgent device-hosted remote workspace', () => {
       expect(proc.stdin.writableEnded).toBe(true);
     } finally {
       await handle?.close().catch(() => {});
+      await h.cleanup();
+    }
+  });
+
+  async function warmSlot(slotDir: string) {
+    await mkdir(slotDir, { recursive: true });
+    const proc = new FakeRemoteAgyProcess();
+    const endpoint = startAgyAcpProcess('/test/agy', slotDir, slotDir, {}, { processPerSession: false });
+    const preinitialized = await initializeAcpConnection({ transport: endpoint.transport, clientInfo: agyClientInfo('1.0.0') });
+    return { proc, prewarmed: { endpoint, preinitialized, logCursor: await markAgyLogs(slotDir) } };
+  }
+
+  async function runTurn(handle: AgentSessionHandle) {
+    await handle.send({ type: 'user', content: 'Go' });
+    for await (const event of handle.events()) {
+      if (event.type === 'done' || event.type === 'error') return event;
+    }
+    return undefined;
+  }
+
+  it('opens a hosted task in a warm process with the tool restrictions of its own launch folder', async () => {
+    const h = await createHarness();
+    const t = await tunnel();
+    let handle: AgentSessionHandle | undefined;
+    try {
+      const slotDir = path.join(h.dir, 'slot');
+      const { proc, prewarmed } = await warmSlot(slotDir);
+      h.prepareAcp.mockResolvedValueOnce({
+        stateDir: slotDir, servers: [], dispose: vi.fn(), prewarmed, warmOutcome: { hit: true, reason: 'ready' },
+      });
+      handle = await h.agent.startSession({
+        workingDir: h.dir,
+        model: 'gemini-4-neon',
+        permissionMode: 'default',
+        extraDirs: ['/virtual/ro'],
+        deviceHosted: sampleHosted({ tunnelUrl: t.url }),
+      } as StartSessionOptions);
+
+      expect(spawnMock).toHaveBeenCalledTimes(1);
+      const opened = proc.incoming.find(m => m.method === 'session/new')?.params as { cwd: string; mcpServers: Array<{ name: string }> };
+      expect(path.dirname(opened.cwd)).toBe(slotDir);
+      expect(JSON.parse(await readFile(path.join(opened.cwd, '.agents', 'hooks.json'), 'utf8')))
+        .toEqual(buildAntigravityRemoteHooks(['cindy_exec', 'cindy_memory', 'cindy'], process.platform));
+      expect(opened.mcpServers.map(server => server.name)).toEqual(['cindy_exec', 'cindy_memory', 'cindy']);
+      expect(await runTurn(handle)).toMatchObject({ type: 'done' });
+
+      await handle.close();
+      handle = undefined;
+      await vi.waitFor(() => expect(existsSync(opened.cwd)).toBe(false));
+    } finally {
+      await handle?.close().catch(() => {});
+      await t.close();
+      await h.cleanup();
+    }
+  });
+
+  it('reconnects the tunnel MCPs when a warm process dies while a hosted task opens', async () => {
+    const h = await createHarness();
+    const t = await tunnel();
+    let handle: AgentSessionHandle | undefined;
+    try {
+      const slotDir = path.join(h.dir, 'slot');
+      const { proc: broken, prewarmed } = await warmSlot(slotDir);
+      broken.stdin.on('data', (chunk: Buffer) => {
+        if (chunk.toString('utf8').includes('"session/new"')) broken.emit('close', 1, null);
+      });
+      h.prepareAcp.mockResolvedValueOnce({
+        stateDir: slotDir, servers: [], dispose: vi.fn(), prewarmed, warmOutcome: { hit: true, reason: 'ready' },
+        fallbackColdPrepare: async () => ({ stateDir: h.stateDir, servers: [], dispose: vi.fn() }),
+      });
+      const cold = new FakeRemoteAgyProcess();
+      handle = await h.agent.startSession({
+        workingDir: h.dir,
+        model: 'gemini-4-neon',
+        permissionMode: 'default',
+        deviceHosted: sampleHosted({ tunnelUrl: t.url }),
+      } as StartSessionOptions);
+
+      const opened = cold.incoming.find(m => m.method === 'session/new')?.params as { mcpServers: Array<{ url: string }> };
+      const relayed = await fetch(opened.mcpServers[0]!.url, {
+        method: 'POST',
+        headers: { authorization: 'Bearer secret-tunnel-token', 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: {} }),
+      });
+      expect(relayed.status).toBe(200);
+      expect(await runTurn(handle)).toMatchObject({ type: 'done' });
+    } finally {
+      await handle?.close().catch(() => {});
+      await t.close();
       await h.cleanup();
     }
   });

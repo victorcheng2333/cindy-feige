@@ -123,6 +123,11 @@ it('cancels a superseded sign-in and publishes the newer sign-in result', async 
   expect(fixture.accountCommand.mock.calls[0]?.[0].signal.aborted).toBe(true);
 });
 
+it.each([['darwin', true], ['linux', true], ['win32', false]] as const)('registers Agy on %s: %s', (platform, registered) => {
+  vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
+  expect(!!agy.buildAntigravityAgent({} as AgentDeps['logger'])).toBe(registered);
+});
+
 it('checks the Agy CLI updater manifest and keeps the last known version on check failure', async () => {
   expect(agy.antigravityCliManifestUrl('darwin', 'arm64')).toBe(
     'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json',
@@ -130,7 +135,10 @@ it('checks the Agy CLI updater manifest and keeps the last known version on chec
   expect(agy.antigravityCliManifestUrl('darwin', 'x64')).toBe(
     'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_amd64.json',
   );
-  expect(agy.antigravityCliManifestUrl('linux', 'arm64')).toBeNull();
+  expect(agy.antigravityCliManifestUrl('linux', 'x64')).toBe(
+    'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json',
+  );
+  expect(agy.antigravityCliManifestUrl('win32', 'x64')).toBeNull();
 
   fixture.exec.mockResolvedValue({ stdout: '1.5.13\n', stderr: '' });
   const localOnly = await agy.readAntigravityCliState({ checkLatest: false });
