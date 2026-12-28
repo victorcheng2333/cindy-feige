@@ -2732,7 +2732,7 @@ async function chatConfig(){
   const extra=[...(bridge?.learningImage?['learning-image-v1']:[]),...(bridge?.learningImages?['learning-images-v1']:[]),...(bridge?.learningAnswer?['learning-answer-v1']:[])];
   const value=answer&&typeof answer==='object'&&Array.isArray(answer.features)&&extra.length?{...answer,features:[...answer.features,...extra]}:answer;
   chatConfigCache={target:bridge,at:Date.now(),value};
-  if(typeof value?.locale==='string')localizeMenus(value.locale);
+  if(typeof value?.locale==='string')rememberLocale(value.locale);
   return value;
 }
 // Resolves with ok:true once Cindy took the cancel (or the request was not running), ok:false when it
@@ -2849,39 +2849,24 @@ chrome.tabs.onUpdated?.addListener((tabId,change)=>{
     }
   }
 });
-// Right-click entries, grouped by Chrome under "Cindy": ask in the side panel (the selection comes
-// along as a quote) or translate, in the browser's language.
-// They speak Cindy's language, like the side panel; before Cindy has said which, Chrome's.
-const menuTitles=zh=>({'cindy-ask-selection':zh?'问 Cindy：“%s”':'Ask Cindy about “%s”','cindy-ask-page':zh?'问问这个网页':'Ask Cindy about this page',
-  'cindy-selection':zh?'翻译选中文字':'Translate the selection','cindy-page':zh?'翻译此网页':'Translate this page'});
+// Exactly one right-click entry: a second one for the same click makes Chrome fold both into a submenu.
 let menuLocale=null;
-function localizeMenus(locale){
-  if(!chrome.contextMenus||typeof locale!=='string'||locale===menuLocale)return;
+function rememberLocale(locale){
+  if(locale===menuLocale)return;
   menuLocale=locale;chrome.storage.local.set({cindyMenuLocale:locale}).catch(()=>{});
-  for(const [id,title] of Object.entries(menuTitles(locale.startsWith('zh'))))chrome.contextMenus.update(id,{title}).catch?.(()=>{});
 }
 if(chrome.contextMenus) {
-  chrome.runtime.onInstalled.addListener(async()=>{
-    const saved=(await chrome.storage.local.get('cindyMenuLocale').catch(()=>({}))).cindyMenuLocale;
-    const titles=menuTitles((typeof saved==='string'?saved:chrome.i18n?.getUILanguage?.()||'').toLowerCase().startsWith('zh'));
+  chrome.runtime.onInstalled.addListener(()=>{
     chrome.contextMenus.removeAll(()=>{
-      if(chrome.sidePanel){
-        chrome.contextMenus.create({id:'cindy-ask-selection',title:titles['cindy-ask-selection'],contexts:['selection']});
-        chrome.contextMenus.create({id:'cindy-ask-page',title:titles['cindy-ask-page'],contexts:['page']});
-      }
-      chrome.contextMenus.create({id:'cindy-selection',title:titles['cindy-selection'],contexts:['selection']});
-      chrome.contextMenus.create({id:'cindy-page',title:titles['cindy-page'],contexts:['page']});
+      chrome.contextMenus.create({id:'cindy-ask',title:'Ask Cindy',contexts:['selection','page']});
     });
   });
   chrome.contextMenus.onClicked.addListener((info,tab)=>{
-    if(tab?.id==null)return;
-    if(info.menuItemId==='cindy-ask-selection'||info.menuItemId==='cindy-ask-page'){
-      // Open first, while the click still counts as the user gesture Chrome requires.
-      openPanel(tab.id).catch(()=>{});
-      if(info.menuItemId==='cindy-ask-selection'&&typeof info.selectionText==='string'&&info.selectionText.trim())chatService.quote(tab,info.selectionText).catch(()=>{});
-      return;
-    }
-    openOnTab(tab.id,info.menuItemId==='cindy-selection'?'selection':'translate-page');
+    if(info.menuItemId!=='cindy-ask'||tab?.id==null)return;
+    if(!chrome.sidePanel){openOnTab(tab.id);return;}
+    // Open first, while the click still counts as the user gesture Chrome requires.
+    openPanel(tab.id).catch(()=>{});
+    if(typeof info.selectionText==='string'&&info.selectionText.trim())chatService.quote(tab,info.selectionText).catch(()=>{});
   });
 }
 // Native Chrome panel, opened per tab: it belongs to the tab it was opened on, so other tabs and new
