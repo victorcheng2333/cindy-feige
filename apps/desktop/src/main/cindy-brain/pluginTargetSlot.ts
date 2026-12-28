@@ -82,7 +82,7 @@ export interface PluginTargetAdapter {
   readMedia?(taskId: string, source: string, offset: number | undefined, guard: () => void, file?: true): Promise<unknown>;
   deliverySettled?(taskId: string, clientId: string, guard: () => void): Promise<boolean>;
   prepareInvocation?(pluginId: string, id: string, parentId?: string, operation?: string, sessionId?: string): string;
-  acceptInvocation?(pluginId: string, id: string): void;
+  acceptInvocation?(pluginId: string, id: string, operationId?: string): void;
   scheduleAutoTitle?(pluginId: string, taskId: string, text: string, placeholderText: string): void;
 }
 const fail = (code: string): never => {
@@ -350,7 +350,7 @@ export class PluginTargetSlot {
         );
         authorized();
         if (receipt.invocationId) {
-          try { adapter.acceptInvocation?.(pluginId, receipt.invocationId); } catch { }
+          try { adapter.acceptInvocation?.(pluginId, receipt.invocationId, receipt.id.slice('plugin-target:'.length)); } catch { }
         }
         await store.accept(receipt.id, actualDelivery, worktreeStatus.worktreeBaseStaleReason);
         authorized();

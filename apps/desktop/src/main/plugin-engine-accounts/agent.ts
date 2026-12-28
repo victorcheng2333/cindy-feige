@@ -7,13 +7,15 @@ import {
   type AgentEvent,
   type AgentSessionHandle,
   type BaseAgent,
+  type ManualCompactReading,
   type NativeSubscriptionAccount,
   type StartSessionOptions,
 } from '@cindy/maker-core';
 
 import { PLUGIN_ENGINE_ACCOUNT_MODEL_UNAVAILABLE, PluginEngineAccountModelUnavailableError } from './accountSelectionFailure.js';
 import { activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
-import { readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
+import { resolveDesktopHostedReservePercent } from '../device-link/providerShareReserveRuntime.js';
+import { readModelGroupReserveForDispatch, readModelGroupRoutedAccount } from '../model-groups/sessionBindings.js';
 import { builtinAccountEngine } from './builtinEngines.js';
 import { parseAccountEngineProviderId } from './ids.js';
 import { readPluginEngineBinding, writePluginEngineBindings } from './store.js';
@@ -22,6 +24,7 @@ import {
   concretePluginQuotaModel,
   pluginEngineHasAccountPool,
   pluginEnginePublishesModel,
+  readBoundPluginEngineBelowReserve,
   type PluginEngineAccountLease,
 } from './runtime.js';
 
@@ -104,11 +107,11 @@ function wrapHandle(
           }
         };
       if (property === 'compactSession' && target.compactSession)
-        return (instructions?: string, beforeDispatch?: () => Promise<void>) =>
+        return (instructions?: string, beforeDispatch?: () => Promise<void>, reading?: ManualCompactReading) =>
           target.compactSession!(instructions, async () => {
             await beforeDispatch?.();
             if (!closing) lease.prepareQuotaDispatch();
-          });
+          }, reading);
       if (property === 'setModel' && target.setModel)
         return async (...args: Parameters<NonNullable<AgentSessionHandle['setModel']>>) => {
           const result = await target.setModel!(...args);
@@ -165,7 +168,32 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
             ? await readModelGroupRoutedAccount(options.sessionId, ref.providerId) : undefined;
           if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending())
             throw new AgentStartupStoppedError(new Error('Subscription account owner changed'));
-          if (!pooled && !routedAccountId) return target.startSession(options);
+          const reservePercent = options.deviceHosted
+            ? resolveDesktopHostedReservePercent({
+                providerId: ref.providerId,
+                controllerReserve: options.subscriptionReservePercent,
+                guest: Boolean(options.deviceHosted.guest),
+              })
+            : options.sessionId && options.model
+              ? await readModelGroupReserveForDispatch(options.sessionId, ref.providerId, options.model)
+              : undefined;
+          if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending())
+            throw new AgentStartupStoppedError(new Error('Subscription account owner changed'));
+          if (!pooled && !routedAccountId) {
+            if (reservePercent && reservePercent > 0) {
+              const below = await readBoundPluginEngineBelowReserve(
+                ref.providerId, options.sessionId ?? '', options.model, reservePercent, options.resumeSessionId,
+              ).catch(() => undefined);
+              if (owner !== activeOwnerScopeKey() || isAppSessionBoundaryPending())
+                throw new AgentStartupStoppedError(new Error('Subscription account owner changed'));
+              if (below === true) {
+                throw new AgentStartupStoppedError(
+                  new Error('[MODEL_SELECTION_UNAVAILABLE] Route unavailable: {"name":"","reasons":["belowReserve"]}'),
+                );
+              }
+            }
+            return target.startSession(options);
+          }
           const keys = [
             options.sessionId ? `task:${options.sessionId}` : '',
             options.resumeSessionId && !historyFollowsTask ? `native:${options.resumeSessionId}` : '',
@@ -195,6 +223,7 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               lease = await acquirePluginEngineAccount(ref.providerId, options.model, keys, {
                 resuming: !!options.resumeSessionId && !historyFollowsTask,
                 ...(options.deviceHosted?.guest ? { stayOnProvider: true } : {}),
+                ...(reservePercent ? { reservePercent } : {}),
                 routedAccountId,
                 ...(tried.size ? { exclude: tried } : {}),
               });

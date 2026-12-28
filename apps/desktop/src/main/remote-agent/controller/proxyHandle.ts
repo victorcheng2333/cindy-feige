@@ -23,6 +23,7 @@ import type {
   InteractionDecision,
   InteractionRequest,
   InteractionResolver,
+  ManualCompactReading,
   ModelCompactionPolicy,
   SendOptions,
   UsageSnapshot,
@@ -839,7 +840,8 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       await call('resumeBackgroundTask', taskId, message, childId);
     },
     compactSession: (async (instructions?: string,
-      beforeDispatch?: (() => Promise<void>) & { assertCurrent?: () => void }) => {
+      beforeDispatch?: (() => Promise<void>) & { assertCurrent?: () => void },
+      reading?: ManualCompactReading) => {
       if (started.agentKind !== 'acp') return call('compactSession', instructions);
       const end = link.begin();
       const nativeId = handle.id;
@@ -862,7 +864,8 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
           }
         };
         try {
-          return await client.callWithId(deps.newId(), 'compactSession', [instructions], undefined,
+          return await client.callWithId(deps.newId(), 'compactSession',
+            reading ? [instructions, reading] : [instructions], undefined,
             assertCurrent, undefined, false, undefined, beforeDispatch);
         } catch (error) {
           throw refusal ? refusal.error : error;

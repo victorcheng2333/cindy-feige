@@ -262,7 +262,7 @@ import {
   type TerminateAgentProcessResult,
 } from '../shared/processMonitor';
 import { MENUBAR_DEVICE_ICON_PREFS_CHANNEL } from '../shared/menubarDeviceIcons';
-import { RESOURCE_USAGE_WINDOW_OPEN_CHANNEL } from '../shared/resourceUsageWindow';
+import { RESOURCE_USAGE_WINDOW_OPEN_CHANNEL, RESOURCE_USAGE_WINDOW_SESSION_CHANNEL } from '../shared/resourceUsageWindow';
 import {
   APP_ATTENTION_COUNT_CHANNEL,
   SESSION_ATTENTION_CLEARED_CHANNEL,
@@ -1223,19 +1223,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   } satisfies SetupMigrationApi,
   botMarket: {
-    list: () => ipcRenderer.invoke('companion-import', 'packages'),
-    invite: (input: import('../shared/botMarket').BotPackageIdentity & { locale?: string }) => ipcRenderer.invoke('companion-import', 'invite-package', input),
-    status: (requestId: string) => ipcRenderer.invoke('companion-import', 'status', requestId),
+    list: () => ipcRenderer.invoke('companion-packages:list'),
+    invite: (input: import('../shared/botMarket').BotPackageIdentity & { locale?: string }) => ipcRenderer.invoke('companion-packages:invite', input),
+    status: (requestId: string) => ipcRenderer.invoke('companion-packages:status', requestId),
   } satisfies import('../shared/botMarket').BotMarketApi,
   companionImport: {
-    sources: () => ipcRenderer.invoke('companion-import', 'sources'),
-    preview: (sourceId: string) => ipcRenderer.invoke('companion-import', 'preview', sourceId),
-    start: (selection: CompanionImportSelection) => ipcRenderer.invoke('companion-import', 'start', selection),
-    status: (requestId: string) => ipcRenderer.invoke('companion-import', 'status', requestId),
-    grokBotGuide: () => ipcRenderer.invoke('companion-import', 'grok-bot-guide'),
-    openGrokBotApp: () => ipcRenderer.invoke('companion-import', 'open-grok-bot'),
-    pickGrokBotExportFile: () => ipcRenderer.invoke('companion-import', 'pick-grok-bot-file'),
-    importGrokBotExportText: (text: string) => ipcRenderer.invoke('companion-import', 'import-grok-bot-text', text),
+    sources: () => ipcRenderer.invoke('companion-import:sources'),
+    preview: (sourceId: string) => ipcRenderer.invoke('companion-import:preview', sourceId),
+    start: (selection: CompanionImportSelection) => ipcRenderer.invoke('companion-import:start', selection),
+    status: (requestId: string) => ipcRenderer.invoke('companion-import:status', requestId),
+    grokBotGuide: () => ipcRenderer.invoke('companion-import:grok-bot-guide'),
+    openGrokBotApp: () => ipcRenderer.invoke('companion-import:open-grok-bot'),
+    pickGrokBotExportFile: () => ipcRenderer.invoke('companion-import:pick-grok-bot-file'),
+    importGrokBotExportText: (text: string) => ipcRenderer.invoke('companion-import:import-grok-bot-text', text),
   } satisfies CompanionImportApi,
   platform: process.platform,
   accessibilitySupport: createAccessibilitySupportBridge(),
@@ -2408,6 +2408,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     hasAccountDeletionReceipt: boolean;
     accountDeletionRestored: boolean;
     recoveringSession?: boolean;
+    localSessionBlock?: 'other-instance' | 'unavailable';
   }> => ipcRenderer.invoke('auth:initialize'),
   authGetLoginState: (): Promise<DesktopLoginActionResult> =>
     ipcRenderer.invoke('auth:get-login-state'),
@@ -3916,6 +3917,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
       exists?: boolean;
       error?: string;
     }> => ipcRenderer.invoke('skillhub:has-snapshot', { name }),
+
+    getIdleSkills: (): Promise<import('../shared/idleSkills').IdleSkillsResult> =>
+      ipcRenderer.invoke('skillhub:get-idle-skills'),
 
     getUsageSummary: (params: {
       name: string;
@@ -5834,6 +5838,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('maker:hook-control:set-provider-enabled', { provider, enabled }),
     addProject: (directory: string): Promise<{ hook: unknown }> =>
       ipcRenderer.invoke('maker:hook-control:add-project', { directory }),
+    removeProject: (directory: string): Promise<{ hook: unknown }> =>
+      ipcRenderer.invoke('maker:hook-control:remove-project', { directory }),
     setXCompanion: (botId: string | null, expectedBotId: string | null): Promise<{ hook: unknown }> =>
       ipcRenderer.invoke('maker:hook-control:set-x-companion', { botId, expectedBotId }),
     setProviderCompanion: (
@@ -6850,6 +6856,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   processMonitor: {
+    openSession: (request: { pid: number; processInstanceId: string }): Promise<void> =>
+      ipcRenderer.invoke(RESOURCE_USAGE_WINDOW_SESSION_CHANNEL, request),
     subscribe: (): Promise<void> => ipcRenderer.invoke(PROCESS_MONITOR_SUBSCRIBE_CHANNEL),
     unsubscribe: (): Promise<void> => ipcRenderer.invoke(PROCESS_MONITOR_UNSUBSCRIBE_CHANNEL),
     terminate: (request: TerminateAgentProcessRequest): Promise<TerminateAgentProcessResult> =>

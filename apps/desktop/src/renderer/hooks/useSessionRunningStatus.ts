@@ -229,6 +229,7 @@ export function useSessionRunningStatus(
         const existing = pendingDoneTimersRef.current.get(sessionId);
         if (existing !== undefined) clearTimeout(existing);
         const wasActiveAtCompletion = isActivelyReadingSessionTail(sessionId, activeSessionId);
+        const wasViewedInForeground = wasActiveAtCompletion && document.hasFocus();
         const timer = setTimeout(() => {
           pendingDoneTimersRef.current.delete(sessionId);
           if (makerChatStore.hasSessionRecoveryPending(sessionId)) return;
@@ -275,7 +276,7 @@ export function useSessionRunningStatus(
             if (groupReply) addSessionAttention(sessionId, 'done', groupReply);
             else addSessionAttention(sessionId, 'done');
           }
-          if (!ownedNow && !hasTerminalError && !isRunning) {
+          if (!wasViewedInForeground && !ownedNow && !hasTerminalError && !isRunning) {
             onSessionDoneRef.current?.(sessionId);
           }
         }, QUEUE_DEBOUNCE_MS);

@@ -24,7 +24,7 @@ import { SUBSCRIPTION_ACCOUNTS_CHANNEL } from '../../shared/subscriptionAccounts
 import { pluginEngineKeyFromProviderId } from '../../shared/pluginEngines.js';
 import { dbToMakerAgentKind, isPluginEngineKind } from '../../shared/agentKindConversion.js';
 import { getSessionRuntimeControlSnapshot } from '../maker-ipc/sessionRuntimeControl.js';
-import { listPluginEngineViews, pluginEngineDescriptors } from '../maker-ipc/pluginEnginesIpc.js';
+import { listPluginEngineViews, listPluginEngineViewsForAdmission, pluginEngineDescriptors } from '../maker-ipc/pluginEnginesIpc.js';
 import { isDisallowedPluginEngineDeviceId } from '../maker-ipc/pluginEngineSessionAdmission.js';
 import { readDeviceProviderCatalog } from '../remote-agent/controller/deviceCatalog.js';
 import { readRemotePluginEngines } from '../remote-agent/controller/deviceCatalog.desktop.js';
@@ -231,7 +231,9 @@ import { createHostServiceToolExecutor } from '../cindy-brain/hostServiceCatalog
 import { createDesktopTaskActionAuthorizer } from '../maker-ipc/taskActionHost.js';
 import { forkTaskAtMessage } from '../maker-ipc/fork.js';
 import { commitTaskRewind } from '../maker-ipc/rewind.js';
-import { authorizeGroupTool, readGroupToolSource, reportGroupTaskCreated } from '../maker-ipc/botGroupToolAuthorization.js';
+import { parseBlobUrl, readFile as readAvatarBlob } from '../cindy-media/blobStore.desktop.js';
+import { sessionCanRead } from '../cindy-media/ledger.js';
+import { authorizeGroupAvatar, authorizeGroupTool, readGroupToolSource, reportGroupTaskCreated } from '../maker-ipc/botGroupToolAuthorization.js';
 import { parseSessionCreatedBy, resolveDispatchGroupOrigin } from '../../shared/sessionOrigin.js';
 import { createGroupChatToolCallbacks } from './groupChatToolCallbacks.js';
 import { groupReplyFollowPort } from '../maker-ipc/groupReplyFollows.desktop.js';
@@ -1577,6 +1579,16 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
         authorizeGroupLane: (sessionId, botId) => authorizeGroupTool(sessionId, botId, 'owner-action'),
         readLiveGroupSource: sessionId => readGroupToolSource(sessionId),
         replyFollows: groupReplyFollowPort,
+        avatar: {
+          getSession: getTaskActionSession, t,
+          async authorize(id) {
+            const input = getSessionInputProvenance(id).input;
+            if (!input || !isActiveInputAccountScoped(id)) throw new Error('GROUP_AUTHORIZATION_REQUIRED');
+            return authorizeGroupAvatar(id, input.retrySourceClientId ?? input.clientId);
+          },
+          media: { parseBlobUrl, readFile: readAvatarBlob },
+          canRead: (id, hash) => sessionCanRead(hash, id, getDbClient().drizzle),
+        },
       }),
       authorizeSkillLearning: async (request, context) => {
         if (!isCindyLearnSkillEnabled()) {
@@ -2741,7 +2753,14 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
               });
               if (!started.ok) reject(new Error(started.errorCode));
             });
-          }, signal, { refresh: () => refreshAutoModelGroupRoutes({ requireLocalCatalog: true }), pluginEngines: listPluginEngineViews });
+          }, signal, {
+            refresh: () => refreshAutoModelGroupRoutes({ requireLocalCatalog: true }),
+            pluginEngines: (selection) => selection === 'all'
+              ? listPluginEngineViewsForAdmission({ selection: 'all' })
+              : selection
+                ? listPluginEngineViewsForAdmission({ selection })
+                : listPluginEngineViews(),
+          });
         }),
       },
       providerReads: {
@@ -3314,8 +3333,7 @@ export function createDesktopMcpProviders(deps: DesktopMcpProvidersDeps): LiziMc
           getActiveAccountScopeKey: activeOwnerScopeKey,
           isAppSessionBoundaryPending,
           getSessionInstanceId: (sessionId) => getTaskActionSession(sessionId)?.instanceId,
-          getInputBoundary: (sessionId) => getTaskActionInputState(sessionId).boundary,
-          getInputKey: (sessionId) => getTaskActionInputState(sessionId).key,
+          getInputState: getTaskActionInputState,
           readChannelScope: (context) => readChannelToolScope(context),
           resolveFeishuPlacement(context) {
             const scope = readChannelToolScope(context);

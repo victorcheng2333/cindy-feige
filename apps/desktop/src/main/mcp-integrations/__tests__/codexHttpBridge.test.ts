@@ -766,7 +766,10 @@ describe('codexHttpBridge', () => {
   it('reclaims stale and excess ownerless sessions in the same sweep', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     try {
-      bridge = await startCodexHttpBridge({ serverFactories: { cindy_test: createTestServer }, logger: noopLogger() });
+      const logger = noopLogger();
+      const info = vi.fn();
+      logger.info = info;
+      bridge = await startCodexHttpBridge({ serverFactories: { cindy_test: createTestServer }, logger });
       const url = bridge.url('cindy_test');
       const headers = { authorization: 'Bearer ' + bridge.token, accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
       const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {
@@ -787,6 +790,8 @@ describe('codexHttpBridge', () => {
       vi.setSystemTime(Date.now() + 10 * 60_000);
       for (let i = 0; i < 129; i++) await open();
       expect(bridge.mcpSessionCount()).toBe(128);
+      expect(info).toHaveBeenCalledWith('mcp session closed', expect.objectContaining({ reason: 'orphan_idle' }));
+      expect(info).toHaveBeenCalledWith('mcp session closed', expect.objectContaining({ reason: 'orphan_server_limit' }));
       vi.advanceTimersByTime(2 * 60_000);
       expect(bridge.mcpSessionCount()).toBe(128);
     } finally {
@@ -1676,9 +1681,12 @@ describe('codexHttpBridge', () => {
   });
 
   it('closes MCP sessions owned by a Session once its registration really ends', async () => {
+    const logger = noopLogger();
+    const info = vi.fn();
+    logger.info = info;
     bridge = await startCodexHttpBridge({
       serverFactories: { cindy_orca: createTestServer },
-      logger: noopLogger(),
+      logger,
     });
     const initBody = JSON.stringify({
       jsonrpc: '2.0',
@@ -1720,6 +1728,14 @@ describe('codexHttpBridge', () => {
 
     bridge.unregisterSessionCtx('pi-session', reattached);
     expect(bridge.mcpSessionCount()).toBe(1);
+    expect(info).toHaveBeenCalledWith('mcp session closed', expect.objectContaining({
+      mcpSessionId: mcpSessionId.slice(0, 8), reason: 'session_ended',
+    }));
+    await bridge.shutdown();
+    bridge = null;
+    expect(info).toHaveBeenCalledWith('mcp session closed', expect.objectContaining({
+      mcpSessionId: codexInit.headers.get('mcp-session-id')!.slice(0, 8), reason: 'shutdown',
+    }));
   });
 
   it('does not recreate transports on a late instance-only reconnect after retirement', async () => {
@@ -2665,13 +2681,16 @@ describe('codexHttpBridge', () => {
   });
 
   it('caps duplicate transports per (server, ownerSessionInstanceId) and evicts idle superseded ones without dropping the latest active transport', async () => {
+    const logger = noopLogger();
+    const info = vi.fn();
+    logger.info = info;
     bridge = await startCodexHttpBridge({
       serverFactories: { cindy_orca: createTestServer },
       maxTransportsPerOwner: 3,
       ownedDuplicateIdleTimeoutMs: 40,
       ownedTransportHandshakeGraceMs: 0,
       sweepIntervalMs: 30,
-      logger: noopLogger(),
+      logger,
     });
     const ctx = {
       agentKind: 'pi' as const,
@@ -2724,6 +2743,11 @@ describe('codexHttpBridge', () => {
 
       clock.mockReturnValue(openedAt + 45);
       await vi.waitFor(() => expect(bridge!.mcpSessionCount()).toBe(1), { timeout: 2000 });
+      expect(info.mock.calls.filter(([msg]) => msg === 'mcp session closed')).toEqual(
+        ids.slice(0, 4).map((id, i) => ['mcp session closed', expect.objectContaining({
+          mcpSessionId: id.slice(0, 8), reason: i < 2 ? 'server_connection_limit' : 'idle_duplicate',
+        })]),
+      );
     } finally {
       clock.mockRestore();
     }
@@ -3021,6 +3045,9 @@ describe('codexHttpBridge', () => {
       return server;
     };
 
+    const logger = noopLogger();
+    const info = vi.fn();
+    logger.info = info;
     bridge = await startCodexHttpBridge({
       serverFactories: {
         server_a: createSlowOrphanServer,
@@ -3028,7 +3055,7 @@ describe('codexHttpBridge', () => {
         server_c: createTestServer,
       },
       maxTotalOrphanTransports: 3,
-      logger: noopLogger(),
+      logger,
     });
     const headers = {
       accept: 'application/json, text/event-stream',
@@ -3098,6 +3125,9 @@ describe('codexHttpBridge', () => {
     expect(await readRpcResponse(slowResp)).toMatchObject({
       result: { content: [{ type: 'text', text: 'orphan-slow-done' }] },
     });
+    expect(info).toHaveBeenCalledWith('mcp session closed', expect.objectContaining({
+      mcpSessionId: sidB.slice(0, 8), reason: 'orphan_global_limit',
+    }));
   });
 
   it('evicts the least-recently-active owner above the owner limit and reconnects with the same context', async () => {
@@ -3175,15 +3205,21 @@ describe('codexHttpBridge', () => {
       const d = await openOwner('d', openedAt + 5_000);
       expect(bridge.mcpSessionCount()).toBe(3);
       const fields = { serverName: 'cindy_orca', session: 'session-', instance: 'b-instan' };
+      const mcpSessionId = b.sid.slice(0, 8);
+      expect(info).toHaveBeenCalledWith('mcp session initialized', { ...fields, mcpSessionId });
+      expect(info).toHaveBeenCalledWith('mcp session closed', { ...fields, mcpSessionId, reason: 'global_cap' });
       expect(info.mock.calls.filter(([msg]) => msg === 'evicted owned MCP transport')).toStrictEqual([
         ['evicted owned MCP transport', { ...fields, reason: 'global_cap', transportCount: 2, ts: openedAt + 5_000 }],
       ]);
       clock.mockReturnValue(openedAt + 5_000 + 1);
       expect(await b.call(b.sid)).toEqual({ status: 404, body: 'Unknown session' });
       expect(warn.mock.calls).toStrictEqual([
-        ['unknown MCP session', { ...fields, method: 'POST', transportCount: 3, ts: openedAt + 5_000 + 1 }],
+        ['unknown MCP session', { ...fields, mcpSessionId, method: 'POST', transportCount: 3, ts: openedAt + 5_000 + 1 }],
       ]);
       expect((await c.call(c.sid)).status).toBe(200);
+      expect((await b.call('private-header-value')).status).toBe(404);
+      expect(warn).toHaveBeenLastCalledWith('unknown MCP session', expect.objectContaining({ mcpSessionId: null }));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('private-');
       expect((await d.call(d.sid)).status).toBe(200);
 
       clock.mockReturnValue(openedAt + 6_000);
@@ -3416,6 +3452,9 @@ describe('codexHttpBridge', () => {
       pressure = true;
       await vi.waitFor(() => expect(bridge!.mcpSessionCount()).toBe(2), { timeout: 2_000 });
       const fields = { serverName: 'cindy_orca', session: 'pressure', instance: 'a-pressu' };
+      const mcpSessionId = a1.sid.slice(0, 8);
+      expect(info).toHaveBeenCalledWith('mcp session initialized', { ...fields, mcpSessionId });
+      expect(info).toHaveBeenCalledWith('mcp session closed', { ...fields, mcpSessionId, reason: 'heap_pressure' });
       expect(info.mock.calls.filter(([msg]) => msg === 'evicted owned MCP transport')).toStrictEqual([
         ['evicted owned MCP transport', { ...fields, reason: 'heap_pressure', transportCount: 2, ts: openedAt + 10_000 }],
       ]);
@@ -3424,7 +3463,7 @@ describe('codexHttpBridge', () => {
       expect(evicted.status).toBe(404);
       expect(await evicted.text()).toBe('Unknown session');
       expect(warn.mock.calls).toStrictEqual([
-        ['unknown MCP session', { ...fields, method: 'POST', transportCount: 2, ts: openedAt + 10_000 + 1 }],
+        ['unknown MCP session', { ...fields, mcpSessionId, method: 'POST', transportCount: 2, ts: openedAt + 10_000 + 1 }],
       ]);
       const keptA = await call(a2);
       expect(keptA.status).toBe(200);
@@ -3592,6 +3631,61 @@ describe('codexHttpBridge', () => {
         const seen = await Promise.all(taskNames.map((name, index) => callInstance(instance, name, sessions[index]!.sid)));
         expect(new Set(seen)).toEqual(new Set([instance]));
       }
+    });
+
+    it('identifies each helper connection while eight tasks start alongside a live task', async () => {
+      const logger = noopLogger();
+      const info = vi.fn();
+      const warn = vi.fn();
+      logger.info = info;
+      logger.warn = warn;
+      const names = Array.from({ length: 16 }, (_, i) => `server_${i}`);
+      bridge = await startCodexHttpBridge({
+        serverFactories: {
+          ...Object.fromEntries(names.map(name => [name, createTestServer])),
+          cindy_helper: () => createXdtHelperMcpServer({ resolveSurface: async () => 'default' },
+            { agentKind: 'pi', workingDir: '/repo', getSessionContext: getLiziMcpSessionContext }),
+        },
+        logger, memoryPressure: () => false,
+      });
+      const startTask = async (instance: string, otherServers: string[]) => {
+        const sessionId = `session-${instance}`;
+        const ctx = { agentKind: 'pi' as const, sessionId, sessionInstanceId: instance, workingDir: '/repo' };
+        bridge!.registerSessionCtx(sessionId, ctx);
+        bridge!.registerSessionToken(sessionId, `token-${instance}`);
+        const post = (server: string, body: string, sid?: string) =>
+          fetch(withMcpRouteIdentity(bridge!.url(server), ctx), {
+            method: 'POST', body, headers: { ...headersFor(sid), authorization: `Bearer token-${instance}` },
+          });
+        const initialize = async (server: string) => {
+          const init = await post(server, initializeBody);
+          await init.text();
+          expect(init.status).toBe(200);
+          return init.headers.get('mcp-session-id')!;
+        };
+        for (const server of otherServers) await initialize(server);
+        const sid = await initialize('cindy_helper');
+        const call = async () => {
+          const resp = await post('cindy_helper', JSON.stringify({
+            jsonrpc: '2.0', id: 2, method: 'tools/call',
+            params: { name: 'call_tool', arguments: { name: 'get_current_session_id', args: {} } },
+          }), sid);
+          expect(resp.status).toBe(200);
+          expect(await readRpcResponse(resp)).toMatchObject({
+            result: { content: [{ text: expect.stringContaining(sessionId) }] },
+          });
+        };
+        await call();
+        return { call, id: sid.slice(0, 8) };
+      };
+      const live = await startTask('live', []);
+      const starting = Array.from({ length: 8 }, (_, i) => startTask(`task-${i}`, names));
+      const [tasks] = await Promise.all([Promise.all(starting), live.call()]);
+      expect(bridge.mcpSessionCount()).toBe(137);
+      await live.call();
+      expect(warn).not.toHaveBeenCalled();
+      expect(info.mock.calls.filter(([msg, fields]) => msg === 'mcp session initialized' && fields.serverName === 'cindy_helper')
+        .map(([, fields]) => fields.mcpSessionId).sort()).toEqual([live, ...tasks].map(task => task.id).sort());
     });
 
     it('admits more servers for a current owner and evicts only whole idle owners', async () => {
@@ -3952,6 +4046,9 @@ describe('codexHttpBridge', () => {
 
   it('invokes mcpServer.close() when bridge sessions close via instance teardown or DELETE', async () => {
     const closeSpy = vi.fn();
+    const logger = noopLogger();
+    const info = vi.fn();
+    logger.info = info;
     const bridge = await startCodexHttpBridge({
       serverFactories: {
         echo: () => {
@@ -3964,7 +4061,7 @@ describe('codexHttpBridge', () => {
           return server;
         },
       },
-      logger: noopLogger(),
+      logger,
     });
     try {
       const headers = {
@@ -4009,6 +4106,10 @@ describe('codexHttpBridge', () => {
       });
       expect(del.status).toBe(200);
       await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(2));
+      expect(info.mock.calls.filter(([msg]) => msg === 'mcp session closed')).toEqual([
+        ['mcp session closed', expect.objectContaining({ reason: 'instance_ended', mcpSessionId: res1.headers.get('mcp-session-id')!.slice(0, 8) })],
+        ['mcp session closed', expect.objectContaining({ reason: 'client_delete', mcpSessionId: mcpSessionId.slice(0, 8) })],
+      ]);
     } finally {
       await bridge.shutdown();
     }

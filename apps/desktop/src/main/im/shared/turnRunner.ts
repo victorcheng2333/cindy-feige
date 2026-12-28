@@ -114,6 +114,7 @@ import {
   type AutoReviewHistory,
 } from '../../maker-ipc/autoReviewUserIntent';
 import { bindingStore } from '../binding';
+import { isFeishuDirectRoot, taskBindingIdentity } from '../bindingSnapshot';
 import { buildImUserMessage } from './inboundMessage';
 import { buildImChannelNote, type ImChannelNoteSource } from './channelNote';
 import { clearPendingTurnChangeSets } from '../../turn-change-set/store';
@@ -240,6 +241,7 @@ import type { ImCardBuilders } from './cardBuilders';
 import type { ImChannelAdapter } from './types';
 import {
   companionLaneRouteKey,
+  isFeishuPrivateTopic,
   type ImCompanionRouteDeps,
   type ImCompanionSessionTarget,
 } from './imBotBindingRoute';
@@ -955,12 +957,8 @@ export function createTurnRunner(
     scopeKey?: string,
     opts: { createCompanion?: boolean; skipBinding?: boolean } = {},
   ): Promise<RouteTarget | CompanionRouteUnavailable | null> {
-    const targetSessionId = opts.skipBinding ? undefined : bindingStore.get({
-      channel,
-      botContextId,
-      userId,
-      ...(scopeKey ? { scopeKey } : {}),
-    });
+    const identity = taskBindingIdentity(channel, botContextId, userId, scopeKey);
+    const targetSessionId = opts.skipBinding ? undefined : bindingStore.get(identity);
     if (targetSessionId) {
       const db = getDbClient().drizzle;
       const rows = await db
@@ -991,12 +989,7 @@ export function createTurnRunner(
       log.warn(
         `binding hit but target session=...${targetSessionId.slice(-8)} missing/invalid — auto-detaching`,
       );
-      void bindingStore.detach({
-        channel,
-        botContextId,
-        userId,
-        ...(scopeKey ? { scopeKey } : {}),
-      });
+      void bindingStore.detach(identity);
     }
     const companionTarget = await resolveCompanionRouteTarget(
       botContextId,
@@ -1938,7 +1931,7 @@ export function createTurnRunner(
           ...(item.telegramDirectReply ? { telegramDirectReply: item.telegramDirectReply } : {}),
           ...(item.imessageDirectReply ? { imessageDirectReply: item.imessageDirectReply } : {}),
           ...(item.channelToolScope?.channel === 'feishu' && item.channelToolScope.requesterIsOwner
-            && item.turn.scopeKey?.startsWith('feishu-topic:') && item.channelToolScope.im.getOwnerOpenId()
+            && isFeishuPrivateTopic(item.turn.scopeKey) && item.channelToolScope.im.getOwnerOpenId()
             ? { feishuReply: { botContextId: item.channelToolScope.botId,
               ownerId: item.channelToolScope.im.getOwnerOpenId()!, scopeKey: item.turn.scopeKey,
               ...(item.channelToolScope.parentMessageId ? { parentMessageId: item.channelToolScope.parentMessageId } : {}) } } : {}) },
@@ -3133,7 +3126,7 @@ export function createTurnRunner(
       const botId = transport.getBotAppId();
       const owner = transport.getOwnerOpenId();
       const generation = captureImAccountGeneration();
-      const lane = state.scopeKey?.startsWith('feishu-topic:') ? state.scopeKey : state.userId;
+      const lane = isFeishuPrivateTopic(state.scopeKey) ? state.scopeKey : state.userId;
       const outputUserId = state.userId;
       const outputScopeKey = state.scopeKey;
       const root = state.workingDir;
@@ -3281,7 +3274,10 @@ export function createTurnRunner(
     return session.hasStartedClosing() ? 'closing' : null;
   }
 
-  async function ensureSessionWired(target: RouteTarget, userId: string): Promise<SessionState> {
+  async function ensureSessionWired(route: RouteTarget, userId: string): Promise<SessionState> {
+    const target = route.attached && isFeishuDirectRoot(channel, userId, route.scopeKey)
+      ? { ...route, scopeKey: undefined }
+      : route;
     const existing = sessionStates.get(target.row.id);
     if (existing) {
       if (existing.detachDrainPromise) {
@@ -3571,7 +3567,7 @@ export function createTurnRunner(
       () => richIm.sendInteractiveCard(userId, spec, { threadTs: scopeKey,
         ...(req.kind === 'permission' ? groupApprovalOwnerDmOptions(migratedSourceMessageId) : {}) }),
       { owner: pendingOwner, ...(req.kind === 'permission'
-        ? { permissionRequest: req, permissionCard: { title: spec.title ?? '', body: spec.body } } : askMultiExtras(req)) },
+        ? { permissionRequest: req, permissionCard: spec } : askMultiExtras(req)) },
       message => log.error(message), async () => {
         if (
           req.kind === 'permission' &&
@@ -6359,7 +6355,7 @@ export function createTurnRunner(
             return sent;
           },
           resolved: (decision) => cards.buildResolvedPermissionCard(
-            { title: permissionSpec.title ?? '', body: permissionSpec.body },
+            permissionSpec,
             decision.kind === 'permission' && decision.behavior === 'allow'
               ? isAlwaysAllowPermissionDecision(decision) ? permissionUi.resolvedAllowAlways : permissionUi.resolvedAllowOnce
               : isExpiredPermissionDecision(decision) ? permissionExpiredText() : permissionUi.resolvedDeny,
@@ -6424,7 +6420,7 @@ export function createTurnRunner(
             {
               owner: pendingOwner,
               ...(req.kind === 'permission'
-                ? { permissionRequest: req, permissionCard: { title: spec.title ?? '', body: spec.body } }
+                ? { permissionRequest: req, permissionCard: spec }
                 : askMultiExtras(req)),
             },
           );

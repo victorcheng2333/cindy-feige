@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  parseFrontmatter,
   scanCustomizationSources,
   scanCustomizationSourcesAsync,
   type SourceDef,
@@ -31,6 +32,13 @@ function writeSkill(sourceDir: string, relativeDir: string, name: string): strin
 afterEach(() => {
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+it('parses skill headers as plain data only', () => {
+  expect(parseFrontmatter('---\ndescription: Demo\n---\nBody')).toEqual({ frontmatter: { description: 'Demo' }, description: 'Demo' });
+  const raw = '---js\n{ "description": "Demo" }\n---\nBody';
+  expect(parseFrontmatter(raw)).toEqual({ parseError: 'Unsupported frontmatter language' });
+  expect(parseFrontmatter(raw)).toEqual({ parseError: 'Unsupported frontmatter language' });
 });
 
 describe('scanCustomizationSources', () => {

@@ -1,4 +1,4 @@
-import { isPluginModelSelection } from '@cindy/device-link';
+import { isPluginModelSelection, type PluginModelSelection } from '@cindy/device-link';
 import { connectedProvidersForAgent, isModelVisible } from '@cindy/model-providers';
 import { eq } from 'drizzle-orm';
 import {
@@ -30,16 +30,20 @@ import type { HostPluginTaskExecutionPorts } from './pluginTaskCreationCore.js';
 type SessionControl = ReturnType<typeof createSessionControlService>;
 type ModelRouteSources = ReturnType<RuntimePluginHostPorts['modelRouteSources']>;
 type SetModelRequest = Extract<PluginTaskRequest, { kind: 'setModel' }>;
+type BuiltinRuntimeChange = Parameters<PluginTaskModelRouteWriterDeps['setBuiltinSessionRuntime']>[0];
 
 export interface HostPluginTaskRuntimeControl {
   getSessionRuntime: SessionControl['getSessionRuntime'];
-  setSessionRuntime: PluginTaskModelRouteWriterDeps['setBuiltinSessionRuntime'];
+  setSessionRuntime(params: Omit<BuiltinRuntimeChange, 'patch'> & { patch: Partial<BuiltinRuntimeChange['patch']> }):
+    ReturnType<PluginTaskModelRouteWriterDeps['setBuiltinSessionRuntime']>;
   readPendingSwitch: PluginTaskModelRouteWriterDeps['readPendingSwitch'];
+  applyPendingSwitch(taskId: string): Promise<void>;
   readRuntimeProfiles(sessionId: string): Promise<PluginTaskRuntimeProfileSnapshot | null>;
 }
 
 export interface HostPluginTaskControlPorts {
   archive?(taskId: string, assertAllowed: () => void): Promise<void>;
+  restore?(taskId: string, assertAllowed: () => void): Promise<void>;
   runtime?: HostPluginTaskRuntimeControl;
 }
 
@@ -55,7 +59,7 @@ export interface HostPluginTaskModelOption {
   supportsFastMode: boolean;
 }
 
-interface ControlInput {
+export interface HostPluginTaskControlInput {
   pluginId: string;
   client: DbClient;
   check(): void;
@@ -81,11 +85,22 @@ export async function readHostPluginTaskRoute(
   return resolvePluginTaskReadRoute({ row, runtime, pendingSwitch: control.readPendingSwitch(taskId) }).resolvedConfig;
 }
 
-function isLocalRoute(route: PluginTaskRoute | 'plugin-default' | undefined): route is PluginTaskRoute {
-  return typeof route === 'object' && !!route.providerId && !route.modelGroup && !route.agentDeviceId && route.agentKind !== 'acp';
+export function isLocalTaskRoute(route: PluginTaskRoute | 'plugin-default' | undefined): route is PluginTaskRoute & PluginModelSelection {
+  return typeof route === 'object' && isPluginModelSelection(route) && !!route.providerId && !route.modelGroup && !route.agentDeviceId && route.agentKind !== 'acp';
 }
 
-function controlService(input: ControlInput, deps: Partial<Parameters<typeof createPluginTaskService>[0]>) {
+export async function verifyLocalTaskRoute(
+  route: PluginTaskRoute | undefined, sources: RuntimePluginHostPorts['modelRouteSources'], check: () => void,
+): Promise<PluginTaskRoute> {
+  if (!isLocalTaskRoute(route)) unsupported();
+  check();
+  const available = await isGhostCardModelRouteAvailable(route, sources());
+  check();
+  if (!available) throw new PluginTaskError('ROUTE_UNAVAILABLE', 'The selected model is unavailable');
+  return route;
+}
+
+export function createHostTaskControlService(input: HostPluginTaskControlInput, deps: Partial<Parameters<typeof createPluginTaskService>[0]>) {
   const { pluginId, client, check } = input;
   return createPluginTaskService({
     store: createPluginTaskStore(client),
@@ -121,8 +136,8 @@ export function hostTaskRuntimeWriter(
     performAgentSwitch: unsupported,
     applySamePluginEngineModel: unsupported,
     commitPermissionMode: unsupported,
-    setBuiltinPermissionMode: unsupported,
-    applyPendingSwitchIfIdle: unsupported,
+    setBuiltinPermissionMode: ({ permissionMode, ...params }) => control.setSessionRuntime({ ...params, patch: { permissionMode } }),
+    applyPendingSwitchIfIdle: id => control.applyPendingSwitch(id),
     async getBuiltinSessionRuntime(id) {
       const result = await control.getSessionRuntime({ targetSessionId: id });
       if (!result.ok) return result;
@@ -134,6 +149,21 @@ export function hostTaskRuntimeWriter(
     },
     setBuiltinSessionRuntime: params => control.setSessionRuntime(params),
   };
+}
+
+export function hostTaskRouteWriter(control: HostPluginTaskRuntimeControl, client: DbClient, check: () => void) {
+  return hostTaskRuntimeWriter(control, async id => {
+    check();
+    const [row] = await client.drizzle.select({
+      agentKind: sessions.agentKind, providerId: sessions.providerId, agentDeviceId: sessions.agentDeviceId,
+    }).from(sessions).where(eq(sessions.id, id)).limit(1);
+    check();
+    return row ?? null;
+  });
+}
+
+export function hostTaskRestore(update: Parameters<typeof hostTaskArchive>[0]): NonNullable<HostPluginTaskControlPorts['restore']> {
+  return async (taskId, assertAllowed) => { await update(taskId, { status: 'active' }, undefined, assertAllowed); };
 }
 
 export function hostTaskArchive(
@@ -183,30 +213,16 @@ export async function listHostPluginTaskModels(sources: ModelRouteSources, check
   return { models };
 }
 
-export function preparePluginTaskModelChange(input: ControlInput & {
+export function preparePluginTaskModelChange(input: HostPluginTaskControlInput & {
   request: SetModelRequest;
   control: HostPluginTaskRuntimeControl;
   modelRouteSources: RuntimePluginHostPorts['modelRouteSources'];
 }) {
   const { pluginId, request, check } = input;
-  if (!isLocalRoute(request.route)) unsupported();
-  const writer = hostTaskRuntimeWriter(input.control, async id => {
-    check();
-    const [row] = await input.client.drizzle.select({
-      agentKind: sessions.agentKind, providerId: sessions.providerId, agentDeviceId: sessions.agentDeviceId,
-    }).from(sessions).where(eq(sessions.id, id)).limit(1);
-    check();
-    return row ?? null;
-  });
-  const service = controlService(input, {
-    async resolveRoute(_id, route) {
-      if (!isLocalRoute(route) || !isPluginModelSelection(route)) unsupported();
-      check();
-      const available = await isGhostCardModelRouteAvailable(route, input.modelRouteSources());
-      check();
-      if (!available) throw new PluginTaskError('ROUTE_UNAVAILABLE', 'The selected model is unavailable');
-      return route;
-    },
+  if (!isLocalTaskRoute(request.route)) unsupported();
+  const writer = hostTaskRouteWriter(input.control, input.client, check);
+  const service = createHostTaskControlService(input, {
+    resolveRoute: (_id, route) => verifyLocalTaskRoute(route, input.modelRouteSources, check),
     setModel: (taskId, route, assertUnchanged) => applyPluginTaskModelRoute(writer, taskId, route, async () => {
       check();
       await assertUnchanged();
@@ -221,13 +237,13 @@ export function preparePluginTaskModelChange(input: ControlInput & {
   };
 }
 
-export function preparePluginTaskArchive(input: ControlInput & {
+export function preparePluginTaskArchive(input: HostPluginTaskControlInput & {
   taskId: string;
   archive: NonNullable<HostPluginTaskControlPorts['archive']>;
   tasks: NonNullable<HostPluginTaskExecutionPorts['tasks']>;
 }) {
   const { pluginId, taskId, check, tasks } = input;
-  const service = controlService(input, {
+  const service = createHostTaskControlService(input, {
     inspect: id => tasks.queue().inspect(id),
     isBusy: id => !tasks.idle(id),
     archive: input.archive,

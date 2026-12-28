@@ -2038,8 +2038,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
           usage: provider ? { provider, scope: { deviceId: homeDeviceId ?? null } } : null,
         };
       }
-      const deviceName =
-        remoteAgentDevices?.find((device) => device.deviceId === location)?.name || location;
+      const deviceName = deviceDisplayName(location, remoteAgentDevices?.find((device) => device.deviceId === location)?.name);
       if (isProviderShareAgentDeviceId(location)) return { kind: 'running', deviceName, usage: null };
       const provider = remoteDeviceCatalogs
         .get(location)

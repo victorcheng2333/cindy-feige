@@ -1,3 +1,4 @@
+import { sharedTaskHostPeer } from '@cindy/device-link';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UtilityTextRequestOptions } from '../../utility-model/oneShotCandidates.js';
 import type { UtilityTextResult } from '../../../shared/utilityTextResult.js';
@@ -24,6 +25,7 @@ import {
   classifyVoiceExit,
   isVoiceCompanionBindingValid,
   isVoiceSessionBindingValid,
+  readVoiceCompanionBinding,
   readVoiceCompanionRoute,
   readVoiceSessionRoute,
 } from '../semanticExit.js';
@@ -188,6 +190,32 @@ describe('ephemeral semantic voice exit', () => {
     expect(await readVoiceSessionRoute('task')).toBeNull();
   });
 
+  it('accepts another account-owned computer only for realtime without a local route', async () => {
+    h.query.mockResolvedValue({ ...row, agentDeviceId: 'other-device' });
+    expect(await readVoiceCompanionBinding('bot', 'canonical', true)).toBe('realtime-only');
+    expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
+    expect(await classifyVoiceExit(input())).toBe(false);
+    expect(h.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { agentDeviceId: 'share:received-model' },
+    { agentDeviceId: sharedTaskHostPeer('shared-task', 'other-device') },
+    { remoteHostId: 'ssh' },
+    { archivedAt: 1 },
+    { hiddenAt: 1 },
+    { role: 'history' },
+    { source: 'desktop' },
+    { botStatus: 'archived' },
+    { botStatus: 'deleting' },
+    { providerId: ' ' },
+    { model: '' },
+  ])('rejects an ineligible remote companion: %j', async change => {
+    h.query.mockResolvedValue({ ...row, agentDeviceId: 'other-device', ...change });
+    expect(await readVoiceCompanionBinding('bot', 'canonical', true)).toBeNull();
+    expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
+  });
+
   it('accepts local and remote companion bindings across all four harnesses and ACP while keeping non-direct utility-text routes null', async () => {
     h.query.mockResolvedValue({ ...row, agentKind: 'acp', providerId: 'plugin-engine:ag', model: '' });
     expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
@@ -196,6 +224,10 @@ describe('ephemeral semantic voice exit', () => {
     h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', providerId: 'antigravity', model: 'gemini-4-neon' });
     expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
     expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(true);
+
+    h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', providerId: null, model: 'gemini-4-neon' });
+    expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(true);
+    expect(await readVoiceCompanionRoute('bot', 'canonical')).toBeNull();
 
     h.query.mockResolvedValue({ ...row, agentKind: 'antigravity', providerId: 'antigravity', model: '' });
     expect(await isVoiceCompanionBindingValid('bot', 'canonical')).toBe(false);

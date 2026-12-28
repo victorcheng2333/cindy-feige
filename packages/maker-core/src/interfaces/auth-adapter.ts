@@ -50,6 +50,8 @@ export interface AuthAdapter {
   inheritClaudeHistoryHome?(sourceNativeId: string, targetNativeId: string, expectedScope?: string): void;
   getState(options?: AuthAdapterOptions): Promise<AuthState>;
 
+  peekState?(options?: AuthAdapterOptions): Promise<AuthState>;
+
   triggerLogin(opts?: AuthLoginOptions): Promise<AuthState>;
 
   logout(): Promise<void>;

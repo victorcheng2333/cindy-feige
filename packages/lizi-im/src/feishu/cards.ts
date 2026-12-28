@@ -3,6 +3,7 @@ import type {
   StreamingPlanSnapshot,
   StreamingProcessRecord,
 } from '../types.js';
+import { FENCE, splitVerbatim } from '../verbatim.js';
 import { collectXdtImageRefs } from '../xdtRefs.js';
 import { messages as transportMessages } from './messages.js';
 import { getScope } from './moduleScope.js';
@@ -150,6 +151,28 @@ function chunkButtons<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
+export const FEISHU_CARD_REQUEST_MAX_BYTES = 30 * 1024;
+
+export function cardRequestBytes(card: unknown): number {
+  return Buffer.byteLength(JSON.stringify({ content: JSON.stringify(card) }), 'utf8');
+}
+
+function interactiveBodyElements(spec: InteractiveCardSpec, shareBaseUrl?: string | null): unknown[] {
+  const markdown = (content: string) => ({
+    tag: 'div',
+    text: { tag: 'lark_md', content: formatCardMarkdown(content, shareBaseUrl) },
+  });
+  const split = splitVerbatim(spec.body, spec.verbatim?.text);
+  if (!split || !`${split.before}\n${split.text}`.includes(FENCE)) return [markdown(spec.body)];
+  const before = split.before.trim();
+  const after = split.after.trim();
+  return [
+    ...(before ? [markdown(before)] : []),
+    ...(split.text ? [{ tag: 'div', text: { tag: 'plain_text', content: split.text } }] : []),
+    ...(after ? [markdown(after)] : []),
+  ];
+}
+
 export function buildInteractiveCardV1(
   spec: InteractiveCardSpec,
   shareBaseUrl?: string | null,
@@ -164,10 +187,7 @@ export function buildInteractiveCardV1(
     });
   }
   if (spec.body) {
-    elements.push({
-      tag: 'div',
-      text: { tag: 'lark_md', content: formatCardMarkdown(spec.body, shareBaseUrl) },
-    });
+    elements.push(...interactiveBodyElements(spec, shareBaseUrl));
   }
   if (spec.buttons.length > 0) {
     for (const group of chunkButtons(spec.buttons, FEISHU_V1_ACTION_MAX_COMPONENTS)) {

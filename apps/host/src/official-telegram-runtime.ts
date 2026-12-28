@@ -9,7 +9,7 @@ import { createHookDispatcher, type HookDispatcherDeps } from '../../desktop/src
 import { readCompanionRouteNotice } from '../../desktop/src/main/hook-control/replyNotices.js';
 import { getSessionRuntimeControlSnapshot } from '../../desktop/src/main/maker-ipc/sessionRuntimeControl.js';
 import { collectOfficialGroupHistoryImages } from '../../desktop/src/main/hook-control/groupHistoryImages.js';
-import { readImProjectCatalog } from '../../desktop/src/main/hook-control/projectCatalogCore.js';
+import { readImProjectCatalog, withoutRemovedProjects } from '../../desktop/src/main/hook-control/projectCatalogCore.js';
 import { createProjectWorkspaceSync, type ProjectWorkspaceSync } from '../../desktop/src/main/hook-control/projectWorkspaceSync.js';
 import { lookupWorkspaces } from '../../desktop/src/main/hook-control/projectWorkspaces.js';
 import type { HookConnectionConfig, SlackHookConfigState } from '../../desktop/src/main/hook-control/store.js';
@@ -96,6 +96,7 @@ export function hostOfficialHookConnection(
     retiredWorkspaceNames: Object.keys(config.retiredWorkspaces ?? {}).filter(
       name => !Object.hasOwn(config.workspaces, name),
     ),
+    removedProjectRoots: Object.values(config.removedProjects ?? {}),
     createdAt: 0,
   };
 }
@@ -230,7 +231,12 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
       projectSync = workspaceSync;
       projectPorts = createHostImProjectPorts({
         workspaces: () => store.get().workspaces,
+        removedProjects: () => store.get().removedProjects ?? {},
         syncWorkspaces: () => trackProjectSync(workspaceSync.run()),
+        async loadCatalog() {
+          const catalog = await readImProjectCatalog(ports.readHiddenProjects);
+          return catalog && withoutRemovedProjects(catalog, store.get().removedProjects ?? {});
+        },
         routePorts,
         listProviders: allowSideEffects => ports.listProviders(allowSideEffects),
         isCurrent: () => { try { projectPortsCurrent(); return true; } catch { return false; } },
@@ -240,7 +246,7 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
       syncProjectPorts();
       return {
         syncProjectWorkspaces: () => trackProjectSync(workspaceSync.run()),
-        listRecentSessions: () => { assertCurrent(); return listRecentHookSessions(store.get().workspaces); },
+        listRecentSessions: () => { assertCurrent(); const { workspaces, removedProjects } = store.get(); return listRecentHookSessions(workspaces, removedProjects); },
         dispatcher: createHookDispatcher({
           ...(ports.feishuShareBaseUrl ? { feishuShareBaseUrl: ports.feishuShareBaseUrl } : {}),
           resolveCompanionTarget: ports.resolveCompanionTarget,
@@ -376,6 +382,10 @@ export function createHostOfficialTelegramRuntime(ports: OfficialTelegramRuntime
   });
   return {
     ...connection,
+    async setProjectRemoved(directory: string, removed: boolean, assertRequest?: () => void) {
+      if (!projectSync) throwIpcError('PRECONDITION_FAILED', 'Official IM projects are not ready');
+      await trackProjectSync(projectSync.setProjectRemoved(directory, removed, assertRequest));
+    },
     start() {
       if (runtimeClosed) return;
       projectSyncPaused = false;

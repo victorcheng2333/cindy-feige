@@ -123,6 +123,7 @@ describe('remote claude M1 startup prewarm and per-computer personal file cache'
     const workB = await makeTmpDir('cindy-m1-workB-');
     const startedInputs: HostedStartInput[] = [];
     const host = createRemoteAgentHost({
+      checkHostedReserve: async () => 'ok',
       isAgentAvailable: (kind) => kind === 'claude-code',
       startHosted: async (input) => {
         startedInputs.push(input);
@@ -232,6 +233,7 @@ describe('remote claude M1 startup prewarm and per-computer personal file cache'
     const work = await makeTmpDir('cindy-m1-miss-work-');
     const startedInputs: HostedStartInput[] = [];
     const host = createRemoteAgentHost({
+      checkHostedReserve: async () => 'ok',
       isAgentAvailable: (kind) => kind === 'claude-code',
       startHosted: async (input) => {
         startedInputs.push(input);
@@ -285,6 +287,7 @@ describe('remote claude M1 startup prewarm and per-computer personal file cache'
     const work = await makeTmpDir('cindy-m1-mcp-work-');
     let startedInput: HostedStartInput | null = null;
     const host = createRemoteAgentHost({
+      checkHostedReserve: async () => 'ok',
       isAgentAvailable: (kind) => kind === 'claude-code',
       startHosted: async (input) => {
         startedInput = input;
@@ -363,6 +366,7 @@ describe('remote claude M1 startup prewarm and per-computer personal file cache'
   it('does not advertise or allow personalFileCache or claudeMcpPrewarm for guest controllers', async () => {
     const runsRoot = await makeTmpDir('cindy-m1-guest-host-');
     const host = createRemoteAgentHost({
+      checkHostedReserve: async () => 'ok',
       isAgentAvailable: (kind) => kind === 'claude-code',
       startHosted: async (input) => idleHandle(input),
       isControllerAuthorized: () => true,
@@ -381,6 +385,7 @@ describe('remote claude M1 startup prewarm and per-computer personal file cache'
     const runsRoot = await makeTmpDir('cindy-m1-legacy-host-');
     const work = await makeTmpDir('cindy-m1-legacy-work-');
     const host = createRemoteAgentHost({
+      checkHostedReserve: async () => 'ok',
       isAgentAvailable: (kind) => kind === 'claude-code',
       startHosted: async (input) => idleHandle(input),
       isControllerAuthorized: () => true,

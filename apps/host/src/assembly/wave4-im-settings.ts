@@ -82,6 +82,7 @@ export const hookFields = {
   result: { hook: required } satisfies ResultFields<{ hook: SlackHookView }>,
   'result.hook': {
     enabled: required, companionBotId: optional, lifecycleAnnouncement: required, url: required, workspaces: required,
+    removedProjects: optional,
     status: required, lastError: required, binding: required, bindings: required, pendingBind: required, serverMultiTeam: required,
     serverSlackCommunications: optional, telegram: required, x: required, feishu: required, discord: required,
     wecom: required, dingtalk: required,
@@ -114,6 +115,7 @@ export const wave4ImSettingsFamily = {
     'feishuBot:clear': { result: { ok: 'required' } satisfies ResultFields<{ ok: true }> },
     'maker:hook-control:add-binding': hookFields,
     'maker:hook-control:add-project': hookFields,
+    'maker:hook-control:remove-project': hookFields,
     'maker:hook-control:get': hookFields,
     'maker:hook-control:get-feishu-idle-new-task': idleNewTaskFields,
     'maker:hook-control:provider-bind-revoke': hookFields,
@@ -140,6 +142,7 @@ export const wave4ImSettingsFamily = {
       'feishuBot:clear': command('feishuBot:clear'),
       'maker:hook-control:add-binding': command('maker:hook-control:add-binding'),
       'maker:hook-control:add-project': command('maker:hook-control:add-project'),
+      'maker:hook-control:remove-project': command('maker:hook-control:remove-project'),
       'maker:hook-control:get': command('maker:hook-control:get'),
       'maker:hook-control:get-feishu-idle-new-task': command('maker:hook-control:get-feishu-idle-new-task'),
       'maker:hook-control:provider-bind-revoke': command('maker:hook-control:provider-bind-revoke'),

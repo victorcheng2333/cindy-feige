@@ -333,7 +333,7 @@ test('only live native documents may enter any IM operation', async t => {
     [hook.GET], [hook.SET_ENABLED, { enabled: true }], [hook.SET_PROVIDER_ENABLED, enable],
     [hook.SET_PROVIDER_COMPANION, assign], [hook.SET_PROVIDER_DEFAULT_WORKSPACE, { provider: 'telegram', alias: null }],
     [hook.GET_FEISHU_IDLE_NEW_TASK], [hook.SET_FEISHU_IDLE_NEW_TASK, { enabled: false }],
-    [hook.ADD_BINDING], [hook.ADD_PROJECT, { directory: f.root }], [hook.PROVIDER_BIND_REVOKE, revoke],
+    [hook.ADD_BINDING], [hook.ADD_PROJECT, { directory: f.root }], [hook.REMOVE_PROJECT, { directory: f.root }], [hook.PROVIDER_BIND_REVOKE, revoke],
     [hook.REBIND_TEAM, team], [hook.REVOKE_TEAM, team],
     ['telegramBot:set-config', credential], ['telegramBot:disconnect'], ['telegramBot:set-online', { online: true }],
     ['discordBot:set-config', { token: f.discord.token, ownerUserId: f.discord.ownerUserId }],
