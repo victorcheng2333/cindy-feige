@@ -1521,6 +1521,24 @@ it('keeps task-computer harnesses in draft engine tabs while a remote model is s
   }
 });
 
+it.each([
+  ['remote device', 'remote-mac', [{ deviceId: 'remote-mac', name: 'Remote Mac' }]],
+  ['provider share', 'share:s1', []],
+] as const)('keeps task-computer Pi in existing session engine tabs while using a %s without Pi', (_label, agentDeviceId, remoteAgentDevices) => {
+  h.availableVendorsByDevice = { '': ['cc', 'codex', 'pi', 'antigravity'], [agentDeviceId]: ['cc', 'codex'] };
+  try {
+    render(<ChatInput {...props} sessionId="existing-local-session" runtimeAgentKind="claude-code" vendorKey="cc"
+      sessionOrcaRole={null} deviceLinkDeviceId={null} hideRuntimeControls={false}
+      initialModel="claude-opus-5-6" initialProviderId="anthropic"
+      remoteAgentDevices={[...remoteAgentDevices]} agentDeviceId={agentDeviceId}
+      onSend={vi.fn()} />);
+    const harnesses = screen.getByTestId('model-selector').getAttribute('data-harnesses')?.split(',');
+    expect(harnesses).toEqual(expect.arrayContaining(['claude-code', 'codex', 'pi', 'antigravity']));
+  } finally {
+    h.availableVendorsByDevice = null;
+  }
+});
+
 it('confirms a thinking preference only after the real session write succeeds', async () => {
   h.localProviders = [{ ...buildUserProvider({ id: 'mimo-thinking-test', name: 'MiMo', runtimes: { pi: {
     baseUrl: 'https://token-plan-cn.xiaomimimo.com/v1', wireProtocol: 'openai-chat',

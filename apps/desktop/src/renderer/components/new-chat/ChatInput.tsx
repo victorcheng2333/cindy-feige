@@ -1952,9 +1952,21 @@ export function ChatInput({
   const { availableVendors: runtimeAvailableVendors, loaded: runtimeAgentsLoaded } =
     useAvailableAgents(catalogDeviceId);
   const homeCatalogDeviceId = modelCatalogKey(deviceLinkDeviceId ?? undefined, catalogHostDeviceId);
-  const draftListsHomeCatalog = !sessionId && agentLocationAware && !remoteHostId &&
-    (remoteAgentDevices?.length ?? 0) > 0 && catalogDeviceId !== homeCatalogDeviceId;
-  const { availableVendors: homeCatalogVendors } = useAvailableAgents(homeCatalogDeviceId, draftListsHomeCatalog);
+  const listsHomeCatalog =
+    catalogDeviceId !== homeCatalogDeviceId &&
+    agentLocationAware &&
+    !remoteHostId &&
+    (!sessionId
+      ? (remoteAgentDevices?.length ?? 0) > 0
+      : Boolean(
+          sessionAgentSwitchSupported &&
+          sessionOrcaRole !== undefined &&
+          !(sessionOrcaRole !== null && deviceLinkDeviceId && !hostSupportsOrcaAgentRelocation) &&
+          !(sessionOrcaRemoteWorker && deviceLinkDeviceId && !hostSupportsOrcaRemoteWorkerAgentRelocation) &&
+          remoteAgentDevices &&
+          (remoteAgentDevices.length > 0 || Boolean(effectiveAgentDeviceId)),
+        ));
+  const { availableVendors: homeCatalogVendors } = useAvailableAgents(homeCatalogDeviceId, listsHomeCatalog);
   const unifiedAgents = useMemo<readonly AgentKind[] | undefined>(() => {
     if (!runtimeAgentsLoaded) return undefined;
     const kinds = UNIFIED_AGENT_KINDS.filter(
@@ -1971,11 +1983,11 @@ export function ChatInput({
         }
         const vendor = agentKindToVendor(kind);
         return (!preserveDraftModel && kind === agentKind) || runtimeAvailableVendors.has(vendor) ||
-          (draftListsHomeCatalog && homeCatalogVendors.has(vendor));
+          (listsHomeCatalog && homeCatalogVendors.has(vendor));
       },
     );
     return kinds.length > 0 || preserveDraftModel ? kinds : undefined;
-  }, [runtimeAgentsLoaded, runtimeAvailableVendors, draftListsHomeCatalog, homeCatalogVendors, agentKind, preserveDraftModel, sessionId,
+  }, [runtimeAgentsLoaded, runtimeAvailableVendors, listsHomeCatalog, homeCatalogVendors, agentKind, preserveDraftModel, sessionId,
     taskComputerAgents.loaded, taskComputerAgents.availableVendors, catalogDeviceId, effectiveAgentDeviceId, sessionAgentSwitchSupported,
     hostSupportsAntigravitySessionSwitch, hostSupportsControlledAntigravityCreation, remoteHostId, sessionOrcaRole, sessionOrcaRemoteWorker]);
   const preserveSshCodexRoute = !!sessionId && !!sshCodexHostId &&
