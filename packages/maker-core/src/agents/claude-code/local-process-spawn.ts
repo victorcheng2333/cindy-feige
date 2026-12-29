@@ -46,12 +46,15 @@ export class ClaudeProcessExitBarrier {
     }
   }
 }
+const STDOUT_EXIT_GRACE_MS = 250;
+const TERMINATE_GRACE_MS = 3_000;
 
 export interface ObservedClaudeProcessExit {
   pid: number | undefined;
   exitCode: number | null;
   signal: NodeJS.Signals | null;
   abortRequested: boolean;
+  stdoutDisconnected?: boolean;
 }
 
 export interface ObservedClaudeProcessOptions {
@@ -62,6 +65,8 @@ export interface ObservedClaudeProcessOptions {
   trackDebugFile?: () => () => void;
   onStderr?: (chunk: string) => void;
   onExit?: (details: ObservedClaudeProcessExit) => void;
+  onStdoutEnd?: () => void;
+  shouldTerminateAfterStdoutEnd?: (recheck: () => void) => boolean;
 }
 
 export function spawnObservedClaudeProcess(
@@ -113,6 +118,33 @@ export function spawnObservedClaudeProcess(
     try { disposeDebugFile = opts.trackDebugFile?.(); } catch { }
   }
 
+  let stdoutDisconnected = false;
+  const shouldTerminate = opts.shouldTerminateAfterStdoutEnd;
+  if (shouldTerminate) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let exited = false;
+    child.once('exit', () => {
+      exited = true;
+      if (timer) clearTimeout(timer);
+    });
+    child.stdout.once('end', () => {
+      opts.onStdoutEnd?.();
+      if (exited) return;
+      const tryTerminate = () => {
+        if (exited || child.killed || child.stdin.writableEnded || opts.spawnOptions.signal?.aborted) return;
+        if (!shouldTerminate(tryTerminate)) return;
+        stdoutDisconnected = true;
+        timer = setTimeout(() => {
+          if (!exited) child.kill('SIGKILL');
+        }, TERMINATE_GRACE_MS);
+        timer.unref?.();
+        child.kill('SIGTERM');
+      };
+      timer = setTimeout(tryTerminate, STDOUT_EXIT_GRACE_MS);
+      timer.unref?.();
+    });
+  }
+
   let registrationDisposed = false;
   const disposeOnce = (): void => {
     if (registrationDisposed) return;
@@ -130,6 +162,7 @@ export function spawnObservedClaudeProcess(
         exitCode,
         signal,
         abortRequested: opts.spawnOptions.signal?.aborted ?? false,
+        ...(stdoutDisconnected ? { stdoutDisconnected } : {}),
       });
     } catch {
     }

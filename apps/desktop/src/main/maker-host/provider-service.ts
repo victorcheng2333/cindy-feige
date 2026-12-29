@@ -33,6 +33,7 @@ interface SubscriptionConnectionOptions {
 export interface ConnectionReadOptions extends SubscriptionConnectionOptions {
   allowSideEffects: boolean;
   snapshotOnly?: boolean;
+  backgroundQuota?: { resetProviders?: ReadonlySet<string> };
   waitForDiscovery?: boolean;
   pickerPoolsReady?: boolean;
 }
@@ -140,6 +141,7 @@ export function createProviderService(deps: ProviderServiceDeps): ProviderServic
       waitForDiscovery: opts?.snapshotOnly !== true && (discovery ||
         (opts?.allowSideEffects === true && opts?.waitForDiscovery === true)),
       ...subscriptionOptions,
+      ...(opts?.backgroundQuota ? { backgroundQuota: opts.backgroundQuota } : {}),
     };
     const picker = opts?.picker;
     const access = picker ? deps.getModelAccess?.() : undefined;

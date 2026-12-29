@@ -207,14 +207,6 @@ export function withPluginEngineAccounts<T extends BaseAgent>(agent: T, config: 
               throw new AgentStartupStoppedError(error);
             }
           }
-          if (!historyFollowsTask && !routedAccountId && options.resumeSessionId
-            && !keys.some(key => readPluginEngineBinding(ref.engineKey, key))) {
-            try {
-              await writePluginEngineBindings(ref.engineKey, keys, 'default', ref.providerId);
-            } catch (error) {
-              throw new AgentStartupStoppedError(error);
-            }
-          }
           const tried = new Set<string>();
           let lastFailure: unknown;
           for (;;) {

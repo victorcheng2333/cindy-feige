@@ -6813,6 +6813,19 @@ export interface GhostPipeBadge {
   type: 'badge';
   unread: boolean;
   summary?: string;
+  needsAction?: boolean;
+}
+
+export interface GhostUnreadEntry {
+  ghostId: string;
+  summary?: string;
+  needsAction?: boolean;
+  at: number;
+}
+
+export interface GhostBadgePush extends Partial<GhostUnreadEntry> {
+  ghostId: string;
+  unread: boolean;
 }
 
 export type GhostPipeBadgeResult = { ok: true } | { ok: false; message: string };

@@ -180,6 +180,7 @@ export function useComposerHoldToTalk({
   gate,
   enabled,
   tapEnabled = true,
+  inputFocused = false,
   onAction,
   onHoldStart,
   onHoldActiveChange,
@@ -795,11 +796,12 @@ export function useComposerHoldToTalk({
     }
   }, []);
 
+  const holdGestureEnabled = resolvedEnabled && !inputFocused && pendingSend === null;
   const element = NativeTarget && usable ? (
     <>
       <NativeTarget
         blockedReason={gate?.blockedReason ?? ''}
-        enabled={resolvedEnabled && pendingSend === null}
+        enabled={holdGestureEnabled}
         {...(useExternalHybrid ? { externalEngine: true } : {})}
         limitSeconds={useExternalHybrid ? UNLIMITED_NATIVE_OVERLAY_SECONDS : undefined}
         locale={locale}

@@ -3,9 +3,13 @@ import { findBaseModel, type AgentKind, type Catalog } from '@cindy/model-provid
 
 import { normalizeContextWindowBudget } from '../../shared/sessionContextWindowBudget.js';
 import { isProviderShareAgentDeviceId } from '../../shared/providerShare.js';
-import { findContextWindowModels, resolveConfiguredContextWindowValue, resolveRouteContextWindowBounds } from '../../shared/sessionContextWindow.js';
+import {
+  findContextWindowModels,
+  resolveConfiguredContextWindowValue,
+  resolveConfiguredMaxEffectiveWindow,
+  resolveRouteContextWindowBounds,
+} from '../../shared/sessionContextWindow.js';
 import type { SessionContextWindowBounds } from '../../shared/sessionContextWindowBounds.js';
-import { resolveVerifiedContextWindow } from './catalog-to-descriptors.js';
 import { readModelCompactionPct, readModelContextLimit } from './model-context-limit-store.js';
 import type { ModelContextProviderResolver } from './routeModelEfforts.js';
 
@@ -97,21 +101,23 @@ export function resolveProviderShareClientBudget(input: {
 export interface SessionContextBudgetPorts {
   resolveContextProviderId: ModelContextProviderResolver;
   readSessionContextWindowBudget(sessionId: string): number | null;
+  isSubscriptionAccountPoolProvider?: (providerId: string) => boolean;
   logger: { warn(message: string, fields?: Record<string, unknown>): void };
 }
 
-function tighterBudget(
-  sessionBudget: number | null | undefined,
-  modelLimit: number | null,
-): number | null {
-  const session = typeof sessionBudget === 'number' && Number.isFinite(sessionBudget) && sessionBudget > 0
-    ? Math.round(sessionBudget) : null;
-  if (session === null) return modelLimit;
-  if (modelLimit === null) return session;
-  return Math.min(session, modelLimit);
-}
-
 export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
+  function allowsCustomModelLimitForProvider(providerId: string | null | undefined): boolean {
+    if (!providerId || !ports.isSubscriptionAccountPoolProvider) return true;
+    try {
+      return !ports.isSubscriptionAccountPoolProvider(providerId);
+    } catch (error) {
+      ports.logger.warn('subscription account pool provider check failed', {
+        providerId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
   async function readStoredSessionContextWindowBudget(sessionId: string): Promise<number | null> {
     try {
       return ports.readSessionContextWindowBudget(sessionId);
@@ -188,12 +194,7 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
     const modelLimit = options?.ignoreHostModelLimit === true
       ? null
       : (source ? readModelContextLimit(agent, source, modelId) : null);
-    const rows = catalog.providers
-      .filter(provider => provider.id === source && provider.routing[agent]?.disabled !== true)
-      .flatMap(provider => findContextWindowModels(provider, agent, modelId));
-    if (rows.length === 1 && modelLimit !== null) {
-      return tighterBudget(sessionBudget, modelLimit);
-    }
+    const allowCustomModelLimitOverride = allowsCustomModelLimitForProvider(source);
     return resolveConfiguredContextWindowValue({
       catalog,
       agent,
@@ -202,6 +203,7 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
       sessionBudget,
       modelLimit,
       verification,
+      allowCustomModelLimitOverride,
     });
   }
 
@@ -238,20 +240,31 @@ export function createSessionContextBudget(ports: SessionContextBudgetPorts) {
     const source = ports.resolveContextProviderId(
       input.catalog, input.agent, input.providerId, input.modelId,
     );
-    const bounds = resolveRouteContextWindowBounds(input.catalog, input.agent, source, input.modelId);
+    const allowCustomModelLimitOverride = allowsCustomModelLimitForProvider(source);
+    const bounds = resolveRouteContextWindowBounds(
+      input.catalog,
+      input.agent,
+      source,
+      input.modelId,
+      'catalog',
+      { allowCustomModelLimitOverride },
+    );
     const rawModelLimit = source ? readModelContextLimit(input.agent, source, input.modelId) : null;
     const modelLimit = typeof rawModelLimit === 'number' && Number.isFinite(rawModelLimit) && rawModelLimit > 0
-      ? rawModelLimit : null;
+      ? Math.round(rawModelLimit) : null;
     const budget = typeof input.budget === 'number' && Number.isFinite(input.budget) && input.budget > 0
       ? Math.round(input.budget) : null;
     const defaultEffectiveWindow = resolveConfiguredContextWindow(
       input.catalog, input.agent, source, input.modelId, null,
     );
-    const maxEffectiveWindow = bounds && modelLimit !== null
-      ? modelLimit
-      : resolveVerifiedContextWindow(
-          input.catalog, input.agent, source, input.modelId, Number.MAX_SAFE_INTEGER,
-        );
+    const maxEffectiveWindow = resolveConfiguredMaxEffectiveWindow({
+      catalog: input.catalog,
+      agent: input.agent,
+      sourceProviderId: source,
+      modelId: input.modelId,
+      modelLimit,
+      allowCustomModelLimitOverride,
+    });
     const remoteDefault = input.settledElsewhere === true && defaultEffectiveWindow === null
       ? resolveRemoteDefaultContextWindowBudget(input.catalog, input.agent, input.providerId, input.modelId)
       : null;

@@ -22,6 +22,7 @@ import {
   findTrailingRefusedUserClientId,
   handoffPreviewText,
   hasTrailingSafetyRefusal,
+  isHandoffSafetyRefusal,
   isPureControlSlashCommand,
   prependHandoffToUserMessage,
   resolvePluginHandoffMaxUtf8Bytes,
@@ -3147,5 +3148,26 @@ describe('agent-switch continuity under pressure', () => {
     const fresh = buildHandoff(delta, { ...input, parkedContextTokens: 99_000 });
     expect(fresh.effectiveMode).toBe('full');
     expect(fresh.handoff).toContain('run before');
+  });
+
+  it('excludes acp-policy-refusal from isHandoffSafetyRefusal even when stopReason is refusal', () => {
+    expect(isHandoffSafetyRefusal({
+      role: 'error',
+      content: JSON.stringify({
+        reason: 'acp-policy-refusal',
+        stopReason: 'refusal',
+        message: 'Guest turn declined under engine access policy.',
+      }),
+      createdAt: 1,
+    })).toBe(false);
+    expect(isHandoffSafetyRefusal({
+      role: 'error',
+      content: JSON.stringify({
+        reason: 'provider-safety-refusal',
+        stopReason: 'refusal',
+        message: 'Blocked by model safety policy.',
+      }),
+      createdAt: 2,
+    })).toBe(true);
   });
 });

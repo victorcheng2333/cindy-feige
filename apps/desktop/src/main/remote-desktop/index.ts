@@ -93,7 +93,12 @@ import {
   xwaylandSessionEvidence,
 } from './waylandCapture';
 import { encodeDesktopFrame, encodeNativeRelayFrame } from './frame';
-import { transferDesktopClipboard, transferDesktopClipboardContent } from './clipboard';
+import {
+  desktopClipboardCanClear,
+  desktopClipboardEmptyIsCleared,
+  transferDesktopClipboard,
+  transferDesktopClipboardContent,
+} from './clipboard';
 import {
   NativeDesktopCapture,
   clearX11CaptureDisplayCache,
@@ -172,6 +177,7 @@ import { LinuxWindowActions, supportsOmarchyMenu } from './linuxWindowActions';
 import { bindWindowsMuteHelper, systemAudioMuteGuard } from '../voice-input/SystemAudioMuteGuard.js';
 import {
   readWindowsDesktopSupport,
+  readWindowsDesktopRegistration,
   configureWindowsDesktopSupport,
   prepareWindowsGpuCapture,
   WindowsDesktopSetupError,
@@ -2202,6 +2208,8 @@ export const remoteDesktop: RemoteDesktopController = new RemoteDesktopControlle
       clipboardContent: desktopClipboard,
       clipboardSync: desktopClipboard,
       clipboardInline: desktopClipboard,
+      clipboardClear: desktopClipboard && desktopClipboardCanClear(),
+      clipboardEmptyIsCleared: desktopClipboard && desktopClipboardEmptyIsCleared(),
       privacyScreen:
         supportsNativePrivacyScreen() ||
         (enabled && nativeWayland() && (await supportsLinuxPrivacy())) ||
@@ -3135,8 +3143,10 @@ export function registerRemoteDesktopIpc(
       permissionGuide: permissions.guideOpen,
       ...(bridge?.isDesktopStandby ? { backgroundService: true } : {}),
       ...(active?.lease ? { daemonSession: active.controlling ? 'controlling' : 'viewing' } : {}),
-      ...(enabled && checkWindowsSupport === true
-        ? { windowsSupport: await readWindowsDesktopSupport() }
+      ...(process.platform === 'win32' && checkWindowsSupport === true
+        ? enabled
+          ? { windowsSupport: await readWindowsDesktopSupport(), windowsPersistentApproval: app.isPackaged }
+          : { windowsRegistration: await readWindowsDesktopRegistration() }
         : {}),
     };
   });
@@ -3145,7 +3155,11 @@ export function registerRemoteDesktopIpc(
     assertTrustedAppRendererEvent(event);
     if (process.platform !== 'win32' || typeof enabled !== 'boolean')
       throwIpcError('INVALID_PARAMS', 'Invalid Windows desktop support request');
-    if (event.sender !== getDeepLinkMainWindow()?.webContents || windowsSetupBusy)
+    if (
+      event.sender !== getDeepLinkMainWindow()?.webContents ||
+      windowsSetupBusy ||
+      (enabled && !readDeviceLinkSettings().remoteDesktopEnabled)
+    )
       throwIpcError('PERMISSION_DENIED', 'Windows desktop setup unavailable');
     windowsSetupBusy = true;
     remoteDesktop.stop(undefined, undefined, 'disabled');

@@ -537,6 +537,7 @@ export function scheduleEngineFormFields(
         modelId: s.model?.trim() || PLUGIN_ENGINE_DEFAULT_MODEL,
         ...(deviceId ? { deviceId } : {}),
         ...(isPluginEngineEffort(s.effort) ? { effort: s.effort } : {}),
+        ...(s.fastMode ? { fastMode: s.fastMode } : {}),
       },
     };
   }
@@ -779,7 +780,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
         model: form.pluginEngine.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
         providerId: form.pluginEngine.providerId,
         effort: form.pluginEngine.effort,
-        fastMode: false,
+        fastMode: form.pluginEngine.fastMode ?? false,
         agentDeviceId: form.persistentSession ? (pluginDeviceId || undefined) : undefined,
         modelAgentDeviceId: pluginDeviceId,
       };
@@ -806,7 +807,7 @@ export function buildScheduleInput(form: ScheduleFormState): CreateScheduleInput
       model: form.pluginEngine.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
       providerId: form.pluginEngine.providerId,
       effort: form.pluginEngine.effort,
-      fastMode: false,
+      fastMode: form.pluginEngine.fastMode ?? false,
       agentDeviceId: pluginDeviceId || undefined,
       modelAgentDeviceId: pluginDeviceId,
     };

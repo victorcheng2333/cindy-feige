@@ -80,6 +80,8 @@ export interface DesktopLocalState {
   enabled: boolean;
   permissionGuide?: boolean;
   windowsSupport?: WindowsDesktopSupport;
+  windowsRegistration?: WindowsDesktopSupport;
+  windowsPersistentApproval?: boolean;
   backgroundService?: boolean;
   daemonSession?: 'viewing' | 'controlling';
 }

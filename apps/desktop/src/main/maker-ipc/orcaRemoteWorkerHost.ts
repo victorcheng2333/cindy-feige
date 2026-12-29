@@ -128,6 +128,8 @@ export async function resolveRemoteDeviceWorkerSelection(
   }
 }
 
+type WorkerSelectionRequest = OrcaRemoteWorkerOpenRequest & { carriedFastMode?: boolean | 'ultrafast' };
+
 export function createOrcaRemoteWorkerSessionOpener(deps: {
   openSession: typeof openSession;
   insertSession(row: OpenedSessionRow): Promise<void>;
@@ -138,7 +140,7 @@ export function createOrcaRemoteWorkerSessionOpener(deps: {
   readLocalDraftDefault: SessionExecutionResolverDeps['readDefault'];
   readVisibleLocalModels(agent: AgentKind): Promise<readonly VisibleLocalWorkerModel[]>;
   discoverVisibleLocalModels: ((agent: AgentKind, assertCurrent: () => void) => Promise<readonly VisibleLocalWorkerModel[]>) | null;
-  resolveAgentSelection?(request: OrcaRemoteWorkerOpenRequest): Promise<OrcaRemoteWorkerOpenRequest>;
+  resolveAgentSelection?(request: WorkerSelectionRequest): Promise<OrcaRemoteWorkerOpenRequest>;
   resolveBotWorkerSpec?(botId: string): Promise<RemoteCompanionWorkerSpecResult>;
   linkBotToCollabSession?(botId: string, sessionId: string): Promise<boolean>;
   unlinkBotCollabSession?(sessionId: string): Promise<void>;
@@ -152,7 +154,10 @@ export function createOrcaRemoteWorkerSessionOpener(deps: {
   onPersistenceStarted?(): void;
   deferGitInit?: boolean;
 }): OrcaRemoteWorkerHostDeps['openSession'] {
-  return async (request, lead, owned) => {
+  return async (opened, lead, owned) => {
+    const { fastModeCarried, ...requested } = opened;
+    let request: WorkerSelectionRequest = fastModeCarried && opened.agentKind === 'acp'
+      ? { ...requested, fastMode: undefined, carriedFastMode: requested.fastMode } : requested;
     const assertOwner = owned?.check ?? deps.captureOwner?.() ?? (() => {});
     assertOwner();
     let companion: OrcaRemoteWorkerCompanionSummary | undefined;
@@ -186,7 +191,7 @@ export function createOrcaRemoteWorkerSessionOpener(deps: {
           ...(spec.model ? { model: spec.model } : {}),
           ...(spec.providerId !== undefined && spec.providerId !== null ? { providerId: spec.providerId } : {}),
           ...(spec.effort ? { effort: spec.effort } : {}),
-          ...(spec.fast !== undefined ? { fastMode: spec.fast } : {}),
+          ...(spec.fast !== undefined ? { [spec.agent === 'acp' ? 'carriedFastMode' : 'fastMode']: spec.fast } : {}),
           ...(spec.agentDeviceId !== undefined ? { agentDeviceId: spec.agentDeviceId } : {}),
           ...(spec.modelGroup ? { modelGroup: spec.modelGroup, agentKind: spec.agent === 'acp' ? 'claude-code' : spec.agent } : {}),
         };
@@ -218,7 +223,9 @@ export function createOrcaRemoteWorkerSessionOpener(deps: {
         providerId: route.providerId,
         model: route.model,
         effort: route.effort,
-        fastMode: route.agentKind === 'acp' ? false : (request.fastMode ?? route.fastMode ?? false),
+        ...(route.agentKind === 'acp'
+          ? { fastMode: undefined, carriedFastMode: request.fastMode ?? request.carriedFastMode ?? route.fastMode }
+          : { fastMode: request.fastMode ?? route.fastMode ?? false }),
         agentDeviceId: route.agentDeviceId,
       };
     }
@@ -365,7 +372,7 @@ export interface OrcaRemoteWorkerHostDeps {
   readExistingCompanion?(sessionId: string): Promise<OrcaRemoteWorkerCompanionSummary | null>;
   readModels?(request: OrcaRemoteWorkerModelsRequest): Promise<OrcaRemoteWorkerModelsResult>;
   openSession(
-    request: OrcaRemoteWorkerOpenRequest,
+    request: WorkerSelectionRequest,
     lead: OrcaRemoteLead,
     owned?: { check(): void; insert(row: OpenedSessionRow): void },
   ): Promise<{

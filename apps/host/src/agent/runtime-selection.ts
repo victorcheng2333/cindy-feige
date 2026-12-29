@@ -1048,7 +1048,7 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
   }));
   const updateSavedScheduledAxis = createUpdateSavedScheduledAxis(explicitPorts<Parameters<typeof createUpdateSavedScheduledAxis>[0]>({
     readUsableAgentDeviceProviders, updateScheduledPreference, getDesktopProviderService: providerService,
-    admitPluginEngineTarget: undefined,
+    admitPluginEngineTarget: admitLocalPluginEngineSwitchTarget,
     admitRemotePluginEngineTarget: undefined,
   }));
   const recoverRemoteRuntimeAxisPersistence = createRecoverRemoteRuntimeAxisPersistence(explicitPorts<Parameters<typeof createRecoverRemoteRuntimeAxisPersistence>[0]>({
@@ -1074,6 +1074,8 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
   const setSessionFastMode = createSetSessionFastMode(explicitPorts<Parameters<typeof createSetSessionFastMode>[0]>({
     ...axisPorts, readUsableAgentDeviceProviders, getDesktopProviderService: providerService, createSubscriptionFastPolicy,
     updateDeferredRouteFastMode: undefined,
+    admitPluginEngineTarget: admitLocalPluginEngineSwitchTarget,
+    admitRemotePluginEngineTarget: undefined,
   }));
   const setSessionThinkingEnabled = createSetSessionThinkingEnabled(explicitPorts<Parameters<typeof createSetSessionThinkingEnabled>[0]>({
     maker: axisMaker, assertReviewSettingsUnlocked, captureSharedTaskSettingGuard,
@@ -1325,13 +1327,6 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
                 message: 'Plugin engine candidates in a model group cannot be applied to built-in-only runtime controls.',
               };
             }
-            if (resolvedIsAcp && requestedFastMode !== undefined && requestedFastMode !== false) {
-              return {
-                ok: false,
-                errorCode: 'INVALID_ARGS',
-                message: 'Fast is unavailable for plugin engines.',
-              };
-            }
             const resolvedHarness: EngineKind = resolved.route.agentKind === 'cc' ? 'claude-code' : resolved.route.agentKind;
             const currentProfiles = await readSessionRuntimeProfiles(targetSessionId)
               ?? (readAcpProfile ? await readAcpProfile(targetSessionId) : null);
@@ -1356,13 +1351,11 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
                     : resolved.route.effort
                       ? { effort: resolved.route.effort as Effort }
                       : {}),
-                ...(!resolvedIsAcp
-                  ? (requestedFastMode !== undefined
-                      ? { fastMode: requestedFastMode }
-                      : resolved.route.fastMode !== undefined
-                        ? { fastMode: resolved.route.fastMode }
-                        : {})
-                  : {}),
+                ...(requestedFastMode !== undefined
+                  ? { fastMode: requestedFastMode }
+                  : resolved.route.fastMode !== undefined
+                    ? { fastMode: resolved.route.fastMode }
+                    : {}),
               },
             });
             if (!result.ok) return result;
@@ -1484,8 +1477,9 @@ export function createHostRuntimeSelection(deps: HostRuntimeSelectionDeps) {
       resolveLocalSelection: async route => resolveScheduledModelSelection(route, await deps.listProviderViews()),
       async resolvePluginEngineSelection(route) {
         if (route.agentDeviceId) return throwRemoteTargetUnavailable('device', REMOTE_EXECUTION_UNSUPPORTED);
-        const { model, effort } = await admitLocalPluginEngineSwitchTarget({ ...route, providerId: route.providerId ?? '' });
-        return { ...route, model, effort: (effort || null) as ScheduledModelSelection['effort'], fastMode: false };
+        const { fastMode: carriedFastMode, ...target } = route;
+        const { model, effort, fastMode } = await admitLocalPluginEngineSwitchTarget({ ...target, carriedFastMode, providerId: route.providerId ?? '' });
+        return { ...route, model, effort: (effort || null) as ScheduledModelSelection['effort'], fastMode };
       },
     }),
     async switchHarness(sessionId, route, { signal, restoring, check: assertCurrent }) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isSharedTaskPeer } from '@cindy/device-link';
 import type * as React from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,12 +13,13 @@ import { toast } from '@/lib/toast';
 import {
   STATUS_CARD_HOVER_CLOSE_GRACE_MS,
   STATUS_CARD_HOVER_OPEN_DELAY_MS,
+  isInRightSidebarTerritory,
   registerStatusBarCard,
   type StatusBarCardHandle,
 } from '@/lib/statusBarCards';
 
 import { cn } from '@/lib/utils';
-import { handOffTabFromCard } from '@/lib/focusTraversal';
+import { handOffTabFromCard, handOffTabIntoCard } from '@/lib/focusTraversal';
 import { extractIpcError } from '@/utils/ipcError';
 import { useGatewayModelPricing, useReferenceModelPricing } from '@/hooks/useModelPricing';
 import { useModelContextLimit } from '@/hooks/useModelContextLimit';
@@ -58,6 +59,7 @@ export interface ContextWindowBudgetChipProps {
   agentDeviceId?: string;
   disabled?: boolean;
   hideLocalPricing?: boolean;
+  visible?: boolean;
 }
 
 function standardInputPrices(quote: ModelPriceQuote | undefined) {
@@ -100,6 +102,7 @@ export function ContextWindowBudgetChip({
   agentDeviceId,
   disabled = false,
   hideLocalPricing = false,
+  visible = true,
 }: ContextWindowBudgetChipProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -111,13 +114,17 @@ export function ContextWindowBudgetChip({
     setRemoteUnsupported(false);
   }, [deviceId]);
   const [cardOpen, setCardOpen] = useState(false);
-  const [cardPortalHost, setCardPortalHost] = useState<HTMLDivElement | null>(null);
+  const [inRightSidebar, setInRightSidebar] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const cardOpenTimerRef = useRef<number | null>(null);
   const cardCloseTimerRef = useRef<number | null>(null);
   const openedByPointerRef = useRef(false);
   const refreshIfStaleRef = useRef<(() => void) | null>(null);
   const cardPointerInsideRef = useRef(false);
   const cardOpenSourceRef = useRef<'hover' | 'focus'>('hover');
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const cardHandleRef = useRef<StatusBarCardHandle | null>(null);
   const tierRowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [tierTabStopIndex, setTierTabStopIndex] = useState(0);
@@ -133,6 +140,7 @@ export function ContextWindowBudgetChip({
   }, []);
   useEffect(() => clearCardTimers, [clearCardTimers]);
   const openCard = useCallback((source: 'hover' | 'focus') => {
+    if (!visibleRef.current) return;
     clearCardTimers();
     cardOpenSourceRef.current = source;
     refreshIfStaleRef.current?.();
@@ -146,6 +154,7 @@ export function ContextWindowBudgetChip({
     setCardOpen(false);
   }, [clearCardTimers]);
   const scheduleCardOpen = useCallback(() => {
+    if (!visibleRef.current) return;
     clearCardTimers();
     cardOpenTimerRef.current = window.setTimeout(() => {
       cardOpenTimerRef.current = null;
@@ -165,6 +174,16 @@ export function ContextWindowBudgetChip({
       cardCloseTimerRef.current = null;
     }
   }, []);
+  useEffect(() => {
+    if (visible) return;
+    cardPointerInsideRef.current = false;
+    closeCard();
+  }, [visible, closeCard]);
+  useLayoutEffect(() => {
+    if (visible && cardOpen) {
+      setInRightSidebar(isInRightSidebarTerritory(triggerRef.current));
+    }
+  }, [visible, cardOpen]);
   useEffect(() => {
     const handle = registerStatusBarCard('context-window', () => {
       clearCardTimers();
@@ -373,9 +392,10 @@ export function ContextWindowBudgetChip({
   return (
     <Popover
       modal={false}
-      open={cardOpen}
+      open={visible && cardOpen}
       onOpenChange={(open) => {
         if (open) {
+          if (!visibleRef.current) return;
           if (!cardPointerInsideRef.current) cardOpenSourceRef.current = 'focus';
           refreshBoundsIfStale();
           onInspect?.();
@@ -388,11 +408,18 @@ export function ContextWindowBudgetChip({
     >
       <PopoverTrigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           aria-disabled={isDisabled || undefined}
           data-context-window-budget-chip
           onPointerDown={() => { openedByPointerRef.current = true; }}
-          onKeyDown={() => { openedByPointerRef.current = false; }}
+          onKeyDown={(event) => {
+            openedByPointerRef.current = false;
+            if (event.key === 'Tab' && handOffTabIntoCard(contentRef.current, event)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
           onClick={(event) => {
             event.preventDefault();
             openCard(openedByPointerRef.current ? 'hover' : 'focus');
@@ -418,18 +445,18 @@ export function ContextWindowBudgetChip({
           {ringContent}
         </button>
       </PopoverTrigger>
-      <div ref={setCardPortalHost} className="contents" />
       <PopoverContent
+        ref={contentRef}
+        data-rsb-territory={inRightSidebar ? '' : undefined}
         align="end"
         side="top"
         sideOffset={8}
-        portalContainer={cardPortalHost}
         className="max-h-[var(--radix-popover-content-available-height)] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto p-4"
         onKeyDownCapture={(event) => {
           if (event.key !== 'Tab') return;
           const cardRoot = event.currentTarget;
           if (!(cardRoot instanceof HTMLElement)) return;
-          if (handOffTabFromCard(cardRoot, event)) {
+          if (handOffTabFromCard(cardRoot, event, triggerRef.current)) {
             event.preventDefault();
             event.stopPropagation();
           }
@@ -438,7 +465,7 @@ export function ContextWindowBudgetChip({
           if (cardOpenSourceRef.current === 'hover') event.preventDefault();
         }}
         onCloseAutoFocus={(event) => {
-          if (cardOpenSourceRef.current === 'hover' || openedByPointerRef.current) {
+          if (!visibleRef.current || cardOpenSourceRef.current === 'hover' || openedByPointerRef.current) {
             event.preventDefault();
           }
         }}
