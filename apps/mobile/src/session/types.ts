@@ -60,6 +60,7 @@ export interface RemoteSession {
   clearedAt?: string | null;
   activeTurnStartedAt?: number | null;
   interruptedTurnStartedAt?: number | null;
+  interruptedAwaitingAnswerAt?: number | null;
   lastTurnEndedAt?: number | null;
   lastTurnInboxPolicy?: 'silent' | 'notify' | null;
   status: RemoteSessionStatus;

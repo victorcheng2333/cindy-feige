@@ -177,6 +177,7 @@ export const {
   providerShareActiveControllers,
   revokeProviderShareControllers,
   abortProviderShareReshareRuns,
+  abortProviderShareSessions,
   __testing,
   remoteAgentLimitUsage
 } = createInboundDispatch({

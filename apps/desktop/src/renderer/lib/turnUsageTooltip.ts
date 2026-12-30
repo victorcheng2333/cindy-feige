@@ -104,7 +104,7 @@ const LOW_CACHE_MIN_INPUT_TOKENS = 50_000;
 const LOW_CACHE_MAX_HIT_RATE = 0.2;
 
 export function getTurnUsageSuggestion(details: TurnUsageDetails, t: TFunction): string | null {
-  if (details.firstUserRound) return null;
+  if (details.firstUserRound || details.cacheUsageUnavailable) return null;
   const inputTotal = getTurnUsageInputTokens(details);
   if (
     inputTotal >= LOW_CACHE_MIN_INPUT_TOKENS &&
@@ -154,10 +154,10 @@ export function buildTurnUsageTooltipLines({
     input: formatTokens(getTurnUsageInputTokens(details)),
     output: formatTokens(details.outputTokens),
   }));
-  const hitRate = formatPercent(details.cacheHitRate);
+  const hitRate = details.cacheUsageUnavailable ? '—' : formatPercent(details.cacheHitRate);
   lines.push(t(hitRate ? 'usageDetails.cacheLine' : 'usageDetails.cacheLineNoRate', {
-    read: formatTokens(details.cacheReadTokens),
-    create: formatTokens(details.cacheCreateTokens),
+    read: details.cacheUsageUnavailable ? '—' : formatTokens(details.cacheReadTokens),
+    create: details.cacheUsageUnavailable ? '—' : formatTokens(details.cacheCreateTokens),
     rate: hitRate ?? '',
   }));
   if (details.steps && details.steps >= 2 && details.stepContextTokens) {

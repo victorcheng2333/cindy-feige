@@ -68,7 +68,8 @@ import {
 import { useUpdateQueue } from '@/features/remote-connection-v2/updateAll/updateQueueStore';
 import { DeviceIdentityConflictNotice } from '@/features/device-link/DeviceIdentityConflict';
 import { TaskRemoteDesktopButton } from '@/features/remote-desktop/TaskRemoteDesktopButton';
-import { RemoteTaskShortcutButton } from '@/cindy-brain/RemoteTaskShortcutButton';
+import { TaskShortcutButton } from '@/cindy-brain/TaskShortcutButton';
+import { useLocalTaskShortcuts } from '@/cindy-brain/useLocalTaskShortcuts';
 import { useRemoteTaskShortcuts } from '@/cindy-brain/useRemoteTaskShortcuts';
 import {
   TASK_LIVE_SCREEN_LIMIT,
@@ -114,6 +115,10 @@ import {
 } from '@/features/right-sidebar/store';
 import { isTabKindDetachable } from '@/features/right-sidebar/registry';
 import { browserWebviewPool } from '@/features/right-sidebar/lib/browserWebviewPool';
+import {
+  closeDisplayedSidebarTab,
+  type DisplayedSidebarTab,
+} from '@/features/right-sidebar/lib/closeDisplayedSidebarTab';
 import { releaseBrowserTabHost, trackTabHandoff } from '@/features/right-sidebar/lib/tabHosting';
 import {
   findGlobalTab,
@@ -144,6 +149,7 @@ import {
 import { routeSidebarCommand } from '@/features/right-sidebar/lib/detachedSidebarRouting';
 import { openTerminalFromShortcut } from '@/features/right-sidebar/lib/openTerminalShortcut';
 import { executeSidebarCommand } from '@/features/right-sidebar/lib/executeSidebarCommand';
+import { settleSidebarCommand } from '@/features/right-sidebar/lib/sidebarTabLimit';
 import { openUrlInSidebarBrowser, updatePluginPreviewBrowserTab } from '@/features/right-sidebar/lib/openInSidebarBrowser';
 import { useSidebarResize } from '@/hooks/useSidebarResize';
 import { useSidebarCardMode } from '@/hooks/useSidebarCardMode';
@@ -664,16 +670,20 @@ function MainLayoutContent() {
     remoteDesktopDeviceId && rightSidebarSessionId ? liveScreenEntries : [];
   const isMac = window.electronAPI?.platform === 'darwin';
   const remoteShortcuts = useRemoteTaskShortcuts(remoteDesktopDeviceId, taskRightSidebarSessionId);
-  const remoteShortcutButton = remoteShortcuts && (
-    <RemoteTaskShortcutButton
+  const localShortcuts = useLocalTaskShortcuts(
+    rightSidebarWorkdirInfo.deviceLinkDeviceId ? null : taskRightSidebarSessionId,
+  );
+  const taskShortcuts = remoteShortcuts ?? localShortcuts;
+  const taskShortcutButton = taskShortcuts && (
+    <TaskShortcutButton
       key={JSON.stringify([remoteDesktopDeviceId, taskRightSidebarSessionId])}
-      shortcuts={remoteShortcuts}
-      className={isMac ? 'mr-1' : undefined}
+      shortcuts={taskShortcuts}
+      className={isMac ? (remoteDesktopDeviceId || rightSidebarAvailable ? 'mr-1' : 'mr-2') : undefined}
     />
   );
-  const remoteTaskEntriesWidth = remoteDesktopDeviceId
-    ? (1 + (remoteShortcuts ? 1 : 0) + Math.min(taskLiveScreenEntries.length, TASK_LIVE_SCREEN_LIMIT)) * 32
-    : 0;
+  const taskEntriesWidth =
+    ((taskShortcuts ? 1 : 0) +
+      (remoteDesktopDeviceId ? 1 + Math.min(taskLiveScreenEntries.length, TASK_LIVE_SCREEN_LIMIT) : 0)) * 32;
   const rowRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const sidebarBlockRef = useRef<HTMLDivElement>(null);
@@ -1433,10 +1443,10 @@ function MainLayoutContent() {
     return window.electronAPI.rightSidebarWindow.onCommand((command) => {
       const pluginPreview = command.type === 'open-web-browser' && command.pluginPreview;
       if (!pluginPreview && command.type !== 'open-plugin-view' && command.sessionId !== rightSidebarSessionIdRef.current) return;
-      void executeSidebarCommand(command, {
+      void settleSidebarCommand(command, executeSidebarCommand(command, {
         sessionId: rightSidebarSessionIdRef.current,
         deviceLinkDeviceId: rightSidebarWorkdirInfoRef.current.deviceLinkDeviceId,
-      }, (sessionId) => rightSidebarSessionIdRef.current === sessionId).catch((err) => {
+      }, (sessionId) => rightSidebarSessionIdRef.current === sessionId)).catch((err) => {
         applicationMenuLog.warn('execute attached sidebar command failed', err);
       });
     });
@@ -2106,6 +2116,7 @@ function MainLayoutContent() {
     });
   }, [handleToggleRightSidebar, handleToggleSidebar, navigate, openTerminalForCurrentTask]);
 
+  const rightSidebarActiveTabRef = useRef<DisplayedSidebarTab | null>(null);
   const lastInteractionInRsbRef = useRef(false);
   useEffect(() => {
     const handler = (e: Event) => {
@@ -2127,14 +2138,17 @@ function MainLayoutContent() {
       activeEl && activeEl !== document.body
         ? Boolean(activeEl.closest(RSB_TERRITORY_SELECTOR))
         : lastInteractionInRsbRef.current;
-    if (sessionId && !rsbDetached && !isRightSidebarCollapsed && userInRsb) {
-      const bucket = getBucket(sessionId);
-      if (bucket.activeTabId) {
-        void closeTab(sessionId, bucket.activeTabId).catch((err) => {
-          applicationMenuLog.warn('close sidebar tab via shortcut failed', err);
-        });
-        return true;
-      }
+    if (
+      rightSidebarMounted &&
+      !rsbDetached &&
+      !isRightSidebarCollapsed &&
+      !rightSidebarForceCollapsed &&
+      userInRsb &&
+      closeDisplayedSidebarTab(rightSidebarActiveTabRef.current, sessionId, (err) => {
+        applicationMenuLog.warn('close sidebar tab via shortcut failed', err);
+      })
+    ) {
+      return true;
     }
     if (!isMac) return false;
     window.electronAPI.windowCloseSelf();
@@ -2173,7 +2187,6 @@ function MainLayoutContent() {
   const { settings: pluginSettings, sidebarSections: pluginSidebarSections,
     titlebarEntries: pluginTitlebarEntries, onGhostsChanged: handleInstalledGhostsChange } = usePluginUiWindowCandidates();
   const rightSidebarCollapsedListenersRef = useRef(new Set<() => void>());
-  const rightSidebarActiveTabRef = useRef<{ sessionId: string | null; tabId: string | null }>(null);
   const rightSidebarActiveTabListeners = useRef(new Set<() => void>());
   const handleRightSidebarActiveTabChange = useStableCallback((tabId: string | null) => {
     const sessionId = rightSidebarSessionId;
@@ -2319,11 +2332,11 @@ function MainLayoutContent() {
                 style={{
                   ['--content-top-left-actions-inset' as string]:
                     !isMac && rightSidebarSide === 'left'
-                      ? `${(showWindowsRightSidebarTrigger ? 32 : 0) + remoteTaskEntriesWidth}px`
+                      ? `${(showWindowsRightSidebarTrigger ? 32 : 0) + taskEntriesWidth}px`
                       : '0px',
                   ['--content-top-right-actions-inset' as string]:
                     !isMac && rightSidebarSide === 'right'
-                      ? `${(showWindowsRightSidebarTrigger ? 32 : 0) + remoteTaskEntriesWidth}px`
+                      ? `${(showWindowsRightSidebarTrigger ? 32 : 0) + taskEntriesWidth}px`
                       : '0px',
                 }}
               >
@@ -2335,7 +2348,7 @@ function MainLayoutContent() {
                   rightSidebarAvailable={rightSidebarAvailable}
                   trailing={
                     pluginTitlebarEntries.length > 0 ||
-                    (isMac && remoteDesktopDeviceId) ||
+                    (isMac && (remoteDesktopDeviceId || taskShortcutButton)) ||
                     (!isSettingsRoute && isSidebarCollapsed) ? (
                       <>
                         {pluginTitlebarEntries.length > 0 && (
@@ -2348,9 +2361,9 @@ function MainLayoutContent() {
                         {!isSettingsRoute && isSidebarCollapsed && (
                           <DeviceConnectionIndicator variant="header" className="mr-1" />
                         )}
+                        {isMac && taskShortcutButton}
                         {isMac && remoteDesktopDeviceId && (
                           <>
-                            {remoteShortcutButton}
                             {rightSidebarSessionId && (
                               <TaskLiveScreenButtons
                                 sessionId={rightSidebarSessionId}
@@ -2377,7 +2390,7 @@ function MainLayoutContent() {
                       <Outlet context={outletContext} />
                     </FadeSwitcher>
                   </RightSidebarHostProvider>
-                  {!isMac && (showWindowsRightSidebarTrigger || remoteDesktopDeviceId) && (
+                  {!isMac && (showWindowsRightSidebarTrigger || remoteDesktopDeviceId || taskShortcutButton) && (
                     <div
                       data-task-corner-actions=""
                       data-testid="right-sidebar-fixed-trigger"
@@ -2392,9 +2405,9 @@ function MainLayoutContent() {
                         } as React.CSSProperties
                       }
                     >
+                      {taskShortcutButton}
                       {remoteDesktopDeviceId && (
                         <>
-                          {remoteShortcutButton}
                           {rightSidebarSessionId && (
                             <TaskLiveScreenButtons
                               sessionId={rightSidebarSessionId}

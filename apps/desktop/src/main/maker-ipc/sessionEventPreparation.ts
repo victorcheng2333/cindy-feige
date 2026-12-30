@@ -133,7 +133,7 @@ export interface PrepareSessionEventDeps extends InteractionDismissedDeps {
   readonly agentInputCoordinatorHolder: Pick<
     AgentInputCoordinator,
     'onTurnEvent' | 'noteSuppressedTerminalError' | 'getActiveInputClientId' | 'getActiveInputClientIds' | 'getAcceptedInputProvenance' | 'isActiveTaskCoordination'
-  > & Partial<Pick<AgentInputCoordinator, 'onBackgroundTurnYieldable' | 'getPendingSteerAcceptance' | 'isActiveInputOwnerAuthored' | 'reclaimDiscardedSteers' | 'noteDirectAcpLeadToolEvent' | 'getActiveTurnDeliveredInputs' | 'isSettledStoppedTurn'>> | null;
+  > & Partial<Pick<AgentInputCoordinator, 'onBackgroundTurnYieldable' | 'getPendingSteerAcceptance' | 'isActiveInputOwnerAuthored' | 'reclaimDiscardedSteers' | 'noteDirectAcpLeadToolEvent' | 'getActiveTurnDeliveredInputs' | 'capturePendingSilentHandoff' | 'isSettledStoppedTurn'>> | null;
   readonly handleSilentStopTurnEnd: (
     session: Session,
     doneAt: number,
@@ -198,6 +198,12 @@ export function prepareSessionEvent(
   const terminalDeliveredTurn = isForegroundTerminal && deps.agentInputCoordinatorHolder?.getActiveTurnDeliveredInputs
     ? deps.agentInputCoordinatorHolder.getActiveTurnDeliveredInputs(session.id, {
         vendorTurnGeneration: event.sessionTurnGeneration,
+        sessionInstanceId: event.sessionInstanceId ?? session.instanceId,
+      })
+    : undefined;
+  const pendingSilentHandoff = isForegroundTerminal && event.type === 'done' && !terminalDeliveredTurn
+    ? deps.agentInputCoordinatorHolder?.capturePendingSilentHandoff?.(session.id, {
+        sessionTurnGeneration: event.sessionTurnGeneration,
         sessionInstanceId: event.sessionInstanceId ?? session.instanceId,
       })
     : undefined;
@@ -541,6 +547,7 @@ export function prepareSessionEvent(
     pluginTargetInputIds,
     activeInputId,
     terminalDeliveredTurn,
+    pendingSilentHandoff,
     groupLaneInputClientId,
     stoppedTurnSettled,
     pendingSteerAcceptance,

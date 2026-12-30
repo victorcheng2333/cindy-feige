@@ -17,6 +17,7 @@ import {
   ListOrdered,
   MessageCircle,
   MessageSquare,
+  MessagesSquare,
   Monitor,
   MonitorSmartphone,
   Puzzle,
@@ -560,6 +561,7 @@ export function SidebarFilterPopover({
     hideAutomations,
     hideIm = false,
     hideTaskCreated,
+    hideGroupChat = false,
     hideEmptyProjects = false,
     setStatus,
     toggleProject,
@@ -579,6 +581,7 @@ export function SidebarFilterPopover({
     setHideAutomations,
     setHideIm,
     setHideTaskCreated,
+    setHideGroupChat,
     setHideEmptyProjects,
     setProjectOrder: setViewerProjectOrder,
   } = filter;
@@ -748,6 +751,12 @@ export function SidebarFilterPopover({
       key: 'teammates', Icon: Users, checked: creators === 'none',
       onToggle: () => (creators === 'none' ? setCreatorsAll() : setCreatorsNone()),
     },
+    ...(setHideGroupChat
+      ? [{
+          key: 'groupChat', Icon: MessagesSquare, checked: hideGroupChat,
+          onToggle: () => setHideGroupChat(!hideGroupChat),
+        }]
+      : []),
     ...(canHideEmptyProjects(filter, taskListMode) && setHideEmptyProjects
       ? [{
           key: 'emptyProjects', Icon: Folder, checked: hideEmptyProjects,

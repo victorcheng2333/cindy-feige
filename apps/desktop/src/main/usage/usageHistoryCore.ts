@@ -1,3 +1,4 @@
+import { mergeCacheUsageRate, type CacheUsageRateBasis } from '../../shared/cacheUsageRate.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { BUNDLED_CATALOG, type Catalog } from '@cindy/model-providers';
@@ -192,6 +193,7 @@ export function combineUsageDeviceRows(sources: readonly UsageDeviceRows[]): Usa
       existing.money =
         addCompatibleRegionalMoney([existing.money, row.money], row.money.currency) ?? existing.money;
       if (row.requestCount !== undefined) existing.requestCount = (existing.requestCount ?? 0) + row.requestCount;
+      mergeCacheUsageRate(existing, row);
       existing.inputTokens += row.inputTokens;
       existing.outputTokens += row.outputTokens;
       existing.cacheReadTokens += row.cacheReadTokens;
@@ -532,6 +534,7 @@ export async function readUsageHistoryWith(
           ? (addCompatibleRegionalMoney([agg.money, row.money], ledgerCurrency) ?? row.money)
           : row.money;
     }
+    mergeCacheUsageRate(agg, row);
     agg.inputTokens += row.inputTokens;
     agg.outputTokens += row.outputTokens;
     agg.cacheReadTokens += row.cacheReadTokens;
@@ -567,6 +570,8 @@ export async function readUsageHistoryWith(
       estimateMonies: RegionalMoney[];
       acpHasEstimate: boolean;
       acpMissingPrice: boolean;
+      cacheUsageUnavailable?: true;
+      cacheRateBasis?: CacheUsageRateBasis;
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
@@ -622,6 +627,7 @@ export async function readUsageHistoryWith(
     }
     if (row.acpHasEstimate) bucket.acpHasEstimate = true;
     if (row.acpMissingPrice) bucket.acpMissingPrice = true;
+    mergeCacheUsageRate(bucket, row);
     bucket.inputTokens += row.inputTokens;
     bucket.outputTokens += row.outputTokens;
     bucket.cacheReadTokens += row.cacheReadTokens;
@@ -670,6 +676,7 @@ export async function readUsageHistoryWith(
         bucket.outputTokens +
         bucket.cacheReadTokens +
         bucket.cacheCreateTokens,
+      ...(bucket.cacheUsageUnavailable ? { cacheUsageUnavailable: true, cacheRateBasis: bucket.cacheRateBasis } : {}),
       inputTokens: bucket.inputTokens,
       outputTokens: bucket.outputTokens,
       cacheReadTokens: bucket.cacheReadTokens,

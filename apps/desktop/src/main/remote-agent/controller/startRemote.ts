@@ -1,3 +1,4 @@
+import { closingCommandHandoff, retryHeldCommands, type SharedCommandHandoff } from './sharedBackgroundHandoff.js';
 import { isOrcaWorkerVendorOptions } from '@cindy/maker-shared/session-identity';
 import { readModelGroupReserveForDispatch } from '../../model-groups/sessionBindings.js';
 import type { ProviderGroupBinding } from '../../provider-group/bindings.js';
@@ -12,6 +13,8 @@ import { createAttachmentPreservationReceiver } from '../attachmentPreservation.
 import type { PreserveAttachmentBatch } from '../../maker-host/attachmentPreservation.js';
 import { currentSessionCreationSignal } from '../../localDb/sessionRuntimeCleanup.js';
 import { readRemoteProviderGroupUsageLimit, REMOTE_AGENT_CLOSED_REASON } from '../../provider-group/failurePolicy.js';
+import { trackTaskExecutionProcess } from '../../process-monitor/codex-process-registry.js';
+import type { ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -56,7 +59,7 @@ import { ExecutorGate, executorGateModeFor, type ExecutorAction } from '../execu
 import { GitCredentialHistory } from '../executor/gitCredentials';
 import { resolveExecutorShell, type LocalBackgroundJobReconnectSummary } from '../executor/shell';
 import type { GuardedFetch } from '../executor/webFetch';
-import { ExecutorWorkspace, projectPathText, type ExecutorPathAlias } from '../executor/workspace';
+import { ExecutorWorkspace, projectPathText, realPathOrAncestor, type ExecutorPathAlias } from '../executor/workspace';
 import {
   createMcpHandshakeTracker,
   mcpHandshakeOutcome,
@@ -142,6 +145,7 @@ export async function probeSharedReconnectQuota(
 }
 
 interface SharedReconnectHandoff {
+  commands?: SharedCommandHandoff;
   signal?: AbortSignal;
   onOpened(nativeId: string | null): void;
   assertCurrent(): void;
@@ -181,6 +185,7 @@ export interface StartRemoteAgentDeps {
     mcpPolicy: NonNullable<AgentDeps['getMcpToolApprovalPolicy']>;
     readOnlyTools: readonly string[];
   };
+  commandShareId?: string;
   runtimeSelectionDeviceId?: string;
   readProviderGroupBinding?(sessionId: string): ProviderGroupBinding | null;
   attachmentPreservation?(sessionId: string): PreserveAttachmentBatch;
@@ -278,6 +283,21 @@ export function managedAliasSources(
   return new Set(personalRoots.filter((root) => root.managed).map((root) => `${shadow}/${root.relative}`));
 }
 
+function normalizedAliasKey(target: string, realPath: typeof path.posix | typeof path.win32): string {
+  const resolved = realPath.resolve(target);
+  const trimmed = resolved.replace(/[\\/]+$/, '');
+  const normalized = trimmed || resolved;
+  return realPath === path.win32 ? normalized.toLowerCase() : normalized;
+}
+
+function localAliasKeys(target: string, realPath: typeof path.posix | typeof path.win32): Set<string> {
+  const keys = new Set<string>([normalizedAliasKey(target, realPath)]);
+  if ((realPath === path.win32) === (process.platform === 'win32')) {
+    keys.add(normalizedAliasKey(realPathOrAncestor(target), realPath));
+  }
+  return keys;
+}
+
 export function shadowAliases(
   started: { shadowDir: string; mirrorRoot?: string; previousMirrorRoots?: string[]; extraDirs?: string[]; writableDirs?: string[]; virtualWorkspace?: boolean },
   workingDir: string,
@@ -300,19 +320,64 @@ export function shadowAliases(
       }
     }
   }
+  const realPath = /^[A-Za-z]:|^\\\\/.test(workingDir) ? path.win32 : path.posix;
+  const sameLocalPlatform = (realPath === path.win32) === (process.platform === 'win32');
+  const dedicatedAncestorKeys = new Set<string>();
+  let dedicatedRootIsWorkspaceRoot = false;
   if (started.virtualWorkspace && started.mirrorRoot) {
     const native = /^[A-Za-z]:|^\\\\/.test(started.mirrorRoot) ? path.win32 : path.posix;
-    aliases.push({ from: native.join(started.mirrorRoot, 'home'), to: os.homedir() });
-    aliases.push({ from: native.join(started.mirrorRoot, 'tmp'), to: os.tmpdir() });
+    for (const [name, target] of [['home', os.homedir()], ['tmp', os.tmpdir()]] as const) {
+      const shortRoot = native.join(started.mirrorRoot, name);
+      const targetKeys = sameLocalPlatform ? localAliasKeys(target, realPath) : new Set<string>();
+      let workspaceAncestor: string | undefined;
+      if (targetKeys.size > 0) {
+        for (let ancestor = realPath.resolve(workingDir); ; ancestor = realPath.dirname(ancestor)) {
+          if ([...localAliasKeys(ancestor, realPath)].some((key) => targetKeys.has(key))) {
+            workspaceAncestor = ancestor;
+            break;
+          }
+          const parent = realPath.dirname(ancestor);
+          if (parent === ancestor) break;
+        }
+      }
+      const isWorkspaceRoot = workspaceAncestor !== undefined && realPath.resolve(workspaceAncestor) === realPath.resolve(workingDir);
+      if (isWorkspaceRoot) dedicatedRootIsWorkspaceRoot = true;
+      const canonicalTarget = realPathOrAncestor(target);
+      const canonicalKey = normalizedAliasKey(canonicalTarget, realPath);
+      const targetKey = normalizedAliasKey(target, realPath);
+      const workspaceAncestorKey = workspaceAncestor ? normalizedAliasKey(workspaceAncestor, realPath) : undefined;
+      const linkedTarget = targetKey !== canonicalKey;
+      const linkedAncestor = workspaceAncestorKey !== undefined && workspaceAncestorKey !== canonicalKey;
+      const additional = native.join(started.mirrorRoot, 'additional');
+      const addDirectoryEntry = (suffix: string, to: string) => {
+        aliases.push({ from: native.join(additional, `${name}-${suffix}`), to, exact: true, inboundPrefix: true });
+      };
+      if (linkedTarget || linkedAncestor) aliases.push({ from: shortRoot, to: target, exact: true, inbound: true });
+      if (workspaceAncestor && linkedAncestor) aliases.push({ from: shortRoot, to: workspaceAncestor });
+      aliases.push({ from: shortRoot, to: canonicalTarget });
+      if (linkedTarget) {
+        if (targetKey !== workspaceAncestorKey) aliases.push({ from: shortRoot, to: target });
+        addDirectoryEntry('real', canonicalTarget);
+        addDirectoryEntry('entry', target);
+      }
+      if (workspaceAncestor && linkedAncestor && workspaceAncestorKey !== targetKey) {
+        addDirectoryEntry(linkedTarget ? 'workspace-entry' : 'entry', workspaceAncestor);
+      }
+      for (const key of targetKeys) dedicatedAncestorKeys.add(key);
+    }
   }
   const mirrorRoot = started.mirrorRoot?.replace(/\\/g, '/').replace(/\/+$/, '');
-  const realPath = /^[A-Za-z]:|^\\\\/.test(workingDir) ? path.win32 : path.posix;
   if (!mirrorRoot) return [...aliases, { from: started.shadowDir, to: workingDir }];
   const workspaceContainer = started.virtualWorkspace ? `${mirrorRoot}/workspace` : null;
   for (const { dir, ...direction } of workspaces) {
     let shadow = dir;
     let real = workingDir;
-    aliases.push({ from: shadow, to: real, ...direction });
+    aliases.push({
+      from: shadow,
+      to: real,
+      ...direction,
+      ...(dedicatedRootIsWorkspaceRoot && realPath.resolve(real) === realPath.resolve(workingDir) ? { inbound: true as const } : {}),
+    });
     for (;;) {
       const nextShadow = parentOf(shadow);
       const nextReal = realPath.dirname(real);
@@ -320,7 +385,9 @@ export function shadowAliases(
         || !nextShadow.startsWith(`${mirrorRoot}/`) || nextShadow === workspaceContainer) break;
       shadow = nextShadow;
       real = nextReal;
-      aliases.push({ from: shadow, to: real, ...direction });
+      const shadowedByDedicatedRoot = dedicatedAncestorKeys.size > 0
+        && [...localAliasKeys(real, realPath)].some((key) => dedicatedAncestorKeys.has(key));
+      aliases.push({ from: shadow, to: real, ...direction, ...(shadowedByDedicatedRoot ? { inbound: true as const } : {}) });
     }
   }
   if (started.virtualWorkspace && Array.isArray(started.previousMirrorRoots)) {
@@ -331,7 +398,7 @@ export function shadowAliases(
       if (!root || root === mirrorRoot) continue;
       for (const alias of current) {
         const from = alias.from.replace(/\\/g, '/');
-        if (from.startsWith(`${mirrorRoot}/`)) aliases.push({ ...alias, from: root + from.slice(mirrorRoot.length) });
+        if (from.startsWith(`${mirrorRoot}/`)) aliases.push({ ...alias, from: root + from.slice(mirrorRoot.length), inbound: true });
       }
     }
   }
@@ -586,7 +653,7 @@ async function prepareAndStartRemoteAgentSession(
   if (grant?.restore(grantPermission())) gate.restoreCredentialsForSession();
   let controller: RemoteAgentHandleController | null = null;
   let providerId = opts.providerId;
-  const backgroundNotifier = !hostToolsOnly && opts.sessionId && deps.backgroundContinuation
+  let backgroundNotifier = !hostToolsOnly && opts.sessionId && deps.backgroundContinuation
     ? new RemoteExecBackgroundNotifier({
         sessionId: opts.sessionId,
         continuation: deps.backgroundContinuation,
@@ -599,7 +666,10 @@ async function prepareAndStartRemoteAgentSession(
     ? (workingCount: number) =>
         deps.backgroundCommandWork?.(opts.sessionId!, backgroundWorkReporterId, workingCount > 0)
     : undefined;
+  const onLocalProcess = (child: ChildProcess) =>
+    trackTaskExecutionProcess(child, kind === 'claude-code' ? 'claude' : kind === 'antigravity' ? 'acp' : kind, opts.sessionId!);
   const executor = new RemoteExecutor({
+    onLocalProcess,
     get compactToolCatalog() { return pluginEngine && isAntigravityProviderId(providerId); },
     get allowVideoRead() { return pluginEngine && isAntigravityProviderId(providerId); },
     workspace,
@@ -612,14 +682,14 @@ async function prepareAndStartRemoteAgentSession(
       : {}),
     ...(backgroundNotifier
       ? {
-          backgroundNotificationEpoch: () => backgroundNotifier.currentEpoch(),
-          onBackgroundJobExit: (event, startedEpoch) => backgroundNotifier.onJobExited(event, startedEpoch),
-          onBackgroundJobObserved: (id) => backgroundNotifier.onJobObserved(id),
+          backgroundNotificationEpoch: () => backgroundNotifier!.currentEpoch(),
+          onBackgroundJobExit: (event, startedEpoch) => backgroundNotifier!.onJobExited(event, startedEpoch),
+          onBackgroundJobObserved: (id) => backgroundNotifier!.onJobObserved(id),
           ...(reportBackgroundWork ? { onBackgroundWorkChanged: reportBackgroundWork } : {}),
         }
       : {}),
     onBackgroundTaskUpdate: (update) => {
-      controller?.emitLocalEvent({
+      const event: AgentEvent = {
         type: 'agent_task_update',
         ...(pluginEngine ? {} : { source: builtinKind }),
         data: {
@@ -633,7 +703,8 @@ async function prepareAndStartRemoteAgentSession(
           ...(update.summary ? { summary: update.summary } : {}),
           outputFile: update.outputFile,
         },
-      });
+      };
+      if (!pendingCommands?.publishHeldUpdate(executor, event)) controller?.emitLocalEvent(event);
     },
     ...(deps.extractPdfText ? { extractPdfText: deps.extractPdfText } : {}),
     ...(pluginEngine && opts.sessionId && deps.readTaskMedia
@@ -693,11 +764,18 @@ async function prepareAndStartRemoteAgentSession(
     }) : undefined;
   let preparedMcp: PreparedRemoteMcp | undefined;
   let executorDisposal: Promise<void> | undefined;
+  let pendingCommands: SharedCommandHandoff | undefined;
   const disposePreparation = async (): Promise<void> => {
-    backgroundNotifier?.dispose();
     const prepared = preparedMcp;
     preparedMcp = undefined;
-    executorDisposal ??= Promise.resolve().then(() => executor.close());
+    if (!executorDisposal) {
+      if (pendingCommands?.hold(executor, opts.workingDir, backgroundNotifier, deps.commandShareId)) {
+        executorDisposal = Promise.resolve();
+      } else {
+        backgroundNotifier?.dispose();
+        executorDisposal = Promise.resolve().then(() => executor.close());
+      }
+    }
     const results = await Promise.allSettled([
       executorDisposal, Promise.resolve().then(() => prepared?.dispose()), Promise.resolve().then(() => attachments?.dispose()),
     ]);
@@ -715,7 +793,7 @@ async function prepareAndStartRemoteAgentSession(
   };
   const codexPath = kind === 'codex' && !hostToolsOnly ? deps.codexPath?.() : undefined;
   const readingHttpServers = codexPath
-    ? httpServersForTask(opts, { codexPath, cwd: workspace.workingDir, log: deps.log }) : undefined;
+    ? httpServersForTask(opts, { codexPath, cwd: workspace.workingDir, onLocalProcess, log: deps.log }) : undefined;
   let mcp: PreparedRemoteMcp;
   let httpServers: ConfiguredHttpServer[] | undefined;
   try {
@@ -802,6 +880,7 @@ async function prepareAndStartRemoteAgentSession(
   const relay = codexPath
     ? new ExecServerRelay({
         codexPath,
+        onLocalProcess,
         cwd: workspace.workingDir,
         workspace,
         httpServers,
@@ -1568,6 +1647,9 @@ async function prepareAndStartRemoteAgentSession(
         ...(cachedFiles.length ? { cachedFiles } : {}),
       };
     }
+    const homeDir = os.homedir();
+    const homePath = process.platform === 'win32' ? path.win32 : path.posix;
+    const homeDirRealPath = realPathOrAncestor(homeDir);
     return {
       uploadedPersonalDigests,
       payload: {
@@ -1587,7 +1669,9 @@ async function prepareAndStartRemoteAgentSession(
           platform: process.platform,
           shell: shellName(),
           osVersion: `${os.type()} ${os.release()}`,
-          homeDir: os.homedir(),
+          homeDir,
+          ...(normalizedAliasKey(homeDir, homePath) !== normalizedAliasKey(homeDirRealPath, homePath)
+            ? { homeDirRealPath } : {}),
           isGitRepo: gitRepo,
         },
         projectFiles,
@@ -1930,7 +2014,16 @@ async function prepareAndStartRemoteAgentSession(
           backgroundNotifier?.onAbort();
           executor.syncBackgroundWork();
         },
-        listLocalBackgroundTasks: () => executor.listActiveBackgroundTasks(),
+        listLocalBackgroundTasks: () => {
+          const tasks = executor.listActiveBackgroundTasks();
+          const closing = closingCommandHandoff(opts.sessionId!);
+          if (tasks.length && kind === 'claude-code' && deps.recoverSharedReconnect
+            && closing && closing.sessionId === opts.sessionId) {
+            pendingCommands = closing;
+            return [];
+          }
+          return tasks;
+        },
         stopLocalBackgroundTask: (taskId) => executor.stopBackgroundTask(taskId),
         findLocalBackgroundTaskOutputFile: (taskId) => executor.findBackgroundTaskOutputFile(taskId),
         ...(pluginEngine ? {
@@ -2018,6 +2111,19 @@ async function prepareAndStartRemoteAgentSession(
         log: deps.log,
       });
       deps.registerActiveTurnCheck?.(controller.hasActiveTurn);
+      const commands = kind === 'claude-code' && deps.recoverSharedReconnect && opts.sessionId
+        ? startupHandoff?.sessionId === opts.sessionId ? startupHandoff.commands
+          : !sharedReconnectQuotaProbe.getStore() ? retryHeldCommands(opts.sessionId, opts.workingDir, deps.commandShareId) : undefined
+        : undefined;
+      if (commands) {
+        startupHandoff?.assertCurrent();
+        commands.prepare(executor, opts.workingDir, deps.commandShareId, previous => {
+          if (!backgroundNotifier) throw new Error('Shared command notifications unavailable');
+          backgroundNotifier.dispose();
+          backgroundNotifier = previous;
+        });
+        if (commands.released) commands.commit();
+      }
     });
   } catch (error) {
     await disposeLocal();

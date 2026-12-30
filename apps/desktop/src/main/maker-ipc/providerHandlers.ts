@@ -57,7 +57,7 @@ import {
 } from '../../shared/customProviderUpdate.js';
 import { notifyManagedOllamaRemoved } from '../local-model-runtime/ipc.js';
 import { stopManagedLlamaCppService } from '../local-model-runtime/llamaCppService.js';
-import { isIpcError } from '../../shared/ipc-errors.js';
+import { isIpcError, isModelContextLimitPressureCode } from '../../shared/ipc-errors.js';
 import type {
   ModelPriceOverrideDesiredQuote,
   ModelPriceOverrideTarget,
@@ -1627,6 +1627,12 @@ export function registerProviderHandlers(
     return modelSettingsSetCompaction(input, pctInput, ownerInput);
   });
 
+  const rethrowContextLimitPressure = (error: unknown, owner: ReturnType<typeof captureProviderOwnerSession>) => {
+    if (!isIpcError(error) || !isModelContextLimitPressureCode(error.code)) return;
+    assertProviderMutationOwner(owner);
+    throwIpcError(error.code, 'Model settings refresh requires context window confirmation');
+  };
+
   const modelSettingsSetContext = async (targetInput: unknown, limitInput: unknown, ownerInput: unknown) => {
       assertContextOwner(ownerInput);
       const targets = parseContextTargets(targetInput);
@@ -1652,6 +1658,7 @@ export function registerProviderHandlers(
           try {
             await write(targets, limit);
           } catch (err) {
+            rethrowContextLimitPressure(err, ownerAtIngress);
             log.warn('model context limit persist failed', {
               providerId: target.providerId,
               agent: target.agent,
@@ -1685,6 +1692,7 @@ export function registerProviderHandlers(
           try {
             await write(targets, null);
           } catch (err) {
+            rethrowContextLimitPressure(err, ownerAtIngress);
             log.warn('model context limit reset failed', {
               providerId: target.providerId,
               agent: target.agent,

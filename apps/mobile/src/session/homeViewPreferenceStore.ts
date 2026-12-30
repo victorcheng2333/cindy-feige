@@ -53,6 +53,7 @@ export interface HomeViewPreferences {
   hideAutomations?: boolean;
   hideIm?: boolean;
   hideTaskCreated?: boolean;
+  hideGroupChat?: boolean;
   inboxFilters?: HomeModeDisplayPreferences;
   taskListMode?: 'tasks' | 'inbox';
   viewMode: HomeListViewMode;
@@ -82,6 +83,7 @@ export interface HomeViewPreferencePatch {
   hideAutomations?: boolean;
   hideIm?: boolean;
   hideTaskCreated?: boolean;
+  hideGroupChat?: boolean;
   taskListMode?: 'tasks' | 'inbox';
   viewMode?: HomeListViewMode;
   taskInfoFields?: HomeTaskInfoField[];
@@ -224,7 +226,7 @@ async function writeHomeViewPreferences(patch: HomeViewPreferencePatch, filterMo
     if (patch.lastActivityFilter === 'all') delete filters.lastActivityFilter;
     else filters.lastActivityFilter = patch.lastActivityFilter;
   }
-  for (const field of ['hideAutomations', 'hideIm', 'hideTaskCreated'] as const) {
+  for (const field of ['hideAutomations', 'hideIm', 'hideTaskCreated', 'hideGroupChat'] as const) {
     if (patch[field] === true) filters[field] = true;
     if (patch[field] === false) delete filters[field];
   }
@@ -317,6 +319,7 @@ function readFilters(record: Record<string, unknown>, owner: string): HomeFilter
     ...(record.hideAutomations === true ? { hideAutomations: true } : {}),
     ...(record.hideIm === true ? { hideIm: true } : {}),
     ...(record.hideTaskCreated === true ? { hideTaskCreated: true } : {}),
+    ...(record.hideGroupChat === true ? { hideGroupChat: true } : {}),
   };
 }
 

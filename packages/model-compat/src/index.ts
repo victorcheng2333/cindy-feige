@@ -25,6 +25,7 @@ export { normalizeProviderRequest } from './request';
 export { normalizeAgnesResponsesSearch } from './providers/agnes';
 export { chatCompatibilityCapabilities } from './chat';
 export { isStrictCompatibleSchema } from './cindy/strict-schema';
+export { deduplicateResponsesToolDeclarations } from './cindy/replayed-tool-declarations';
 export { normalizeMiniMaxResponsesReasoning, normalizeMiniMaxResponsesRequest } from './providers/minimax';
 export { isGeminiModelId, isStandaloneClaudeTokenBudget, preserveGeminiTokenBudgetMessages } from './cindy/gemini-token-budget';
 export { normalizeUnsupportedCodexWebSearch } from './providers/mimo';

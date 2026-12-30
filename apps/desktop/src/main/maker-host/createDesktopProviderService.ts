@@ -11,10 +11,9 @@ import {
 import { isAgyAccountProviderId } from '@cindy/maker-shared';
 import { loadManagedClaudeModels, refreshManagedClaudeModels } from './claude-account-models.js';
 import { PI_GOOGLE_AI_ULTRA_PROVIDER } from '../../shared/piGoogleAiUltra.js';
-import { withPiGoogleAiUltra, type PiBundledGoogleAiUltraModel } from './pi-google-ai-ultra-catalog.js';
+import { createPiGoogleAiUltraModels } from './piGoogleAiUltraRuntimeCore.js';
 import { piGoogleAiUltraAuthFile } from './pi-google-ai-ultra.desktop.js';
 import { getReadyBinaryPath } from '../agent-binaries/index.js';
-import { getCachedPiGoogleAiUltraModels, readPiGoogleAiUltraModels } from './piNativeProvidersCore.js';
 import { listEvaluationModels } from '../cindy-evaluate/models.js';
 import { createXaiProviderTokenReader } from './xaiProviderToken.js';
 import { createCatalogCache } from './catalogCache.js';
@@ -33,7 +32,6 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { subscriptionProviderAccountKeys, hasConnectedSubscriptionPool, hasUnavailableSubscriptionPoolAccount, isSubscriptionPoolReadUnreachable, lastConfirmedSubscriptionModelsAt, refreshSubscriptionPool,
-  readSubscriptionPoolInBackground,
   refreshSubscriptionPoolCodexModels,
   readSubscriptionPoolCodexModels,
   readSubscriptionPoolClaudeModels,
@@ -171,6 +169,7 @@ import {
 } from './model-discovery/openai-media.js';
 import { clearXaiMediaModels } from './model-discovery/xai-media.js';
 import { organizationProviderLogoKind } from '../organizationProviderLogo.js';
+import { getDeviceLinkInvokeContext } from '../device-link/invoke-context.js';
 import { getAuthState } from '../authManager.js';
 import { getCindyAiProviderName, getCindyAiProviderLogoKind } from '../cindyAiProviderName.js';
 import { getActiveAppSession, activeOwnerScopeKey, isAppSessionBoundaryPending } from '../appSessionState.js';
@@ -854,69 +853,24 @@ function notifyNativeProviderClaimed(): void {
   }
 }
 
-let lastWarmedPiUltraBinaryPath: string | null = null;
-let lastWarmedPiUltraModels: readonly PiBundledGoogleAiUltraModel[] | undefined;
+const piGoogleAiUltraModels = createPiGoogleAiUltraModels({
+  piBinaryPath: () => getReadyBinaryPath('pi'),
+  authFile: () => piGoogleAiUltraAuthFile(),
+  activeCatalog: () => getActiveCatalog(),
+  modelsChanged: () => notifyNativeProviderClaimed(),
+  log: { warn: (message, fields) => log.warn(message, fields) },
+});
 
 function piGoogleAiUltraCatalog(catalog: Catalog): Catalog {
-  return withPiGoogleAiUltra(catalog, getCachedPiGoogleAiUltraModels(getReadyBinaryPath('pi')));
+  return piGoogleAiUltraModels.project(catalog);
 }
 
-function piGoogleAiUltraCatalogSignature(
-  catalog: Catalog,
-  models?: readonly PiBundledGoogleAiUltraModel[],
-): string {
-  const provider = withPiGoogleAiUltra(catalog, models).providers.find(
-    (item) => item.id === PI_GOOGLE_AI_ULTRA_PROVIDER,
-  );
-  return JSON.stringify(
-    (provider?.models.pi ?? []).map((model) => [
-      model.id,
-      model.name,
-      model.efforts ?? null,
-      model.defaultEffort ?? null,
-      model.contextWindow,
-      model.maxOutput ?? null,
-      model.reasoning ?? false,
-      model.status ?? null,
-      model.disabled ?? false,
-    ]),
-  );
-}
-
-export async function refreshPiGoogleAiUltraModels(): Promise<boolean> {
-  const binary = getReadyBinaryPath('pi');
-  if (!binary) return false;
-  const models = await readPiGoogleAiUltraModels(binary);
-  if (!models?.length || getReadyBinaryPath('pi') !== binary) return false;
-  const catalog = getActiveCatalog();
-  const before = piGoogleAiUltraCatalogSignature(catalog, lastWarmedPiUltraModels);
-  const after = piGoogleAiUltraCatalogSignature(catalog, models);
-  lastWarmedPiUltraBinaryPath = binary;
-  lastWarmedPiUltraModels = models;
-  return after !== before;
+export function refreshPiGoogleAiUltraModels(): Promise<boolean> {
+  return piGoogleAiUltraModels.refresh();
 }
 
 function warmPiGoogleAiUltraCatalog(): void {
-  const binary = getReadyBinaryPath('pi');
-  if (!binary || !piGoogleAiUltraAuthFile() || lastWarmedPiUltraBinaryPath === binary) return;
-  lastWarmedPiUltraBinaryPath = binary;
-  void readPiGoogleAiUltraModels(binary)
-    .then((models) => {
-      if (lastWarmedPiUltraBinaryPath !== binary || getReadyBinaryPath('pi') !== binary) return;
-      if (!models?.length) {
-        lastWarmedPiUltraBinaryPath = null;
-        return;
-      }
-      const catalog = getActiveCatalog();
-      const baseline = piGoogleAiUltraCatalogSignature(catalog, lastWarmedPiUltraModels);
-      const after = piGoogleAiUltraCatalogSignature(catalog, models);
-      lastWarmedPiUltraModels = models;
-      if (after !== baseline) notifyNativeProviderClaimed();
-    })
-    .catch((err) => {
-      log.warn('warmPiGoogleAiUltraCatalog failed', { error: err });
-      if (lastWarmedPiUltraBinaryPath === binary) lastWarmedPiUltraBinaryPath = null;
-    });
+  piGoogleAiUltraModels.warm();
 }
 
 let singleton: ProviderService | null = null;
@@ -980,11 +934,11 @@ function refreshProviderPool(providerId: string, wait: boolean, backgroundQuota 
     && poolRefreshes.get(providerId) === slot;
   const flight = Promise.resolve().then(async () => {
     if (!current()) return;
-    if (backgroundQuota && ref.kind === 'anthropic') await readSubscriptionPoolInBackground(providerId);
-    else await refreshSubscriptionPool(providerId);
+    const mode = backgroundQuota ? 'background' : false;
+    await refreshSubscriptionPool(providerId, mode);
     if (!current()) return;
     if (ref.kind === 'openai') await refreshSubscriptionPoolCodexModels(false, providerId);
-    else await refreshSubscriptionPoolClaudeModels(false, providerId);
+    else await refreshSubscriptionPoolClaudeModels(mode, providerId);
     if (current()) {
       slot.failures = 0;
       slot.retryAt = 0;
@@ -1004,17 +958,21 @@ function refreshProviderPool(providerId: string, wait: boolean, backgroundQuota 
   return wait ? flight : Promise.resolve();
 }
 
-function refreshProviderPools(providerIds: readonly string[], options: ConnectionReadOptions): Promise<void> {
+function passiveProviderRead(options: ConnectionReadOptions, picker = options.pickerPoolsReady): boolean {
+  return !!options.backgroundQuota || (!options.allowSideEffects && !options.waitForDiscovery
+    && (picker === true || getDeviceLinkInvokeContext()?.channel === 'maker:provider:list'));
+}
+
+function refreshProviderPools(providerIds: readonly string[], options: ConnectionReadOptions, picker = false): Promise<void> {
   if (options.snapshotOnly) return Promise.resolve();
   return Promise.all(providerIds.map(id => {
     const kind = resolveSubscriptionPoolProvider(id)?.kind;
     const models = kind === 'openai' ? readSubscriptionPoolCodexModels(id) : readSubscriptionPoolClaudeModels(id);
     const connected = hasConnectedSubscriptionPool(id);
-    const backgroundQuota = kind === 'anthropic' ? options.backgroundQuota : undefined;
-    if (backgroundQuota && connected && (models?.length || backgroundQuota.resetProviders?.has(id))) return Promise.resolve();
+    if (connected && options.backgroundQuota?.resetProviders?.has(id)) return Promise.resolve();
     const hasSnapshot = (connected && !!models?.length) || lastConfirmedSubscriptionModelsAt(id) !== undefined;
     const wait = options.waitForDiscovery === true || (options.allowSideEffects && !hasSnapshot);
-    return refreshProviderPool(id, wait, !!backgroundQuota);
+    return refreshProviderPool(id, wait, passiveProviderRead(options, picker));
   })).then(() => undefined);
 }
 
@@ -1117,7 +1075,7 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
     getCatalog: getDesktopSelectableBaseCatalog,
     refreshPickerPools: (providers, options) => {
       if (!options.snapshotOnly) warmPiGoogleAiUltraCatalog();
-      return refreshProviderPools(providers.map(provider => provider.id), options);
+      return refreshProviderPools(providers.map(provider => provider.id), options, true);
     },
     projectCatalog: (catalog, routingCatalog, include, includeLastConfirmed) => {
       const projected = projectSubscriptionPoolCatalog(piGoogleAiUltraCatalog(catalog), routingCatalog, include, includeLastConfirmed);
@@ -1135,7 +1093,8 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
         }
         if (snapshotOnly) return hasClaudeNativeLogin();
         if (!isNativeProviderAuthBound('anthropic') && isNativeProviderAuthRevoked('anthropic')) return false;
-        await readClaudeCliLoginStatus({ maxAgeMs: 30_000,
+        const passive = passiveProviderRead(options) && hasClaudeNativeLogin();
+        await readClaudeCliLoginStatus({ maxAgeMs: passive ? 10 * 60_000 : 30_000,
           staleWhileRevalidate: !waitForDiscovery && (!allowSideEffects || peekClaudeCliLoginStatus() !== null) });
         if (!allowSideEffects) return hasClaudeNativeLogin();
         await claimNativeProviderAuthOnRead(
@@ -1151,10 +1110,11 @@ export function getDesktopProviderService(options: { allowSideEffects?: boolean 
         }
         return hasClaudeNativeLogin();
       },
-      openai: async ({ allowSideEffects, waitForDiscovery, snapshotOnly, includeBoundAccounts, pickerPoolsReady }) => {
+      openai: async (options) => {
+        const { allowSideEffects, snapshotOnly, includeBoundAccounts, pickerPoolsReady } = options;
         if (readPool('openai')) {
           if (!snapshotOnly && !pickerPoolsReady) {
-            await refreshProviderPools(subscriptionProvidersOfKind('openai'), { allowSideEffects, waitForDiscovery });
+            await refreshProviderPools(subscriptionProvidersOfKind('openai'), options);
           }
           return hasConnectedSubscriptionPool('openai', { includeBoundAccounts });
         }

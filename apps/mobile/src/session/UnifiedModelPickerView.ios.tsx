@@ -2,7 +2,7 @@ import { NativeErrorNotice } from "@/components/NativeErrorNotice.ios";
 import { quotaLevelFromRemaining } from "@cindy/maker-shared/quota-level";
 import { ModelSpeedIcon } from "./ModelSpeedIcon";
 import { QuotaLeftPie } from "./QuotaLeftPie";
-import { quickSpeedFast, quickSpeedOf, subtitleWithoutEffort } from "./modelQuickConfig";
+import { codexEffortDescription, quickSpeedFast, quickSpeedOf, subtitleWithoutEffort } from "./modelQuickConfig";
 import {
   Button,
   Capsule,
@@ -407,7 +407,7 @@ const IosModelRow = memo(function IosModelRow({
                     modifiers={[
                       font({ textStyle: "caption" }),
                       foregroundStyle(colors.textSecondary),
-                      lineLimit(2),
+                      ...(row.windowNotice ? [] : [lineLimit(2)]),
                       multilineTextAlignment("leading"),
                     ]}
                   >
@@ -1784,28 +1784,35 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
         : undefined,
     [canObserveScrollPhase],
   );
+  const handleClose = useCallback(() => {
+    Keyboard.dismiss();
+    p.onClose();
+  }, [p.onClose]);
+  const clearPage = useCallback(() => setPage(null), []);
+  const handleBack = page ? clearPage : p.onBack;
+  const nativeRoot = useMemo(
+    () => ({
+      active: rootActive,
+      header: listHeader,
+      content: listContent,
+      initialScrollTargetId: formResetEpoch === 0 ? initialScrollTargetId : undefined,
+      scrollResetKey: formResetEpoch > 0 ? `form-${formResetEpoch}` : undefined,
+      scrollModifiers,
+    }),
+    [rootActive, listHeader, listContent, formResetEpoch, initialScrollTargetId, scrollModifiers],
+  );
   return (
     <ComposerSheet
       nativeContent
       visible={p.visible}
       onClosed={p.onClosed}
-      onClose={() => {
-        Keyboard.dismiss();
-        p.onClose();
-      }}
-      onBack={page ? () => setPage(null) : p.onBack}
+      onClose={handleClose}
+      onBack={handleBack}
       backDisabled={p.busy}
       backLabel={t("models.picker.backToModels")}
       title={page === "harness" ? t("models.unified.harness") : rootActive && !p.onBack ? "" : p.title}
       testID={p.testID}
-      nativeRoot={{
-        active: rootActive,
-        header: listHeader,
-        content: listContent,
-        initialScrollTargetId: formResetEpoch === 0 ? initialScrollTargetId : undefined,
-        scrollResetKey: formResetEpoch > 0 ? `form-${formResetEpoch}` : undefined,
-        scrollModifiers,
-      }}
+      nativeRoot={nativeRoot}
     >
       {failureNotice}
       {page === "harness" && options && config ? (
@@ -1920,6 +1927,15 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                 </Picker>
               </VStack>
             ) : null}
+            {(() => {
+              const codexDesc = codexEffortDescription(
+                t,
+                config.agent,
+                options.row.entry.capabilities[config.agent]?.efforts ?? [],
+                config.effort,
+              );
+              return codexDesc ? sectionNote(codexDesc, `${p.testID}.effortDescription`) : null;
+            })()}
             {options.fastCapable &&
             options.row.entry.capabilities[config.agent]
               ?.supportsUltrafastMode ? (
