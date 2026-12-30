@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  applyClaudeContextWindow,
   CLAUDE_SUBSCRIPTION_ENTRYPOINT,
   claudeHostedWarmFingerprintParts,
   claudeLongLivedTokenFile,
@@ -50,6 +51,7 @@ import {
   CLAUDE_WARM_DEFAULT_MAX_SLOTS,
   ClaudeHostedWarmPool,
 } from './claude-warm-pool.js';
+import { REMOTE_CLAUDE_DEFAULT_CONTEXT_WINDOW } from './sessionContextBudgetCore.js';
 
 const WARM_POOL_BOOT_DELAY_MS = 2_000;
 const WARM_POOL_MEMORY_READ_TIMEOUT_MS = 2_000;
@@ -138,7 +140,7 @@ function resolveAccountConfigDir(accountId: string): string | null {
   }
 }
 
-async function buildWarmHostedClaudeEnv(
+export async function buildWarmHostedClaudeEnv(
   accountId: string,
   configDir: string,
   runtimeConfig: AgentRuntimeConfig,
@@ -179,6 +181,7 @@ async function buildWarmHostedClaudeEnv(
       deps?.resolveSubagentContextWindow?.(subagentDefault),
     );
   }
+  applyClaudeContextWindow(env, REMOTE_CLAUDE_DEFAULT_CONTEXT_WINDOW, runtimeConfig.autoCompactThresholdPct);
   env.CLAUDE_CODE_ENTRYPOINT = CLAUDE_SUBSCRIPTION_ENTRYPOINT;
   env.CLAUDE_CODE_DISABLE_CRON = '1';
   if (env.DISABLE_ERROR_REPORTING === undefined) env.DISABLE_ERROR_REPORTING = '1';

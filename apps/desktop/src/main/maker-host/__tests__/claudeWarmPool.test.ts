@@ -2,6 +2,7 @@ import type {
   ClaudeHostedWarmSlotInstance,
 } from '@cindy/maker-core';
 import {
+  applyClaudeContextWindow,
   claimClaudeHostedWarmSlot,
   claudeHostedWarmFingerprintParts,
   computeClaudeHostedWarmFingerprint,
@@ -17,7 +18,7 @@ import {
   CLAUDE_WARM_DEFAULT_MAX_SLOTS,
   ClaudeHostedWarmPool,
 } from '../claude-warm-pool.js';
-import { normalizeWarmClaudeAccountId } from '../claude-warm-host.js';
+import { buildWarmHostedClaudeEnv, normalizeWarmClaudeAccountId } from '../claude-warm-host.js';
 
 interface FakeSlot {
   instance: ClaudeHostedWarmSlotInstance;
@@ -116,6 +117,7 @@ function makeFakeSlot(
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe('ClaudeHostedWarmPool', () => {
@@ -202,6 +204,93 @@ describe('ClaudeHostedWarmPool', () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(spawned).toHaveLength(5);
 
+    await pool.dispose();
+  });
+
+  it('starts spares with the 1M remote default window and ignores inherited host window variables', async () => {
+    vi.stubEnv('CLAUDE_CODE_AUTO_COMPACT_WINDOW', '400000');
+    vi.stubEnv('CLAUDE_CODE_MAX_CONTEXT_TOKENS', '400000');
+    vi.stubEnv('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE', '60');
+
+    for (const accountId of ['default', 'claude-account:anthropic-e4166d18']) {
+      const env = await buildWarmHostedClaudeEnv(accountId, '/home/.claude', {});
+      expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('1000000');
+      expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('1000000');
+      expect(env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { name: 'the same 1M window', window: 1_000_000, pct: undefined, changed: [] },
+    {
+      name: 'a smaller window',
+      window: 500_000,
+      pct: undefined,
+      changed: ['env.CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'env.CLAUDE_CODE_MAX_CONTEXT_TOKENS'],
+    },
+    {
+      name: 'an unresolved window',
+      window: undefined,
+      pct: undefined,
+      changed: ['env.CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'env.CLAUDE_CODE_MAX_CONTEXT_TOKENS'],
+    },
+    {
+      name: 'a custom compaction percentage',
+      window: 1_000_000,
+      pct: 80,
+      changed: ['env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'],
+    },
+  ])('only reuses a spare for matching context windows: $name', async ({ window, pct, changed }) => {
+    vi.useFakeTimers();
+    const spareEnv = await buildWarmHostedClaudeEnv('default', '/home/.claude', {});
+    const sessionEnv = { ...spareEnv };
+    applyClaudeContextWindow(sessionEnv, window, pct);
+    const inputFor = (env: Record<string, string>) => ({
+      ownerGeneration: 1,
+      accountId: 'default',
+      binaryPath: '/bin/claude',
+      binaryStatKey: '1:2:3',
+      configDir: '/home/.claude',
+      oauthTokenVersion: 't1',
+      env,
+    });
+    const info = vi.fn();
+    const spawned: FakeSlot[] = [];
+    const pool = new ClaudeHostedWarmPool({
+      replenishDelayMs: 500,
+      logger: { info },
+      getOwnerGeneration: () => 1,
+      resolveAccountFingerprint: async () => computeClaudeHostedWarmFingerprint(inputFor(spareEnv)),
+      resolveAccountFingerprintParts: async () => claudeHostedWarmFingerprintParts(inputFor(spareEnv)),
+      spawnWarmSlot: async ({ accountId, slotId }) => {
+        const fake = makeFakeSlot(accountId, slotId);
+        spawned.push(fake);
+        return fake.instance;
+      },
+    });
+    pool.syncDesiredAccounts(['default']);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await pool.claim({
+      accountId: 'default',
+      fingerprint: computeClaudeHostedWarmFingerprint(inputFor(sessionEnv)),
+      fingerprintParts: claudeHostedWarmFingerprintParts(inputFor(sessionEnv)),
+      ownerGeneration: 1,
+    });
+
+    if (changed.length === 0) {
+      expect(result).toMatchObject({ hit: true, reason: 'ready' });
+      expect(spawned[0].closed).toBe(false);
+    } else {
+      expect(result).toEqual({ hit: false, reason: 'fingerprint-mismatch' });
+      expect(spawned[0].closed).toBe(true);
+      expect(info).toHaveBeenCalledWith(
+        'claude hosted warm pool: fingerprint mismatch',
+        expect.objectContaining({ diffFields: changed }),
+      );
+      await vi.advanceTimersByTimeAsync(600);
+      expect(pool.hasReadySlot('default')).toBe(true);
+    }
     await pool.dispose();
   });
 

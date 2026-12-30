@@ -79,6 +79,7 @@ export {
 export {
   CLAUDE_SUBSCRIPTION_ENTRYPOINT,
   SENSITIVE_ANTHROPIC_ENV_KEYS,
+  applyClaudeContextWindow,
   cleanProcessEnv,
   stripSensitiveAnthropicEnv,
 } from './claude-code/env-builder.js';
