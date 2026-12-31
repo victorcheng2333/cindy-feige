@@ -90,6 +90,11 @@ export interface SessionTreeNode {
   children: SessionTreeNode[];
 }
 
+export interface ActiveNativeTurn {
+  id: string;
+  startedAt?: number | null;
+}
+
 export interface SessionTreeSnapshot {
   roots: SessionTreeNode[];
   leafId: string | null;

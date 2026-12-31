@@ -1141,10 +1141,12 @@ export class GoalController {
       }
     };
     let objectiveCommitted = false;
+    let mayStayUsageLimited = true;
     try {
       await this.awaitPendingLifecycle(operationBoundary);
       if (!isCurrentOperation()) return;
       const state = await this.deps.storage.get(sessionId);
+      mayStayUsageLimited = state?.status === 'usageLimited';
       if (!isCurrentOperation()) return;
       if (!state || state.status !== 'active') return;
       if (state.turnsUsed !== 0) return;
@@ -1176,8 +1178,12 @@ export class GoalController {
       throw error;
     } finally {
       if (!ownsOperationBoundary) this.releaseAdoptedBoundary(operationBoundary);
-      if (ownsOperationBoundary && this.turns.get(sessionId) === operationBoundary) {
-        this.turns.delete(sessionId);
+      if (ownsOperationBoundary) {
+        if (mayStayUsageLimited) {
+          this.releaseIdleBoundary(sessionId, operationBoundary);
+        } else if (this.turns.get(sessionId) === operationBoundary) {
+          this.turns.delete(sessionId);
+        }
       }
     }
   }
@@ -1397,8 +1403,12 @@ export class GoalController {
         if (!opts?.auto) {
           this.cancelDeferredManualResume(sessionId, { restoreUsageResume: true });
         }
-        if (ownsLookupBoundary && this.turns.get(sessionId) === lookupBoundary) {
-          this.turns.delete(sessionId);
+        if (ownsLookupBoundary) {
+          if (!opts?.auto) {
+            this.releaseIdleBoundary(sessionId, lookupBoundary);
+          } else if (this.turns.get(sessionId) === lookupBoundary) {
+            this.turns.delete(sessionId);
+          }
         }
         throw error;
       }
@@ -1443,7 +1453,11 @@ export class GoalController {
         if (wakingTargeted && stillOwner) {
           this.waitingSessions.set(sessionId, { sinceMs: this.now() });
         } else if (stillOwner) {
-          this.turns.delete(sessionId);
+          if (!opts?.auto && state.status === 'usageLimited') {
+            this.releaseIdleBoundary(sessionId, lookupBoundary);
+          } else {
+            this.turns.delete(sessionId);
+          }
         }
         if (!opts?.auto) {
           this.cancelDeferredManualResume(sessionId, { restoreUsageResume: true });
@@ -1491,7 +1505,11 @@ export class GoalController {
       if (wakingTargeted && stillOwner) {
         this.waitingSessions.set(sessionId, { sinceMs: this.now() });
       } else if (stillOwner && ownsLookupBoundary) {
-        this.turns.delete(sessionId);
+        if (!opts?.auto && state.status === 'usageLimited') {
+          this.releaseIdleBoundary(sessionId, lookupBoundary);
+        } else {
+          this.turns.delete(sessionId);
+        }
       }
       if (!opts?.auto) {
         this.cancelDeferredManualResume(sessionId, { restoreUsageResume: true });
@@ -1503,8 +1521,12 @@ export class GoalController {
       if (!opts?.auto) {
         this.cancelDeferredManualResume(sessionId, { restoreUsageResume: true });
       }
-      if (ownsLookupBoundary && this.turns.get(sessionId) === lookupBoundary) {
-        this.turns.delete(sessionId);
+      if (ownsLookupBoundary) {
+        if (!opts?.auto && state.status === 'usageLimited') {
+          this.releaseIdleBoundary(sessionId, lookupBoundary);
+        } else if (this.turns.get(sessionId) === lookupBoundary) {
+          this.turns.delete(sessionId);
+        }
       }
       return;
     }
@@ -1554,7 +1576,11 @@ export class GoalController {
       opts?.restoreUsageResume &&
       this.turns.get(sessionId) === context.boundary
     ) {
-      this.turns.delete(sessionId);
+      if (context.usageResetAt != null) {
+        this.releaseIdleBoundary(sessionId, context.boundary);
+      } else {
+        this.turns.delete(sessionId);
+      }
     }
     if (
       opts?.restoreUsageResume &&

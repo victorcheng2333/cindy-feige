@@ -52,7 +52,7 @@ import { createLogger } from '@/lib/logger';
 import type { Session } from '@/lib/ccAgent.types';
 import { isArchivedOrcaWorkerSession } from '@/lib/orcaSessionIdentity';
 import { usePrActions, usePrRefsForSession } from '@/contexts/PrRefsContext';
-import { buildSessionInfoPieces, SessionInfoMeta, type SessionInfoPiece } from './SessionInfoMeta';
+import { buildSessionInfoPieces, PluginTaskPrLink, SessionInfoMeta, type SessionInfoPiece } from './SessionInfoMeta';
 import { useTaskInfoWorktree, type SessionWorktreeInfo } from './sessionWorktreeInfo';
 import { useSessionUnmerged } from './useSessionUnmerged';
 import { useWorktreeCreation } from '@/lib/worktreeCreationStore';
@@ -471,6 +471,14 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
     cardInfoWorktree != null,
     unmerged != null,
   );
+  const pluginPr = wantsPrInfo && !cardInfoPrRef && !remoteDeviceId && !archivePending && ordinalBadgeLabel == null ? (
+    <PluginTaskPrLink
+      sessionId={session.id}
+      isActive={isActive}
+      className={variant === 'list' ? 'mr-1' : 'text-11'}
+      separator={cardInfoPieces.length > 0 ? (variant === 'list' ? 'list' : 'card') : undefined}
+    />
+  ) : null;
   const hasCardInfoMeta =
     cardInfoPieces.length > 0 || cardInfoPrRef != null || cardInfoWorktree != null;
   const { onClick: trackPointerNavigation, cancel: cancelPointerNavigation } =
@@ -1104,6 +1112,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
 
             {!isEditing && (
               <TimeActionsSlot
+                pluginPr={pluginPr}
                 snoozeAction={snoozeAction}
                 session={session}
                 inboxMode={inboxMode}
@@ -1388,6 +1397,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
             <SessionInfoMeta
               pieces={cardInfoPieces}
               prRef={cardInfoPrRef}
+              pluginPr={pluginPr}
               worktree={cardInfoWorktree ?? undefined}
               isActive={isActive}
               className={cn(
@@ -1474,6 +1484,7 @@ export const SessionCard = withSidebarNavigation<SessionCardProps>(function Sess
 });
 
 function TimeActionsSlot({
+  pluginPr,
   snoozeAction,
   session,
   inboxMode = false,
@@ -1509,6 +1520,7 @@ function TimeActionsSlot({
   navigationActions?: readonly ReactElement[];
   snoozeAction?: SnoozeAction;
   pieces: readonly SessionInfoPiece[];
+  pluginPr: ReactElement | null;
   prRef?: SessionPrRef;
   worktree?: SessionWorktreeInfo;
   isActive: boolean;
@@ -1542,6 +1554,7 @@ function TimeActionsSlot({
   const hasHoverActions = Boolean(navigationActions?.length) || showSessionActions;
   return (
     <div className="group/slot relative ml-auto flex h-[22px] shrink-0 items-center justify-end">
+      {pluginPr}
       <div className="grid h-[22px] grid-cols-[max-content] items-center justify-items-end">
         <div
           className={cn(

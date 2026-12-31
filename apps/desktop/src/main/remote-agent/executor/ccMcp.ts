@@ -30,7 +30,7 @@ function rpcError(id: JsonRpcRequest['id'], code: number, message: string): Reco
 }
 
 async function handleOne(
-  executor: RemoteExecutor,
+  executor: Pick<RemoteExecutor, 'callTool' | 'toolDefinitions'>,
   request: JsonRpcRequest,
   signal?: AbortSignal,
   localArguments = false,
@@ -82,7 +82,7 @@ async function handleOne(
 }
 
 export async function handleExecMcpRequest(
-  executor: RemoteExecutor,
+  executor: Pick<RemoteExecutor, 'callTool' | 'toolDefinitions'>,
   method: string,
   body: Buffer | undefined,
   signal?: AbortSignal,

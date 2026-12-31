@@ -61,7 +61,10 @@ export class RemoteConnectionPool {
 
   notePersonalCacheDigests(digests: readonly string[]): void {
     if (!this.cachedCaps || !digests.length || !this.cachedCaps.value.personalFileCache) return;
-    const merged = [...new Set([...this.cachedCaps.value.personalFileCache.digests, ...digests])];
+    const cache = this.cachedCaps.value.personalFileCache;
+    const files = Array.isArray(cache.digests) ? cache.digests : cache.fileDigests;
+    if (!files) return;
+    const merged = [...new Set([...files, ...digests])];
     const bounded = merged.length > REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS
       ? merged.slice(merged.length - REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS)
       : merged;
@@ -69,7 +72,7 @@ export class RemoteConnectionPool {
       ...this.cachedCaps,
       value: {
         ...this.cachedCaps.value,
-        personalFileCache: { digests: bounded },
+        personalFileCache: Array.isArray(cache.digests) ? { digests: bounded } : { ...cache, fileDigests: bounded },
       },
     };
   }

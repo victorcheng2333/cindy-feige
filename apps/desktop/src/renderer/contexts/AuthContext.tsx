@@ -115,6 +115,7 @@ export interface AuthContextValue {
   recoveringSession: boolean;
   localSessionBlock?: AuthState['localSessionBlock'];
   hostUnavailableReason: HostStartFailureReason | null;
+  hostUnavailableHasMultipleAccounts: boolean;
   getAccountDeletionAvailability: ReturnType<
     typeof createAuthService
   >['getAccountDeletionAvailability'];
@@ -208,6 +209,7 @@ export function AuthProvider({
   const [localSessionBlock, setLocalSessionBlock] = useState<AuthState['localSessionBlock']>();
   const [recoveringSession, setRecoveringSession] = useState(false);
   const [hostUnavailableReason, setHostUnavailableReason] = useState<HostStartFailureReason | null>(null);
+  const [hostUnavailableHasMultipleAccounts, setHostUnavailableHasMultipleAccounts] = useState(false);
   const [loginState, setLoginState] = useState<DesktopLoginState | null>(null);
   const loginOperationRef = useRef(0);
   const { confirm } = useConfirmDialog();
@@ -424,6 +426,7 @@ export function AuthProvider({
       setLocalSessionBlock(state.localSessionBlock);
       setRecoveringSession(state.recoveringSession === true);
       setHostUnavailableReason(state.hostUnavailable?.reason ?? null);
+      setHostUnavailableHasMultipleAccounts(state.hostUnavailable?.hasMultipleAccounts === true);
       setOwnerBoundaryPending(state.ownerBoundaryPending === true);
       if (!state.ownerBoundaryPending) setIsInitializing(false);
       if (state.user) {
@@ -803,6 +806,7 @@ export function AuthProvider({
       recoveringSession,
       localSessionBlock,
       hostUnavailableReason,
+      hostUnavailableHasMultipleAccounts,
       getAccountDeletionAvailability,
       requestAccountDeletionChallenge,
       confirmAccountDeletion,
@@ -840,6 +844,7 @@ export function AuthProvider({
       recoveringSession,
       localSessionBlock,
       hostUnavailableReason,
+      hostUnavailableHasMultipleAccounts,
       getAccountDeletionAvailability,
       requestAccountDeletionChallenge,
       confirmAccountDeletion,

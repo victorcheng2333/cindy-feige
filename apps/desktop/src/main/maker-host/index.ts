@@ -130,6 +130,8 @@ import { resolveGhostFsSessionSnapshot } from '../maker-ipc/ghostFsSessionSnapsh
 import { ghostNativeRecoveryObserver, ghostToolLifecycleControl, listAvailableGhostsForAuthorization } from '../cindy-brain/index.js';
 import { HOST_CONFIRM_TIMEOUT_MS } from '../maker-ipc/hostConfirmTiming.js';
 import { getActiveInteractionRoute, requestHostInteraction } from '../maker-ipc/interactionRouter.js';
+import { createDeviceShareSessionPorts, prepareDeviceShareSession, closeDeviceShareSession } from '../device-link/deviceShareSessionCore.js';
+import { deviceShareProfile, invokeDeviceShare } from '../device-link/deviceShareRuntime.js';
 import { setAgentAppUpdateSessionHost } from '../agent-app-update/index.js';
 import { isAppUpdateOwnerTurn } from '../agent-app-update/callerAuthority.js';
 import { markKnownOrcaWorkerSession } from '../maker-ipc/orcaManualInterrupt.js';
@@ -349,6 +351,7 @@ import { isSessionSharedTaskActive } from '../device-link/sharedTaskDispatch.js'
 import { withholdAccountMemoryIndexInSharedConversation } from './shared-conversation-memory.js';
 import {
   getCodexBudgetResponse,
+  getCodexLocalRequestBodyLimit,
   hasCodexUpstreamServerError,
   getRejectedCodexDownshiftModel,
   getObservedCodexUpstreamCapacity,
@@ -1853,6 +1856,7 @@ export function getMaker(): Maker {
       getCodexSubagentIdentity: ({ childThreadId }) =>
         getObservedCodexSubagentIdentity(childThreadId),
       getCodexBudgetResponse,
+      getCodexLocalRequestBodyLimit,
       hasCodexUpstreamServerError,
       getRejectedCodexDownshiftModel,
       getObservedCodexUpstreamCapacity,
@@ -2590,6 +2594,14 @@ export function getMaker(): Maker {
             getPluginRegistry().getDisabledRuntimePluginIds(opts.workingDir),
             _mcpProviders[companionToolAgentKind(createOpts.agentKind)] ?? []);
           await prepareClaudeWorkerProjectDirectories(sessionId, opts);
+          const shareOwner = activeOwnerScopeKey();
+          await prepareDeviceShareSession(sessionId, opts, createDeviceShareSessionPorts({
+            profile: deviceShareProfile(),
+            getSession: id => getMaker().getSession(id),
+            current: () => shareOwner === activeOwnerScopeKey() && !isAppSessionBoundaryPending(),
+            invoke: (shareId, request) => invokeDeviceShare(shareId, request, remoteInvoke),
+            request: (session, request, signal) => requestHostInteraction(session, request, signal),
+          }));
           if (preparedSkillLinksDir && !ranAsyncPostLinkPrep) {
             pendingProjectSkillLinksTokens.set(
               opts,
@@ -2654,6 +2666,7 @@ export function getMaker(): Maker {
           }
         },
         onStartFailed: async ({ sessionId, options, stage, error, runtimeMayBeAlive }) => {
+          closeDeviceShareSession(options);
           const pendingToken = pendingProjectSkillLinksTokens.get(options);
           if (pendingToken) {
             projectSkillLinksPrepHandoff.cancelPreparedScan(pendingToken);
@@ -2694,6 +2707,7 @@ export function getMaker(): Maker {
         },
         isTransientCloseRequest: (sessionId) => rehydrateCloseSuppression.isSuppressed(sessionId),
         onClose: async (sessionId, options, close) => {
+          closeDeviceShareSession(options);
           const transient = shouldSkipOnCloseSideEffects(
             close,
             rehydrateCloseSuppression.isSuppressed(sessionId),

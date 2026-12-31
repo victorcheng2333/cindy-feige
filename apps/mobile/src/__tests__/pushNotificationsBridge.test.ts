@@ -67,6 +67,7 @@ vi.mock('@/notifications/pushNotifications', () => ({
   configureForegroundNotificationBehavior() {}, registerNotificationActionCategories: async () => {}, isPushSupported: () => true,
   setPushTaskBadgePreferenceOwner: (owner: string) => { state.preferenceOwners.push(owner); },
   captureActivePushTokenRead: () => state.tokenRead,
+  invalidateRotatedPushRegistration: async () => {},
   readPushEnabled: async () => state.readRotationEnabled ? state.readRotationEnabled() : state.enabled,
   subscribePushPreferences: () => () => {},
   retryPendingUnregister: async () => {

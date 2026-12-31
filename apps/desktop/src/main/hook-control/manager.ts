@@ -2577,7 +2577,7 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
             if (live?.key !== key || live.generation !== bound.generation) throw new Error('CARD_ROUTE_CHANGED');
           };
           const transmit = (frame: HookMessage) => { assertCurrent(); return lane.transport?.send(frame) ?? false; };
-          return { route, assertCurrent, botName: binding.scopeName ?? undefined, bindingGeneration: bound.generation, caller: requestId => ({ route, requestId, assertCurrent, ...feishuCardLinks, apply: (_row, req) => {
+          return { connectionId: connection, route, assertCurrent, botName: binding.scopeName ?? undefined, bindingGeneration: bound.generation, caller: requestId => ({ route, requestId, assertCurrent, ...feishuCardLinks, apply: (_row, req) => {
             assertCurrent();
             if (!lane.serverFeatures.includes(HOOK_FEATURE_FEISHU_CARDS) ||
                 (req.op === 'create' && !lane.serverFeatures.includes(HOOK_FEATURE_FEISHU_BOUND_CARD))) throw new Error('CARD_SCHEDULE_UNSUPPORTED');
@@ -3189,7 +3189,11 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     clearAutoBindDefer();
     pendingSlackUnlinks.clear();
     uncertainCommunicationRemovals.clear();
-    if (transport === null) return;
+    if (transport === null) {
+      status = null;
+      lastError = null;
+      return;
+    }
     const t = transport;
     transport = null;
     status = null;
@@ -3262,10 +3266,17 @@ export function createHookControlManager(deps: HookControlManagerDeps): HookCont
     ) {
       return;
     }
+    const url = store.effectiveUrl().trim();
+    if (url.length === 0) {
+      status = 'error';
+      lastError = 'Slack service endpoint is not configured';
+      notifyStatus(toView());
+      return;
+    }
     serverWelcomeReceived = false;
     let created: HookTransport | null = null;
     created = createTransport({
-      url: store.effectiveUrl(),
+      url,
       getAuthToken,
       refreshAuthToken,
       buildHello: () => buildHello(SLACK_HELLO_FEATURES, true),

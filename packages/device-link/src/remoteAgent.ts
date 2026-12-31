@@ -85,6 +85,7 @@ export const REMOTE_AGENT_ERROR_CODES = [
   'REMOTE_AGENT_RESHARE_NOT_ALLOWED',
   'REMOTE_AGENT_FORK_FAILED',
   'REMOTE_AGENT_WORKER_UNCLOSED',
+  'REMOTE_AGENT_CACHE_MISS',
 ] as const;
 export type RemoteAgentErrorCode = (typeof REMOTE_AGENT_ERROR_CODES)[number];
 
@@ -320,13 +321,22 @@ export interface RemoteAgentCaps {
   idleReclaimMinutes?: number;
   managedSkills?: { digests: Record<string, string> };
   claudeMcpPrewarm?: true;
-  personalFileCache?: { digests: string[] };
+  personalFileCache?: { digests: string[] | Record<string, string>; fileDigests?: string[]; managedDigests?: Record<string, string> };
 }
 
 export const REMOTE_AGENT_MAX_MANAGED_SKILLS = 512;
 export const REMOTE_AGENT_MAX_PERSONAL_CACHE_DIGESTS = 1024;
+export const REMOTE_AGENT_MAX_PERSONAL_CACHE_BUNDLES = 256;
 const MANAGED_SKILL_COMMAND = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PERSONAL_CACHE_PREFIXES = ['.claude/skills/', '.claude/agents/', '.claude/commands/', '.claude/rules/', '.agents/skills/', '.codex/skills/'];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+function isSafePersonalCacheKey(key: string): boolean {
+  if (!key || key.length > 512 || key.includes('\0') || key.includes('\\') || key.startsWith('/')) return false;
+  if (!PERSONAL_CACHE_PREFIXES.some((prefix) => key.startsWith(prefix))) return false;
+  const parts = key.split('/');
+  return parts.length === 3 && parts.every((part) => part !== '' && part !== '.' && part !== '..');
+}
 
 function parseManagedSkillCaps(value: unknown): { managedSkills?: { digests: Record<string, string> } } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -340,10 +350,7 @@ function parseManagedSkillCaps(value: unknown): { managedSkills?: { digests: Rec
   return { managedSkills: { digests: out } };
 }
 
-function parsePersonalFileCacheCaps(value: unknown): { personalFileCache?: { digests: string[] } } {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  const digests = (value as Record<string, unknown>).digests;
-  if (!Array.isArray(digests)) return {};
+function readFileDigests(digests: unknown[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of digests) {
@@ -353,7 +360,36 @@ function parsePersonalFileCacheCaps(value: unknown): { personalFileCache?: { dig
       out.push(item);
     }
   }
-  return { personalFileCache: { digests: out } };
+  return out;
+}
+
+function parsePersonalFileCacheCaps(value: unknown): {
+  personalFileCache?: { digests: string[] | Record<string, string>; fileDigests?: string[]; managedDigests?: Record<string, string> };
+} {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const recordValue = value as Record<string, unknown>;
+  if (Array.isArray(recordValue.digests)) {
+    return { personalFileCache: { digests: readFileDigests(recordValue.digests) } };
+  }
+  const digests: Record<string, string> = {};
+  if (recordValue.digests && typeof recordValue.digests === 'object' && !Array.isArray(recordValue.digests)) {
+    for (const [key, digest] of Object.entries(recordValue.digests).slice(0, REMOTE_AGENT_MAX_PERSONAL_CACHE_BUNDLES)) {
+      if (isSafePersonalCacheKey(key) && typeof digest === 'string' && SHA256_HEX.test(digest)) digests[key] = digest;
+    }
+  }
+  const managedDigests: Record<string, string> = {};
+  if (recordValue.managedDigests && typeof recordValue.managedDigests === 'object' && !Array.isArray(recordValue.managedDigests)) {
+    for (const [command, digest] of Object.entries(recordValue.managedDigests).slice(0, REMOTE_AGENT_MAX_MANAGED_SKILLS)) {
+      if (MANAGED_SKILL_COMMAND.test(command) && typeof digest === 'string' && SHA256_HEX.test(digest)) managedDigests[command] = digest;
+    }
+  }
+  return {
+    personalFileCache: {
+      digests,
+      ...(Array.isArray(recordValue.fileDigests) ? { fileDigests: readFileDigests(recordValue.fileDigests) } : {}),
+      ...(Object.keys(managedDigests).length ? { managedDigests } : {}),
+    },
+  };
 }
 
 export interface RemoteAgentReadResult {

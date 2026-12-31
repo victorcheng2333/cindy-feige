@@ -90,9 +90,11 @@ const attentionCode = ts.transpileModule(
 
 type IslandActivity = { phase: string; attention: boolean; completionToken?: string; lastActivityAtMs?: number | null };
 
-function attentionSidebar(options?: {
+function attentionSidebar(arg?: string | {
   isSessionScrolledUpInHistory?: (sessionId: string | null | undefined) => boolean;
 }) {
+  const options = typeof arg === 'string' ? undefined : arg;
+  const viewedSessionDeviceId = typeof arg === 'string' ? arg : undefined;
   const clearAttention = vi.fn();
   const clearNotification = vi.fn();
   const markAutomationSessionRunsRead = vi.fn();
@@ -128,7 +130,7 @@ function attentionSidebar(options?: {
     holdSidebarViewedPriority: vi.fn(), sidebarPriorityContext: (context: unknown) => context,
     releaseManualUnreadHold: vi.fn(),
     clearNotification, activeSessionIdRef: { current: 'shown' },
-    viewedSessionDeviceId: undefined,
+    viewedSessionDeviceId,
     viewedSessionDeviceIdRef: { current: undefined },
     remoteProjectsStore: { pinSessionOrigin: vi.fn() },
     navigate: vi.fn(), resolveSessionRoute: async () => '/cc-agent/clicked',
@@ -144,7 +146,7 @@ function attentionSidebar(options?: {
     const onSessionClick = consume(...Object.values(bindings), viewedSessionId, viewedSessionSource);
     return createElement('button', { onClick: () => onSessionClick(clickedSessionId) }, 'Open task');
   }
-  return { Component: SidebarAttention, clearAttention, clearNotification, markAutomationSessionRunsRead, islandActivity };
+  return { Component: SidebarAttention, clearAttention, clearNotification, markAutomationSessionRunsRead, islandActivity, bindings };
 }
 
 type NotificationSession = {
@@ -321,17 +323,25 @@ describe('bot lane notification dispatch', () => {
 });
 
 describe('sidebar system attention consumers', () => {
+  const localReadArgs = (sessionId: string) => [
+    sessionId,
+    'passive',
+    undefined,
+    { dismissReadCompletions: true },
+  ];
+
   it('clears the viewed task on opening and window focus, replacing and removing its focus listener', () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const { Component, clearAttention } = attentionSidebar();
     const view = render(createElement(Component, { viewedSessionId: 'first' }));
-    expect(clearAttention.mock.calls).toEqual([['first']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('first')]);
     fireEvent(window, new Event('focus'));
-    expect(clearAttention.mock.calls).toEqual([['first'], ['first']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('first'), localReadArgs('first')]);
 
     view.rerender(createElement(Component, { viewedSessionId: 'second' }));
     clearAttention.mockClear();
     fireEvent(window, new Event('focus'));
-    expect(clearAttention.mock.calls).toEqual([['second']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('second')]);
 
     view.rerender(createElement(Component, { viewedSessionId: null }));
     clearAttention.mockClear();
@@ -340,8 +350,37 @@ describe('sidebar system attention consumers', () => {
     view.rerender(createElement(Component, { viewedSessionId: 'third' }));
     clearAttention.mockClear();
     view.unmount();
+    hasFocus.mockRestore();
     fireEvent(window, new Event('focus'));
     expect(clearAttention).not.toHaveBeenCalled();
+  });
+
+  it('defers local reads across background schedule refreshes until focus', () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const { Component, clearAttention, bindings } = attentionSidebar();
+    const view = render(createElement(Component, { viewedSessionId: 'shown' }));
+    clearAttention.mockClear();
+    bindings.markAutomationSessionRunsRead.mockClear();
+    hasFocus.mockReturnValue(false);
+    bindings.scheduleSessionIndex = new Map();
+    view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
+    bindings.remoteScheduleIndex = new Map();
+    view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
+    expect(clearAttention).not.toHaveBeenCalled();
+    expect(bindings.markAutomationSessionRunsRead).not.toHaveBeenCalled();
+    hasFocus.mockReturnValue(true);
+    fireEvent(window, new Event('focus'));
+    expect(clearAttention).toHaveBeenCalledExactlyOnceWith(...localReadArgs('shown'));
+    expect(bindings.markAutomationSessionRunsRead).toHaveBeenCalledTimes(1);
+    hasFocus.mockRestore();
+  });
+
+  it('keeps remote focus receipts scoped to the viewed device', () => {
+    const { Component, clearAttention } = attentionSidebar('phone');
+    render(createElement(Component, { viewedSessionId: 'shared' }));
+    clearAttention.mockClear();
+    fireEvent(window, new Event('focus'));
+    expect(clearAttention).toHaveBeenCalledExactlyOnceWith('shared', 'passive', 'phone');
   });
 
   it('leaves plugin task attention for the page readiness handler', async () => {
@@ -366,15 +405,15 @@ describe('sidebar system attention consumers', () => {
 
     islandActivity.set('shown', { phase: 'completed', attention: true, completionToken: 'turn-1' });
     view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
-    expect(clearAttention.mock.calls).toEqual([['shown']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('shown')]);
     view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
-    expect(clearAttention.mock.calls).toEqual([['shown']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('shown')]);
 
     islandActivity.set('shown', { phase: 'completed', attention: false, completionToken: 'turn-1' });
     view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
     islandActivity.set('shown', { phase: 'completed', attention: true, completionToken: 'turn-2' });
     view.rerender(createElement(Component, { viewedSessionId: 'shown' }));
-    expect(clearAttention.mock.calls).toEqual([['shown'], ['shown']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('shown'), localReadArgs('shown')]);
     hasFocus.mockRestore();
   });
 
@@ -390,7 +429,7 @@ describe('sidebar system attention consumers', () => {
 
     hasFocus.mockReturnValue(true);
     fireEvent(window, new Event('focus'));
-    expect(clearAttention.mock.calls).toEqual([['shown']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('shown')]);
     hasFocus.mockRestore();
   });
 
@@ -414,15 +453,16 @@ describe('sidebar system attention consumers', () => {
     const view = render(createElement(Component, { viewedSessionId: 'shown' }));
     clearAttention.mockClear();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Open task' })));
-    expect(clearAttention.mock.calls).toEqual([['clicked']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('clicked')]);
 
     view.rerender(createElement(Component, { viewedSessionId: 'shown', clickedSessionId: 'shown' }));
     clearAttention.mockClear();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Open task' })));
-    expect(clearAttention.mock.calls).toEqual([['shown']]);
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('shown')]);
   });
 
   it('keeps attention and unread runs intact while the viewed session is scrolled up in history', async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const scrolledUp = vi.fn((sessionId: string | null | undefined) => sessionId === 'hist');
     const {
       Component,
@@ -445,8 +485,9 @@ describe('sidebar system attention consumers', () => {
     expect(markAutomationSessionRunsRead).not.toHaveBeenCalled();
 
     view.rerender(createElement(Component, { viewedSessionId: 'tail', clickedSessionId: 'tail' }));
-    expect(clearAttention).toHaveBeenCalledWith('tail');
+    expect(clearAttention.mock.calls).toEqual([localReadArgs('tail')]);
     expect(markAutomationSessionRunsRead).toHaveBeenCalledWith('tail', undefined);
+    hasFocus.mockRestore();
   });
 });
 

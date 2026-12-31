@@ -46,6 +46,7 @@ import type {
   ManualCompactResult,
   NavigateSessionTreeOptions,
   NavigateSessionTreeResult,
+  ActiveNativeTurn,
   SessionTreeSnapshot,
 } from './types/capabilities.js';
 import { NotSupportedError } from './types/capabilities.js';
@@ -1555,6 +1556,14 @@ export class Session {
     return this.handle.canResumeAfterClose?.() ?? this.agentKind !== 'acp';
   }
 
+  isRuntimeRefreshRequested(): boolean {
+    return this.handle.isRuntimeRefreshRequested?.() ?? false;
+  }
+
+  onRuntimeRefreshRequest(listener: () => void): () => void {
+    return this.handle.onRuntimeRefreshRequest?.(listener) ?? (() => {});
+  }
+
   async hasLiveBackgroundWork(): Promise<boolean> {
     if (this.status === 'closed' || this.status === 'error') return false;
     const probe = this.handle.hasLiveBackgroundWork;
@@ -2349,6 +2358,22 @@ export class Session {
     return this.handle.compactSession(instructions, beforeDispatch, reading);
   }
 
+  async getActiveBranchUserEntryIds(): Promise<string[]> {
+    this.ensureActive();
+    if (!this.handle.getActiveBranchUserEntryIds) {
+      throw new NotSupportedError('activeBranchUserEntryIds', { supported: false, reason: 'not-implemented' });
+    }
+    return this.handle.getActiveBranchUserEntryIds();
+  }
+
+  async getActiveNativeTurns(): Promise<ActiveNativeTurn[]> {
+    this.ensureActive();
+    if (!this.handle.getActiveNativeTurns) {
+      throw new NotSupportedError('activeNativeTurns', { supported: false, reason: 'not-implemented' });
+    }
+    return this.handle.getActiveNativeTurns();
+  }
+
   async getSessionTree(): Promise<SessionTreeSnapshot> {
     this.ensureActive();
     const status = this.capabilities.sessionTree ?? { supported: false as const, reason: 'not-implemented' as const };
@@ -2481,9 +2506,14 @@ export class Session {
     return this.handle.rewarmReleasedRemoteRun();
   }
 
-  isTurnRunning(options?: { excludePreparingSend?: boolean }): boolean {
+  isTurnRunning(options?: {
+    excludePreparingSend?: boolean;
+    excludeSendReservation?: boolean;
+  }): boolean {
     return (
-      (this.sendReservation !== null && !(options?.excludePreparingSend && this.isPreDispatchReservation())) ||
+      (this.sendReservation !== null &&
+        !options?.excludeSendReservation &&
+        !(options?.excludePreparingSend && this.isPreDispatchReservation())) ||
       this.eventStreamHoldFence ||
       this.hostTurnLeases.size > 0 ||
       this.permissionModeChangesInFlight > 0 ||

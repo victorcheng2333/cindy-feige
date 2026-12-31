@@ -118,6 +118,7 @@ export const {
   setRemoteWorkingDirGuard,
   setRemoteReviewInputGuard,
   setProviderShareAccess,
+  setDeviceShareDispatchHost,
   notifyProviderShareCatalogChanged,
   invalidateSharedProviderCatalogCache,
   invalidateRemoteTerminalAuthorization,

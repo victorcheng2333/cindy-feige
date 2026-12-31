@@ -53,6 +53,7 @@ import {
   type SharedProviderCredentialTrustInfo,
 } from '../../../shared/providerShareCredentialConsent';
 import { credentialGrantPermission, type CredentialGrantRecord } from '../executor/credentialGrants';
+import { applyPersonalFileCache } from '../personalFileCache';
 import { RemoteExecutor, type ExecutorCaptureHooks, type ExecutorTaskMedia } from '../executor/executor';
 import type { PdfTextExtractor } from '../executor/files';
 import { ExecutorGate, executorGateModeFor, type ExecutorAction } from '../executor/gate';
@@ -255,6 +256,13 @@ export interface StartRemoteAgentDeps {
     info(message: string, meta?: Record<string, unknown>): void;
     warn(message: string, meta?: Record<string, unknown>): void;
   };
+}
+
+function isRemoteCacheMissError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'REMOTE_AGENT_CACHE_MISS') return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('[REMOTE_AGENT_CACHE_MISS]');
 }
 
 function parentOf(value: string): string | null {
@@ -641,15 +649,16 @@ async function prepareAndStartRemoteAgentSession(
   };
   let permissionMode = opts.permissionMode;
   let planMode = opts.planMode === true;
+  let executionPlanMode = planMode;
   const readOnlyQuery = opts.readOnlyTools === true && !!opts.imProjectQuery
     && !opts.imProjectQuery.snapshot && !pluginEngine;
   const credentialConsent = deps.credentialConsent;
-  const gate = new ExecutorGate(workspace, readOnlyQuery ? 'readonly' : executorGateModeFor(permissionMode, planMode), Date.now, {
+  const gate = new ExecutorGate(workspace, readOnlyQuery ? 'readonly' : executorGateModeFor(permissionMode, executionPlanMode), Date.now, {
     writableWorkspace,
     confirmCredentials: credentialConsent ? () => credentialConsent.skip?.() !== true : false,
   });
   const grant = credentialConsent?.grant;
-  const grantPermission = () => credentialGrantPermission(permissionMode, planMode);
+  const grantPermission = () => credentialGrantPermission(permissionMode, executionPlanMode);
   if (grant?.restore(grantPermission())) gate.restoreCredentialsForSession();
   let controller: RemoteAgentHandleController | null = null;
   let providerId = opts.providerId;
@@ -791,9 +800,15 @@ async function prepareAndStartRemoteAgentSession(
     const probe = sharedReconnectQuotaProbe.getStore();
     if (probe && probe.sessionId === opts.sessionId) probe.assertCurrent?.();
   };
-  const codexPath = kind === 'codex' && !hostToolsOnly ? deps.codexPath?.() : undefined;
-  const readingHttpServers = codexPath
-    ? httpServersForTask(opts, { codexPath, cwd: workspace.workingDir, onLocalProcess, log: deps.log }) : undefined;
+  const resolveCodexPath = kind === 'codex' && !hostToolsOnly && deps.codexPath
+    ? () => {
+        try { return deps.codexPath?.(); }
+        catch { return undefined; }
+      }
+    : undefined;
+  const initialCodexPath = resolveCodexPath?.();
+  const readingHttpServers = resolveCodexPath && initialCodexPath
+    ? httpServersForTask(opts, { codexPath: resolveCodexPath, cwd: workspace.workingDir, onLocalProcess, log: deps.log }) : undefined;
   let mcp: PreparedRemoteMcp;
   let httpServers: ConfiguredHttpServer[] | undefined;
   try {
@@ -877,9 +892,9 @@ async function prepareAndStartRemoteAgentSession(
     if (stateNow() === 'closed') throw new Error('[REMOTE_AGENT_EXPIRED] The task has ended on this computer.');
   };
   const activeNow = (): RemoteAgentRunClient | null => active;
-  const relay = codexPath
+  const relay = resolveCodexPath && initialCodexPath
     ? new ExecServerRelay({
-        codexPath,
+        codexPath: resolveCodexPath,
         onLocalProcess,
         cwd: workspace.workingDir,
         workspace,
@@ -1607,11 +1622,14 @@ async function prepareAndStartRemoteAgentSession(
     requireOpen();
     if (reservePercent !== undefined) startOptions.subscriptionReservePercent = reservePercent;
     else delete startOptions.subscriptionReservePercent;
+    const managedSkillDigests = caps.managedSkills
+      ? caps.managedSkills.digests
+      : undefined;
     const collectedPersonal = await timing
       .measure(
         'personal-config',
-        () => (!hostToolsOnly && deps.collectPersonal?.(builtinKind, projectFiles, caps.managedSkills
-          ? { managedSkillDigests: caps.managedSkills.digests } : undefined) || Promise.resolve(null)),
+        () => (!hostToolsOnly && deps.collectPersonal?.(builtinKind, projectFiles, managedSkillDigests
+          ? { managedSkillDigests } : undefined) || Promise.resolve(null)),
       )
       .catch(() => null);
     requireOpen();
@@ -1626,13 +1644,19 @@ async function prepareAndStartRemoteAgentSession(
             .catch(() => [])
         : [];
     requireOpen();
-    let personal: RemoteAgentWirePersonal = rawPersonal;
+    const cache = usePersonalCache ? caps.personalFileCache : undefined;
+    const bundled = cache && !Array.isArray(cache.digests)
+      ? applyPersonalFileCache(rawPersonal, cache.digests, cache.managedDigests)
+      : { personal: rawPersonal, hitCount: 0 };
+    const acceptsCacheMiss = bundled.hitCount > 0;
+    const fileDigests = Array.isArray(cache?.digests) ? cache.digests : cache?.fileDigests;
+    let personal: RemoteAgentWirePersonal = bundled.personal;
     const uploadedPersonalDigests: string[] = [];
-    if (usePersonalCache && caps.personalFileCache && rawPersonal.files.length > 0) {
-      const remoteDigests = new Set(caps.personalFileCache.digests);
+    if (fileDigests && bundled.personal.files.length > 0) {
+      const remoteDigests = new Set(fileDigests);
       const remainingFiles: RemoteAgentWireFile[] = [];
       const cachedFiles: Array<{ path: string; sha256: string }> = [];
-      for (const file of rawPersonal.files) {
+      for (const file of bundled.personal.files) {
         const digest = sha256Hex(Buffer.from(file.data, 'base64'));
         if (remoteDigests.has(digest)) {
           cachedFiles.push({ path: file.path, sha256: digest });
@@ -1642,7 +1666,7 @@ async function prepareAndStartRemoteAgentSession(
         }
       }
       personal = {
-        ...rawPersonal,
+        ...bundled.personal,
         files: remainingFiles,
         ...(cachedFiles.length ? { cachedFiles } : {}),
       };
@@ -1661,6 +1685,7 @@ async function prepareAndStartRemoteAgentSession(
         ...(imageDeliveryEpoch !== undefined ? { imageDeliveryEpoch } : {}),
         virtualWorkspace: true,
         acceptsWorkspaceNames: true,
+        ...(acceptsCacheMiss ? { acceptsCacheMiss: true as const } : {}),
         ...(!reconnect && opts.requireRemoteRuntimeSelection ? { requireRuntimeSelection: true } : {}),
         options: encodeStartOptions(startOptions, kind),
         workspace: {
@@ -1788,7 +1813,7 @@ async function prepareAndStartRemoteAgentSession(
           status = 'ok';
           return client;
         } catch (error) {
-          if (!retriedPersonalCache && linkState !== 'closed' && isPersonalCacheMissError(error)) {
+          if (!retriedPersonalCache && linkState !== 'closed' && (isPersonalCacheMissError(error) || (built.payload.acceptsCacheMiss && isRemoteCacheMissError(error)))) {
             retriedPersonalCache = true;
             deps.pool?.invalidateCaps();
             requireOpen();
@@ -2068,12 +2093,16 @@ async function prepareAndStartRemoteAgentSession(
         onPermissionMode: (mode) => {
           if (permissionMode === mode) return;
           permissionMode = mode as typeof permissionMode;
-          executor.setGateMode(executorGateModeFor(permissionMode, planMode));
+          if (!readOnlyQuery) executor.setGateMode(executorGateModeFor(permissionMode, executionPlanMode));
         },
         onPlanMode: (enabled) => {
-          if (planMode === enabled) return;
           planMode = enabled;
-          executor.setGateMode(executorGateModeFor(permissionMode, planMode));
+        },
+        onExecutionPlanMode: (enabled) => {
+          const next = enabled !== false;
+          if (executionPlanMode === next) return;
+          executionPlanMode = next;
+          if (!readOnlyQuery) executor.setGateMode(executorGateModeFor(permissionMode, executionPlanMode));
         },
         onExtraDirs: (dirs, root) => {
           extraDirs = [...new Set(dirs)];
