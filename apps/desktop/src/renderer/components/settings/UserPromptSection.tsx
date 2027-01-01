@@ -15,7 +15,7 @@ import { useFieldVoiceInput } from '@/voice-input/useFieldVoiceInput';
 import { VoiceInputButton } from '@/voice-input/VoiceInputButton';
 import appI18n from 'i18next';
 
-export function UserPromptSection() {
+export function UserPromptSection({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void }) {
   const { value, setValue, ownerKey } = useUserPrompt();
   return (
     <UserPromptEditor
@@ -26,6 +26,7 @@ export function UserPromptSection() {
       revision="local"
       ownerKey={JSON.stringify([ownerKey, value])}
       setValue={setValue}
+      onDirtyChange={onDirtyChange} protectWhileBusy
     />
   );
 }
@@ -55,7 +56,7 @@ export interface UserPromptEditorProps {
   ownerKey: string;
   setValue(value: string, revision: string): Promise<void> | void;
   resetValue?(revision: string): Promise<void>;
-  onDirtyChange?(dirty: boolean): void;
+  onDirtyChange?(dirty: boolean): void; protectWhileBusy?: boolean;
 }
 
 export function UserPromptEditor({
@@ -67,7 +68,7 @@ export function UserPromptEditor({
   ownerKey,
   setValue,
   resetValue,
-  onDirtyChange,
+  onDirtyChange, protectWhileBusy = false,
 }: UserPromptEditorProps) {
   const { t, i18n } = useTranslation();
   const setting = useSettingDefinition(personalizationDetailsSettings.userInstructions);
@@ -109,8 +110,8 @@ export function UserPromptEditor({
   const overLimit = length > USER_PROMPT_MAX_LENGTH;
   const dirty = voice.displayText !== value;
   useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
+    onDirtyChange?.(dirty || (protectWhileBusy && (voice.isBusy || saving || stoppingVoice)));
+  }, [dirty, voice.isBusy, saving, stoppingVoice, onDirtyChange, protectWhileBusy]);
   const conflicted = dirty && draft.revision !== revision;
   const busy = saving || stoppingVoice;
   const canSave = ready && dirty && !overLimit && !busy && !conflicted;
@@ -180,8 +181,8 @@ export function UserPromptEditor({
           <textarea {...setting.anchorProps} {...setting.controlProps}
             ref={textareaRef}
             value={voice.displayText}
-            readOnly={voice.isBusy}
-            disabled={!ready || saving}
+            readOnly={voice.isBusy || (protectWhileBusy && saving)}
+            disabled={!ready || (!protectWhileBusy && saving)}
             onChange={(e) =>
               setDraft((current) => ({
                 value: e.target.value,

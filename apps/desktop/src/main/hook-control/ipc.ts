@@ -238,6 +238,7 @@ export function readConfiguredOfficialImChannelsForSetup(): string[] {
   if (cfg.discordEnabled) channels.push('discord');
   if (cfg.wecomEnabled) channels.push('wecom');
   if (cfg.dingtalkEnabled) channels.push('dingtalk');
+  if (cfg.taptapEnabled) channels.push('taptap');
   if (cfg.xEnabled) channels.push('x');
   return channels;
 }
@@ -325,6 +326,16 @@ function disabledHookView(): SlackHookView {
     dingtalk: {
       enabled: false,
       url: getClientEndpoint('dingtalkHookWsUrl'),
+      status: 'disabled',
+      lastError: null,
+      available: false,
+      capabilityPending: false,
+      binding: null,
+      defaultWorkspace: null,
+    },
+    taptap: {
+      enabled: false,
+      url: getClientEndpoint('taptapHookWsUrl'),
       status: 'disabled',
       lastError: null,
       available: false,
@@ -703,6 +714,11 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
             url: getClientEndpoint('dingtalkHookWsUrl'),
             enabled: config.dingtalkEnabled,
           },
+          taptap: {
+            name: `${BRAND_NAME} TapTap`,
+            url: getClientEndpoint('taptapHookWsUrl'),
+            enabled: config.taptapEnabled,
+          },
           slack: {
             name: `${BRAND_NAME} Slack`,
             url: store!.effectiveUrl(),
@@ -856,6 +872,7 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       feishuShareBaseUrl: buildFeishuShareBaseUrl,
       getWecomUrl: () => getClientEndpoint('wecomHookWsUrl'),
       getDingtalkUrl: () => getClientEndpoint('dingtalkHookWsUrl'),
+      getTaptapUrl: () => getClientEndpoint('taptapHookWsUrl'),
       getAuthToken: async () => {
         if (!hookControlAvailable()) return null;
         const token = authManager.getAccessToken();
@@ -881,12 +898,12 @@ function ensureInstances(): { store: SlackHookStore; manager: HookControlManager
       notifyProviderPrefs: (view) => {
         if (
           view.provider === 'slack' || view.provider === 'discord' || view.provider === 'wecom' ||
-          view.provider === 'dingtalk'
+          view.provider === 'dingtalk' || view.provider === 'taptap'
         ) return;
         persistUnsolicitedServerPrefs(view.provider, view.prefs);
       },
       onHookReadyForPrefsMirror: (provider) => {
-        if (provider === 'discord' || provider === 'wecom' || provider === 'dingtalk') return;
+        if (provider === 'discord' || provider === 'wecom' || provider === 'dingtalk' || provider === 'taptap') return;
         void mirrorWorkspacePrefs(provider);
       },
       notifyTelegramBehavior: broadcastTelegramBehavior,
@@ -1050,7 +1067,7 @@ export function clearOfficialCompanionAssignments(botId: string): void {
     const current = store.get().companionBotIds;
     if (!current) return;
     let changed = false;
-    for (const provider of ['slack', 'telegram', 'feishu', 'discord', 'x', 'wecom', 'dingtalk'] as const) {
+    for (const provider of ['slack', 'telegram', 'feishu', 'discord', 'x', 'wecom', 'dingtalk', 'taptap'] as const) {
       if (current[provider] === botId) {
         store.setCompanionBotId(provider, null);
         changed = true;
@@ -1132,6 +1149,7 @@ export function registerHookControlIpc(): void {
 
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_START, (_e, payload) => officialBinding.bindStart(payload));
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_CANCEL, (_e, payload) => officialBinding.bindCancel(payload));
+  registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_CONFIRM, (_e, payload) => officialBinding.bindConfirm(payload));
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_SELECT, (_e, payload) => officialBinding.bindSelect(payload));
 
   registerTrustedHookControlHandler(HOOK_CONTROL_INVOKE.PROVIDER_BIND_REVOKE, (_e, payload) => {

@@ -612,6 +612,7 @@ interface TurnCompletionWaiter {
   getAssistantText: () => string;
   finalTextMatchesStream: () => boolean;
   isSilentCompletion: () => boolean;
+  getCompletedAt: () => number | undefined;
 }
 
 interface TurnCompletionWaiterOptions {
@@ -642,7 +643,11 @@ export interface SchedulerRunnerRuntime {
   beginCindyGroupDelivery?(schedule: Schedule, runId: string, signal: AbortSignal, reload: () => Promise<Schedule | null>):
     Promise<{
       hasTarget: boolean;
-      finish(text: string, silent?: boolean): Promise<string | { needsConfirmation: true } | undefined>;
+      finish(
+        text: string,
+        silent?: boolean,
+        turn?: import('../maker-ipc/chatServerGroupAttachmentsCore.js').ScheduledGroupTurnContext,
+      ): Promise<string | { needsConfirmation: true } | undefined>;
       advanceHostScheduleUpdate?(previous: Schedule, next: Schedule): Promise<void>;
     } | undefined>;
   didSystemSuspendSince?(sinceMs: number): boolean | undefined;
@@ -3738,6 +3743,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
           this.runtime.noteSilentStopUserSend(session.id);
           try {
             acceptedMessageClientId = randomUUID();
+            holder.groupDeliveryTurn = {
+              inputClientId: acceptedMessageClientId,
+              workingDir: session.workDir ?? null,
+              turnStartedAt: Date.now(),
+            };
             await this.runtime.createMessage(session.id, {
               clientId: acceptedMessageClientId,
               role: 'user',
@@ -3881,6 +3891,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     if (!sendError) {
       try {
         await turnFinished;
+        if (holder.groupDeliveryTurn) {
+          holder.groupDeliveryTurn.turnEndedAt = waiter.getCompletedAt() ?? Date.now();
+        }
       } catch (err) {
         runError = err instanceof Error ? err : String(err);
         if (ctx.signal.aborted && turnAccepted && !isHeartbeat && !schedule.persistentSession) {
@@ -4851,6 +4864,11 @@ export class MakerScheduleRunner implements ScheduleRunner {
       return this.settleDuplicateQueuedFire(schedule, ctx, sessionId);
     }
     const { clientId } = enqueueResult;
+    holder.groupDeliveryTurn = {
+      inputClientId: clientId,
+      workingDir: this.deps.maker.getSession(sessionId)?.workDir ?? null,
+      turnStartedAt: Date.now(),
+    };
     const stopWaitingForRecovery = sq.onAutoResumeFailed?.(sessionId, ctx.runId, (error) => {
       if (!dispatched) failDispatch(new Error(formatAutoResumeFailure(error || pendingRecoveryFailure)));
     });
@@ -5023,6 +5041,9 @@ export class MakerScheduleRunner implements ScheduleRunner {
     } else {
       try {
         await Promise.race([activeWaiter.turnFinished, postAcceptFailed]);
+        if (holder.groupDeliveryTurn) {
+          holder.groupDeliveryTurn.turnEndedAt = activeWaiter.getCompletedAt() ?? Date.now();
+        }
       } catch (err) {
         if (err instanceof ScheduledDispatchStoppedError) {
           ctx.signal.removeEventListener('abort', onAbort);
@@ -5594,7 +5615,17 @@ export class MakerScheduleRunner implements ScheduleRunner {
     }
     let groupNeedsConfirmation = false;
     if (!ctx.signal.aborted && !this.scheduler?.isRunAbandoned?.(ctx.runId) && holder.cindyGroupDelivery) {
-      const outcome = await holder.cindyGroupDelivery.finish(deliveryText, silent);
+      const turnWorkingDir = holder.groupDeliveryTurn?.workingDir
+        ?? this.deps.maker.getSession(sessionId)?.workDir
+        ?? (await this.runtime.getSessionRowSnapshot(sessionId).catch(() => null))?.workingDir
+        ?? null;
+      const outcome = await holder.cindyGroupDelivery.finish(deliveryText, silent, {
+        sessionId,
+        workingDir: turnWorkingDir,
+        ...(holder.groupDeliveryTurn?.inputClientId ? { inputClientId: holder.groupDeliveryTurn.inputClientId } : {}),
+        turnStartedAt: holder.groupDeliveryTurn?.turnStartedAt ?? ctx.firedAt,
+        turnEndedAt: holder.groupDeliveryTurn?.turnEndedAt ?? Date.now(),
+      });
       if (typeof outcome === 'string') runError = [runError, outcome].filter(Boolean).join('\n');
       else groupNeedsConfirmation = outcome?.needsConfirmation === true;
     }
@@ -5726,6 +5757,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
     let silentCompletion = false;
     let streamContainsHiddenText = false;
     let assistantTextSealed = false;
+    let completedAt: number | undefined;
     let stopped = false;
     let stopListeningTurn: (() => void) | undefined;
     const turnFinished = new Promise<void>((resolve, reject) => {
@@ -5781,6 +5813,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       const finish = (): void => {
         if (settled) return;
         settled = true;
+        completedAt = Date.now();
         cleanup();
         resolve();
       };
@@ -6056,6 +6089,7 @@ export class MakerScheduleRunner implements ScheduleRunner {
       getAssistantText: (): string => assistantText,
       isSilentCompletion: () => silentCompletion,
       finalTextMatchesStream: (): boolean => finalTextMatchesStream,
+      getCompletedAt: (): number | undefined => completedAt,
     };
   }
 
@@ -6294,6 +6328,7 @@ interface EphemeralSessionHolder {
   feishuDelivery?: Awaited<ReturnType<NonNullable<SchedulerRunnerRuntime['beginFeishuDelivery']>>>;
   closeGroupOutput?: () => void;
   cindyGroupDelivery?: Awaited<ReturnType<NonNullable<SchedulerRunnerRuntime['beginCindyGroupDelivery']>>>;
+  groupDeliveryTurn?: { inputClientId?: string; workingDir?: string | null; turnStartedAt?: number; turnEndedAt?: number };
   assertOwner?: () => void;
   ownerScope?: ReturnType<typeof captureDataOwnerBroadcastScope>;
   modelGroupStart?: string;

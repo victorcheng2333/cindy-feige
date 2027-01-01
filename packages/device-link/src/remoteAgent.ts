@@ -282,6 +282,7 @@ export interface RemoteAgentForkResult {
 }
 
 export interface RemoteAgentCaps {
+  deviceShareWorkspace?: true;
   runtimeSelectionReceipt?: true;
   companyTokenReporting?: true;
   localApplication?: boolean;
@@ -1034,6 +1035,7 @@ export function parseRemoteAgentCaps(value: unknown): RemoteAgentCaps {
       })
     : [];
   const caps = {
+    ...(v.deviceShareWorkspace === true ? { deviceShareWorkspace: true as const } : {}),
     ...(v.runtimeSelectionReceipt === true ? { runtimeSelectionReceipt: true as const } : {}),
     ...(v.companyTokenReporting === true ? { companyTokenReporting: true as const } : {}),
     version: count(v.version, 1_000),

@@ -157,9 +157,13 @@ function guestImportFile(file: RemoteAgentWireImportFile): RemoteAgentWireImport
 export function sanitizeGuestOpenPayload(payload: RemoteAgentOpenPayload): RemoteAgentOpenPayload {
   const { importFiles: received, mcpPrewarm: _ignoredMcpPrewarm, ...rest } = payload;
   const { cachedFiles: _ignoredCachedFiles, ...personalRest } = payload.personal;
+  const workspace = { ...payload.workspace };
+  delete workspace.projectContext;
+  delete workspace.piReadRanges;
   const importFiles = (received ?? []).flatMap(guestImportFile);
   return {
     ...rest,
+    workspace,
     projectFiles: payload.projectFiles.flatMap(guestProjectFile),
     ...(importFiles.length ? { importFiles } : {}),
     personal: {

@@ -14,6 +14,7 @@ import { PendingIncomingRepliesBar } from '@/components/new-chat/PendingIncoming
 import { isIncomingTaskQueueEntry } from '@/components/chat/pendingQueueItems';
 import { getLiveErrorMessageClientId, notePrewarmSkip } from '@/lib/makerChatStore';
 import { usePendingToolRoute } from '@/lib/toolFailureRecovery';
+import { isReroutedSwitch } from './lib/reroutedFailedTurn';
 import { buildUserMessageAttachmentPayload } from '@/lib/messageAttachmentPayload';
 import { findDismissedErrorTailMessage, findErrorTailMessage, hasSavedPiInterruptedReply, isLocalPiExecution } from '@/lib/errorTailMessage';
 import { PendingQueueBubble } from '@/components/chat/PendingQueueBubble';
@@ -31,6 +32,7 @@ import { useMessageReadAloud } from '../bots/voice/useMessageReadAloud';
 import { MessageReadAloudContext } from '@/components/chat/MessageReadAloudContext';
 import { formatSessionDuration } from '@/lib/sessionDurationFormat';
 import { shouldShowOpenPathError } from '../../../shared/openPathResult';
+import { remoteAppNotRunningI18nKey } from '../../../shared/remoteAppNotRunning';
 import { workingDirEquals } from '../../../shared/workingDir';
 import { shouldShowFailedScheduleNotice } from '@cindy/maker-shared/schedule-model';
 import {
@@ -146,7 +148,7 @@ import {
 } from '@cindy/model-providers';
 import type { SubagentRunsListResponse } from '@cindy/maker-shared/subagent-workspace';
 import { STANDARD_CHAT_MESSAGE_WIDTH, useProportionalWidth } from '@/hooks/useProportionalWidth';
-import { useSubagentRunStatusIndex } from '@/hooks/useSubagentRunStatusIndex';
+import { useSubagentRunStatusSnapshot } from '@/hooks/useSubagentRunStatusIndex';
 import {
   AlertCircle,
   ArrowDown,
@@ -1466,7 +1468,7 @@ function CCAgentSessionContent({
     if (!sessionId || !canRestoreSideChats) return;
     return watchSideChatTabs(sessionId);
   }, [sessionId, canRestoreSideChats, rightSidebarDeviceLinkDeviceId, session?.deviceLinkConnectionStatus]);
-  const subagentRunStatuses = useSubagentRunStatusIndex({
+  const { index: subagentRunStatuses, complete: subagentRunsLoaded } = useSubagentRunStatusSnapshot({
     sessionId: confirmedSessionId,
     deviceId: rightSidebarDeviceLinkDeviceId,
     enabled: !awaitingCreation && rightSidebarDeviceLinkDeviceId !== undefined,
@@ -2021,6 +2023,7 @@ function CCAgentSessionContent({
     retryLastError,
     continueAfterSilentStop,
     errorReason,
+    activeTurnRecovery,
     reconnectHandoff,
     toolLoop,
     outputLimit,
@@ -3588,6 +3591,14 @@ function CCAgentSessionContent({
     mainTurnActive: mainTurnActiveForSession,
     session,
   });
+  const settledSubagentTurn = useMemo(() => {
+    if (!subagentRunsLoaded || !historyLoaded || !session || session.id !== confirmedSessionId ||
+      agentStatus.isRunning || remoteTurnActive || session.autoContinuePending) return undefined;
+    if (interruptedFromSession && activeTurnStartedAt) return { interruptedSince: activeTurnStartedAt };
+    const endedAt = session.lastTurnEndedAt;
+    return endedAt && endedAt >= (activeTurnStartedAt ?? 0) ? { endedAt } : undefined;
+  }, [subagentRunsLoaded, historyLoaded, session?.id, confirmedSessionId, agentStatus.isRunning,
+    remoteTurnActive, session?.autoContinuePending, interruptedFromSession, activeTurnStartedAt, session?.lastTurnEndedAt]);
   const interruptedAwaitingAskClientId = useInterruptedAskClientId(
     interruptedFromSession && !turnActiveDeviceId ? sessionId : undefined,
   );
@@ -3641,6 +3652,7 @@ function CCAgentSessionContent({
   const showRemoteConnectionNotice =
     remoteSync.suspectStall ||
     remoteSync.syncHalted ||
+    remoteSync.appNotRunning ||
     remoteConn === 'reconnecting' ||
     remoteConn === 'identity-untrusted' ||
     remoteConn === 'host-offline' ||
@@ -5269,9 +5281,10 @@ function CCAgentSessionContent({
         })
         .catch((err) => {
           const ipcError = extractIpcError(err);
+          const remoteAppNotRunning = remoteAppNotRunningI18nKey(err);
           updateSystemCardData(cardClientId, {
             usage: null,
-            error: ipcError?.message || (err instanceof Error ? err.message : String(err)),
+            error: remoteAppNotRunning ? t(remoteAppNotRunning) : ipcError?.message || (err instanceof Error ? err.message : String(err)),
           });
         });
       return true;
@@ -6227,6 +6240,9 @@ function CCAgentSessionContent({
         log.warn('retryLastError failed', error);
       });
   }, [errorReason, getCurrentRecoveryClientId, invalidateHistoryRecoveryNavigation, isHistoryRecoveryPending, rebuildClaudeSubscriptionSessionBeforeRetry, retryLastError]);
+
+  const reroutedFailedTurn = activeTurnRecovery && session?.id === sessionId
+    && isReroutedSwitch(storedAgentSwitchIntent, session);
 
   const handleModelPickerSelectionApplied = useCallback(async (options?: { expectedSwitchRevision?: number }) => {
     const capturedRecoveryClientId = failedModelPickerRecoveryClientIdRef.current;
@@ -7447,6 +7463,7 @@ function CCAgentSessionContent({
                 onSwitchModelAndRetry={canSwitchModelForSafetyRefusal ? handleLiveSwitchModelAndRetry : undefined}
                 modelSwitchedSinceRefusal={modelSwitchedSinceRefusal}
                 onChooseComputer={sharedTaskRecovery.askAgain}
+                onResendAfterReroute={reroutedFailedTurn ? handleRetry : undefined}
                 error={error}
                 failureId={toolFailureId}
                 pendingModelSwitch={pendingToolModel}
@@ -7724,6 +7741,7 @@ function CCAgentSessionContent({
     historyClearedAtMs: session?.clearedAt ? Date.parse(session.clearedAt) : null,
     taskUpdates,
     subagentRunStatuses,
+    settledSubagentTurn,
     isSessionStreaming: isStreaming || pluginEngineBackgroundWork,
     isPlanTurnWorking,
     continuationTurnClientId,
@@ -7966,7 +7984,7 @@ function CCAgentSessionContent({
 
         {remoteSync.suspectStall ? (
           <RemoteSessionBanner
-            status="suspect-stall"
+            status={remoteSync.appNotRunning ? 'app-not-running' : 'suspect-stall'}
             onResync={remoteSync.resync}
             onFinalize={remoteSync.forceFinalize}
           />
@@ -7983,7 +8001,9 @@ function CCAgentSessionContent({
                       ? 'degraded'
                       : remoteConn === 'reconnecting'
                         ? 'reconnecting'
-                        : 'sync-halted'
+                        : remoteSync.appNotRunning
+                          ? 'app-not-running'
+                          : 'sync-halted'
             }
             issue={remoteLinkIssue}
             onResync={remoteSync.resync}

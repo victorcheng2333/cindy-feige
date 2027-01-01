@@ -69,6 +69,7 @@ export interface ComposerHoldToTalkOptions {
   onShortPress?(): void;
   hybridDriver?: HoldToTalkHybridDriver | null;
   draftSnapshotRef?: RefObject<VoiceDraftSnapshot | null>;
+  accessibilityLabel?: string;
   testID?: string;
 }
 
@@ -113,6 +114,7 @@ export function useComposerHoldToTalk({
   onShortPress,
   hybridDriver,
   draftSnapshotRef,
+  accessibilityLabel,
   testID,
 }: ComposerHoldToTalkOptions): ComposerHoldToTalk {
   const resolvedEnabled = gate ? gate.enabled : Boolean(enabled);
@@ -466,6 +468,13 @@ export function useComposerHoldToTalk({
     <View
       {...panResponder.panHandlers}
       collapsable={false}
+      {...(accessibilityLabel ? {
+        accessible: true,
+        accessibilityRole: 'button' as const,
+        accessibilityLabel,
+        accessibilityActions: [{ name: 'activate' }],
+        onAccessibilityAction: () => onShortPressRef.current?.(),
+      } : undefined)}
       style={StyleSheet.absoluteFill}
       testID={testID}
     />

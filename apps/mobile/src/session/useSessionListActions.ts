@@ -525,6 +525,17 @@ export function useSessionListActions(options?: {
       }
       return;
     }
+    const captureInboxChoice = () => {
+      const write = sessionMetaWriteGuard.begin(session.id, [], ['status', 'snoozedUntil']);
+      const readIntent = () => {
+        const devices = resolveSessionWriteDevices(session.id, session, preferredRpcDeviceId);
+        const intent = getMobileOfflineInboxIntent(devices?.rpcDeviceId, session.id);
+        return JSON.stringify([intent?.kind, intent?.createdAt, intent?.snoozedUntil]);
+      };
+      const intentAtCapture = readIntent();
+      return () => write.isLatest() && readIntent() === intentAtCapture;
+    };
+    let isInboxChoiceUnchanged = captureInboxChoice();
     void patchSession(
       session,
       swipeActionPatch(action),
@@ -540,6 +551,7 @@ export function useSessionListActions(options?: {
         return isLatest() && confirmArchiveWithSchedules(t, names);
       } : undefined,
       () => {
+        isInboxChoiceUnchanged = captureInboxChoice();
         haptic.resetFreshness();
         options.onApplied?.();
       },
@@ -552,6 +564,10 @@ export function useSessionListActions(options?: {
           (options.inboxComplete || isInboxModeRef.current()) &&
           isOfflineInboxTransientError(err)
         ) {
+          if (!isInboxChoiceUnchanged()) {
+            settleAndAdvance(false);
+            return;
+          }
           const queued = applyOfflineInboxAction(session, 'complete');
           if (queued) {
             void queued.then((succeeded) => {

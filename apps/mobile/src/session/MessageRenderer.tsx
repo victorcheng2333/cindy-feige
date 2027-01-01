@@ -575,7 +575,7 @@ import {
 import { createMobileScrollMotion, useHeldReadingWindow } from '@/session/useHeldReadingWindow';
 import {
   mobileMessageHistoryAnchorIdentity,
-  mobileMessageHistoryOnlyExpandedFirstWorkGroup,
+  mobileHistoryPageAddedRows,
   mobileMessageHistoryRowKeyByIdentity,
 } from '@/session/messageHistoryAnchorIdentity';
 import { observeSessionTail, sessionOpenFor } from '@/debug/sessionOpen';
@@ -778,7 +778,6 @@ function resolveMobileMessageHistoryAnchorOffset(
 interface MobileHistoryPrependTransaction {
   anchor: MobileHistoryAnchor | null;
   anchorStable: boolean;
-  continueAfterRegroup: boolean;
   generation: number;
   pageCommitted: boolean;
   pendingCorrection: MobileHistoryAnchorPendingCorrection | null;
@@ -1394,7 +1393,6 @@ export function MessageRenderer(incomingProps: {
     });
   }, [remoteDeviceId, scrollResetKey, listRevealed, historyActive, historyPositioning]);
   const [loadEarlierEvaluationVersion, setLoadEarlierEvaluationVersion] = useState(0);
-  const regroupedHistoryContinuationRef = useRef(false);
   const visibleCompanionReplyKeysRef = useRef(new Set<string>());
   const shownCompanionReplyAtRef = useRef(0);
   const prevHistoryViewportKeyRef = useRef(historyViewportKey);
@@ -1431,7 +1429,6 @@ export function MessageRenderer(incomingProps: {
     readingOlderRequestGenerationRef.current += 1;
     historyPrependTransactionRef.current = null;
     queuedLoadEarlierRef.current = false;
-    regroupedHistoryContinuationRef.current = false;
     if (androidPrependStage !== null) setAndroidPrependStage(null);
     androidPrependStageRef.current = null;
     if (androidMvcpDrainTimerRef.current !== null) {
@@ -1983,7 +1980,9 @@ export function MessageRenderer(incomingProps: {
           return;
         }
         pending.nativeMissedFrames = undefined;
-        if (Math.abs(scrollMetricsRef.current.offsetY - target) <= MOBILE_ANCHOR_VERIFY_TOLERANCE) {
+        if (!historyActiveRef.current || readingOlderRef.current || isUserControllingScroll()
+          || inlineEditorCountRef.current > 0 || processViewport.inspecting.current
+          || Math.abs(scrollMetricsRef.current.offsetY - target) <= MOBILE_ANCHOR_VERIFY_TOLERANCE) {
           releaseYieldingHome();
           return;
         }
@@ -2054,7 +2053,7 @@ export function MessageRenderer(incomingProps: {
       }
     };
     reopeningFrameRef.current = requestAnimationFrame(step);
-  }, [getCurrentHistoryTopOffsetAdjustment, markProgrammaticScroll, requestLoadNewer]);
+  }, [getCurrentHistoryTopOffsetAdjustment, isUserControllingScroll, markProgrammaticScroll, processViewport.inspecting, requestLoadNewer]);
 
   useLayoutEffect(() => {
     committedReadingRowsRef.current = readingRows;
@@ -2086,9 +2085,6 @@ export function MessageRenderer(incomingProps: {
       cancelAnimationFrame(historyAnchorVerifyFrameRef.current);
       historyAnchorVerifyFrameRef.current = null;
     }
-    regroupedHistoryContinuationRef.current = transaction.continueAfterRegroup
-      && transaction.userInitiated
-      && !transaction.userControlledDuringRequest;
     historyPrependTransactionRef.current = null;
     readingOlderRef.current = false;
     if (androidPrependStageRef.current?.generation === generation) {
@@ -2160,7 +2156,6 @@ export function MessageRenderer(incomingProps: {
     readingOlderRef.current = false;
     historyPrependTransactionRef.current = null;
     queuedLoadEarlierRef.current = false;
-    regroupedHistoryContinuationRef.current = false;
     clearAndroidPrependDrainCapTimer();
     if (hadStage) {
       clearProgrammaticScroll();
@@ -2569,12 +2564,11 @@ export function MessageRenderer(incomingProps: {
     if (!transaction) return;
     if (holdingAndroidHistoryPrepend) return;
     if (transaction.startProgressKey !== committedHistoryProgressKey) {
+      if (!transaction.pageCommitted && transaction.userInitiated
+        && !mobileHistoryPageAddedRows(transaction.startItems, listDataRef.current)) {
+        lastAutoLoadEarlierKeyRef.current = committedHistoryProgressKey;
+      }
       transaction.pageCommitted = true;
-      transaction.continueAfterRegroup = transaction.userInitiated
-        && mobileMessageHistoryOnlyExpandedFirstWorkGroup(
-          transaction.startItems,
-          listDataRef.current,
-        );
       if (!MOBILE_HISTORY_PREPEND_USES_APP_OWNED_ANCHOR) {
         transaction.anchorStable = true;
         maybeFinishHistoryPrependTransaction(transaction.generation);
@@ -3295,13 +3289,16 @@ export function MessageRenderer(incomingProps: {
             source: 'turn-top',
           };
         }
-        scrollToIndexProgrammatically(
-          decision.targetIndex,
-          0,
-          desiredViewportOffset,
-        );
-        if (typeof reconcileReopeningAnchor === 'function') {
-          reconcileReopeningAnchor();
+        const pending = reopeningAnchorRef.current;
+        const positioned = scrollToIndexProgrammatically(decision.targetIndex, 0, desiredViewportOffset);
+        reconcileReopeningAnchor();
+        if (pending?.source === 'turn-top' && positioned) {
+          void positioned.then(() => {
+            if (reopeningAnchorRef.current !== pending || pending.corrections !== 0
+              || pending.nativeMissedFrames !== undefined || !historyPositioningRef.current || Date.now() > pending.expires) return;
+            pending.nativeMissedFrames = 0;
+            reconcileReopeningAnchor();
+          }, () => {});
         }
       }
       return 'anchor-reply-top';
@@ -3443,7 +3440,6 @@ export function MessageRenderer(incomingProps: {
     historyPrependTransactionRef.current = {
       anchor,
       anchorStable: !MOBILE_HISTORY_PREPEND_USES_APP_OWNED_ANCHOR,
-      continueAfterRegroup: false,
       generation,
       pageCommitted: false,
       pendingCorrection: null,
@@ -3528,21 +3524,8 @@ export function MessageRenderer(incomingProps: {
       && !detachedReading
       && !userScrolledForOlder
       && initialHistoryAutofillRemainingRef.current > 0;
-    const continueAfterRegroup = userScrolledForOlder
-      && regroupedHistoryContinuationRef.current;
-    if (!userScrolledForOlder && !initialAutoFillAllowed && !continueAfterRegroup) return;
+    if (!userScrolledForOlder && !initialAutoFillAllowed) return;
     if (historyProgressKey !== null && lastAutoLoadEarlierKeyRef.current === historyProgressKey) return;
-    if (continueAfterRegroup) {
-      if (!loadEarlierAction.visible) {
-        regroupedHistoryContinuationRef.current = false;
-        return;
-      }
-      if (loadEarlierAction.disabled || historyProgressKey === null) return;
-      regroupedHistoryContinuationRef.current = false;
-      lastAutoLoadEarlierKeyRef.current = historyProgressKey;
-      requestLoadEarlier();
-      return;
-    }
     if (
       nativeMetrics
       && nativeMetrics.offsetY <= MOBILE_ANCHOR_VERIFY_TOLERANCE
@@ -5077,6 +5060,7 @@ export function MessageRenderer(incomingProps: {
         contentContainerStyle={[
           styles.messages,
           bottomAligned ? styles.messagesNativelyAtEnd : styles.messagesWithRoot,
+          conversationHeader ? styles.messagesBelowOriginal : undefined,
           { paddingBottom: bottomPadding, paddingTop: topPadding },
           viewportLayout.wideViewport && styles.messagesWide,
           viewportLayout.wideViewport && { maxWidth: viewportLayout.contentMaxWidth },
@@ -12333,6 +12317,7 @@ const makeStyles = (colors: ThemeColors) => StyleSheet.create({
   messageListScroller: Platform.OS === 'android' ? { flex: 1, overflow: 'visible' } : { flex: 1 },
   jumpAnchor: { bottom: 0, position: 'absolute', top: 0, width: '100%' },
   messagesWithRoot: { justifyContent: 'flex-start' },
+  messagesBelowOriginal: Platform.OS === 'android' ? { position: 'absolute', width: '100%', minHeight: '100%' } : {},
   messagesAtEnd: { marginTop: Platform.OS === 'android' ? 'auto' : undefined },
   messagesNativelyAtEnd: { minHeight: Platform.OS === 'android' ? 0 : undefined },
   messages: {

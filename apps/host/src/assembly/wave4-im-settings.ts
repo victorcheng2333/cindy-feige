@@ -63,7 +63,7 @@ const providerBinding = {
   remediationUrl: required, actions: required,
 } satisfies ResultFields<ProviderBindingView>;
 const device = { name: required, isCurrent: required } satisfies ResultFields<NonNullable<ProviderBindingView['workingDevice']>>;
-function laneFields(provider: 'telegram' | 'x' | 'feishu' | 'discord' | 'wecom' | 'dingtalk') {
+function laneFields(provider: 'telegram' | 'x' | 'feishu' | 'discord' | 'wecom' | 'dingtalk' | 'taptap') {
   const path = 'result.hook.' + provider;
   return {
     [path]: {
@@ -87,7 +87,7 @@ export const hookFields = {
     removedProjects: optional,
     status: required, lastError: required, binding: required, bindings: required, pendingBind: required, serverMultiTeam: required,
     serverSlackCommunications: optional, telegram: required, x: required, feishu: required, discord: required,
-    wecom: required, dingtalk: required,
+    wecom: required, dingtalk: required, taptap: required,
   } satisfies ResultFields<SlackHookView>,
   'result.hook.binding': {
     state: required, slackUserId: required, slackUserName: required, message: required, authorizeUrl: required,
@@ -102,7 +102,7 @@ export const hookFields = {
     installUrl: required, teamId: required, intent: required,
   } satisfies ResultFields<NonNullable<SlackHookView['pendingBind']>>,
   ...laneFields('telegram'), ...laneFields('x'), ...laneFields('feishu'), ...laneFields('discord'), ...laneFields('wecom'),
-  ...laneFields('dingtalk'),
+  ...laneFields('dingtalk'), ...laneFields('taptap'),
 };
 const idleNewTaskFields = { result: { enabled: required } satisfies ResultFields<FeishuIdleNewTaskState> };
 

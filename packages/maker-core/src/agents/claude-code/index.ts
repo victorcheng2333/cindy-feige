@@ -2889,7 +2889,11 @@ export class ClaudeCodeAgent extends BaseAgent {
           reviewPlatform,
           mcpApprovalPolicy === 'auto-approve' && !turnPolicyForcePrompt,
           reviewPermissionMode !== 'auto',
-          { toolDescription: (input as { description?: unknown } | null)?.description, mainScope: !options.agentID },
+          {
+            toolDescription: (input as { description?: unknown } | null)?.description,
+            mainScope: !options.agentID,
+            confirmEachCall: turnPolicyForcePrompt || mcpApprovalPolicy === 'prompt-each-time',
+          },
         );
         const modeAfterReview = mutablePermissionMode as PermissionMode;
         const sdkModeAfterReview = approvalSdkMode();
@@ -3211,9 +3215,9 @@ export class ClaudeCodeAgent extends BaseAgent {
       && !hosted
       && (!opts.remoteHostId || !hasRegisteredMcpServers())
       && !activeQueryHasDirectoryGrants;
-    const setAutoReviewIntent = (content: AutoReviewUserIntent, source = { authority: currentAutoReviewAuthority }, newUserInput = true): void => {
-      autoReviewActionContext.advance(typeof content !== 'string' && sameAutoReviewAuthority(currentAutoReviewAuthority, source.authority));
-      if (newUserInput) autoReviewAgentText.beginUserInput();
+    const setAutoReviewIntent = (content: AutoReviewUserIntent, source = { authority: currentAutoReviewAuthority }, newUserInput?: boolean): void => {
+      autoReviewActionContext.advance(typeof content !== 'string' && sameAutoReviewAuthority(currentAutoReviewAuthority, source.authority), newUserInput === true);
+      if (newUserInput ?? true) autoReviewAgentText.beginUserInput();
       currentAutoReviewIntent = normalizeAutoReviewUserIntent(content);
       autoReviewIntentInitialized = true;
       currentAutoReviewAuthority = source.authority && { ...source.authority };
@@ -3251,7 +3255,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       platform: NodeJS.Platform,
       hostAutoApprove = false,
       hostShortcutOnly = false,
-      purpose: { toolDescription?: unknown; mainScope?: boolean } = {},
+      purpose: { toolDescription?: unknown; mainScope?: boolean; confirmEachCall?: boolean } = {},
     ): Promise<AutoReviewDecision> => {
       const directoryGeneration = autoReviewDirectoryGeneration;
       const agentContext = autoReviewAgentText.snapshot(purpose.toolDescription, purpose.mainScope ?? true);
@@ -3263,6 +3267,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         userIntent: currentAutoReviewIntent,
         precedingBlockedActions: autoReviewActionContext.precedingBlockedActions,
         ...(agentContext ? { agentContext } : {}),
+        ...(purpose.confirmEachCall ? { confirmEachCall: true as const } : {}),
         ...(currentAutoReviewAuthority ? { authorizationContext: currentAutoReviewAuthority } : {}),
         action,
         workspaceRoots,
@@ -3285,7 +3290,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           );
         if (!cached) autoReviewDecisionCache.set(key, pending);
         return pending;
-      }, (decision) => {
+      }, (decision, prepared) => {
         if (!pending || !key) return decision;
         if (request.userIntent !== currentAutoReviewIntent || request.authorizationContext !== (currentAutoReviewAuthority ?? undefined)
             || autoReviewDecisionCache.get(key) !== pending) {
@@ -3294,8 +3299,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         if (directoryGeneration !== autoReviewDirectoryGeneration) {
           return { verdict: 'block', reason: 'Directory permissions changed; retry with the current scope.' };
         }
-        autoReviewActionContext.record(action, decision);
-        return decision;
+        return autoReviewActionContext.settle(prepared, decision, hostAutoApprove);
       });
     };
     const toolLoopMonitors = new Map<string | null, ToolLoopMonitor>();
@@ -3387,6 +3391,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       readonly binding: ClaudeQueryCommandGateBinding;
       readonly foregroundLocalBashToolByTaskId: Map<string, string>;
       readonly settledTaskIds: Set<string>;
+      readonly backgroundLocalBashToolByTaskId: Map<string, string>;
       retired: boolean;
       retire: (reason: string) => void;
     }
@@ -3432,6 +3437,20 @@ export class ClaudeCodeAgent extends BaseAgent {
     let durableSdkSessionId: string | undefined = configuredResumeSessionId;
     let publishedSdkSessionId: string | undefined = configuredResumeSessionId;
     let localQueryStarted = false;
+    const requestSessionReleases = new Map<string, () => void>();
+    const trackRequestSession = (sid: string): void => {
+      if (opts.remoteHostId || requestSessionReleases.has(sid)) return;
+      const release = this.deps.trackClaudeRequestSession?.(sid);
+      if (closed) release?.();
+      else if (release) requestSessionReleases.set(sid, release);
+    };
+    const releaseRequestSessions = (keep?: string): void => {
+      for (const [sid, release] of requestSessionReleases) {
+        if (sid === keep) continue;
+        requestSessionReleases.delete(sid);
+        release();
+      }
+    };
     const unacceptedForks = new WeakSet<Query>();
     let resumeValidationPending = !!configuredResumeSessionId;
     let freshSessionValidationPending = !configuredResumeSessionId;
@@ -4226,7 +4245,11 @@ export class ClaudeCodeAgent extends BaseAgent {
                 'linux',
                 remoteMcpPolicy === 'auto-approve' && !remoteTurnPolicyForcePrompt,
                 reviewPermissionMode !== 'auto',
-                { toolDescription: (params.input as { description?: unknown } | undefined)?.description, mainScope: !params.metadata?.agentID },
+                {
+                  toolDescription: (params.input as { description?: unknown } | undefined)?.description,
+                  mainScope: !params.metadata?.agentID,
+                  confirmEachCall: remoteTurnPolicyForcePrompt || remoteMcpPolicy === 'prompt-each-time',
+                },
               );
               const modeAfterReview = mutablePermissionMode as PermissionMode;
               if (isPlanToolBlocked(remoteToolName)) {
@@ -4530,6 +4553,7 @@ export class ClaudeCodeAgent extends BaseAgent {
           binding: gateBinding,
           foregroundLocalBashToolByTaskId,
           settledTaskIds: new Set<string>(),
+          backgroundLocalBashToolByTaskId: new Map<string, string>(),
           retired: false,
           retire(reason: string) {
             if (this.retired) return;
@@ -4539,6 +4563,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             }
             this.foregroundLocalBashToolByTaskId.clear();
             this.settledTaskIds.clear();
+            this.backgroundLocalBashToolByTaskId.clear();
             this.fence.abort();
             this.binding.releaseScope(reason);
           },
@@ -4919,6 +4944,9 @@ export class ClaudeCodeAgent extends BaseAgent {
             );
           }
         }
+        const requestSessionId = claimedWarmSessionId ?? newSdkSessionId ?? resumeSdkSid;
+        if (requestSessionId) trackRequestSession(requestSessionId);
+        releaseRequestSessions(requestSessionId);
       } catch (error) {
         if (sdkSessionId === newSdkSessionId || sdkSessionId === claimedWarmSessionId) {
           sdkSessionId = previousSdkSessionId;
@@ -5038,6 +5066,7 @@ export class ClaudeCodeAgent extends BaseAgent {
       clearPendingBashContinuations();
       terminalBackgroundTaskIds.clear();
       closed = true;
+      releaseRequestSessions();
       closeAllAppliedHostMcpServers();
       try { dismissAllPending('session_closed', 'deny'); } catch (e) {
         log.warn(`${logLabel}: dismissAllPending threw`, { error: String(e) });
@@ -5890,7 +5919,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         );
         gateForTurn.binding.releaseScope(
           'turn-end',
-          hasRunningSubagent ? { mainThreadOnly: true } : undefined,
+          hasRunningSubagent ? { mainThreadOnly: true, foregroundOnly: true } : { foregroundOnly: true },
         );
       }
       const endingHostAutoCompact = hostAutoCompactInFlight;
@@ -6219,6 +6248,21 @@ export class ClaudeCodeAgent extends BaseAgent {
                 }
                 currentQueryGate.binding.releaseTool(toolUseId, reason);
               };
+              const moveTaskToBackground = (toolUseId: string, reason: string) => {
+                if (sysTaskId) {
+                  if (currentQueryGate.settledTaskIds.has(sysTaskId)) return;
+                  currentQueryGate.settledTaskIds.add(sysTaskId);
+                  currentQueryGate.backgroundLocalBashToolByTaskId.set(sysTaskId, toolUseId);
+                }
+                currentQueryGate.binding.moveToolToBackground(toolUseId, reason);
+              };
+              const releaseEndedBackgroundTask = (): boolean => {
+                const toolUseId = sysTaskId && currentQueryGate.backgroundLocalBashToolByTaskId.get(sysTaskId);
+                if (!toolUseId) return false;
+                currentQueryGate.backgroundLocalBashToolByTaskId.delete(sysTaskId);
+                currentQueryGate.binding.releaseTool(toolUseId, 'background-task-ended');
+                return true;
+              };
               if (rawSubtype === 'task_started' && sysMsg.task_type === 'local_bash') {
                 const bashToolUseId =
                   typeof sysMsg.tool_use_id === 'string' && sysMsg.tool_use_id ? sysMsg.tool_use_id : undefined;
@@ -6226,7 +6270,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                   if (sysMsg.is_backgrounded === false && sysTaskId) {
                     currentQueryGate.foregroundLocalBashToolByTaskId.set(sysTaskId, bashToolUseId);
                   } else if (sysMsg.is_backgrounded !== false) {
-                    releaseTaskTool(bashToolUseId, 'background-task-started');
+                    moveTaskToBackground(bashToolUseId, 'background-task-started');
                   }
                 }
               } else if (rawSubtype === 'task_updated' && sysTaskId) {
@@ -6234,7 +6278,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                   const bashToolUseId = currentQueryGate.foregroundLocalBashToolByTaskId.get(sysTaskId);
                   if (bashToolUseId) {
                     currentQueryGate.foregroundLocalBashToolByTaskId.delete(sysTaskId);
-                    releaseTaskTool(bashToolUseId, 'background-task-updated');
+                    moveTaskToBackground(bashToolUseId, 'background-task-updated');
                   }
                 }
                 const rawPatchStatus =
@@ -6245,7 +6289,8 @@ export class ClaudeCodeAgent extends BaseAgent {
                   typeof sysMsg.patch?.error === 'string' && sysMsg.patch.error.length > 0;
                 if (
                   (rawPatchStatus !== undefined || patchHasError) &&
-                  mapTaskUpdatedStatus(rawPatchStatus, patchHasError) !== 'running'
+                  mapTaskUpdatedStatus(rawPatchStatus, patchHasError) !== 'running' &&
+                  !releaseEndedBackgroundTask()
                 ) {
                   const bashToolUseId = currentQueryGate.foregroundLocalBashToolByTaskId.get(sysTaskId);
                   if (bashToolUseId) {
@@ -6259,6 +6304,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                       }
                     } else {
                       currentQueryGate.binding.releaseScope('subagent-ended', {
+                        foregroundOnly: true,
                         subagentId: sysTaskId,
                       });
                     }
@@ -6269,7 +6315,8 @@ export class ClaudeCodeAgent extends BaseAgent {
                 sysTaskId &&
                 (sysMsg.status === 'completed' ||
                   sysMsg.status === 'failed' ||
-                  sysMsg.status === 'stopped')
+                  sysMsg.status === 'stopped') &&
+                !releaseEndedBackgroundTask()
               ) {
                 const bashToolUseId = currentQueryGate.foregroundLocalBashToolByTaskId.get(sysTaskId);
                 if (bashToolUseId) {
@@ -6287,6 +6334,7 @@ export class ClaudeCodeAgent extends BaseAgent {
                     }
                   } else {
                     currentQueryGate.binding.releaseScope('subagent-ended', {
+                      foregroundOnly: true,
                       subagentId: sysTaskId,
                     });
                   }
@@ -6312,6 +6360,7 @@ export class ClaudeCodeAgent extends BaseAgent {
               tracker: usageTracker,
               preserveUnmeasuredContext: !!configuredResumeSessionId,
               onSessionId: (sid) => {
+                if (sid) trackRequestSession(sid);
                 if (sid && unacceptedForks.has(currentQ)) {
                   sdkSessionId = sid;
                   return;
@@ -6358,7 +6407,8 @@ export class ClaudeCodeAgent extends BaseAgent {
                 toolResultBatchId?: string,
               ) => {
                 if (currentQueryGate) {
-                  currentQueryGate.binding.releaseTool(id, 'tool-result');
+                  if (isError) currentQueryGate.binding.releaseTool(id, 'tool-result');
+                  else currentQueryGate.binding.releaseLaunchedTool(id, 'tool-result');
                   for (const [taskId, toolUseId] of currentQueryGate.foregroundLocalBashToolByTaskId) {
                     if (toolUseId !== id) continue;
                     currentQueryGate.foregroundLocalBashToolByTaskId.delete(taskId);
@@ -6967,6 +7017,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           [opts.workingDir, ...mutableExtraDirs, ...mutableWritableDirs],
           [opts.workingDir, ...mutableWritableDirs],
           opts.remoteHostId ? 'linux' : process.platform,
+          false,
+          false,
+          { confirmEachCall: true },
         );
         if (decision.unavailable) autoReviewUnavailableNotice.notify(decision);
         return decision;
@@ -7255,6 +7308,7 @@ export class ClaudeCodeAgent extends BaseAgent {
             if (!forkSourceId || q !== rebuiltQuery || sdkSessionId !== forkDestinationId) return;
             canceledBridgeQueries.add(rebuiltQuery);
             recordCanceledQueryClose(rebuiltQuery, 'unaccepted fork');
+            releaseRequestSessions();
             inputQueue.end();
             sdkSessionId = forkSourceId;
             unacceptedForks.delete(rebuiltQuery);
@@ -7673,9 +7727,9 @@ export class ClaudeCodeAgent extends BaseAgent {
           try {
             await Promise.race([
               q.interrupt(),
-              new Promise<void>((_, reject) =>
-                setTimeout(() => reject(new Error('INTERRUPT_TIMEOUT')), ABORT_INTERRUPT_TIMEOUT_MS),
-              ),
+              new Promise<void>((_, reject) => {
+                setTimeout(() => reject(new Error('INTERRUPT_TIMEOUT')), ABORT_INTERRUPT_TIMEOUT_MS).unref?.();
+              }),
             ]);
           } finally {
             stop.pending -= 1;
@@ -7865,6 +7919,7 @@ export class ClaudeCodeAgent extends BaseAgent {
         turnInFlight = false;
         clearBridgeState();
         closed = true;
+        releaseRequestSessions();
         try {
           dismissAllPending('session_closed', 'deny');
           inputQueue.end();

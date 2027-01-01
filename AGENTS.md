@@ -4,7 +4,7 @@
 
 ## 产品方向
 
-Cindy 是面向大众用户的开源 AI 助手，连接模型、工具与设备，在用户的文件与应用中完成工作。用户面前的每一分简单，都由产品在背后承担复杂。产品、UI 与架构取舍以[产品原则](docs/product-rules/core-product-principles.md)、[设计规范](docs/design-rules/DESIGN.md)与[架构原则](docs/dev-rules/architecture-invariants.md)为准。
+Cindy 是面向大众用户的开源 AI 助手，连接模型、工具与设备，在用户的文件与应用中完成工作。用户面前的每一分简单，都由产品在背后承担复杂。产品、UI 与架构取舍以[产品原则](docs/product-rules/core-product-principles.md)、[设计规范](docs/design-rules/DESIGN.md)、[架构原则](docs/dev-rules/architecture-invariants.md)与[开发工作流](docs/dev-rules/development-workflow.md)为准。
 
 ## 自动化门禁（以代码与 CI 为准）
 
@@ -18,10 +18,10 @@ Cindy 是面向大众用户的开源 AI 助手，连接模型、工具与设备�
 
 ## 安全红线与协作边界
 
-- 调查或改动前先 fetch 并以最新 `origin/main` 为准；查 `git status`，不覆盖用户改动；先读代码与测试。
+- 调查或改动前先 fetch 对齐 `origin/main`，查 `git status`，不覆盖用户改动，先读代码与测试。
 - 凭证、令牌、授权文件与私钥严禁写入仓库或日志。[异常转换](docs/dev-rules/engineering-conventions.md)对外收敛、对内保真，敏感诊断限受控码，单点记录并节流。
-- 未经用户明确授权，不执行删除数据、覆盖改动、push、发布或合并。
-- 改以下高风险面先说明风险或确认：系统提示词、`cindy-updater`/下载器、跨端 wire 协议、SQLite schema/migration、存量插件兼容（升级免操作照旧可用，漏迁移 = P0）、Pi 原生非退化、日志脱敏白名单。
-- 源码与测试靠命名和测试自证，注释仅留机器/CI 指令。
+- 未经用户明确授权，不删除数据、覆盖改动、push、发布或合并。
+- 改高风险面先说明或确认：系统提示词、`cindy-updater`/下载器、跨端 wire 协议、SQLite schema/migration、存量插件兼容（升级免操作照旧可用，漏迁移 = P0）、Pi 原生非退化、日志脱敏白名单。
+- 源码与测试靠命名自证，注释仅留机器/CI 指令。
 - 全仓禁「主人」「主仆」「仆人」及 `master`/`your owner`，直呼姓名或用 `user`/用户。
 - 获准推送时默认推到 `origin/main`。每次提交须 DCO（`git commit -s`）。如实报告未验证项和既有失败，禁止以 skip 或弱化断言制造通过。
