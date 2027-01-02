@@ -8,6 +8,7 @@ function fixture() {
   const calls: string[] = [];
   const deps: JPushLifecycleDependencies = {
     config: { appKey: 'a'.repeat(24), production: false },
+    installation: '100',
     read: async () => saved,
     write: async value => { saved = value; },
     remove: async () => { saved = null; },
@@ -38,6 +39,34 @@ describe('personal JPush lifecycle', () => {
     await runtime.sync(true);
     expect(f.saved()!.owner).toBe('cn:two');
     expect(f.calls.filter(x => x === 'disabled')).toHaveLength(2);
+  });
+
+  it('rebinds the device token once after another build is installed', async () => {
+    const f = fixture();
+    const first = new JPushLifecycle(f.deps);
+    first.setOwner('cn:one');
+    await first.sync(true);
+    const oldAlias = first.registration()!.alias;
+    const { installation: _installation, ...legacy } = f.saved()!;
+    await f.deps.write(legacy);
+
+    const upgraded = new JPushLifecycle(f.deps);
+    upgraded.setOwner('cn:one');
+    await upgraded.sync(true);
+    const alias = upgraded.registration()!.alias;
+    expect(alias).not.toBe(oldAlias);
+    expect(f.calls).toEqual([oldAlias, 'disabled', alias]);
+
+    const relaunched = new JPushLifecycle(f.deps);
+    relaunched.setOwner('cn:one');
+    await relaunched.sync(true);
+    expect(relaunched.registration()!.alias).toBe(alias);
+
+    const reinstalled = new JPushLifecycle({ ...f.deps, installation: '101' });
+    reinstalled.setOwner('cn:one');
+    await reinstalled.sync(true);
+    expect(reinstalled.registration()!.alias).not.toBe(alias);
+    expect(f.calls.filter(call => call === 'disabled')).toHaveLength(2);
   });
 
   it('does not resurrect a stale bind after logout and serializes its removal', async () => {

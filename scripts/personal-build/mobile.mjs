@@ -12,15 +12,53 @@ const check = (ok, message) => { if (!ok) throw Error(message); };
 const reportPath = file => path.join(path.dirname(path.resolve(file)), 'mobile', 'delivery.json');
 const stamp = () => new Date().toISOString();
 
-export function personalMobileBuildEnv(baseEnv, regionsFile) {
+const JPUSH_KEYS = ['CINDY_JPUSH_APP_KEY', 'CINDY_JPUSH_APNS_ENV'];
+
+export function jpushEnvFiles(root = path.resolve(here, '../..')) {
+  const roots = [root];
+  const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {cwd:root, encoding:'utf8'});
+  const common = git.status === 0 ? git.stdout.trim() : '';
+  if (path.basename(common) === '.git') roots.push(path.dirname(common));
+  return [...new Set(roots.map(value => path.join(value, 'apps/mobile/.env')))];
+}
+
+export function readGitHubVariable(key, root = path.resolve(here, '../..')) {
+  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], {cwd:root, encoding:'utf8'});
+  const repository = /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\s*$/.exec(remote.stdout ?? '')?.[1];
+  if (!repository) return '';
+  const result = spawnSync('gh', ['variable', 'get', key, '--repo', repository], {cwd:root, encoding:'utf8', timeout:20_000});
+  return result.status === 0 ? result.stdout.trim() : '';
+}
+
+export function resolveJPushBuildEnv(baseEnv, {envFiles = jpushEnvFiles(), apnsEnvironment, readShared = readGitHubVariable} = {}) {
+  if (baseEnv.CINDY_JPUSH_DISABLED === '1') return null;
+  const values = {};
+  for (const file of envFiles) {
+    if (!fs.existsSync(file)) continue;
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const match = /^\s*(?:export\s+)?(CINDY_JPUSH_APP_KEY|CINDY_JPUSH_APNS_ENV)\s*=\s*(["']?)([^"'\s#]*)\2\s*(?:#.*)?$/.exec(line);
+      if (match && match[3]) values[match[1]] ??= match[3];
+    }
+  }
+  for (const key of JPUSH_KEYS) if (baseEnv[key]) values[key] = baseEnv[key];
+  if (apnsEnvironment) values.CINDY_JPUSH_APNS_ENV = apnsEnvironment;
+  for (const key of JPUSH_KEYS) if (!values[key]) values[key] = readShared(key);
+  const hint = `set it in the build environment, ${envFiles[0]} or the GitHub repository variables (requires gh login); set CINDY_JPUSH_DISABLED=1 only to build without push`;
+  check(/^[a-f0-9]{24}$/.test(values.CINDY_JPUSH_APP_KEY ?? ''), `Missing or invalid CINDY_JPUSH_APP_KEY: ${hint}`);
+  check(['sandbox', 'production'].includes(values.CINDY_JPUSH_APNS_ENV), `Missing or invalid CINDY_JPUSH_APNS_ENV: ${hint}`);
+  return values;
+}
+
+export function personalMobileBuildEnv(baseEnv, regionsFile, jpushOptions) {
+  const jpush = resolveJPushBuildEnv(baseEnv, jpushOptions);
   const env = {...baseEnv,
     CINDY_USE_LOCAL_REGION_CONFIG:'1', CINDY_SELF_HOST_REGIONS_FILE:regionsFile,
     EXPO_NO_DOTENV:'1', NODE_ENV:'production', BABEL_ENV:'production',
     EXPO_PUBLIC_CINDY_PERSONAL_BUILD:'1'};
   for (const key of ['EXPO_PUBLIC_APP_VARIANT','EXPO_PUBLIC_BETA_DEV','EXPO_PUBLIC_UI_MOCK','EXPO_PUBLIC_MOCK',
     'EXPO_PUBLIC_CINDY_MOBILE_VISUAL_MOCK','EXPO_PUBLIC_XDT_OTA_SELFHOST','CINDY_MOBILE_OTA_NATIVE',
-    'EAS_PROJECT_ID','EAS_OWNER','EXPO_PUBLIC_EAS_PROJECT_ID']) delete env[key];
-  return env;
+    'EAS_PROJECT_ID','EAS_OWNER','EXPO_PUBLIC_EAS_PROJECT_ID', ...JPUSH_KEYS]) delete env[key];
+  return {...env, ...jpush};
 }
 
 export function appendLocalOnnxPodFallback(mobileDir) {
@@ -121,7 +159,10 @@ export async function buildMobile(file) {
     const regionsFile = path.join(work, 'regions.json'); durableWrite(regionsFile, regions);
     const env = withUserGemPodOnPath({env: personalMobileBuildEnv(
       mobileClientBundleProcessEnv({authRegion:m.region}), regionsFile,
+      {apnsEnvironment:m.distribution === 'ad-hoc' ? 'production' : 'sandbox'},
     )});
+    const push = env.CINDY_JPUSH_APP_KEY
+      ? {appKey:env.CINDY_JPUSH_APP_KEY, production:env.CINDY_JPUSH_APNS_ENV === 'production'} : false;
     const log = fs.openSync(d.log, 'a');
     const exec = (cmd, args, cwd = mobile) => {
       const result = spawnSync(cmd, args, {cwd, env, stdio:['ignore', log, log]});
@@ -131,7 +172,7 @@ export async function buildMobile(file) {
       exec('pnpm', ['install', '--frozen-lockfile'], r.directory);
       exec('pnpm', ['exec', 'expo', 'prebuild', '--platform', 'ios', '--clean', '--no-install']);
       appendLocalOnnxPodFallback(mobile);
-      durableWrite(d.request, {...read(d.request), notificationContent:
+      durableWrite(d.request, {...read(d.request), push, notificationContent:
         fs.existsSync(path.join(mobile, 'ios', 'CindyNotificationContent', 'Info.plist'))});
       exec('python3', [path.join(here, 'mobile-ios.py'), 'configure', d.request]);
       const adHoc = m.distribution === 'ad-hoc';

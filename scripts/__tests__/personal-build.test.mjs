@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import {appendLocalOnnxPodFallback, mobileBuildNumber, mobileConfig, mobileFollowup, mobileNext, mobileReceipt, personalMobileBuildEnv} from '../personal-build/mobile.mjs';
+import {appendLocalOnnxPodFallback, mobileBuildNumber, mobileConfig, mobileFollowup, mobileNext, mobileReceipt, personalMobileBuildEnv, resolveJPushBuildEnv} from '../personal-build/mobile.mjs';
 import { localPluginsIdentity } from '../personal-build/automatic.mjs';
 import { exportBuild, parseManifest, syncPlugins } from '../personal-build/managed.mjs';
 import { auditPlugins, configFrom, copyPlugin, discover, packageHash, prepare, prepareLocalPlugins, run, verifyReport, verifyFreshSelection, verifyUpgradeSnapshot } from '../personal-build.mjs';
@@ -65,12 +65,16 @@ test('distribution is explicit without changing historical delivery identities',
 });
 
 test('personalMobileBuildEnv marks personal builds and appendLocalOnnxPodFallback requires both podspecs', t => {
+  const envFile = path.join(tmp(t), '.env');
+  put(envFile, `CINDY_JPUSH_APP_KEY=${'a'.repeat(24)}\nCINDY_JPUSH_APNS_ENV=sandbox\n`);
   const env = personalMobileBuildEnv({
     EXISTING: 'keep',
     EXPO_PUBLIC_APP_VARIANT: 'dev',
     EXPO_PUBLIC_XDT_OTA_SELFHOST: '1',
     EAS_PROJECT_ID: 'eas',
-  }, '/tmp/regions.json');
+  }, '/tmp/regions.json', {envFiles:[envFile]});
+  assert.equal(env.CINDY_JPUSH_APP_KEY, 'a'.repeat(24));
+  assert.equal(env.CINDY_JPUSH_APNS_ENV, 'sandbox');
   assert.equal(env.EXISTING, 'keep');
   assert.equal(env.EXPO_PUBLIC_CINDY_PERSONAL_BUILD, '1');
   assert.equal(env.CINDY_SELF_HOST_REGIONS_FILE, '/tmp/regions.json');
@@ -91,6 +95,73 @@ test('personalMobileBuildEnv marks personal builds and appendLocalOnnxPodFallbac
   const updated = fs.readFileSync(podfile, 'utf8');
   assert.match(updated, /pod 'onnxruntime-c', :path => '\.\.\/vendor-pods\/onnxruntime-c'/);
   assert.match(updated, /pod 'onnxruntime-objc', :path => '\.\.\/vendor-pods\/onnxruntime-objc'/);
+});
+
+test('personal iOS builds load JPush from local files and refuse to drop it silently', t => {
+  const root = tmp(t), missing = path.join(root, 'missing.env'), file = path.join(root, '.env');
+  const appKey = 'b'.repeat(24);
+  const resolve = (base, options) => resolveJPushBuildEnv(base, {envFiles:[missing, file], readShared:() => '', ...options});
+  assert.throws(() => resolve({}), /CINDY_JPUSH_APP_KEY/);
+  put(file, `OTHER=secret\n#CINDY_JPUSH_APP_KEY=${'c'.repeat(24)}\nexport CINDY_JPUSH_APP_KEY="${appKey}" # public\nCINDY_JPUSH_APNS_ENV=\n`);
+  assert.throws(() => resolve({}), /CINDY_JPUSH_APNS_ENV/);
+  assert.deepEqual(resolve({CINDY_JPUSH_APNS_ENV:'sandbox'}), {CINDY_JPUSH_APP_KEY:appKey, CINDY_JPUSH_APNS_ENV:'sandbox'});
+  assert.equal(resolve({CINDY_JPUSH_APNS_ENV:'sandbox'}, {apnsEnvironment:'production'}).CINDY_JPUSH_APNS_ENV, 'production');
+  assert.equal(resolve({CINDY_JPUSH_APP_KEY:'d'.repeat(24), CINDY_JPUSH_APNS_ENV:'sandbox'}).CINDY_JPUSH_APP_KEY, 'd'.repeat(24));
+  assert.throws(() => resolve({CINDY_JPUSH_APP_KEY:'invalid', CINDY_JPUSH_APNS_ENV:'sandbox'}), /CINDY_JPUSH_APP_KEY/);
+  const shared = {CINDY_JPUSH_APP_KEY:'e'.repeat(24), CINDY_JPUSH_APNS_ENV:'sandbox'}, requested = [];
+  const readShared = key => { requested.push(key); return shared[key]; };
+  assert.deepEqual(resolve({}, {readShared}), {CINDY_JPUSH_APP_KEY:appKey, CINDY_JPUSH_APNS_ENV:'sandbox'});
+  assert.deepEqual(requested, ['CINDY_JPUSH_APNS_ENV']);
+  assert.deepEqual(resolve({}, {envFiles:[missing], readShared}), shared);
+  const disabled = personalMobileBuildEnv({CINDY_JPUSH_DISABLED:'1', CINDY_JPUSH_APP_KEY:appKey}, '/tmp/regions.json', {envFiles:[file]});
+  assert.equal(Object.hasOwn(disabled, 'CINDY_JPUSH_APP_KEY'), false);
+});
+
+test('native configuration accepts JPush targets and rejects projects or apps without push', () => {
+  const script = fileURLToPath(new URL('../personal-build/mobile-ios.py', import.meta.url));
+  execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', `
+import pathlib, plistlib, runpy, sys, tempfile
+m = runpy.run_path(sys.argv[1])
+generated, group = 'group.com.example.personal', 'group.com.example.shared'
+groups = m['APP_GROUPS']
+push = {'CindyJPushAppKey':'a' * 24, 'CindyJPushProduction':False, 'CindyJPushAppGroup':generated}
+def project(root, main_push, service_group=True):
+    infos = {'Cindy':{'ExpoShareIntoAppGroupId':generated, 'CindyAppGroupId':generated, **main_push},
+             'CindyHomeWidgets':{'CindyAppGroupId':generated}, 'expo-sharing-extension':{'AppGroupId':generated},
+             'CindyNotificationService':{'CindyAppGroupId':generated, 'CindyJPushAppGroup':generated},
+             'CindyNotificationContent':{}}
+    for name, info in infos.items():
+        target = root / 'apps/mobile/ios' / name
+        target.mkdir(parents=True)
+        (target / 'Info.plist').write_bytes(plistlib.dumps(info))
+        if name != 'CindyNotificationContent' and (service_group or name != 'CindyNotificationService'):
+            (target / (name + '.entitlements')).write_bytes(plistlib.dumps({groups:[generated]}))
+def run(main_push, expected, service_group=True):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        project(root, main_push, service_group)
+        request = {'directory':tmp, 'build':'7', 'identity':{'bundleId':'com.example.personal', 'appGroupId':group}}
+        if expected is not None: request['push'] = expected
+        m['configure'](request)
+        ios = root / 'apps/mobile/ios'
+        for name in ['Cindy', 'CindyHomeWidgets', 'expo-sharing-extension', 'CindyNotificationService']:
+            assert plistlib.loads((ios / name / (name + '.entitlements')).read_bytes())[groups] == [group]
+        main = plistlib.loads((ios / 'Cindy/Info.plist').read_bytes())
+        assert main['CFBundleVersion'] == '7' and main['ExpoShareIntoAppGroupId'] == group
+        assert main.get('CindyJPushAppGroup') == (group if main_push else None)
+def rejected(message, *args, **options):
+    try: run(*args, **options)
+    except RuntimeError as error: assert message in str(error), str(error)
+    else: raise AssertionError('accepted invalid push project')
+run(push, {'appKey':'a' * 24, 'production':False})
+run(push, None)
+run({}, False)
+rejected('Missing JPush AppKey', {}, None)
+rejected('AppKey mismatch', push, {'appKey':'b' * 24, 'production':False})
+rejected('environment mismatch', push, {'appKey':'a' * 24, 'production':True})
+rejected('disabled', push, False)
+rejected('App Group mismatch', push, None, service_group=False)
+`, script]);
 });
 
 test('Ad Hoc export and verification reject development, enterprise and unsafe archives', () => {
@@ -143,6 +214,10 @@ with tempfile.TemporaryDirectory() as tmp:
         if not suffix:
             entitlements.update({'aps-environment':'production', 'com.apple.developer.usernotifications.communication':True})
             info['CFBundleSupportedPlatforms'] = ['iPhoneOS']
+            info.update({'CindyJPushAppKey':'a' * 24, 'CindyJPushProduction':True, 'CindyJPushAppGroup':ident['appGroupId']})
+        if suffix == '.CindyNotificationService':
+            info['CindyJPushAppGroup'] = ident['appGroupId']
+            entitlements['com.apple.security.application-groups'] = [ident['appGroupId']]
         write_plist(entry / 'Info.plist', info)
         signed[str(entry)] = entitlements
         provisioned[str(entry)] = {'Entitlements':dict(entitlements), 'DeveloperCertificates':[cert],
@@ -162,6 +237,16 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         proof = verify(request, app)
         assert len(proof['bundles']) == 5 and proof['pushEnvironment']['signedEnvironment'] == 'production'
+        assert proof['jpush'] == {'configured':True, 'signedEnvironment':'production'}
+        main_info = plistlib.loads((app / 'Info.plist').read_bytes())
+        for key, value, message in [('CindyJPushAppKey', None, 'Missing JPush AppKey'),
+                                    ('CindyJPushProduction', False, 'does not match the signed app')]:
+            broken = {k: v for k, v in {**main_info, key:value}.items() if v is not None}
+            write_plist(app / 'Info.plist', broken)
+            try: verify(request, app)
+            except RuntimeError as error: assert message in str(error), str(error)
+            else: raise AssertionError('accepted an app that cannot receive notifications')
+        write_plist(app / 'Info.plist', main_info)
         content = entries[ident['bundleId'] + '.CindyNotificationContent']
         for field, value in [('ProvisionedDevices', []), ('DeveloperCertificates', [b'another certificate'])]:
             old = provisioned[str(content)][field]

@@ -65,6 +65,9 @@
   `~/Library/Caches/cindy-local-install/incoming/`；在目标电脑核对哈希、签名和区域后，用
   `node install-local-build.mjs --zip <包路径>` 替换；替换后核对 `status.json` 为 `ok`、
   `cindy-source.json` 是目标提交、新主进程不带代理环境变量，最后清掉 `incoming/`。
+- iOS 个人包（开发签名、Ad Hoc、TestFlight）安装或上传前，运行
+  `python3 scripts/personal-build/mobile-ios.py verify-push <Cindy.app>` 确认带了极光配置；不通过就不要装，
+  漏配置的包会让手机的推送令牌失效，换回正常包也不一定自动恢复。配置来源见[个人极光推送](../jpush-personal-push.md#配置-ios)。
 
 ## 五、称呼
 

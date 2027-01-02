@@ -22,32 +22,59 @@ def plist(file):
     return plistlib.loads(file.read_bytes())
 
 
+APP_GROUPS = 'com.apple.security.application-groups'
+GROUP_READERS = {'ExpoShareIntoAppGroupId', 'AppGroupId', 'CindyAppGroupId'}
+PUSH_KEYS = ['CindyJPushAppKey', 'CindyJPushProduction', 'CindyJPushAppGroup']
+
+
+def verify_push_config(push, main_info, service_info, service_entitlements):
+    if push is False:
+        require(not any(key in main_info for key in PUSH_KEYS), 'JPush is disabled but the app still contains its configuration')
+        return None
+    app_key, production, group = (main_info.get(key) for key in PUSH_KEYS)
+    require(isinstance(app_key, str) and re.fullmatch(r'[a-f0-9]{24}', app_key),
+            'Missing JPush AppKey in the app: set CINDY_JPUSH_APP_KEY and rerun prebuild, or this phone will stop receiving notifications')
+    require(isinstance(production, bool), 'Missing JPush APNs environment in the app')
+    if push is not None:
+        require(app_key == push['appKey'], 'JPush AppKey mismatch')
+        require(production == push['production'], 'JPush APNs environment mismatch')
+    require(isinstance(group, str) and group == main_info.get('ExpoShareIntoAppGroupId') and
+            group == service_info.get('CindyJPushAppGroup') and group in service_entitlements.get(APP_GROUPS, []),
+            'JPush App Group mismatch between the app and CindyNotificationService')
+    return {'production': production}
+
+
 def configure(request):
     root = pathlib.Path(request['directory']) / 'apps/mobile/ios'
     identity = request['identity']
     bundle, group = identity['bundleId'], identity['appGroupId']
-    changed = []
+    accepted = ['group.' + bundle, group]
+    changed, infos = set(), {}
     for info_file in root.glob('*/Info.plist'):
         info = plist(info_file)
         info['CFBundleVersion'] = request['build']
-        for key in ['ExpoShareIntoAppGroupId', 'AppGroupId', 'CindyAppGroupId']:
+        for key in [*sorted(GROUP_READERS), 'CindyJPushAppGroup']:
             if key in info:
-                require(info[key] in ['group.' + bundle, group], 'Unexpected generated App Group')
+                require(info[key] in accepted, 'Unexpected generated App Group')
                 info[key] = group
-                changed.append(key)
+                changed.add(key)
+        infos[info_file.parent.name] = info
         info_file.write_bytes(plistlib.dumps(info))
-    require(sorted(changed) == sorted(['ExpoShareIntoAppGroupId', 'AppGroupId', 'CindyAppGroupId']),
-            'Expected main, sharing and widget App Group readers')
-    count = 0
+    require(GROUP_READERS <= changed, 'Expected main, sharing and widget App Group readers')
+    entitlements = {}
     for file in root.glob('*/*.entitlements'):
         ent = plist(file)
-        key = 'com.apple.security.application-groups'
-        if key in ent:
-            require(ent[key] in [['group.' + bundle], [group]], 'Unexpected entitlement App Group')
-            ent[key] = [group]
+        if APP_GROUPS in ent:
+            require(ent[APP_GROUPS] and all(value in accepted for value in ent[APP_GROUPS]), 'Unexpected entitlement App Group')
+            ent[APP_GROUPS] = [group]
             file.write_bytes(plistlib.dumps(ent))
-            count += 1
-    require(count == 3, 'Expected three App Group entitlements')
+            entitlements[file.parent.name] = ent
+    main = [name for name, info in infos.items() if 'ExpoShareIntoAppGroupId' in info]
+    require(len(main) == 1, 'Expected one main application target')
+    require({main[0], 'CindyHomeWidgets', 'expo-sharing-extension'} <= set(entitlements),
+            'Expected main, sharing and widget App Group entitlements')
+    service = 'CindyNotificationService'
+    verify_push_config(request.get('push'), infos[main[0]], infos.get(service, {}), entitlements.get(service, {}))
 
 
 def output(*args):
@@ -146,6 +173,21 @@ def verify_distribution(identity, entitlements, profile, main=False):
         require(proof['signedEnvironment'] == expected, 'APNs environment does not match requested distribution')
 
 
+def read_entitlements(entry):
+    return plistlib.loads(output('codesign', '-d', '--entitlements', ':-', str(entry)))
+
+
+def verify_push(app, push=None):
+    service = app / 'PlugIns/CindyNotificationService.appex'
+    config = verify_push_config(push, plist(app / 'Info.plist'), plist(service / 'Info.plist'), read_entitlements(service))
+    if config is None:
+        return None
+    signed = read_entitlements(app).get('aps-environment')
+    require(signed == ('production' if config['production'] else 'development'),
+            'JPush APNs environment does not match the signed app')
+    return {'configured': True, 'signedEnvironment': signed}
+
+
 def verify(request, app):
     identity = request['identity']
     certificate_pin(identity)
@@ -159,7 +201,7 @@ def verify(request, app):
         bundle = info['CFBundleIdentifier']
         require(bundle in expected, 'Unexpected bundle: ' + bundle)
         require(info['CFBundleVersion'] == request['build'], 'Bundle version mismatch: ' + bundle)
-        ent = plistlib.loads(output('codesign', '-d', '--entitlements', ':-', str(entry)))
+        ent = read_entitlements(entry)
         profile = plistlib.loads(output('security', 'cms', '-D', '-i', str(entry / 'embedded.mobileprovision')))
         verify_distribution(identity, ent, profile, main=entry == app)
         require(identity['hardwareUdid'] in profile.get('ProvisionedDevices', []), bundle + ' excludes target device')
@@ -187,6 +229,7 @@ def verify(request, app):
         results.append({'bundleId': bundle, 'build': info['CFBundleVersion'], 'deviceAuthorized': True,
                         'profileExpires': profile['ExpirationDate'].isoformat()})
     require(len(results) == len(expected) and {v['bundleId'] for v in results} == expected, 'Missing or duplicate extension')
+    jpush = verify_push(app, request.get('push'))
     updates = plist(app / 'Expo.plist')
     require(updates.get('EXUpdatesEnabled') is False, 'Personal device delivery must not enable OTA implicitly')
     require((app / 'main.jsbundle').stat().st_size > 0, 'Missing embedded JavaScript bundle')
@@ -197,11 +240,13 @@ def verify(request, app):
             digest.update(str(file.relative_to(app)).encode() + b'\0')
             digest.update(hashlib.sha256(file.read_bytes()).digest())
     return {'verifiedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'bundles': results,
-            'artifactHash': digest.hexdigest(), 'pushEnvironment': push_environment,
+            'artifactHash': digest.hexdigest(), 'pushEnvironment': push_environment, 'jpush': jpush,
             'otaEnabled': False, 'fullInstalledByteMatchVerified': False}
 
 
-if __name__ == '__main__':
+if __name__ == '__main__' and sys.argv[1] == 'verify-push':
+    print(json.dumps(verify_push(pathlib.Path(sys.argv[2]))))
+elif __name__ == '__main__':
     request = json.loads(pathlib.Path(sys.argv[2]).read_text())
     if sys.argv[1] == 'configure':
         configure(request)

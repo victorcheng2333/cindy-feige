@@ -527,6 +527,7 @@ describe('push notification realm routing', () => {
     let gate = '';
     const native = new JPushLifecycle({
       config: { appKey: 'a'.repeat(24), production: false },
+      installation: '100',
       read: async () => saved, write: async value => { saved = value; }, remove: async () => { saved = null; },
       randomAlias: () => `cindy_${'b'.repeat(32)}`,
       bind: async () => {}, disable: async () => {},

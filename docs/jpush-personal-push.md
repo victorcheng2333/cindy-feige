@@ -73,6 +73,17 @@ CINDY_JPUSH_APP_KEY=<自己的公开AppKey>
 CINDY_JPUSH_APNS_ENV=sandbox
 ```
 
+个人 iOS 打包入口（`scripts/personal-build/mobile.mjs`）会自动读取本机 `apps/mobile/.env` 里的这两个极光键，
+工作树里没有该文件时回退到主工作区的那份；同名构建环境变量优先。都没有时，用本机已登录的 `gh` 读取
+origin 仓库的 GitHub Actions Variables，所以新 Mac 只要登录过 `gh` 就不用再配 AppKey。只需在任一台电脑存一次：
+`gh variable set CINDY_JPUSH_APP_KEY --repo <自己的仓库>`（按提示粘贴），`CINDY_JPUSH_APNS_ENV` 同理。
+Variables 能被有仓库写权限的人和 Actions 读到明文，只放公开标识；**Master Secret 和 `.p8` 不能放进去**。
+GitHub Secrets 存入后本地读不回来，只适合在 Actions 里打包。Ad Hoc 包固定用 `production`，其余固定用 `sandbox`。
+缺失或格式错误会直接停止，生成工程后和最终签名包各再核对一次。确实要打不带推送的包时才设 `CINDY_JPUSH_DISABLED=1`。
+
+自写脚本打的包，安装或上传前运行 `python3 scripts/personal-build/mobile-ios.py verify-push <Cindy.app>`，不通过就不要装。
+TestFlight 包用生产推送环境，构建时显式设 `CINDY_JPUSH_APNS_ENV=production`；导出后重新签名，检查的是导出后的包。
+
 先用 `git check-ignore apps/mobile/.env` 确认本地文件被忽略；不要强制提交。Expo CLI 会加载 `.env`，
 直接调用 `xcodebuild` 或其它脚本时仍应显式传入上面的构建环境。新构建电脑需恢复这些公开配置，
 个人 Bundle ID 和签名配置按[Mobile 开发规则](dev-rules/mobile-development.md#仓库与个人配置的边界)准备。
@@ -212,6 +223,11 @@ rg 'device-link:jpush|mobile push' "$HOME/Library/Application Support/Cindy/logs
 2026-11-06 实测记录：一次重建的 iOS 包缺少极光配置，补齐并覆盖后手机接收登记恢复；
 随后仍发生过发送失败，安装带安全错误码诊断的 Mac 包并重启后，手机持有人确认收到了
 任务完成通知。旧失败日志没有具体错误码，不能把最后一次成功归因为某个已证实的发送端修复。
+
+2027-01-02 排查记录：2026-12-17 至 18 日的 4 个 iOS 包漏了极光配置，其中两个传到 TestFlight。极光后台显示
+12-17 送达 28/28、12-18 送达 8/30，12-19 起有推送任务但有效目标为 0，折损原因为「TOKEN 不再活跃/已卸载」。
+之后换回配置正确的包仍未恢复，推断是 SDK 没有重新上传令牌。极光接受请求不等于有设备可送，
+判断送达先看后台「数据统计」的有效目标数。
 
 ## 账号、预览和失败语义
 

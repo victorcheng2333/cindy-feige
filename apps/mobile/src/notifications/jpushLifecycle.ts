@@ -1,8 +1,9 @@
 import type { JPushRegistration } from '@cindy/device-link';
 
-interface SavedRegistration { owner: string; registration: JPushRegistration; pendingRemoval?: boolean }
+interface SavedRegistration { owner: string; registration: JPushRegistration; installation?: string; pendingRemoval?: boolean }
 export interface JPushLifecycleDependencies {
   config: Pick<JPushRegistration, 'appKey' | 'production'>;
+  installation: string;
   read(): Promise<SavedRegistration | null>;
   write(value: SavedRegistration): Promise<void>;
   remove(): Promise<void>;
@@ -63,6 +64,7 @@ export class JPushLifecycle {
       this.deps.gate('', false);
       this.deps.changed();
       if (previous && (previous.pendingRemoval || previous.owner !== owner
+        || previous.installation !== this.deps.installation
         || previous.registration.preview !== preview || previous.registration.appKey !== this.deps.config.appKey
         || previous.registration.production !== this.deps.config.production)) {
         await this.deps.write({ ...previous, pendingRemoval: true });
@@ -75,7 +77,7 @@ export class JPushLifecycle {
       const registration: JPushRegistration = previous?.registration ?? {
         ...this.deps.config, alias: this.deps.randomAlias(), preview,
       };
-      await this.deps.write({ owner: owner!, registration });
+      await this.deps.write({ owner: owner!, registration, installation: this.deps.installation });
       if (!current()) return false;
       await this.deps.bind(registration.alias);
       if (!current()) return false;
