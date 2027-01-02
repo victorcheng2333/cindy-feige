@@ -61,6 +61,7 @@ export interface VoiceKeyboardTrace {
 export interface ComposerHoldToTalkOptions {
   gate?: HoldToTalkGate;
   enabled?: boolean;
+  focused?: boolean;
   tapEnabled?: boolean;
   inputFocused?: boolean;
   onAction(action: Exclude<HoldToTalkAction, { type: 'notice' } | { type: 'none' }>, trace?: VoiceKeyboardTrace): void;
@@ -106,6 +107,7 @@ function voiceCallActive(): boolean {
 export function useComposerHoldToTalk({
   gate,
   enabled,
+  focused = true,
   tapEnabled = true,
   inputFocused = false,
   onAction,
@@ -132,7 +134,7 @@ export function useComposerHoldToTalk({
   const {
     minimized, keepCardOpen, setKeepCardOpen, current: minimizedRef, latest: latestOverlayRef,
     enter: enterMinimized, leave: leaveMinimized, reset: resetMinimized, update: updateMinimized,
-  } = useMinimizedVoiceOverlay();
+  } = useMinimizedVoiceOverlay(focused);
   const closeCard = useCallback(() => setKeepCardOpen(false), [setKeepCardOpen]);
   const [notice, setNotice] = useState<HoldToTalkNotice | null>(null);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,13 +149,14 @@ export function useComposerHoldToTalk({
   const hybridDriverRef = useRef(hybridDriver);
   hybridDriverRef.current = hybridDriver;
   const activeDriverRef = useRef<HoldToTalkHybridDriver | null>(null);
-  const holdGestureEnabled = resolvedEnabled && !inputFocused && pendingSend === null;
+  const holdGestureEnabled = resolvedEnabled && focused && !inputFocused && pendingSend === null;
   const enabledRef = useRef(holdGestureEnabled);
   enabledRef.current = holdGestureEnabled;
 
   const activeSessionIdRef = useRef<string | null>(null);
   const runSeqRef = useRef(0);
   const finishingSeqRef = useRef(-1);
+  const interruptActiveRunRef = useRef<(() => void) | null>(null);
   const activeHoldNotifyRef = useRef<ComposerHoldToTalkOptions['onHoldActiveChange']>(undefined);
 
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -248,6 +251,7 @@ export function useComposerHoldToTalk({
 
     const cleanupOverlayRun = () => {
       if (runSeqRef.current === seq) {
+        interruptActiveRunRef.current = null;
         runSeqRef.current += 1;
       }
       if (activeSessionIdRef.current === sessionId) {
@@ -287,6 +291,9 @@ export function useComposerHoldToTalk({
       if (kind === 'send') {
         if (!tapMode) playHaptic('selection');
         release();
+        dismissMobileVoiceOverlay(sessionId);
+        leaveMinimized();
+      } else if (kind === 'interrupted') {
         dismissMobileVoiceOverlay(sessionId);
         leaveMinimized();
       } else if (kind === 'edit') finishEdit();
@@ -337,6 +344,7 @@ export function useComposerHoldToTalk({
       endHold();
       return null;
     }
+    interruptActiveRunRef.current = () => handleAction('interrupted');
     updateOverlay(latestOverlayRef.current);
 
     const overlaySink: HoldToTalkOverlaySink = {
@@ -370,10 +378,10 @@ export function useComposerHoldToTalk({
     minimizedRef, readInteractionSound, release, released, resetMinimized, setKeepCardOpen, updateMinimized]);
 
   const openTapOverlay = useCallback((): boolean => {
-    if (!canUseOverlay || !tapEnabled) return false;
+    if (!focused || !canUseOverlay || !tapEnabled) return false;
     playHaptic('commit');
     return beginOverlayRun(true) !== null;
-  }, [beginOverlayRun, canUseOverlay, tapEnabled]);
+  }, [beginOverlayRun, canUseOverlay, focused, tapEnabled]);
 
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => enabledRef.current && !voiceCallActive() && !isMobileVoiceOverlayActive(),
@@ -443,6 +451,7 @@ export function useComposerHoldToTalk({
   const cancelActiveRun = useCallback(() => {
     clearHoldTimer();
     holdEngagedRef.current = false;
+    interruptActiveRunRef.current = null;
     const sessionId = activeSessionIdRef.current;
     const activeDriver = activeDriverRef.current;
     activeSessionIdRef.current = null;
@@ -455,6 +464,13 @@ export function useComposerHoldToTalk({
     resetMinimized();
     endHold();
   }, [clearHoldTimer, endHold, resetMinimized]);
+
+  useEffect(() => {
+    if (focused) return;
+    clearHoldTimer();
+    holdEngagedRef.current = false;
+    interruptActiveRunRef.current?.();
+  }, [clearHoldTimer, focused]);
 
   useEffect(() => {
     if (!canUseOverlay || (!tapEnabled && minimizedRef.current)) {

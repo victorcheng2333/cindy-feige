@@ -429,7 +429,7 @@ export function registerMessageIpc(
       .where(
         and(
           eq(messages.sessionId, sid),
-          inArray(messages.role, ['assistant', 'user']),
+          sql`${messages.role} IN ('user', 'assistant')`,
           isNull(messages.rewindAt),
           ...visibleConds,
         ),

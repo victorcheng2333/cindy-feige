@@ -93,11 +93,19 @@ import { UnifiedFlyoutHost } from './UnifiedFlyoutHost';
 export interface PluginEnginesPickerProps {
   engines: readonly PluginEngineChoice[];
   active: PluginEngineSelection | null;
+  inherited?: boolean;
   running?: PluginEngineSelection | null;
   speedConfigurable?: boolean;
-  onSelect(selection: PluginEngineSelection): void | boolean | Promise<boolean>;
+  onSelect(
+    selection: PluginEngineSelection,
+    options?: {
+      onSwitchStaged?: (revision: number) => void;
+      onSelectionApplied?: () => void;
+    },
+  ): void | boolean | Promise<boolean>;
   onSelectMerged?(selection: PluginEngineSelection, sourceRouteId: string): void | boolean | Promise<boolean>;
   onSelectEffort?(selection: PluginEngineSelection): void | boolean | Promise<boolean>;
+  onSelectConfigure?(selection: PluginEngineSelection): void | boolean | Promise<boolean>;
   onSelectSpeed?(fastMode: FastMode): void | boolean | Promise<boolean>;
   readCatalogue?(): void;
 }
@@ -117,7 +125,17 @@ export interface PluginEngineSessionPickerProps {
   readCatalogue?(): void;
   catalogueUnknown?: boolean;
   bindingRemoved?: boolean;
-  onSelectModel(modelId: string, effort?: PluginEngineEffort, fastMode?: FastMode): void | boolean | Promise<void | boolean>;
+  onSelectModel(
+    modelId: string,
+    effort?: PluginEngineEffort,
+    fastMode?: FastMode,
+    options?: { onSelectionApplied?: () => void },
+  ): void | boolean | Promise<void | boolean>;
+  onSelectModelConfigure?(
+    modelId: string,
+    effort?: PluginEngineEffort,
+    fastMode?: FastMode,
+  ): void | boolean | Promise<void | boolean>;
   onSelectEffort?(effort: PluginEngineEffort): void | boolean | Promise<void | boolean>;
   onSelectSpeed?(fastMode: FastMode): void | boolean | Promise<void | boolean>;
 }
@@ -226,6 +244,7 @@ interface EngineBlockProps {
   engine: PluginEngineChoice;
   rows: readonly PluginEngineModelRow[];
   activeModelId: string | null;
+  inherited?: boolean;
   onChoose(modelId: string): void;
   effortOf(row: PluginEngineModelRow): PluginEngineEffort | null;
   speedOf(row: PluginEngineModelRow): FastMode;
@@ -830,6 +849,7 @@ function EngineBlockContent({
   engine,
   rows,
   activeModelId,
+  inherited,
   onChoose,
   effortOf,
   speedOf,
@@ -916,7 +936,7 @@ function EngineBlockContent({
         </div>
       )}
       {rows.map((row) => {
-        const selected = selectable && activeModelId === row.id;
+        const selected = selectable && !inherited && activeModelId === row.id;
         const label = labelOf(row);
         const singleViewDescription = row.isDefault
           ? t('newChat.pluginEngines.defaultModelHint')
@@ -1682,7 +1702,10 @@ export function PluginEnginesSection({
   const sectionRef = useRef<HTMLDivElement>(null);
   const selectionInFlight = useRef(false);
   const choose = (selection: PluginEngineSelection, dismiss: boolean): Promise<boolean> =>
-    apply(() => (!dismiss && picker.onSelectEffort ? picker.onSelectEffort : picker.onSelect)(selection), dismiss);
+    apply(
+      () => (!dismiss ? (picker.onSelectEffort ?? picker.onSelectConfigure ?? picker.onSelect) : picker.onSelect)(selection),
+      dismiss,
+    );
   const apply = async (select: () => ReturnType<PluginEnginesPickerProps['onSelect']>, dismiss: boolean): Promise<boolean> => {
     if (selectionInFlight.current) return false;
     selectionInFlight.current = true;
@@ -1728,6 +1751,7 @@ export function PluginEnginesSection({
           engine={engine}
           rows={rows}
           activeModelId={activeModelId}
+          inherited={picker.inherited}
           onChoose={(modelId) => { void choose({
             providerId: engine.providerId, modelId, ...(engine.deviceId ? { deviceId: engine.deviceId } : {}),
             ...pluginEngineSpeedField(rows.find((row) => row.id === modelId), fastMode),
@@ -1849,9 +1873,10 @@ export function PluginEngineSessionPanel({
       rows.find((row) => row.id === modelId), config.fastMode ?? pending?.fastMode ?? picker.fastMode,
     ).fastMode;
     const speedOnly = config.effort === undefined && modelId === picker.modelId && picker.onSelectSpeed;
+    const modelWriter = picker.onSelectModelConfigure ?? picker.onSelectModel;
     return Promise.resolve(speed === undefined
-      ? picker.onSelectModel(modelId, effort)
-      : speedOnly ? picker.onSelectSpeed!(speed) : picker.onSelectModel(modelId, effort, speed)).then((applied) => {
+      ? modelWriter(modelId, effort)
+      : speedOnly ? picker.onSelectSpeed!(speed) : modelWriter(modelId, effort, speed)).then((applied) => {
       if (applied === false) setPending(null);
       return applied !== false;
     }, () => { setPending(null); return false; });

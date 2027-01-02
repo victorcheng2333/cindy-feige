@@ -18,7 +18,7 @@ import {
   type TurnNotificationRegistry,
 } from './turnNotificationState.js';
 import { sessionHostProjectKey } from '../projectNotificationMuteStore.js';
-import { captureTurnUsageContext, type TurnUsageContext } from './turnUsageContext.js';
+import { captureSessionTurnUsageContext, type TurnUsageContext } from './turnUsageContext.js';
 import { isUserProviderSession } from '../maker-host/provider-route.js';
 import { contextSnapshotForEvent } from './sessionContextSnapshot.js';
 import type { BotCompactRuntimeRefreshCoordinator } from './botCompactRuntimeRefresh.js';
@@ -398,7 +398,7 @@ export function prepareSessionEvent(
       if ((event.source === 'pi' || event.source === 'codex' || event.source === 'claude-code' || event.source === 'antigravity')
         && admitUsage?.() !== false && (!wasInTurn || !deps.turnUsageContextBySession.has(session.id))) {
         const companyAgent = event.source === 'antigravity' ? undefined : event.source;
-        const context = captureTurnUsageContext(session.id, undefined, companyAgent, session.model);
+        const context = captureSessionTurnUsageContext(session, companyAgent);
         if (!session.remoteHostId && !session.agentDeviceId && companyAgent) beginCompanyTurn(context, context.providerId, companyAgent);
         deps.turnUsageContextBySession.set(session.id, context);
       }

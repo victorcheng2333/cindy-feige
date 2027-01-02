@@ -249,6 +249,28 @@ it('preserves persisted display currency when preference storage read fails', as
   expect(written.states.a.snapshot.usage.daily[0].money[0]).toBeCloseTo(10, 5);
 });
 
+it('falls back in automaticUsageState to the only remaining enabled computer when autoDeviceId is remote-control-off', async () => {
+  const { automaticUsageState } = await import('@/widgets/usageWidgetSync');
+  const studioState = { kind: 'snapshot' as const, receivedAtMs: 10, deviceName: 'Studio', snapshot: snapshot as never };
+  const laptopState = { kind: 'snapshot' as const, receivedAtMs: 9, deviceName: 'Laptop', snapshot: snapshot as never };
+  expect(automaticUsageState({
+    version: 2,
+    accountId: 'owner',
+    autoDeviceId: 'studio',
+    remoteControlOff: ['studio'],
+    computers: [{ id: 'laptop', name: 'Laptop' }],
+    states: { studio: studioState, laptop: laptopState },
+  }, 'owner')).toBe(laptopState);
+  expect(automaticUsageState({
+    version: 2,
+    accountId: 'owner',
+    autoDeviceId: 'studio',
+    remoteControlOff: ['studio'],
+    computers: [{ id: 'laptop', name: 'Laptop' }],
+    states: { studio: studioState },
+  }, 'owner')).toBeNull();
+});
+
 describe('usage page computer selection', () => {
   it.each([undefined, 'auto', 'all', { deviceId: 'mac' }] as const)(
     'keeps the last reading through incomplete directories and reconciles verified changes in %j',

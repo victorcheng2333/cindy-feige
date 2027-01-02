@@ -2557,6 +2557,10 @@ export class Session {
     return this.handle.yieldBackgroundTurnForQueuedInput?.() === true;
   }
 
+  isCompacting(): boolean {
+    return this.handle.isCompacting?.() === true;
+  }
+
   hasRecyclableProjectResourceDrift(): boolean {
     if (!this.isIdleForRuntimeRecycling()) return false;
     return this.handle.hasProjectResourceDrift?.() === true;

@@ -71,7 +71,7 @@ function setup(orcaRole: 'lead' | 'worker' | null, supported = true, agentDevice
     writeSessionAgentSwitchIntent: write, setComposerModel: setModel, runControlAction,
     runsOnTaskComputerOnly: () => false,
     noteSafetyRefusalModelSwitched: vi.fn(),
-    safetySwitchInFlightCountRef: { current: 0 },
+    safetySwitchInFlightCountRef: { current: 0 }, modelPickSeqRef: { current: 0 },
     setSafetySwitchSettledSeq: vi.fn(),
     setModelSheetOpen: vi.fn(), setModelSheetAgentKind: vi.fn(),
   };

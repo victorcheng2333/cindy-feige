@@ -305,13 +305,38 @@ function openAiUltrafastMultiplier(modelId: string, at: ReferencePriceOptions['a
   return usesListRate ? 6 : 3;
 }
 
+function isExplicitFreeModelId(modelId: string): boolean {
+  return /(?:^|\/)free$/i.test(modelId) || /[:\-]free$/i.test(modelId);
+}
+
+function isZeroModelCost(cost: NonNullable<CatalogModel['cost']>): boolean {
+  return (
+    cost.input === 0 &&
+    cost.output === 0 &&
+    (cost.cacheRead === undefined || cost.cacheRead === 0) &&
+    (cost.cacheWrite === undefined || cost.cacheWrite === 0) &&
+    (cost.tiers === undefined ||
+      cost.tiers.every(
+        tier =>
+          (tier.input === undefined || tier.input === 0) &&
+          (tier.output === undefined || tier.output === 0) &&
+          (tier.cacheRead === undefined || tier.cacheRead === 0) &&
+          (tier.cacheWrite === undefined || tier.cacheWrite === 0),
+      ))
+  );
+}
+
 export function modelCostQuote(
   providerId: string,
   model: Pick<CatalogModel, 'id' | 'cost'>,
+  options: { allowFreeModel?: boolean } = {},
 ): ModelPriceQuote | undefined {
   const cost = model.cost;
   if (cost?.input === undefined || cost.output === undefined) return undefined;
   if (![cost.input, cost.output].every(value => Number.isFinite(value) && value >= 0)) return undefined;
+  if (!options.allowFreeModel && isZeroModelCost(cost) && !isExplicitFreeModelId(model.id)) {
+    return undefined;
+  }
   const tiers = (cost.tiers ?? [])
     .filter(tier => Number.isFinite(tier.inputTokensAbove) && tier.inputTokensAbove >= 0)
     .sort((a, b) => a.inputTokensAbove - b.inputTokensAbove);

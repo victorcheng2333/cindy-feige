@@ -203,6 +203,7 @@ import {
   getSelfDeviceId,
   captureDesktopSharedTaskCommand,
   openRemoteLink,
+  canCheckRemoteInvokeBeforeSend,
   remoteBackgroundInvoke,
   remoteInvoke,
   setProviderShareDirectTargetActiveCheck,
@@ -2357,6 +2358,7 @@ export function getMaker(): Maker {
         onRemotePluginEngineReset: clearPluginEngineBackgroundActivity,
         listPluginEngineSkills: desktopPluginEngineSkillLister,
         remoteInvoke: remoteBackgroundInvoke,
+        canCheckBeforeSend: () => canCheckRemoteInvokeBeforeSend(),
         renewSharedProviderLink: (peer) => isCrossRegionProviderShareTarget(peer)
           ? renewCrossRegionProviderShareLink(peer) : openRemoteLink(peer),
         rgPath: getRipgrepBinaryPath,

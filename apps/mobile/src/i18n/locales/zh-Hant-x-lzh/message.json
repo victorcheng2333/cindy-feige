@@ -468,6 +468,8 @@
     "taskMove": {
       "moved": "已自 {{from}} 移至 {{to}}",
       "modelChanged": "此處無 {{from}}，改以 {{to}} 續之",
+      "modelHost": "模型仍由 {{host}} 供之，請令其常啟而連網。",
+      "needsModel": "此處無此差事可用之模型，請先擇模型而後續之。",
       "anotherComputer": "他機"
     },
     "contextRebuild": {
@@ -748,6 +750,7 @@
     "lineNumbers": "行號",
     "copyCurrentPage": "錄此頁",
     "copyCurrentPageDone": "已錄此頁（第 {{page}} / {{count}} 頁）",
+    "findFailed": "查未成",
     "rendered": "觀文"
   },
   "modelMismatch": {

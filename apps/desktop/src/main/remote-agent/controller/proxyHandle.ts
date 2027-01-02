@@ -318,6 +318,8 @@ export interface RemoteAgentHandleController {
   onIdleReclaimed(onDrained: (unfinished: boolean) => void): void;
   afterQueuedEvents(onDrained: () => void): void;
   hasActiveTurn(): boolean;
+  hasRunningTurn(): boolean;
+  onConnectionLost(): void;
   confirm(request: LocalConfirmation, signal?: AbortSignal): Promise<ExecutorConfirmation>;
   decide(request: InteractionRequest, signal?: AbortSignal): Promise<InteractionDecision>;
   readState(): Readonly<Record<string, unknown>>;
@@ -429,7 +431,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
   let supported = new Set(started.methods);
   let carriedUsage: unknown;
   let rewindPending = false;
-  let terminalOwnership = new RemoteTurnTerminalOwnership();
+  let terminalOwnership = new RemoteTurnTerminalOwnership(state.turnRunning === true);
   let sendOwnerOptions: SendOptions | undefined;
   let terminalEventDelivered = false;
   let liveQuotaProgress: { callId: string; observed: boolean; cancelled?: true; deferredAccountError?: AgentEvent } | undefined;
@@ -470,6 +472,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       abortRequested = false;
       terminalEventDelivered = false;
       activeTurn = true;
+      terminalOwnership.markRunning();
     }
     if (currentTerminal) terminalEventDelivered = true;
     if (typed.type === 'image' && typed.source === 'codex'
@@ -671,6 +674,7 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       }
     } catch (error) {
       deps.toolApproval?.invalidate(true);
+      if (method === 'send') terminalOwnership.failSend(callId);
       const linkError = error instanceof Error ? error.cause : undefined;
       const notWritten = linkError instanceof DeviceLinkError && linkError.inFlight === false;
       const mayBeInFlight = [error, linkError].some(failure =>
@@ -1179,7 +1183,10 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       if (next.executionPlanMode === true && state.executionPlanMode !== true) deps.toolApproval?.enterRemotePlan();
       const previousCapabilities = state.negotiatedCapabilities;
       state = { ...state, ...next };
-      if (next.turnRunning === true && !terminalEventDelivered && !abortRequested) activeTurn = true;
+      if (next.turnRunning === true && !terminalEventDelivered && !abortRequested) {
+        activeTurn = true;
+        terminalOwnership.markRunning();
+      }
       if (carriedUsage !== undefined) {
         if (state.turnRunning === true || !isEmptyUsage(state.usage)) carriedUsage = undefined;
         else state = { ...state, usage: carriedUsage };
@@ -1282,6 +1289,8 @@ export function createRemoteAgentHandle(deps: RemoteHandleDeps): RemoteAgentHand
       return resolver(request, signal);
     },
     hasActiveTurn: hasActiveProductTurn,
+    hasRunningTurn: () => !disposed && terminalOwnership.running,
+    onConnectionLost: () => terminalOwnership.interrupt(),
     onIdleReclaimed(onDrained) {
       if (disposed) { onDrained(false); return; }
       const ownerOptions = sendOwnerOptions;

@@ -29,6 +29,7 @@ import { FORWARDED_REQUEST_RECEIPT } from '../../shared/forwardedRequest.js';
 import { ACP_TOOL_FREE_TURN_UNSUPPORTED_MESSAGE } from '../../shared/inputError.js';
 import { teammateRoutineReviewIntent } from '../../shared/botAutonomy.js';
 import { SnapshotOperationDeadlineError } from '../utils/operationBudget.js';
+import { isWorkingDirectoryNotReadyError } from './workingDirectoryPreflight.js';
 import type { AutoReviewUserIntent, AutoReviewUserReferences } from '@cindy/maker-core';
 import {
   projectAutoReviewUserReferences,
@@ -49,6 +50,7 @@ import {
   CodexResumePreparationBlockedError,
   AUTO_REVIEW_SOURCE_CONTENT,
   AUTO_REVIEW_USER_INTENT,
+  REPORT_UNKNOWN_TURN_OUTCOME,
   INHERITED_CAPABILITY_SELECTION,
   MAIN_OWNED_SEND_CONTEXT,
   ASYNC_QUESTION_ANSWER,
@@ -273,6 +275,7 @@ type MakerSendOptions = {
   toolsDisabled?: boolean;
   readonly [AUTO_REVIEW_SOURCE_CONTENT]?: UserMessage['content'];
   readonly [AUTO_REVIEW_USER_INTENT]?: AutoReviewUserIntent;
+  readonly [REPORT_UNKNOWN_TURN_OUTCOME]?: true;
   readonly [INHERITED_CAPABILITY_SELECTION]?: string;
   readonly [MAIN_OWNED_SEND_CONTEXT]?: MainOwnedSendContext;
   readonly [ASYNC_QUESTION_ANSWER]?: true;
@@ -1552,6 +1555,14 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           } : undefined,
         );
       } catch (error) {
+        if (isWorkingDirectoryNotReadyError(error)) {
+          return toCompatibleMakerSendResult(
+            createHostSendFailure(
+              'WORKDIR_MISSING',
+              `working directory is missing for session ${sessionId}`,
+            ),
+          );
+        }
         if (!isCredentialModeSwitchBusyError(error)) throw error;
         return toCompatibleMakerSendResult(createHostSendFailure('CREDENTIAL_SWITCH_BUSY', error.message, {
           busySessionIds: error.sessionIds,
@@ -2700,6 +2711,8 @@ export function createMakerSendTransaction(deps: MakerSendTransactionDeps): Make
           messageUuid: so.messageUuid,
           userName: so.userName,
           throwOnStartFailure: so.throwOnStartFailure,
+          ...(so[REPORT_UNKNOWN_TURN_OUTCOME] && sess.agentKind === 'codex' && !sess.agentDeviceId && !sess.remoteHostId
+            ? { [REPORT_UNKNOWN_TURN_OUTCOME]: true as const } : {}),
           ...(so.toolsDisabled === true ? { toolsDisabled: true } : {}),
           turnAttemptToken: so.turnAttemptToken,
           signal: so.signal,

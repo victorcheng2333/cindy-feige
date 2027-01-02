@@ -253,7 +253,12 @@ export class QuotaPanelController {
         openMainWindowDeviceManagement();
         return;
       case 'settings':
-        this.updateSettings(command.patch);
+        try {
+          this.updateSettings(command.patch);
+        } catch (error) {
+          log.warn('quota panel settings save failed', { error: error instanceof Error ? error.message : String(error) });
+          if (this.lastView) this.show(this.lastView);
+        }
         return;
     }
   }

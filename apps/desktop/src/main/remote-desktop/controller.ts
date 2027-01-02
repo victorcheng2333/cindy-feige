@@ -909,6 +909,9 @@ export class RemoteDesktopController {
     active.windowSequence = undefined;
     active.windowTarget = undefined;
     this.leases.delete(active.lease);
+    for (const item of this.leases.values()) {
+      if (active.lastInputAt > item.lastInputAt) item.lastInputAt = active.lastInputAt;
+    }
     const recoveryCancelled =
       this.inputRecovery?.leases.delete(active) === true && this.inputRecovery.leases.size === 0;
     if (recoveryCancelled) this.settleInputRecovery('cancelled');
@@ -2165,11 +2168,9 @@ export class RemoteDesktopController {
     )
       throw new Error('DESKTOP_BUSY');
     const lastInputAt =
-      resumesActive && matchingDisplayLease
-        ? matchingDisplayLease.lastInputAt
-        : coexisting
-          ? this.latestInputAt()
-          : this.idleNow();
+      resumesActive || coexisting
+        ? this.latestInputAt()
+        : this.idleNow();
     this.starting = true;
     this.startingPeer = peer;
     const generation = this.startGeneration;
@@ -2336,7 +2337,8 @@ export class RemoteDesktopController {
         peer,
         sourceDisplayId: display.id,
         expires: this.now() + REMOTE_DESKTOP_LEASE_MS,
-        lastInputAt,
+        lastInputAt:
+          this.leases.size > 0 ? Math.max(lastInputAt, this.latestInputAt()) : lastInputAt,
         idleTimeoutMinutes:
           !handoff && this.deps.lockScreen && !this.deps.hostIdle?.()
             ? request.idleTimeoutMinutes

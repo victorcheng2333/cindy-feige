@@ -24,7 +24,7 @@ import { LOCAL_PREFERENCE_QUOTA_ACCOUNT_TABS } from '@/widgets/quotaAccounts/pre
 import { QuotaAccountsPanel } from '@/widgets/quotaAccounts/QuotaAccountsPanel';
 import { useQuotaAccounts } from '@/widgets/quotaAccounts/useQuotaAccounts';
 import { FileBrowserSegmentedControl } from '@/session/FileBrowserSegmentedControl';
-import { automaticUsageComputers } from '@/widgets/usageWidgetAutomatic';
+import { automaticUsageComputers, resolveAutoUsageDeviceId } from '@/widgets/usageWidgetAutomatic';
 import { UsageWidgetGuide } from '@/widgets/UsageWidgetGuide';
 import { Text } from '@/components/AppText';
 import { ErrorNotice } from '@/components/ErrorNotice';
@@ -239,7 +239,7 @@ export default function UsageScreen() {
 
   const allView = useMemo(() => scope === 'all' ? buildAllComputersUsageView(store) : null, [store, scope]);
   const rawStates = store?.rawStates ?? store?.states;
-  const autoId = store?.autoDeviceId ?? (computers.length === 1 ? computers[0]?.id : undefined);
+  const autoId = resolveAutoUsageDeviceId(store);
   const autoState = autoId ? rawStates?.[autoId] : undefined;
   const autoName = computers.find(computer => computer.id === autoId)?.name
     ?? (autoState?.kind === 'snapshot' ? autoState.deviceName : undefined);

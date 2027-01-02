@@ -358,7 +358,7 @@ import { isAgentNetActive, agentNetTransportCapabilities, agentNetAllowsLegacy, 
   agentNetTransportAttestation, verifyAgentNetTransportAttestation, agentNetPrefersPrimary, useAgentNetSessions, agentNetSession,
   refreshAgentNetLocalCandidates,
   agentNetPeerRoute, agentNetRelayStalled, agentNetDirectStalled, agentNetPeerConnectedAt, connectAgentNetSessionPeer, agentNetPeerState, agentNetNotifyCoverage, agentNetListedPhones, agentNetNetworkChanged, agentNetRelayConnected, onAgentNetRelayChange, onAgentNetPathChange, agentNetRelayRoute, setAgentNetDuplicateIdentityCooldown, setAgentNetPendingScopedSocket } from './agentNetRuntime.js';
-import { AgentNetSessionLinks, agentNetSessionLane, outboundOnSession, routeSessionPeers, type PeerLinks } from '@cindy/agent-net';
+import { AgentNetSessionLinks, RETURN_TRAFFIC_LOG_SCOPE, agentNetSessionLane, outboundOnSession, routeSessionPeers, type PeerLinks } from '@cindy/agent-net';
 import {
   ensureInvokeLinkReady,
   invokeWithClosedLinkRecovery,
@@ -382,6 +382,7 @@ import {
 export { setBusyProbe };
 
 const log = createLogger('device-link');
+const returnTrafficLog = createLogger(RETURN_TRAFFIC_LOG_SCOPE);
 let linkedShareUpgrade: LinkedShareUpgradeController | null = null;
 const pendingShareSwitches = new Map<string, Set<symbol>>();
 let offLinkedShareSocketState: (() => void) | null = null;
@@ -1001,7 +1002,9 @@ function isPresenceExplicitlyOffline(deviceId: string): boolean {
 }
 
 export function hasOfflineDirectPath(deviceId: string): boolean {
-  return !isAppSessionBoundaryPending() && client?.hasOfflineDirectPath(deviceId) === true;
+  if (isAppSessionBoundaryPending() || !client) return false;
+  const carrier = client.connectionFor(deviceId);
+  return carrier.hasOfflineDirectPath(deviceId) || (carrier !== client && client.hasOfflineDirectPath(deviceId));
 }
 
 export function isDeviceDataPathAvailable(deviceId: string): boolean {
@@ -1020,7 +1023,7 @@ export function isDeviceDataPathAvailable(deviceId: string): boolean {
   return isVerifiedControllerDataPath({
     linkStatus: connection?.getStatus() ?? 'stopped',
     linkReady: connection?.isLinkReady(deviceId) === true,
-    offlineDirect: client?.hasOfflineDirectPath(deviceId) === true,
+    offlineDirect: hasOfflineDirectPath(deviceId),
     presenceAvailable: presenceAvailableByDevice.get(deviceId),
     revoked: revokedByRemote.has(deviceId),
     locallyDisabled: readDeviceLinkSettings().disabledControlDeviceIds.includes(deviceId),
@@ -1331,6 +1334,10 @@ let onIncomingFrame: ((env: Envelope) => void) | null = null;
 
 function isDelegatedToLiveDaemon(): boolean {
   return delegatedToDaemon && isRemoteDesktopDelegatedToDaemon();
+}
+
+export function canCheckRemoteInvokeBeforeSend(): boolean {
+  return !isDelegatedToLiveDaemon() || getActiveRemoteDaemonBridge()?.supportsOutboundPreSendCheck === true;
 }
 
 export function retainGuardedProviderShareInvoke(shareId: string): (() => void) | undefined {
@@ -1829,10 +1836,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     taskActivityPublisher.dispose();
     startupNotice?.dispose();
   });
-  remoteCredentialHost.currentIdentity = () => {
-    const membership = authManager.getCurrentUserId();
-    return membership ? { realm: authManager.getActiveAuthRealm(), membership, authDevice: authManager.getDeviceId() } : null;
-  };
+  remoteCredentialHost.currentIdentity = () => authManager.getSignedInAccountDevice();
   const accountToken = async (): Promise<string | null> => {
     const token = authManager.getAccessToken();
     if (token) return token;
@@ -1985,6 +1989,7 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       log.info(`re-opening control link for ${shortDeviceRef(deviceId)} on its new Agent-Net session`);
       transportTimeoutReopen.trigger(deviceId);
     },
+    onReturnTraffic: (line) => returnTrafficLog.info(line),
     log,
   });
   const noteSharedTaskHostSession = createSharedTaskHostSessionNotifier({
@@ -2246,9 +2251,22 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   peerLinksPush.attach(client);
   directDataPeers.clear();
   const dataPathClient = client;
-  client.onPeerPathChanged(({ deviceId, path }) => {
+  client.onPeerPathChanged(({ deviceId, path, reason, superseded }) => {
     if (client !== dataPathClient) return;
     if (path === 'direct') directDataPeers.add(deviceId); else directDataPeers.delete(deviceId);
+    if (
+      path !== 'direct'
+      && reason !== 'replaced'
+      && !superseded
+      && !isScopedPeer(deviceId)
+      && client.connectionFor(deviceId).getStatus() !== 'online'
+      && !hasOfflineDirectPath(deviceId)
+    ) {
+      presenceOnlineByDevice.delete(deviceId);
+      presenceAvailableByDevice.delete(deviceId);
+      presenceRemoteDesktopByDevice.delete(deviceId);
+      remotePluginCallService.onPeerOffline(deviceId);
+    }
     if (path === 'direct' && getDeviceLinkStatus() !== 'online') expireProviderMetadataFreshness(deviceId);
     broadcast(DEVICE_LINK_PUSH.STATUS_CHANGED, { status: getDeviceLinkStatus(), directDataDeviceIds: getDirectDataDeviceIds(), dataPathChangedDeviceId: deviceId });
   });
@@ -2267,6 +2285,13 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
     if (status === 'online') startupNotice?.online(noticeAccount());
     else startupReader?.invalidate();
     if (status !== 'online') {
+      const keepPeer = status !== 'stopped'
+        ? (id: string) => {
+            const carrier = client?.connectionFor(id);
+            return (carrier !== undefined && carrier !== client && (carrier.getStatus() === 'online' || carrier.hasOfflineDirectPath(id)))
+              || hasOfflineDirectPath(id);
+          }
+        : undefined;
       remoteControlConsent.reset();
       stopFilePeers();
       invalidatePluginOauth();
@@ -2274,15 +2299,13 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
       controllerDisplayNameRefreshGeneration += 1;
       directoryPeerRefreshRetry.reset();
       transportTimeoutReopen.disposeWhere(deviceId => client?.connectionFor(deviceId) === client);
-    }
-    if (status !== 'online') {
-      for (const id of presenceOnlineByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceOnlineByDevice.delete(id);
-      for (const id of presenceAvailableByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceAvailableByDevice.delete(id);
-      for (const id of presenceRemoteDesktopByDevice.keys()) if (!hasOfflineDirectPath(id)) presenceRemoteDesktopByDevice.delete(id);
-      remotePluginCallService.onTransportDisconnected();
+      for (const id of presenceOnlineByDevice.keys()) if (!keepPeer?.(id)) presenceOnlineByDevice.delete(id);
+      for (const id of presenceAvailableByDevice.keys()) if (!keepPeer?.(id)) presenceAvailableByDevice.delete(id);
+      for (const id of presenceRemoteDesktopByDevice.keys()) if (!keepPeer?.(id)) presenceRemoteDesktopByDevice.delete(id);
+      remotePluginCallService.onTransportDisconnected(keepPeer);
       resetControllerDisplayNameFreshness(controllerDisplayNameFreshness);
       resetControllerPresenceFreshness(controllerPresenceFreshness);
-      clearControllerPlatformsExcept(id => client?.connectionFor(id) !== client || hasOfflineDirectPath(id));
+      clearControllerPlatformsExcept(keepPeer ?? (id => client?.connectionFor(id) !== client || hasOfflineDirectPath(id)));
       presenceNameByDevice.clear();
     }
     if (status === 'online') expireProviderMetadataFreshness(undefined, getDirectDataDeviceIds());
@@ -2304,13 +2327,30 @@ export function initDeviceLinkService(options: DeviceLinkServiceOptions = {}): v
   routedClient.onScopedConnectionStatus((connection, status) => {
     if (connection === routedClient || connection === client) return;
     const carriedBy = (id: string) => routedClient.connectionFor(id) === connection;
+    const sameAccountCarriedBy = (id: string) => !isScopedPeer(id) && client?.connectionFor(id) === connection;
+    const connectionHasOfflineDirectPath = (id: string) =>
+      !isAppSessionBoundaryPending() && connection.hasOfflineDirectPath(id);
     if (status !== 'online') {
       for (const id of presenceOnlineByDevice.keys()) {
-        if (isScopedPeer(id) && carriedBy(id) && !hasOfflineDirectPath(id)) presenceOnlineByDevice.delete(id);
+        if ((isScopedPeer(id) && carriedBy(id) && !hasOfflineDirectPath(id))
+          || (sameAccountCarriedBy(id) && !connectionHasOfflineDirectPath(id))) {
+          presenceOnlineByDevice.delete(id);
+        }
       }
       for (const id of presenceAvailableByDevice.keys()) {
-        if (isScopedPeer(id) && carriedBy(id) && !hasOfflineDirectPath(id)) presenceAvailableByDevice.delete(id);
+        if ((isScopedPeer(id) && carriedBy(id) && !hasOfflineDirectPath(id))
+          || (sameAccountCarriedBy(id) && !connectionHasOfflineDirectPath(id))) {
+          presenceAvailableByDevice.delete(id);
+        }
       }
+      for (const id of presenceRemoteDesktopByDevice.keys()) {
+        if (sameAccountCarriedBy(id) && !connectionHasOfflineDirectPath(id)) {
+          presenceRemoteDesktopByDevice.delete(id);
+        }
+      }
+      const keepSameAccountPeer = (id: string) => !sameAccountCarriedBy(id) || connectionHasOfflineDirectPath(id);
+      clearControllerPlatformsExcept(keepSameAccountPeer);
+      remotePluginCallService.onTransportDisconnected(keepSameAccountPeer);
       deactivateAllControllers('cross-account-relay-disconnected', 'cross-account', id => !carriedBy(id) || hasOfflineDirectPath(id));
       transportTimeoutReopen.disposeWhere(id => isScopedPeer(id) && carriedBy(id));
       return;
@@ -3617,7 +3657,7 @@ async function ensureOnlineForRequest(deviceId?: string): Promise<void> {
     }
     const connection = deviceId ? client?.connectionFor(deviceId) : client;
     if (!connection || connection.getStatus() === 'online'
-      || (deviceId && client?.hasOfflineDirectPath(deviceId))) return;
+      || (deviceId && hasOfflineDirectPath(deviceId))) return;
     await connection.waitUntilOnline(CONNECT_READY_TIMEOUT_MS);
   } catch (error) {
     if (error instanceof DeviceLinkError && error.code === 'NOT_CONNECTED') {
@@ -4157,8 +4197,16 @@ export async function remoteBackgroundInvoke(
   agentDeviceId: string,
   channel: string,
   args: unknown[],
-  options?: BackgroundInvokeOptions,
+  requested?: BackgroundInvokeOptions,
 ): Promise<InvokeResultPayload> {
+  let withdrawn = false;
+  const options = requested?.preSend ? { ...requested, preSend: () => {
+    try { requested.preSend?.(); }
+    catch (error) {
+      withdrawn = error instanceof Error && error.name === 'AbortError';
+      throw error;
+    }
+  } } : requested;
   const owner = activeOwnerScopeKey();
   const current = () => !isAppSessionBoundaryPending() && activeOwnerScopeKey() === owner;
   const assertCurrent = () => { if (!current()) throw new DeviceLinkError('NOT_CONNECTED', 'remote read account changed'); };
@@ -4250,7 +4298,7 @@ export async function remoteBackgroundInvoke(
         : PROVIDER_SHARE_UNAVAILABLE_MESSAGE,
     } };
   } catch (error) {
-    if (!current()) throw error;
+    if (!current() || withdrawn) throw error;
     if (error instanceof DeviceLinkError && isProviderShareRefusal(error.code, error.message)) {
       noteProviderShareAccessFailure(refusedOwnerShare);
       if (emptyOnRefusal) return { ok: true, result: [] };
@@ -4520,7 +4568,8 @@ export function sendMobileSessionNotify(payload: {
   const sent = sendPersonalAndOfficialNotify(notifyPayload);
   if (sent) {
     mobileNotifyDeduper.recordSent(notificationSessionId, payload.kind, now, payload.eventId);
-    log.debug(`mobile notify sent: session=${payload.sessionId.slice(0, 8)} kind=${payload.kind}`);
+    const portrait = notifyPayload.sender ? notifyPayload.sender.avatar?.kind ?? 'id-only' : 'no-sender';
+    log.debug(`mobile notify sent: session=${payload.sessionId.slice(0, 8)} kind=${payload.kind} inputPortrait=${portrait}`);
   }
   return sent;
 }

@@ -567,6 +567,8 @@ import { legacyApiKeyPoolBinding } from '../apiKeyMembers.js';
 import { BUNDLED_CATALOG, buildUserProvider, type ProviderView } from '@cindy/model-providers';
 import { accountProviderId, createSubscriptionProvider, readMergedProviderAccount, resolveSubscriptionPoolProvider } from '../placement.js';
 import { createAccountCodexImageChannel, createCodexImageAuthAcquirer, setCodexImageAuthBinding } from '../../cindy-brain/codexImageAuthBinding.js';
+import { createCodexImageChannel } from '../../cindy-brain/codexImageClient.js';
+import { runLocalSharedImage } from '../../cindy-media/sharedImageFailure.js';
 import { subscriptionPoolSources } from '../../menubar/collect.js';
 import { codexCapacityAccountKey, getSubscriptionCapacityStore } from '../../usage/subscriptionCapacityQuota.js';
 import { setAnthropicModelProbe, refreshAnthropicModelsFromProbe, syncAnthropicModelsWithClaudeLogin } from '../../maker-host/model-discovery/anthropic.js';
@@ -2629,7 +2631,34 @@ describe('read-only subscription usage', () => {
     expect((await readSubscriptionUsage()).accounts.map(a => [a.providerId, a.accountId])).toEqual([['my-claude', 'second']]);
     expect(h.read).toHaveBeenCalledTimes(1);
     expect((await readSubscriptionUsage('anthropic')).accounts).toEqual([]);
-    expect((await readSubscriptionUsage('not-a-local-provider')).accounts).toEqual([]);
+    expect((await readSubscriptionUsage('xai')).accounts).toEqual([]);
+    await expect(readSubscriptionUsage('not-a-local-provider')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(readSubscriptionUsage('anthropic-sub-00000000')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it.each(['anthropic', 'openai'] as const)('reads a %s account through the provider id it had before joining the main pool', async provider => {
+    const alias = `${provider}-sub-a1b2c3d4`;
+    h.created[alias] = { kind: provider, name: 'Work', account: 'second' };
+    h.placement[`${provider}:second`] = provider;
+    const updatedAt = Date.now();
+    h.pools[provider] = { strategy: 'rotate', accounts: [account('default'), account('second')] };
+    h.read.mockImplementation(async (_kind: string, directory: string) => ({ authenticated: true, identity: directory,
+      plan: provider === 'anthropic' ? 'max' : 'plus' }));
+    h.usage.mockImplementation(async (_kind: string, directory: string) => {
+      const used = directory.endsWith('second') ? 35 : 5;
+      return provider === 'anthropic'
+        ? { claudeUsage: { source: 'oauth-endpoint', updatedAt, fiveHour: { utilization: used, resetsAt: 9_999_999_999 } } }
+        : { codexUsage: { appServerBuckets: { codex: { limitId: 'codex', limitName: null, updatedAt,
+          primary: { usedPercent: used, windowMinutes: 300, resetsAt: 9_999_999_999 }, secondary: null } }, webSnapshot: null } };
+    });
+    const { accounts } = await readSubscriptionUsage(alias);
+    expect(accounts).toMatchObject([{ accountId: 'second', providerId: provider, status: 'connected', windows: [{ usedPercent: 35 }] }]);
+    const pooled = await readSubscriptionPoolUsage(alias);
+    expect(provider === 'anthropic' ? pooled?.claudeUsage?.fiveHour?.utilization
+      : pooled?.codexUsage?.appServerBuckets?.codex?.primary?.usedPercent).toBe(35);
+    h.pools[provider]!.disconnected = true;
+    expect((await readSubscriptionUsage(alias)).accounts).toEqual([]);
+    expect(await readSubscriptionPoolUsage(alias)).toBeNull();
   });
 
   it.each(['remove', 'move', 'revoke'] as const)('drops a %s during another account read', async change => {
@@ -3206,7 +3235,7 @@ describe('duplicate subscription account profiles', () => {
       getAuth: legacy,
       onAuthFailure: vi.fn(),
       acquireAuth: createCodexImageAuthAcquirer({
-        resolveSubscriptionPoolProvider, acquireSubscriptionAccount,
+        resolveSubscriptionPoolProvider, acquireSubscriptionAccount, readSubscriptionAccountReserveHold,
         async getChatgptBridgeAuthForDispatch(family, selected) {
           if (family !== 'openai' || !selected?.readCodexTokens) {
             throw new Error('Image dispatch did not bind a native OpenAI account');
@@ -3251,6 +3280,89 @@ describe('duplicate subscription account profiles', () => {
     } finally {
       unsubscribe();
       setCodexImageAuthBinding(null);
+    }
+  });
+
+  it('applies the owner’s share reserve to remote image generation on a login without an account pool', async () => {
+    delete h.pools.openai;
+    const model = 'openai/gpt-image-2';
+    let now = 1_800_000_000_000;
+    let reserve = 20;
+    let usedPercent: number | null = null;
+    const readUsage = async () => ({
+      codexUsage: usedPercent === null ? null : {
+        appServerBuckets: { codex: {
+          limitId: 'codex', updatedAt: now, secondary: null,
+          primary: { usedPercent, windowMinutes: 300, resetsAt: now / 1000 + 7200 },
+        } },
+        webSnapshot: null, nativeAccountPool: true,
+      },
+    });
+    const failUsage = async () => { throw new Error('usage endpoint unavailable'); };
+    h.usage.mockImplementation(readUsage);
+    let authorized = true;
+    const readLogin = vi.fn(async () => ({
+      accessToken: 'fixture-login-token', accountId: 'fixture-login', canDispatch: () => authorized,
+    }));
+    const acquireAuth = createCodexImageAuthAcquirer({
+      resolveSubscriptionPoolProvider, acquireSubscriptionAccount, readSubscriptionAccountReserveHold,
+      getChatgptBridgeAuthForDispatch: readLogin,
+      invalidateChatgptBridgeAuth: async () => false,
+      readRemoteReservePercent: () => reserve,
+    });
+    const fetchImplementation = vi.fn<typeof fetch>(async () => Response.json({ data: [{ b64_json: 'iVBORw0KGgo=' }] }));
+    const generate = () => runLocalSharedImage(async () => {
+      const auth = await acquireAuth('openai', model, true);
+      try {
+        return await createCodexImageChannel({
+          providerId: 'openai', hasOAuthLogin: () => true, getAuth: auth.getAuth,
+          onAuthFailure: async failure => { await auth.onAuthFailure(failure); },
+          fetchImplementation, beforeDispatch: () => auth.assertDispatchable(),
+        }).generateImage({ model, prompt: 'Draw a circle' });
+      } finally {
+        auth.release();
+      }
+    });
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      await expect(generate()).resolves.toMatchObject({ data: [{ b64_json: 'iVBORw0KGgo=' }] });
+      expect(fetchImplementation).toHaveBeenCalledTimes(1);
+
+      usedPercent = 70;
+      now += 11 * 60_000;
+      await generate();
+      expect(fetchImplementation).toHaveBeenCalledTimes(2);
+
+      authorized = false;
+      await expect(generate()).rejects.toMatchObject({ notSent: false });
+      expect(fetchImplementation).toHaveBeenCalledTimes(2);
+
+      authorized = true;
+      readLogin.mockClear();
+      usedPercent = 80;
+      now += 11 * 60_000;
+      await expect(generate()).rejects.toMatchObject({ reason: 'below-reserve', notSent: true });
+
+      h.usage.mockClear().mockImplementation(failUsage);
+      now += 11 * 60_000;
+      await expect(generate()).rejects.toMatchObject({ reason: 'source-unavailable', notSent: true });
+      expect(h.usage).toHaveBeenCalledTimes(2);
+      expect(readLogin).not.toHaveBeenCalled();
+      expect(fetchImplementation).toHaveBeenCalledTimes(2);
+
+      reserve = 0;
+      await generate();
+      expect(fetchImplementation).toHaveBeenCalledTimes(3);
+
+      reserve = 20;
+      usedPercent = 70;
+      now += 11 * 60_000;
+      h.usage.mockClear().mockImplementation(readUsage).mockImplementationOnce(failUsage);
+      await generate();
+      expect(h.usage).toHaveBeenCalledTimes(2);
+      expect(fetchImplementation).toHaveBeenCalledTimes(4);
+    } finally {
+      clock.mockRestore();
     }
   });
 

@@ -60,6 +60,7 @@ import {
 import { reconcileLegacySessionErrorDeadline, resolveSessionErrorAttentionDeadline } from '@cindy/maker-shared/session-activity';
 import { buildDeviceIdentity, resolveCanonicalDeviceId } from '@cindy/maker-shared/mobile-home';
 import {
+  isProductTurnCompletionTailEvent,
   isProductTurnDoneEvent,
   isTurnContinuationBoundaryEvent,
 } from '@cindy/maker-shared/turn-continuation';
@@ -169,6 +170,11 @@ let inboxCompletePreviewIdsSnapshot: ReadonlySet<string> = EMPTY_INBOX_COMPLETE_
 
 export const sessionMetaWriteGuard = createLatestWriteGuard();
 export const sessionMetaWriteQueue = createSessionWriteQueue();
+export const SESSION_CONTROL_WRITES = ['controls'] as const;
+
+export function whenSessionControlsWritten(sessionId: string): Promise<void> {
+  return sessionMetaWriteQueue.enqueue(sessionId, SESSION_CONTROL_WRITES, async () => undefined);
+}
 
 function noteModelEffortSnapshot(
   incoming: RemoteSession,
@@ -849,12 +855,16 @@ const pendingTitlePreview = new Map<string, string>();
 const inputProjectionAuthorityEpochs = new Map<string, number>();
 let nextInputProjectionAuthorityEpoch = 0;
 let inputProjectionAuthorityEpochFloor = 0;
+const inputProjectionReplacementEpochs = new Map<string, number>();
+let nextInputProjectionReplacementEpoch = 0;
+let inputProjectionReplacementEpochFloor = 0;
 const inputProjectionRemoteEpochs = new Map<string, number>();
 let nextInputProjectionRemoteEpoch = 0;
 let inputProjectionRemoteEpochFloor = 0;
 const inputProjectionRemoteQueuedEvidence = new Map<string, Map<string, number>>();
 const INPUT_PROJECTION_REMOTE_EVIDENCE_LIMIT = 256;
 const sessionLiveActivity = new Map<string, RemoteSessionLiveActivity>();
+const silentStopPending = new Set<string>();
 type StoredSessionActivitySuppression = OptimisticRemoteAttentionSuppression & {
   confirmed: boolean;
   receiptVersion: number;
@@ -1456,6 +1466,20 @@ function scheduleErrorLiveActivityExpiryTimer(): void {
   }, delay);
 }
 
+function hasPendingActivityAfterTurn(sessionId: string, event: Record<string, unknown>): boolean {
+  const projection = inputProjections.get(sessionId);
+  if (event.type === 'error') return !!projection?.autoResumePending;
+  const data = isRecord(event.data) ? event.data : null;
+  if (data?.cancelled === true || data?.status === 'cancelled') return false;
+  if (event.type === 'status' && event.source === 'claude-code' && data?.status === 'Done') return true;
+  if (event.type === 'status' && data?.status === 'Done' && silentStopPending.has(sessionId)) return true;
+  if (event.type === 'done' && data?.silentStop === true) {
+    silentStopPending.add(sessionId);
+    return true;
+  }
+  return !!projection && (!!projection.autoResumePending || projection.compactQueued === true || projection.pendingQueue.length > 0);
+}
+
 function deleteSessionLiveActivity(
   sessionId: string,
   options?: { preserveManualUnreadHold?: boolean },
@@ -1464,6 +1488,7 @@ function deleteSessionLiveActivity(
   if (!options?.preserveManualUnreadHold) {
     reconcileManualUnreadHoldsForActivity(sessionId, undefined);
   }
+  silentStopPending.delete(sessionId);
   const changed = sessionLiveActivity.delete(sessionId);
   if (changed) bumpHomeStatusVersion();
   return changed;
@@ -1786,8 +1811,8 @@ function removeSessionRuntimeState(sessionId: string): void {
   sessionInteractionSources.delete(sessionId);
   protectedQuestions.delete(sessionId);
   visibleInteractionCache.delete(sessionId);
-  void clearHistoryDisk(undefined, sessionId);
   clearRemoteHistoryViews(undefined, sessionId);
+  void clearHistoryDisk(undefined, sessionId);
   invalidateSessionMessageWindowState(sessionId, false);
   emptySessionMessageStructureTokens.delete(sessionId);
   deletePendingInteractionState(sessionId);
@@ -1796,6 +1821,7 @@ function removeSessionRuntimeState(sessionId: string): void {
   inputProjectionRemoteEpochs.delete(sessionId);
   inputProjectionRemoteQueuedEvidence.delete(sessionId);
   bumpInputProjectionAuthorityEpoch(sessionId);
+  bumpInputProjectionReplacementEpoch(sessionId);
   suppressedSessionActivity.delete(sessionId);
   sessionActivityIncomingEpochs.delete(sessionId);
   deleteSessionLiveActivity(sessionId);
@@ -1886,6 +1912,9 @@ function pruneOrphanSessionMetadata(): void {
   pruneOrphanSessionMap(inputProjectionRemoteQueuedEvidence);
   pruneOrphanSessionMap(inputProjectionAuthorityEpochs, (epoch) => {
     if (epoch > inputProjectionAuthorityEpochFloor) inputProjectionAuthorityEpochFloor = epoch;
+  });
+  pruneOrphanSessionMap(inputProjectionReplacementEpochs, (epoch) => {
+    if (epoch > inputProjectionReplacementEpochFloor) inputProjectionReplacementEpochFloor = epoch;
   });
   pruneOrphanSessionMap(emptySessionMessageStructureTokens);
   pruneOrphanSessionMap(sessionMessageSyncMarkers);
@@ -2012,6 +2041,7 @@ function releaseSessionDetailProjections(sessionId: string): boolean {
   changed = sessionGoalStatus.delete(sessionId) || changed;
   changed = inputProjections.delete(sessionId) || changed;
   bumpInputProjectionAuthorityEpoch(sessionId);
+  bumpInputProjectionReplacementEpoch(sessionId);
   return changed;
 }
 
@@ -2562,6 +2592,12 @@ function bumpInputProjectionAuthorityEpoch(sessionId: string): number {
   return epoch;
 }
 
+function bumpInputProjectionReplacementEpoch(sessionId: string): number {
+  const epoch = ++nextInputProjectionReplacementEpoch;
+  inputProjectionReplacementEpochs.set(sessionId, epoch);
+  return epoch;
+}
+
 function recordInputProjectionRemoteEvidence(sessionId: string, clientIds: Iterable<string>, settled = false): void {
   const epoch = ++nextInputProjectionRemoteEpoch;
   inputProjectionRemoteEpochs.set(sessionId, epoch);
@@ -2611,6 +2647,7 @@ function settleInputProjectionFromMessages(
 
 function invalidateInputProjectionForOffline(sessionId: string): boolean {
   recordInputProjectionRemoteEvidence(sessionId, []);
+  bumpInputProjectionReplacementEpoch(sessionId);
   return inputProjections.delete(sessionId);
 }
 
@@ -4498,8 +4535,8 @@ function cleanupRemovedSession(deviceId: string, sessionId: string): void {
   prunePluginPublishDrafts(sessionId);
   protectedQuestions.delete(sessionId);
   visibleInteractionCache.delete(sessionId);
-  void clearHistoryDisk(deviceId, sessionId);
   clearRemoteHistoryViews(deviceId, sessionId);
+  void clearHistoryDisk(deviceId, sessionId);
   deleteSessionLiveActivity(sessionId);
   if (sessionRunning.delete(sessionId)) {
     bumpHomeStatusVersion();
@@ -4518,6 +4555,7 @@ function cleanupRemovedSession(deviceId: string, sessionId: string): void {
   inputProjections.delete(sessionId);
   inputProjectionRemoteEpochs.delete(sessionId);
   inputProjectionRemoteQueuedEvidence.delete(sessionId);
+  bumpInputProjectionReplacementEpoch(sessionId);
   pendingRefreshSessions.delete(sessionId);
   generatedStreamPriorIdentities.delete(sessionId);
   dropPendingTitlePreview(sessionId);
@@ -6225,6 +6263,7 @@ export const remoteSessionStore = {
   setInputProjection(sessionId: string, projection: unknown, source?: { deviceId: string; connectionEpoch?: number }): void {
     const next = normalizeInputProjection(projection, sessionId, source?.deviceId ?? sessionDeviceIndex.get(sessionId));
     bumpInputProjectionAuthorityEpoch(sessionId);
+    bumpInputProjectionReplacementEpoch(sessionId);
     recordInputProjectionRemoteEvidence(sessionId, next.pendingQueue.map((item) => item.clientId));
     commitInputProjection(sessionId, next, source?.connectionEpoch === undefined
       ? undefined : { deviceId: source.deviceId, connectionEpoch: source.connectionEpoch });
@@ -6233,6 +6272,7 @@ export const remoteSessionStore = {
   setInputProjectionOptimistically(sessionId: string, projection: unknown): void {
     const next = normalizeInputProjection(projection, sessionId);
     bumpInputProjectionAuthorityEpoch(sessionId);
+    if (projection == null) bumpInputProjectionReplacementEpoch(sessionId);
     commitInputProjection(sessionId, next);
   },
 
@@ -6266,6 +6306,10 @@ export const remoteSessionStore = {
 
   captureInputProjectionAuthorityEpoch(sessionId: string): number {
     return inputProjectionAuthorityEpochs.get(sessionId) ?? inputProjectionAuthorityEpochFloor;
+  },
+
+  captureInputProjectionReplacementEpoch(sessionId: string): number {
+    return inputProjectionReplacementEpochs.get(sessionId) ?? inputProjectionReplacementEpochFloor;
   },
 
   captureInputProjectionRemoteEpoch(sessionId: string): number {
@@ -6306,6 +6350,7 @@ export const remoteSessionStore = {
     if (acceptedClientId) queuedClientIds.add(acceptedClientId);
     recordInputProjectionRemoteEvidence(sessionId, queuedClientIds);
     bumpInputProjectionAuthorityEpoch(sessionId);
+    bumpInputProjectionReplacementEpoch(sessionId);
     commitInputProjection(sessionId, next, source);
     return true;
   },
@@ -7157,6 +7202,15 @@ export const remoteSessionStore = {
     const staleHostTurn = hostTurn === 'stale';
     if (staleHostTurn && !turnBoundaryEvent) return;
     const newHostTurn = hostTurn === 'replaced' || hostTurn === 'next';
+    if (!staleHostTurn && event.turnScope !== 'background'
+      && (newHostTurn || turnBoundaryEvent || (type === 'status' && isRecord(event.data) && event.data.isRunning === true))) {
+      silentStopPending.delete(sessionId);
+    }
+    const endedRunningActivity = endsHostTurn && !staleHostTurn && event.turnScope !== 'background'
+      && (turnBoundaryEvent || isProductTurnCompletionTailEvent(event))
+      && sessionLiveActivity.get(sessionId)?.phase === 'running'
+      && !hasPendingActivityAfterTurn(sessionId, event)
+      && deleteSessionLiveActivity(sessionId);
     const previousTurnEndSeen = sessionMakerTurnRunning.get(sessionId) !== true;
     const hostTurnReset = newHostTurn
       && resetRunStateForNewHostTurn(sessionId, hostTurn === 'replaced', isTurnContinuationBoundaryEvent(event));
@@ -7295,17 +7349,17 @@ export const remoteSessionStore = {
             ? { clientId: persistId, message: readString(event.data, 'message')! }
             : null,
         });
-      if (!staleHostTurn) {
-        this.setSessionRunning(
-          sessionId,
-          false,
-          isRecord(event.agentMeta) ? event.agentMeta : null,
-        );
-      }
-      if (terminalPlanChanged) {
-        bumpMessageVersion(sessionId);
-      }
-      if (terminalPlanChanged || terminalErrorChanged || hostTurnReset) emit();
+      this.batch(() => {
+        if (!staleHostTurn) {
+          this.setSessionRunning(
+            sessionId,
+            false,
+            isRecord(event.agentMeta) ? event.agentMeta : null,
+          );
+        }
+        if (terminalPlanChanged) bumpMessageVersion(sessionId);
+        if (endedRunningActivity || terminalPlanChanged || terminalErrorChanged || hostTurnReset) emit();
+      });
       return;
     }
 
@@ -7527,6 +7581,7 @@ export const remoteSessionStore = {
       };
       if (
         writeSessionRunStatus(sessionId, next)
+        || endedRunningActivity
         || taskUpdatesCleared
         || turnBoundaryChanged
         || textFlushed
@@ -7552,8 +7607,8 @@ export const remoteSessionStore = {
   },
 
   removeDevice(deviceId: string): void {
-    void clearHistoryDisk(deviceId);
     clearRemoteHistoryViews(deviceId);
+    void clearHistoryDisk(deviceId);
     bumpDeviceSessionListMutationEpoch(deviceId);
     bumpDeviceSessionListMembershipEpoch(deviceId);
     const hadShard = shards.delete(deviceId);
@@ -7664,11 +7719,14 @@ export const remoteSessionStore = {
     inputProjections.clear();
     inputProjectionAuthorityEpochFloor = ++nextInputProjectionAuthorityEpoch;
     inputProjectionAuthorityEpochs.clear();
+    inputProjectionReplacementEpochFloor = ++nextInputProjectionReplacementEpoch;
+    inputProjectionReplacementEpochs.clear();
     inputProjectionRemoteEpochFloor = ++nextInputProjectionRemoteEpoch;
     inputProjectionRemoteEpochs.clear();
     inputProjectionRemoteQueuedEvidence.clear();
     if (sessionLiveActivity.size > 0 || sessionRunning.size > 0) {
       const hadRunning = sessionRunning.size > 0;
+      silentStopPending.clear();
       sessionLiveActivity.clear();
       sessionRunning.clear();
       bumpHomeStatusVersion();
@@ -8559,6 +8617,7 @@ function writeSessionLiveActivity(
   )) {
     return false;
   }
+  if (next.phase !== 'running') silentStopPending.delete(sessionId);
   sessionLiveActivity.set(sessionId, next);
   if (current && isRunningStepTextChange(current, next)) {
     runningStepVersion += 1;
@@ -9261,6 +9320,14 @@ export function useSessionRunning(sessionId: string): boolean {
     () => remoteSessionStore.isSessionRunning(sessionId),
     subscribe,
   );
+}
+
+export function useSessionStarting(sessionId: string): boolean {
+  const subscribe = useCallback(
+    (cb: () => void) => remoteSessionStore.subscribeSessionRunning(sessionId, cb),
+    [sessionId],
+  );
+  return useSyncExternalStore(subscribe, () => remoteSessionStore.isSessionStarting(sessionId));
 }
 
 export function useSessionRunningOrStarting(sessionId: string): boolean {
