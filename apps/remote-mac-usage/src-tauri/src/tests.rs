@@ -1748,3 +1748,121 @@ fn account_order_keeps_absent_accounts_in_place_and_follows_changed_ids() {
     renamed.push(account("new", "new@x"));
     assert_eq!(shown(apply_account_order(renamed, &next)), ids(&["codex:key:d", "a", "b", "c", "new"]));
 }
+
+#[test]
+fn plugin_engine_usage_parses_grok_weekly_pool_and_deduplicates_across_devices() {
+    use crate::model::{
+        deduplicate_accounts, empty_account, parse_pool_members, plugin_engines_with_usage, Device,
+        ServiceKind,
+    };
+    let listed = plugin_engines_with_usage(&json!([
+        {
+            "key": "_ns__local__grok-build-acp:grok-build",
+            "providerId": "acp-plugin:_ns__local__grok-build-acp:grok-build",
+            "name": "Grok",
+            "reportsUsage": true,
+            "availability": { "state": "available" },
+            "accounts": { "methods": [{ "id": "grok-build-browser", "kind": "browser" }] }
+        },
+        {
+            "key": "ignored:no-usage",
+            "providerId": "acp-plugin:ignored:no-usage",
+            "name": "Ignored",
+            "reportsUsage": false,
+            "availability": { "state": "available" }
+        }
+    ]));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "Grok");
+    assert!(listed[0].has_accounts);
+
+    let mut stub = serde_json::Map::new();
+    stub.insert("id".to_string(), json!(listed[0].provider_id));
+    stub.insert("name".to_string(), json!(listed[0].name));
+    assert_eq!(empty_account(&stub).service, ServiceKind::Plugin);
+
+    let now = crate::model::now_ms();
+    let pool = json!({
+        "providerId": "acp-plugin:_ns__local__grok-build-acp:grok-build",
+        "configured": true,
+        "accounts": [{
+            "id": "default",
+            "status": "ready",
+            "identity": "user@example.com",
+            "plan": "Ultra",
+            "usage": {
+                "plugin": {
+                    "updatedAt": now,
+                    "windows": [{
+                        "label": "Weekly",
+                        "remainingPercent": 99.4,
+                        "windowMinutes": 10080,
+                        "resetsAt": now + 3_600_000.0
+                    }]
+                }
+            }
+        }]
+    });
+    let members = parse_pool_members(&stub, &pool, now).expect("plugin pool members");
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].service, ServiceKind::Plugin);
+    assert_eq!(members[0].plan, "Ultra");
+    assert_eq!(members[0].windows.len(), 1);
+    assert_eq!(members[0].windows[0].minutes, Some(10080));
+    assert_eq!(members[0].windows[0].label, None);
+    assert!((members[0].windows[0].remaining - 99.4).abs() < 0.01);
+
+    let mut other_stub = serde_json::Map::new();
+    other_stub.insert("id".to_string(), json!("acp-plugin:grok-build-acp:grok-build"));
+    other_stub.insert("name".to_string(), json!("Grok"));
+    let other_pool = json!({
+        "providerId": "acp-plugin:grok-build-acp:grok-build",
+        "configured": true,
+        "accounts": [{
+            "id": "default",
+            "status": "ready",
+            "identity": "user@example.com",
+            "plan": "Ultra",
+            "usage": {
+                "plugin": {
+                    "updatedAt": now - 60_000.0,
+                    "windows": [{
+                        "label": "Weekly",
+                        "remainingPercent": 99.0,
+                        "windowMinutes": 10080,
+                        "resetsAt": now + 3_600_000.0
+                    }]
+                }
+            }
+        }]
+    });
+    let other_members = parse_pool_members(&other_stub, &other_pool, now).expect("second device");
+    let devices = vec![
+        Device {
+            device_id: "mac-a".into(),
+            name: "M5-Pro".into(),
+            online: true,
+            remote_control_enabled: true,
+            platform: "darwin".into(),
+            accounts: members,
+            providers: Vec::new(),
+            error: None,
+            checked_at: Some(now),
+        },
+        Device {
+            device_id: "mac-b".into(),
+            name: "M1Max".into(),
+            online: true,
+            remote_control_enabled: true,
+            platform: "darwin".into(),
+            accounts: other_members,
+            providers: Vec::new(),
+            error: None,
+            checked_at: Some(now),
+        },
+    ];
+    let merged = deduplicate_accounts(&devices, now);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].id, "plugin:grok-build-acp:grok-build:email:user@example.com");
+    assert!((merged[0].windows[0].remaining - 99.4).abs() < 0.01);
+}

@@ -3,10 +3,11 @@ use crate::device_link::{
     DeviceLinkSession, InvokeOutcome, TokenProvider, WsDeviceLinkClient, CAPABILITY_BACKGROUND_LINK_V1,
 };
 use crate::model::{
-    antigravity_providers, attach_account_labels, empty_account, keep_last_readings, merge_account_order, now_ms,
-    parse_account, parse_devices, parse_pool_members, provider_account_key, provider_identity,
-    reads_subscription_pool, resolved_account_keys, subscription_providers, Account, Command,
-    LoginChoice, LoginView, ProviderEntry, ServiceKind, Snapshot, STALE_READING_ERROR,
+    antigravity_providers, attach_account_labels, empty_account, engine_usage_account, keep_last_readings,
+    merge_account_order, now_ms, parse_account, parse_devices, parse_pool_members, plugin_engine_key_from_provider_id,
+    plugin_engines_with_usage, provider_account_key, provider_identity, reads_subscription_pool,
+    resolved_account_keys, subscription_providers, Account, Command, LoginChoice, LoginView, ProviderEntry,
+    ServiceKind, Snapshot, STALE_READING_ERROR,
 };
 use crate::storage::{AuthTokenPair, QuotaCache, SavedView, SessionStore};
 use futures_util::future::join_all;
@@ -21,6 +22,8 @@ use tokio::sync::{watch, Mutex, Semaphore};
 const DEFAULT_ACCOUNT_USAGE_SCOPE: &str = "default-subscription-account";
 const SUBSCRIPTION_ACCOUNTS_CHANNEL: &str = "maker:subscription-accounts";
 const ANTIGRAVITY_PROVIDER_ID: &str = "antigravity";
+const PLUGIN_ENGINES_LIST_CHANNEL: &str = "maker:list-plugin-engines";
+const PLUGIN_ENGINE_USAGE_CHANNEL: &str = "maker:get-plugin-engine-usage";
 const TOKEN_FRESH_MS: f64 = 5.0 * 60.0 * 1000.0;
 const MAX_CONCURRENT_DEVICES: usize = 6;
 
@@ -513,6 +516,7 @@ impl UsageService {
                     })?;
                     let timeout = if channel == "maker:usage:antigravity-subscription"
                         || channel == SUBSCRIPTION_ACCOUNTS_CHANNEL
+                        || channel == PLUGIN_ENGINE_USAGE_CHANNEL
                     {
                         Duration::from_secs(25)
                     } else {
@@ -550,9 +554,48 @@ impl UsageService {
                 Err(err) => return Err(err.message),
             };
             let providers = subscription_providers(&raw_providers)?;
-            let entries: Vec<ProviderEntry> =
+            let mut entries: Vec<ProviderEntry> =
                 providers.iter().map(|p| ProviderEntry::of(&empty_account(p))).collect();
             let agy_providers = antigravity_providers(&raw_providers);
+            let plugin_engines = invoke_read(PLUGIN_ENGINES_LIST_CHANNEL, Vec::new())
+                .await
+                .ok()
+                .map(|raw| plugin_engines_with_usage(&raw))
+                .unwrap_or_default();
+
+            let mut plugin_tasks: Vec<Pin<Box<dyn Future<Output = (Option<ProviderEntry>, Vec<Account>)> + Send + '_>>> =
+                Vec::with_capacity(plugin_engines.len());
+            for engine in plugin_engines {
+                let mut stub = Map::new();
+                stub.insert("id".to_string(), json!(engine.provider_id));
+                stub.insert("name".to_string(), json!(engine.name));
+                let base = empty_account(&stub);
+                let provider_entry = ProviderEntry::of(&base);
+                let has_accounts = engine.has_accounts;
+                let engine_key = engine.key;
+                let provider_id = engine.provider_id;
+                plugin_tasks.push(Box::pin(async move {
+                    if has_accounts {
+                        if let Ok(pool) = invoke_read(
+                            SUBSCRIPTION_ACCOUNTS_CHANNEL,
+                            vec![json!({ "action": "read", "providerId": provider_id })],
+                        ).await {
+                            if let Some(members) = parse_pool_members(&stub, &pool, now_ms()) {
+                                return (Some(provider_entry), members);
+                            }
+                        }
+                    }
+                    if let Ok(payload) = invoke_read(PLUGIN_ENGINE_USAGE_CHANNEL, vec![json!(engine_key)]).await {
+                        if let Some(obj) = payload.as_object() {
+                            let acc = engine_usage_account(&base, obj);
+                            if !acc.windows.is_empty() {
+                                return (Some(provider_entry), vec![acc]);
+                            }
+                        }
+                    }
+                    (None, Vec::new())
+                }));
+            }
 
             let mut agy_tasks: Vec<Pin<Box<dyn Future<Output = (Vec<Account>, bool)> + Send + '_>>> =
                 Vec::with_capacity(agy_providers.len());
@@ -613,7 +656,7 @@ impl UsageService {
                 let builtin = match base.service {
                     ServiceKind::Claude => "anthropic",
                     ServiceKind::ChatGPT => "openai",
-                    ServiceKind::Antigravity => unreachable!(),
+                    ServiceKind::Antigravity | ServiceKind::Plugin => unreachable!(),
                 };
                 let args = if base.id != builtin {
                     vec![json!(base.id)]
@@ -625,7 +668,7 @@ impl UsageService {
                 let channel = match base.service {
                     ServiceKind::Claude => "maker:usage:claude-subscription",
                     ServiceKind::ChatGPT => "maker:usage:codex-rate-limits",
-                    ServiceKind::Antigravity => unreachable!(),
+                    ServiceKind::Antigravity | ServiceKind::Plugin => unreachable!(),
                 };
                 let fut = invoke_read(channel, args);
                 tasks.push(Box::pin(async move {
@@ -668,9 +711,18 @@ impl UsageService {
                 }));
             }
 
-            let (provider_groups, agy_results) = tokio::join!(join_all(tasks), join_all(agy_tasks));
+            let (provider_groups, agy_results, plugin_results) =
+                tokio::join!(join_all(tasks), join_all(agy_tasks), join_all(plugin_tasks));
             for group in provider_groups {
                 accounts.extend(group);
+            }
+            for (maybe_entry, group) in plugin_results {
+                if !group.is_empty() {
+                    if let Some(entry) = maybe_entry {
+                        entries.push(entry);
+                    }
+                    accounts.extend(group);
+                }
             }
             let mut agy_refresh_failed = false;
             let mut any_agy_succeeded = false;
@@ -691,6 +743,7 @@ impl UsageService {
                 ServiceKind::Claude => 0,
                 ServiceKind::Antigravity => 1,
                 ServiceKind::ChatGPT => 2,
+                ServiceKind::Plugin => 3,
             });
             Ok((accounts, agy_refresh_failed, entries))
         }
@@ -872,6 +925,7 @@ impl UsageService {
                 svc.check_epoch(epoch).await.map_err(|_| None)?;
                 let timeout = if channel == "maker:usage:antigravity-subscription"
                     || channel == SUBSCRIPTION_ACCOUNTS_CHANNEL
+                    || channel == PLUGIN_ENGINE_USAGE_CHANNEL
                 {
                     Duration::from_secs(25)
                 } else {
@@ -913,6 +967,7 @@ impl UsageService {
             ServiceKind::Claude => "Claude",
             ServiceKind::ChatGPT => "Codex",
             ServiceKind::Antigravity => "Antigravity",
+            ServiceKind::Plugin => source.name.split(" · ").next().unwrap_or(source.name.as_str()),
         }));
         match source.service {
             ServiceKind::Claude => {
@@ -921,7 +976,7 @@ impl UsageService {
             ServiceKind::ChatGPT => {
                 provider_stub.insert("auth".to_string(), json!({ "method": "oauth", "native": "codex" }));
             }
-            ServiceKind::Antigravity => {}
+            ServiceKind::Antigravity | ServiceKind::Plugin => {}
         }
 
         if let Some(pool_acc_id) = source.pool_account_id.as_deref() {
@@ -1015,6 +1070,16 @@ impl UsageService {
                     .await
                     .ok()
                     .and_then(|payload| parse_account(&provider_stub, &payload, now_ms()).ok())
+            }
+            ServiceKind::Plugin => {
+                if let Some(key) = plugin_engine_key_from_provider_id(&source.provider_id) {
+                    invoke(PLUGIN_ENGINE_USAGE_CHANNEL, vec![json!(key), json!({ "forceRefresh": true })])
+                        .await
+                        .ok()
+                        .and_then(|payload| parse_account(&provider_stub, &payload, now_ms()).ok())
+                } else {
+                    None
+                }
             }
         };
 

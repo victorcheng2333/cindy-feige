@@ -50,6 +50,7 @@ export function installPluginEngines(opts: InstallPluginEnginesOpts): () => void
       ?? ((providers, ctx) => getPiExtraSpawnConfig(providers, logger, ctx)),
     openHostModelProxy: opts.openHostModelProxy ?? openDesktopPluginHarnessModelProxy,
     supportsByokModelRelay: true,
+    keepSpareEngines: true,
     verificationForTask: opts.verificationForTask ?? desktopVerificationForTask,
   });
 }

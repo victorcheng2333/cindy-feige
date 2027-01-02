@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { accountCardsPersistence, buildMenubarAccounts, SELF_COMPUTER } from '../accountCardsCore.js';
 
-const LOGOS = { Claude: 'claude', Antigravity: 'agy', ChatGPT: 'codex' };
+const LOGOS = { Claude: 'claude', Antigravity: 'agy', ChatGPT: 'codex', Plugin: 'plugin' };
 const RESET = Math.floor(Date.now() / 1000) + 200_000;
 
 function claudePool(used: number) {

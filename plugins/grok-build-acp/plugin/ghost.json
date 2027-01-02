@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 3,
+  "id": "grok-build-acp",
+  "name": "Grok",
+  "description": "Run Cindy tasks with the unified Grok Build 2.x CLI using your own Grok Build subscription.",
+  "version": "0.2.2",
+  "minCindyVersion": "0.1.155",
+  "icon": "assets/icon.png",
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json"
+  },
+  "entry": "main.js",
+  "launch": "resident",
+  "settingsHtml": "settings.html",
+  "node": {
+    "entry": "worker.js",
+    "protocol": "json-rpc-stdio",
+    "lifecycle": "on-demand",
+    "idleTimeoutSeconds": 60,
+    "entries": [
+      "grok-build-acp.js"
+    ]
+  },
+  "harnesses": [
+    {
+      "id": "grok-build",
+      "name": "Grok",
+      "description": "Runs tasks with the unified Grok Build 2.x CLI using your Grok Build subscription.",
+      "protocol": "acp",
+      "entry": "grok-build-acp.js",
+      "standaloneProvider": true,
+      "locales": {
+        "zh-CN": {
+          "name": "Grok",
+          "description": "使用统一版 Grok Build 2.x CLI 与你自己的 Grok Build 订阅运行任务。"
+        }
+      }
+    }
+  ],
+  "author": "chengfei",
+  "whenToUse": "Use when running Cindy tasks with the local Grok Build 2.x CLI harness and your Grok Build subscription models."
+}

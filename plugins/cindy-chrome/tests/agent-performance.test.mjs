@@ -184,7 +184,7 @@ test('only the verified task contributes a usable route, with no unrelated accou
   assert.equal((await b.adapter.sync({...args,modelTask:'other'})).taskModel,undefined);
   task.running=true;
   assert.equal((await b.adapter.sync(args)).taskModel,undefined);
-  for(const invalid of [{providerId:'remote~computer~spoof'},{modelGroup:'pool'},{agentKind:'acp'},
+  for(const invalid of [{providerId:'remote~computer~spoof'},{modelGroup:'pool'},{agentKind:'acp',providerId:'not-plugin'},
     {agentDeviceId:'../not-allowed'},{agentKind:'unknown'},{effort:'unknown'},{model:'bad\nname'}]){
     task.resolvedConfig={...b.args.route,...invalid};
     assert.equal((await b.adapter.settings(args)).taskModel,undefined);

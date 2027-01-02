@@ -11,6 +11,7 @@ function modelWorker(){
   importScripts('network-guard.js','learning-core.js','vendor/chat-quotes.js','page-reader.js','chat-service.js');
   const local={agentKind:'cc',providerId:'local',model:'local-standard',effort:'medium',fastMode:false};
   const remote={agentKind:'codex',providerId:'remote~deviceB~provider',model:'remote-code',effort:'high',fastMode:false};
+  const grok={agentKind:'acp',providerId:'acp-plugin:_ns__local__grok-build-acp:grok-build',model:'grok-4.7',effort:'high',fastMode:false};
   const task='task-on-laptop';
   const log=self.log={models:[],questions:[],warm:[],settings:0,checks:[],app:[]};
   let app={taskModel:remote,permission:'bypassPermissions'};
@@ -57,6 +58,7 @@ function modelWorker(){
     if(selected==='full'||selected===remote.providerId){
       models.push({name:'远程代码',provider:'OpenAI · Laptop',visible:true,route:remote,efforts:['medium','high']});
     }
+    if(selected==='full'||selected===grok.providerId)models.push({name:'Grok 4.7',provider:'Grok',harnessName:'Grok',group:'Grok',visible:true,route:grok,efforts:['low','high'],supportsFastMode:false});
     reply({ok:true,models,partial:selected!=='full',recents:[],favorites:[],preferences:'ok'});
   });
   self.boot=async()=>{
@@ -208,5 +210,25 @@ test('a Cindy task opened from history shows the model and permissions it runs o
   assert.equal(changes[0].full,false);
   assert.equal(changes[1].route.providerId,'local');
   assert.deepEqual(await worker.evaluate(()=>self.log.questions),[]);
+  assert.deepEqual(errors,[]);
+});
+
+test('a Grok plugin model can be picked, asked and followed up from the side panel',{timeout:20000},async t=>{
+  const {page,worker,errors,model,input}=await openPanel(t);
+  const route={agentKind:'acp',providerId:'acp-plugin:_ns__local__grok-build-acp:grok-build',model:'grok-4.7',effort:'high',fastMode:false};
+  await page.waitForFunction(()=>document.querySelector('#model').title.includes('Laptop'));
+  await model.click();
+  await page.locator('.mp-engine-tab').filter({hasText:'Grok'}).click();
+  await page.locator('.mp-row').filter({hasText:'Grok 4.7'}).first().click();
+  await page.waitForFunction(()=>document.querySelector('#model').title.includes('Grok 4.7'));
+  assert.equal(await page.locator('#model .trigger-engine svg').getAttribute('viewBox'),'0 0 466.73 532.09');
+  for(const question of ['用 Grok 回答','继续追问']){
+    const before=await worker.evaluate(()=>self.log.questions.length);
+    await input.fill(question);await input.press('Enter');
+    await page.waitForFunction(text=>[...document.querySelectorAll('.turn.user')].some(node=>node.textContent.includes(text)),question);
+    while(await worker.evaluate(()=>self.log.questions.length)===before)await page.waitForTimeout(50);
+    await page.waitForFunction(()=>!document.querySelector('.message.assistant.pending'));
+  }
+  assert.deepEqual(await worker.evaluate(()=>self.log.questions.map(q=>q.route)),[route,route]);
   assert.deepEqual(errors,[]);
 });

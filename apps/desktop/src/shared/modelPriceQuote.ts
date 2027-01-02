@@ -577,6 +577,11 @@ const CATALOG_REFERENCE_VENDOR_ALIASES: ReadonlyArray<readonly [string, string]>
   ['zai-org/', 'z-ai/'],
 ];
 
+const CATALOG_REFERENCE_BARE_PREFIXES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^grok-/i, 'xai/'],
+  [/^glm-/i, 'z-ai/'],
+];
+
 function catalogReferenceModelCandidates(modelId: string): string[] {
   const normalized = normalizeCatalogReferenceModelId(modelId);
   if (!normalized) return [];
@@ -590,6 +595,18 @@ function catalogReferenceModelCandidates(modelId: string): string[] {
     for (const [prefix, canonical] of CATALOG_REFERENCE_VENDOR_ALIASES) {
       if (value.startsWith(prefix)) {
         add(`${canonical}${value.slice(prefix.length)}`);
+      }
+    }
+    if (!value.includes('/')) {
+      for (const [pattern, canonical] of CATALOG_REFERENCE_BARE_PREFIXES) {
+        if (pattern.test(value)) {
+          add(`${canonical}${value}`);
+        }
+      }
+      const dotGlm = value.replace(/^(glm-\d+)p(\d+)/i, '$1.$2');
+      if (dotGlm !== value) {
+        add(dotGlm);
+        add(`z-ai/${dotGlm}`);
       }
     }
   };

@@ -9475,7 +9475,7 @@ export function ChatInput({
       {...(!sessionId && unifiedPanelActive && pluginModels ? { pluginModels } : {})}
       {...(unifiedPanelActive && modelGroups ? { modelGroups } : {})}
       readModelGroupDevices={unifiedPanelActive ? readModelGroupDevices : undefined}
-      {...(unifiedPanelActive && pluginEngines && (!sessionId || sessionAgentSwitchSupported)
+      {...(pluginEngines && (!sessionId || sessionAgentSwitchSupported)
         ? { pluginEngines } : {})}
       {...(pluginEngineSession && !agentSwitchIntent ? { pluginEngineSession } : {})}
       {...(sharedGuest && sharedRemoteModelDisplay?.modelName && !pluginEngineSession && !agentSwitchIntent

@@ -27,6 +27,7 @@ pub enum ServiceKind {
     Claude,
     ChatGPT,
     Antigravity,
+    Plugin,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -383,6 +384,84 @@ pub fn antigravity_providers(raw: &Value) -> Vec<Map<String, Value>> {
     out
 }
 
+pub fn is_plugin_engine_provider_id(id: &str) -> bool {
+    id.starts_with("acp-plugin:")
+}
+
+pub fn plugin_engine_key_from_provider_id(provider_id: &str) -> Option<&str> {
+    provider_id
+        .strip_prefix("acp-plugin:")
+        .map(|rest| rest.split('@').next().unwrap_or(rest))
+        .filter(|key| !key.is_empty())
+}
+
+pub fn plugin_engine_slug(provider_id: &str) -> String {
+    let key = plugin_engine_key_from_provider_id(provider_id).unwrap_or(provider_id);
+    let cleaned = key
+        .strip_prefix("_ns__local__")
+        .or_else(|| key.strip_prefix("_ns__"))
+        .unwrap_or(key);
+    cleaned.to_lowercase()
+}
+
+pub struct PluginEngineSummary {
+    pub key: String,
+    pub provider_id: String,
+    pub name: String,
+    pub has_accounts: bool,
+}
+
+pub fn plugin_engines_with_usage(raw: &Value) -> Vec<PluginEngineSummary> {
+    let Some(items) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in items.iter().take(64) {
+        let Some(obj) = item.as_object() else { continue };
+        if obj.get("reportsUsage").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        if obj.get("suspended").and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        if obj.get("accountProviderOf").and_then(Value::as_str).is_some() {
+            continue;
+        }
+        let avail_state = obj
+            .get("availability")
+            .and_then(Value::as_object)
+            .and_then(|a| a.get("state"))
+            .and_then(Value::as_str);
+        if avail_state == Some("unavailable") {
+            continue;
+        }
+        let Some(key) = obj.get("key").and_then(Value::as_str).filter(|k| !k.is_empty() && !k.contains('~')) else {
+            continue;
+        };
+        let Some(provider_id) = obj.get("providerId").and_then(Value::as_str).filter(|id| is_plugin_engine_provider_id(id)) else {
+            continue;
+        };
+        if !seen.insert(provider_id.to_string()) {
+            continue;
+        }
+        let name = bounded_text(obj.get("name"), "Plugin");
+        let has_accounts = obj
+            .get("accounts")
+            .and_then(Value::as_object)
+            .and_then(|a| a.get("methods"))
+            .and_then(Value::as_array)
+            .is_some_and(|methods| !methods.is_empty());
+        out.push(PluginEngineSummary {
+            key: key.to_string(),
+            provider_id: provider_id.to_string(),
+            name,
+            has_accounts,
+        });
+    }
+    out
+}
+
 pub fn empty_account(p: &Map<String, Value>) -> Account {
     let native = p
         .get("auth")
@@ -394,6 +473,23 @@ pub fn empty_account(p: &Map<String, Value>) -> Account {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    if is_plugin_engine_provider_id(&id) {
+        return Account {
+            provider_id: id.clone(),
+            id,
+            pool_account_id: None,
+            account_key: None,
+            name: bounded_text(p.get("name"), "Plugin"),
+            service: ServiceKind::Plugin,
+            plan: String::new(),
+            windows: Vec::new(),
+            updated_at: None,
+            failed: false,
+            error: None,
+            identity: None,
+            cached: false,
+        };
+    }
     if is_antigravity_provider_id(&id) {
         return Account {
             provider_id: id.clone(),
@@ -558,6 +654,17 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
     let mut a = empty_account(p);
     let empty_map = Map::new();
     let raw = payload.as_object().unwrap_or(&empty_map);
+    if a.service == ServiceKind::Plugin {
+        let Some(obj) = payload.as_object() else {
+            return Ok(Account { failed: true, ..a });
+        };
+        let parsed = engine_usage_account(&a, obj);
+        return if parsed.windows.is_empty() {
+            Ok(Account { failed: true, error: Some("暂未读到插件额度。".to_string()), ..parsed })
+        } else {
+            Ok(parsed)
+        };
+    }
     if a.service == ServiceKind::Antigravity {
         let expected = a.provider_id.as_str();
         let actual = raw.get("providerId").and_then(Value::as_str);
@@ -597,7 +704,7 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
     let builtin = match a.service {
         ServiceKind::Claude => "anthropic",
         ServiceKind::ChatGPT => "openai",
-        ServiceKind::Antigravity => unreachable!(),
+        ServiceKind::Antigravity | ServiceKind::Plugin => unreachable!(),
     };
     let resp_provider_id = raw.get("providerId");
     let has_provider_id = resp_provider_id.is_some() && !resp_provider_id.unwrap().is_null();
@@ -692,7 +799,7 @@ pub fn parse_account(p: &Map<String, Value>, payload: &Value, current_ms: f64) -
                 }
             }
         }
-        ServiceKind::Antigravity => unreachable!(),
+        ServiceKind::Antigravity | ServiceKind::Plugin => unreachable!(),
     }
     Ok(a)
 }
@@ -844,7 +951,7 @@ fn pool_member_account(
             });
             parse_account(p, &payload, current_ms).ok()
         }),
-        ServiceKind::Antigravity => usage.and_then(|u| u.get("plugin")).and_then(Value::as_object)
+        ServiceKind::Antigravity | ServiceKind::Plugin => usage.and_then(|u| u.get("plugin")).and_then(Value::as_object)
             .map(|plugin| engine_usage_account(base, plugin)),
     };
     let mut account = read.unwrap_or_else(|| base.clone());
@@ -871,7 +978,7 @@ fn pool_member_account(
         ServiceKind::ChatGPT => format_codex_plan(
             member.get("planType").and_then(Value::as_str).or_else(|| member.get("plan").and_then(Value::as_str)),
         ),
-        ServiceKind::Antigravity => text("planDisplayName").or_else(|| text("plan")),
+        ServiceKind::Antigravity | ServiceKind::Plugin => text("planDisplayName").or_else(|| text("plan")),
     } {
         account.plan = plan;
     }
@@ -887,21 +994,35 @@ fn pool_member_account(
     account
 }
 
-fn engine_usage_account(base: &Account, usage: &Map<String, Value>) -> Account {
+pub fn engine_usage_account(base: &Account, usage: &Map<String, Value>) -> Account {
     let mut account = base.clone();
     account.updated_at = positive_timestamp(usage.get("updatedAt"));
     let mut seen = std::collections::HashSet::new();
     for item in usage.get("windows").and_then(Value::as_array).into_iter().flatten().take(32) {
         let Some(w) = item.as_object() else { continue };
-        let Some(minutes @ (300 | 10080)) = w.get("windowMinutes").and_then(Value::as_i64) else { continue };
-        let label = bounded_text(w.get("label"), "");
-        let group = label.rsplit_once(" · ").map(|(group, _)| group.to_string()).unwrap_or(label);
         let Some(remaining) = finite_number(w.get("remainingPercent")).filter(|r| (0.0..=100.0).contains(r)) else { continue };
-        if group.trim().is_empty() || !seen.insert((group.clone(), minutes)) { continue; }
-        account.windows.push(Quota {
-            minutes: Some(minutes), remaining, label: Some(group),
-            resets_at: positive_timestamp(w.get("resetsAt")).map(|ms| ms / 1000.0),
-        });
+        let raw_minutes = w.get("windowMinutes").and_then(Value::as_i64).filter(|m| *m > 0);
+        if base.service == ServiceKind::Antigravity {
+            let Some(minutes @ (300 | 10080)) = raw_minutes else { continue };
+            let label = bounded_text(w.get("label"), "");
+            let group = label.rsplit_once(" · ").map(|(group, _)| group.to_string()).unwrap_or(label);
+            if group.trim().is_empty() || !seen.insert((group.clone(), Some(minutes))) { continue; }
+            account.windows.push(Quota {
+                minutes: Some(minutes), remaining, label: Some(group),
+                resets_at: positive_timestamp(w.get("resetsAt")).map(|ms| ms / 1000.0),
+            });
+        } else {
+            let raw_label = bounded_text(w.get("label"), "").trim().to_string();
+            let redundant = raw_minutes.is_some()
+                && matches!(raw_label.to_lowercase().as_str(), "weekly" | "week" | "7d" | "monthly" | "month" | "30d" | "daily" | "day" | "24h" | "5h" | "five_hour" | "plan");
+            let label = if redundant || raw_label.is_empty() { None } else { Some(raw_label) };
+            let dedup_label = label.clone().unwrap_or_default();
+            if !seen.insert((dedup_label, raw_minutes)) { continue; }
+            account.windows.push(Quota {
+                minutes: raw_minutes, remaining, label,
+                resets_at: positive_timestamp(w.get("resetsAt")).map(|ms| ms / 1000.0),
+            });
+        }
     }
     account
 }
@@ -1137,6 +1258,16 @@ pub fn raw_account_key(device_id: &str, account: &Account) -> String {
                 format!("agy:raw:{device_id}:{}", account.id)
             }
         }
+        ServiceKind::Plugin => {
+            let slug = plugin_engine_slug(&account.provider_id);
+            if let Some(email) = email {
+                format!("plugin:{slug}:email:{email}")
+            } else if let Some(key) = key {
+                format!("plugin:{slug}:key:{key}")
+            } else {
+                format!("plugin:{slug}:raw:{device_id}:{}", account.id)
+            }
+        }
     }
 }
 
@@ -1246,7 +1377,10 @@ fn windows_match_same_account(raw: &Account, identified: &Account, current_ms: f
 }
 
 fn is_raw_canonical_key(key: &str) -> bool {
-    key.starts_with("claude:raw:") || key.starts_with("codex:raw:") || key.starts_with("agy:raw:")
+    key.starts_with("claude:raw:")
+        || key.starts_with("codex:raw:")
+        || key.starts_with("agy:raw:")
+        || (key.starts_with("plugin:") && key.contains(":raw:"))
 }
 
 pub fn deduplicate_accounts(devices: &[Device], current_ms: f64) -> Vec<Account> {
@@ -1334,6 +1468,7 @@ pub fn deduplicate_accounts(devices: &[Device], current_ms: f64) -> Vec<Account>
             ServiceKind::Claude => 0u8,
             ServiceKind::Antigravity => 1u8,
             ServiceKind::ChatGPT => 2u8,
+            ServiceKind::Plugin => 3u8,
         };
         rank(a.service)
             .cmp(&rank(b.service))

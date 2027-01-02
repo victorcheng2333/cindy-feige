@@ -102,7 +102,7 @@ function SortRows({ accounts, colors, onReorder, onDragging }: Props) {
   return (
     <View style={{ gap: GAP }}>
       {accounts.map((account, index) => {
-        const title = brandTitle(account.service);
+        const title = brandTitle(account.service, account);
         const subtitle = subtitleOf(account);
         return (
           <Animated.View

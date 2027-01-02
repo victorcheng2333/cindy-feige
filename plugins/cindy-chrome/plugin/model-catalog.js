@@ -1,13 +1,44 @@
-export function localTaskModels(models){
+const CATALOG_AGENT = { 'claude-code': 'cc', codex: 'codex', pi: 'pi', antigravity: 'antigravity', acp: 'acp' };
+const CATALOG_FILTERED_BUILTINS = new Set(['cc', 'codex', 'pi']);
+
+export function localTaskModels(models, catalog){
+  const hasCatalog = Boolean(catalog && catalog.ok === true && Array.isArray(catalog.models));
+  const catalogBuiltins = new Set();
+  if(hasCatalog){
+    for(const m of catalog.models){
+      const mapped = CATALOG_AGENT[m?.agent];
+      if(mapped && CATALOG_FILTERED_BUILTINS.has(mapped)) catalogBuiltins.add(mapped);
+    }
+  }
   const local=new Map(),agy=new Map();
-  for(const item of models){
+  for(const item of models || []){
     const route=item?.route;
-    if(!route||route.agentDeviceId||route.agentKind==='acp')continue;
+    if(!route||route.agentDeviceId)continue;
+    if(hasCatalog && CATALOG_FILTERED_BUILTINS.has(route.agentKind) && !catalogBuiltins.has(route.agentKind))continue;
+    if(route.agentKind==='acp' && (typeof route.providerId!=='string' || !route.providerId.startsWith('acp-plugin:')))continue;
     const key=JSON.stringify([route.agentKind,route.providerId,route.model]);
-    if(!local.has(key))local.set(key,item);
+    const normalized = route.agentKind==='acp'
+      ? {...item,supportsFastMode:false,route:{...route,fastMode:false}}
+      : item;
+    if(!local.has(key))local.set(key,normalized);
     if(route.agentKind!=='antigravity'||typeof item.name!=='string'||!item.name.trim())continue;
     const prior=agy.get(key);
     if(!prior||prior.name===route.model&&item.name!==route.model)agy.set(key,item);
+  }
+  if(hasCatalog){
+    for(const m of catalog.models){
+      if(m?.agent!=='acp'||typeof m.providerId!=='string'||!m.providerId.startsWith('acp-plugin:')||typeof m.id!=='string'||!m.id)continue;
+      const key=JSON.stringify(['acp',m.providerId,m.id]);
+      if(local.has(key))continue;
+      local.set(key,{
+        name:m.name||m.id,
+        providerName:m.providerName||m.harnessName||'',
+        visible:m.visible!==false,
+        efforts:Array.isArray(m.efforts)?m.efforts:[],
+        supportsFastMode:false,
+        route:{agentKind:'acp',providerId:m.providerId,model:m.id,effort:typeof m.defaultEffort==='string'?m.defaultEffort:'',fastMode:false},
+      });
+    }
   }
   return Array.from(local,([key,item])=>{
     if(item.route.agentKind!=='antigravity')return item;

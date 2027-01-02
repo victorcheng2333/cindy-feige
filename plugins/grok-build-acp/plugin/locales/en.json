@@ -1,0 +1,5 @@
+{
+  "name": "Grok",
+  "description": "Run Cindy tasks with the unified Grok Build 2.x CLI using your own Grok Build subscription.",
+  "whenToUse": "Use when running Cindy tasks with the local Grok Build 2.x CLI harness and your Grok Build subscription models."
+}

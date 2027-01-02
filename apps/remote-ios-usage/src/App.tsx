@@ -434,7 +434,7 @@ function UsageApp() {
   );
 
   const renderCard = (a: Account) => {
-    const title = brandTitle(a.service);
+    const title = brandTitle(a.service, a);
     const subtitle = subtitleOf(a);
     const isRefreshing = refreshingIds.includes(a.id);
     const windows = sortedWindows(a);

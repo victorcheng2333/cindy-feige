@@ -209,9 +209,12 @@ const opts={interval:20,sleep:ms=>new Promise(r=>setTimeout(r,ms))};
   const req=route=>L.validate({op:'conversation',scenario:'webpage-chat',instruction:'q',text:'t',route});
   const agy={agentKind:'antigravity',providerId:'antigravity',model:'gemini-3-pro',effort:'',fastMode:false};
   const pi={agentKind:'pi',providerId:'pi-x',model:'pi-1',effort:'',fastMode:false};
+  const grok={agentKind:'acp',providerId:'acp-plugin:_ns__local__grok-build-acp:grok-build',model:'grok-4.7',effort:'high',fastMode:false};
   assert.deepEqual(req(pi).route,pi);
   assert.deepEqual(req(agy).route,agy);
+  assert.deepEqual(req(grok).route,grok);
   assert.throws(()=>req({...agy,fastMode:true}),/INVALID_INPUT/);
+  assert.throws(()=>req({...grok,fastMode:true}),/INVALID_INPUT/);
   assert.throws(()=>req({...agy,agentKind:'acp'}),/INVALID_INPUT/);
   console.log('10 ok built-in Agy route accepted');
 }

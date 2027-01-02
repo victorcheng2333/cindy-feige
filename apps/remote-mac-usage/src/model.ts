@@ -4,7 +4,7 @@ import { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from '../../.
 export interface Quota { minutes: number | null; remaining: number; resetsAt: number | null; label?: string }
 export interface Account {
   id: string; providerId: string; poolAccountId?: string; accountKey?: string; name: string;
-  service: 'Claude' | 'ChatGPT' | 'Antigravity'; plan: string;
+  service: 'Claude' | 'ChatGPT' | 'Antigravity' | 'Plugin'; plan: string;
   windows: Quota[]; updatedAt: number | null; failed: boolean; error?: string; identity?: string; cached?: boolean;
 }
 export interface ProviderEntry { id: string; name: string; service: Account['service']; accounts?: string[] }
@@ -220,7 +220,7 @@ export function validateCommand(value: unknown): Command {
   return c as unknown as Command;
 }
 
-export const SERVICE_LABEL: Record<Account['service'], string> = { Claude: 'Claude', ChatGPT: 'ChatGPT', Antigravity: 'Agy' };
+export const SERVICE_LABEL: Record<Account['service'], string> = { Claude: 'Claude', ChatGPT: 'ChatGPT', Antigravity: 'Agy', Plugin: 'Plugin' };
 const BUILTIN_PROVIDERS: Record<string, ProviderEntry> = {
   anthropic: { id: 'anthropic', name: 'Claude', service: 'Claude' },
   openai: { id: 'openai', name: 'ChatGPT', service: 'ChatGPT' },
@@ -255,7 +255,7 @@ export function providerRows(snapshot: Pick<Snapshot, 'devices' | 'disabledProvi
   for (const id of disabled) {
     if (!rows.has(id) && Object.hasOwn(BUILTIN_PROVIDERS, id)) rows.set(id, { ...BUILTIN_PROVIDERS[id], accounts: [], deviceNames: [], enabled: false, locked: false });
   }
-  const rank = { Claude: 0, ChatGPT: 1, Antigravity: 2 };
+  const rank = { Claude: 0, ChatGPT: 1, Antigravity: 2, Plugin: 3 };
   const list = [...rows.values()].sort((a, b) => rank[a.service] - rank[b.service]);
   const enabled = list.filter(row => row.enabled);
   if (enabled.length === 1) enabled[0].locked = true;
@@ -264,6 +264,12 @@ export function providerRows(snapshot: Pick<Snapshot, 'devices' | 'disabledProvi
 export function visibleAccounts(device: Device, disabledProviders: readonly string[] | undefined): Account[] {
   const disabled = new Set(disabledProviders ?? []);
   return device.accounts.filter(account => !disabled.has(account.providerId ?? account.id));
+}
+
+export function pluginEngineSlug(providerId: string): string {
+  const withoutPrefix = providerId.startsWith('acp-plugin:') ? providerId.slice('acp-plugin:'.length) : providerId;
+  const key = withoutPrefix.split('@')[0] ?? withoutPrefix;
+  return key.replace(/^_ns__(?:local__)?/, '').toLowerCase();
 }
 
 export function rawAccountKey(deviceId: string, account: Account): string {
@@ -279,6 +285,12 @@ export function rawAccountKey(deviceId: string, account: Account): string {
     if (crossKey) return `codex:key:${crossKey}`;
     if (email) return `codex:email:${email}`;
     return `codex:raw:${deviceId}:${account.id}`;
+  }
+  if (account.service === 'Plugin') {
+    const slug = pluginEngineSlug(account.providerId);
+    if (email) return `plugin:${slug}:email:${email}`;
+    if (crossKey) return `plugin:${slug}:key:${crossKey}`;
+    return `plugin:${slug}:raw:${deviceId}:${account.id}`;
   }
   if (email) return `agy:email:${email}`;
   if (crossKey) return `agy:key:${crossKey}`;
@@ -307,7 +319,7 @@ function windowsMatchSameAccount(raw: Account, identified: Account, now: number)
   return matched > 0;
 }
 function isRawCanonicalKey(key: string): boolean {
-  return key.startsWith('claude:raw:') || key.startsWith('codex:raw:') || key.startsWith('agy:raw:');
+  return key.startsWith('claude:raw:') || key.startsWith('codex:raw:') || key.startsWith('agy:raw:') || /^plugin:.+?:raw:/.test(key);
 }
 export function deduplicateAccounts(devices: readonly Device[], now = Date.now()): Account[] {
   const codexKeysByEmail = new Map<string, Set<string>>();
@@ -375,7 +387,7 @@ export function deduplicateAccounts(devices: readonly Device[], now = Date.now()
     }
     merged.push(winner);
   }
-  const serviceRank: Record<Account['service'], number> = { Claude: 0, Antigravity: 1, ChatGPT: 2 };
+  const serviceRank: Record<Account['service'], number> = { Claude: 0, Antigravity: 1, ChatGPT: 2, Plugin: 3 };
   return merged.sort((a, b) => serviceRank[a.service] - serviceRank[b.service]
     || (a.identity ?? '').toLowerCase().localeCompare((b.identity ?? '').toLowerCase())
     || a.name.localeCompare(b.name)

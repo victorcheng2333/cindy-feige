@@ -1,0 +1,5 @@
+{
+  "name": "Grok",
+  "description": "使用统一版 Grok Build 2.x CLI 与你自己的 Grok Build 订阅运行任务。",
+  "whenToUse": "当需要使用本机 Grok Build 2.x CLI 与你自己的 Grok Build 订阅模型运行任务时使用。"
+}

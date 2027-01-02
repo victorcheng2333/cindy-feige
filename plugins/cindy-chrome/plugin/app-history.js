@@ -3,7 +3,7 @@ import {createTimeline,picturesIn,quotedText} from './translation-task.js';
 const PAGE=200,READ_PAGES=6,TURNS=20,LIST_PAGES=10,LIST_MAX=60,TEXT_MAX=120001,CONTEXT_MAX=32000;
 const WORKING=new Set(['provisioning','running','waiting-permission','waiting-answer']);
 const ROLES=['user','assistant','tool_use','tool_result','ask_user','plan_review'];
-const HARNESS={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity'};
+const HARNESS={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity',acp:'acp'};
 const harnessOf=agentKind=>Object.keys(HARNESS).find(name=>HARNESS[name]===agentKind);
 const REMOTE=/^remote~([^~]+)~(.+)$/s;
 const fail=code=>{throw Object.assign(Error(code),{code});};
@@ -149,7 +149,7 @@ const queueQuestionText=content=>normalizeInline(questionText(content).replaceAl
       const harness=harnessOf(route.agentKind),remote=REMOTE.exec(route.providerId);
       if(!harness)fail('INVALID_INPUT');
       const patch={provider_id:remote?remote[2]:route.providerId,model:route.model,
-        ...(route.effort?{effort:route.effort}:{}),...(route.agentKind==='antigravity'?{}:{fast:route.fastMode})};
+        ...(route.effort?{effort:route.effort}:{}),...(route.agentKind==='antigravity'||route.agentKind==='acp'?{}:{fast:route.fastMode})};
       let from;
       try{await apply(before=>{from=before.agentKind;return {...patch,harness,provider_device_id:remote?remote[1]:'local'};});}
       catch(error){

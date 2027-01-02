@@ -42,6 +42,7 @@ import { createAcpProcessTransport } from './acp-transport.js';
 import { registerAgentProcess } from '../process-monitor/codex-process-registry.js';
 import { withPluginEngineAccounts } from '../plugin-engine-accounts/agent.js';
 import { parsePluginEngineProviderId } from '../plugin-engine-accounts/ids.js';
+import { createPluginEngineSpares } from './pluginEngineSpares.js';
 
 const pluginEngineAuthAdapter: AuthAdapter = {
   getState: async () => ({ authenticated: true }),
@@ -409,10 +410,15 @@ export interface InstallPluginEnginesCoreOpts {
   wrapAgent?: (agent: AcpAgent) => AcpAgent;
   onActivity?: (key: string, accountDir?: string) => void;
   observeEngineTurn?: BuildAcpAgentCoreOpts['observeEngineTurn'];
+  keepSpareEngines?: true;
 }
 
 export function installPluginEnginesCore(opts: InstallPluginEnginesCoreOpts): () => void {
   const registry = getPluginHarnessRegistry();
+  const spawn: BuildAcpAgentCoreOpts['spawnHarness'] = (key, options) =>
+    (options ? registry.spawn(key, options) : registry.spawn(key));
+  const spares = opts.keepSpareEngines
+    ? createPluginEngineSpares({ spawn, logger: opts.logger }) : undefined;
   let registered = false;
   const sync = (list: readonly PluginHarness[]): void => {
     if (registered || list.length === 0) return;
@@ -434,7 +440,7 @@ export function installPluginEnginesCore(opts: InstallPluginEnginesCoreOpts): ()
       ...(opts.supportsByokModelRelay ? { supportsByokModelRelay: true } : {}),
       ...(opts.verificationForTask ? { verificationForTask: opts.verificationForTask } : {}),
       ...(opts.resolveStartFastMode ? { resolveStartFastMode: opts.resolveStartFastMode } : {}),
-      spawnHarness: (key, options) => (options ? registry.spawn(key, options) : registry.spawn(key)),
+      spawnHarness: spares ? (key, options) => spares.acquire(key, options) : spawn,
       resolveHarnessDisplayName: (key) => registry.list().find((item) => item.key === key)?.name ?? null,
       onActivity: opts.onActivity ?? ((key, accountDir) => recordPluginHarnessActivity(key, accountDir)),
       observeEngineTurn: opts.observeEngineTurn,
@@ -443,6 +449,14 @@ export function installPluginEnginesCore(opts: InstallPluginEnginesCoreOpts): ()
     registered = opts.maker.registerAgent('acp', wrapped);
     if (registered) opts.logger.info('plugin engine registered', { harnesses: list.length });
   };
-  sync(registry.list());
-  return registry.onChange(sync);
+  const onList = (list: PluginHarness[]): void => {
+    sync(list);
+    spares?.sync(list);
+  };
+  onList(registry.list());
+  const stop = registry.onChange(onList);
+  return () => {
+    stop();
+    spares?.dispose();
+  };
 }

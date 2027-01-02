@@ -141,7 +141,7 @@ node plugins/cindy-chrome/scripts/update-extension.mjs
 
 ## 首次配置 Cindy 端
 
-已有可用的本地插件时跳过这一节。
+已有可用的本地插件时跳过这一节，但每次从新的 worktree 或新克隆的仓库安装、更新插件前，都要先执行第 1 步。缺少原生消息程序时安装照样成功，浏览器扩展却会一直停在等待认证。
 
 1. 在 `plugins/cindy-chrome` 目录运行 `./scripts/restore-native-host.sh`。六个平台的原生消息程序约 39 MB，不进版本库。脚本从本机已安装的 Cindy Chrome 复制，需要已有一份可用的原生程序。
 2. 在 Cindy 中用 Forge 将 `plugin/` 安装成本地副本。Cindy 不允许用本地包覆盖市场版。

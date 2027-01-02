@@ -32,6 +32,9 @@ import {
 } from './useEffortScrubGesture';
 import { PluginEngineIcon } from '@/components/icons/PluginEngineIcon';
 import { RouteSourceMark } from '@/components/icons/RouteSourceMark';
+import { Badge } from '@/components/ui/badge';
+import { ModelIconMark } from './ModelIconMark';
+import { GrokMonochromeMark, isGrokPluginOption } from './VendorSegmentedSwitcher';
 import { isSourceRouteProviderId } from '@/features/model-groups/sourceRouteProviders';
 import { Tip } from '@/components/ui/tooltip';
 import { useOptionalAuthDeviceId } from '@/contexts/AuthContext';
@@ -236,6 +239,7 @@ interface EngineBlockProps {
   showsSourceRow?: boolean;
   previewAccounts?: boolean;
   sharedAccount?: ReturnType<typeof usePluginAccountPreview>;
+  compact?: boolean;
 }
 
 function pluginUsageClockKey(
@@ -839,6 +843,7 @@ function EngineBlockContent({
   showsSourceRow = true,
   previewAccounts = false,
   sharedAccount,
+  compact = false,
 }: EngineBlockProps) {
   const { t } = useTranslation();
   const labelOf = usePluginEngineModelLabel();
@@ -884,7 +889,10 @@ function EngineBlockContent({
       data-plugin-engine={engine.providerId}
       {...(engine.deviceId ? { 'data-plugin-engine-device': engine.deviceId } : {})}
     >
-      <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-1 pt-2 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta,var(--text-tertiary))]">
+      <div className={cn(
+        'flex flex-wrap items-center gap-1.5 text-12 font-medium leading-[1.33] text-[var(--cmd-palette-item-meta,var(--text-tertiary))]',
+        compact ? 'px-3 pb-0.5 pt-1' : 'px-2.5 pb-1 pt-2',
+      )}>
         <span title={engineLabel} className="truncate">{engineLabel}</span>
         {selectable && (usesMixedBalance
           ? <MixedBalanceSummary balance={mixed} />
@@ -983,22 +991,47 @@ function EngineBlockContent({
             onKeyDown={onKeyDown}
             className={cn(
               COMPOSER_MENU_ROW,
-              '[&+[data-plugin-engine-model]]:mt-1 group/row flex w-full flex-col px-3 py-2',
+              compact ? 'group/row flex w-full flex-col px-3 py-2' : '[&+[data-plugin-engine-model]]:mt-1 group/row flex w-full flex-col px-3 py-2',
               selectable && !interactionDisabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-50',
               selected && 'bg-sidebar-item-hover data-[menu-active]:bg-transparent',
             )}
           >
-            <div className="flex items-center gap-2">
-              <span className={cn('flex h-[18px] w-[18px] shrink-0 items-center justify-center', rowExhaustedLine && 'opacity-60')}>
+            <div className={cn('flex items-center', compact ? 'gap-2.5' : 'gap-2')}>
+              <span className={cn('flex shrink-0 items-center justify-center text-[var(--text-secondary)]', compact ? 'h-4 w-4' : 'h-[18px] w-[18px]', rowExhaustedLine && 'opacity-60')}>
                 {isSourceRouteProviderId(engine.providerId) ? (
                   <RouteSourceMark markSize={14} className="text-[var(--text-secondary)]">
                     <PluginEngineIcon size={14} iconDataUrl={engine.iconDataUrl} />
                   </RouteSourceMark>
+                ) : compact && /^claude/i.test(row.id) ? (
+                  <ModelIconMark icon="claude" providerId="anthropic" name="Claude" colorClass="text-[var(--text-secondary)]" withMargin={false} dense />
+                ) : compact && /^(?:gpt|o\d)/i.test(row.id) ? (
+                  <ModelIconMark icon="openai" providerId="openai" name="OpenAI" colorClass="text-[var(--text-secondary)]" withMargin={false} dense />
+                ) : compact && /^gemini/i.test(row.id) ? (
+                  <ModelIconMark icon="antigravity" providerId="antigravity" name="Gemini" colorClass="text-[var(--text-secondary)]" withMargin={false} dense />
+                ) : isGrokPluginOption(engine) ? (
+                  <GrokMonochromeMark size={compact ? 14 : 15} />
                 ) : (
-                  <PluginEngineIcon size={15} iconDataUrl={engine.iconDataUrl} />
+                  <PluginEngineIcon size={compact ? 14 : 15} iconDataUrl={engine.iconDataUrl} />
                 )}
               </span>
-              <span title={label} className={cn('min-w-0 truncate font-medium leading-5', rowExhaustedLine && 'opacity-60')}>{label}</span>
+              <span
+                title={singleViewDescription ? `${label} — ${singleViewDescription}` : label}
+                className={cn(
+                  'min-w-0 truncate text-14 font-medium leading-5 text-[var(--model-item-text)]',
+                  rowExhaustedLine && 'opacity-60',
+                )}
+              >
+                {label}
+              </span>
+              {compact && showsMeta && metaLabel && (
+                <span
+                  data-plugin-engine-effort={rowEffort ?? undefined}
+                  title={metaLabel}
+                  className="shrink-0 text-12 font-normal text-[var(--text-tertiary)]"
+                >
+                  {metaLabel}
+                </span>
+              )}
               {canFavoriteRow && favorites && (
                 <button
                   type="button"
@@ -1044,7 +1077,20 @@ function EngineBlockContent({
                   <SlidersHorizontal size={14} />
                 </button>
               )}
-              {showsMeta && (
+              {compact ? (
+                engine.reportsUsage ? (
+                  <span className="ml-auto flex shrink-0 items-center">
+                    <Badge
+                      aria-label={t('settings.providers.models.subscription')}
+                      title={t('settings.providers.models.subscription')}
+                    >
+                      {t('newChat.modelSelector.meta.subscriptionBadgeCompact', {
+                        defaultValue: t('settings.providers.models.subscription'),
+                      })}
+                    </Badge>
+                  </span>
+                ) : null
+              ) : showsMeta && (
                 <span data-model-row-meta className="ml-auto flex shrink-0 items-center gap-2">
                   {adjustable ? (
                     <RowQuickConfigButton
@@ -1110,7 +1156,7 @@ function EngineBlockContent({
               >
                 {rowExhaustedLine}
               </div>
-            ) : singleViewDescription ? (
+            ) : !compact && singleViewDescription ? (
               <div
                 title={singleViewDescription}
                 className="min-w-0 max-w-[30ch] truncate pl-[26px] pt-px text-12 font-normal leading-[1.4] text-[var(--text-secondary)]"
@@ -1469,12 +1515,14 @@ export function PluginEngineFavoriteRow({
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+        <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[var(--text-secondary)]">
           {!measurementOnly && (
             isSourceRouteProviderId(resolved.engine.providerId) ? (
               <RouteSourceMark markSize={14} className="text-[var(--text-secondary)]">
                 <PluginEngineIcon size={14} iconDataUrl={resolved.engine.iconDataUrl} />
               </RouteSourceMark>
+            ) : isGrokPluginOption(resolved.engine) ? (
+              <GrokMonochromeMark size={15} />
             ) : (
               <PluginEngineIcon size={15} iconDataUrl={resolved.engine.iconDataUrl} />
             )
@@ -1616,6 +1664,7 @@ export function PluginEnginesSection({
   overlayClassName,
   usageScope,
   showsSourceRow = true,
+  compact = false,
 }: {
   picker: PluginEnginesPickerProps;
   query: string;
@@ -1627,6 +1676,7 @@ export function PluginEnginesSection({
   overlayClassName?: string;
   usageScope?: ProviderUsageScope | null;
   showsSourceRow?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -1707,6 +1757,7 @@ export function PluginEnginesSection({
           usageScope={usageScope}
           previewAccounts
           showsSourceRow={showsSourceRow}
+          compact={compact}
         />
       ))}
     </div>

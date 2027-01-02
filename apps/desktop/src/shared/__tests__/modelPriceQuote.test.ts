@@ -363,6 +363,13 @@ describe('vendor prefix resolution for gateway quotes and catalog reference pric
     expect(catalogReferenceModelKey('byok-openai-codex/gpt-6.2-sol', registry)).toBe('openai/gpt-6.2-sol');
     expect(catalogReferenceModelKey('x-ai-grok/grok-4.7', registry)).toBe('xai/grok-4.7');
     expect(catalogReferenceModelKey('x-ai/grok-4.7', registry)).toBe('xai/grok-4.7');
+    expect(catalogReferenceModelKey('grok-4.7', registry)).toBe('xai/grok-4.7');
+    expect(catalogReferenceModelKey('grok-4.6', registry)).toBe('xai/grok-4.6');
+    expect(catalogReferenceModelKey('glm-5.2', registry)).toBe('z-ai/glm-5.2');
+    expect(catalogReferenceModelKey('glm-5p3', registry)).toBe('z-ai/glm-5.3');
+    expect(resolveCatalogModelReferencePrice('grok-4.7', registry, {
+      at, aggregateInputTokens: 60_000,
+    })).toMatchObject({ currency: 'USD', inputPerMtok: 2, outputPerMtok: 6, cacheReadPerMtok: 0.5 });
     expect(catalogReferenceModelKey('anthropic-claude/claude-opus-5-5', registry)).toBe('anthropic/claude-opus-5-5');
     expect(catalogReferenceModelKey('anthropic-claude/claude-opus-5-6', registry)).toBe('anthropic/claude-opus-5-6');
     expect(catalogReferenceModelKey('anthropic-claude/claude-sonnet-5-6', registry)).toBe('anthropic/claude-sonnet-5-6');

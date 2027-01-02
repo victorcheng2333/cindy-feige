@@ -21,7 +21,18 @@ export const accountCardsPersistence: QuotaAccountsPersistence = {
   save: (filePath, value) => atomicWriteFileSync(filePath, value),
 };
 
-export type AccountLogos = Record<Account['service'], string>;
+export type AccountLogos = Record<Account['service'], string> & { Grok?: string };
+
+function logoForAccount(account: Account, logos: AccountLogos): string {
+  if (
+    account.service === 'Plugin' &&
+    logos.Grok &&
+    (account.name.toLowerCase().includes('grok') || (account.providerId ?? '').toLowerCase().includes('grok'))
+  ) {
+    return logos.Grok;
+  }
+  return logos[account.service];
+}
 
 function detailIdOf(deviceId: string, account: Account): string {
   const providerId = account.providerId ?? account.id;
@@ -54,8 +65,8 @@ export function buildMenubarAccounts(
         .find((id) => Object.hasOwn(details, id));
       return {
         id: account.id,
-        logoSvg: logos[account.service],
-        title: brandTitle(account.service),
+        logoSvg: logoForAccount(account, logos),
+        title: brandTitle(account.service, account),
         plan: account.plan,
         identity: subtitleOf(account),
         windows: sortedWindows(account).map((quota) => {

@@ -151,8 +151,8 @@ let learningService,hostLocale='en';
 // modelPreferences) the app's favorites and recently used models. On hosts with remoteRoutes
 // it also lists the models of the account's other computers and provider shares; reading
 // never calls a model.
-// antigravity is Cindy's built-in Agy engine (not the ACP plugin engine, which the side panel does not offer).
-const MODEL_AGENT={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity'};
+// antigravity is Cindy's built-in Agy engine; acp covers the plugin engines installed in Cindy.
+const MODEL_AGENT={'claude-code':'cc',codex:'codex',pi:'pi',antigravity:'antigravity',acp:'acp'};
 const modelKey=(agent,providerId,model)=>[agent,providerId,model].join('\n');
 // The store extension only relays agentKind/providerId/model/effort/fastMode, so a remote
 // source travels inside providerId and is restored here before Cindy sees the route.
@@ -215,17 +215,19 @@ async function sidePanelModels(initialProvider,localOnly=false) {
   const named=new Map();
   for(const m of catalog?.models||[])named.set(modelKey(MODEL_AGENT[m.agent],m.providerId,m.id),m);
   const out=[],seen=new Set(),str=(v,max)=>typeof v==='string'&&v.length<=max?v:undefined;
-  for(const {route,efforts,supportsFastMode,name,providerName,visible} of localTaskModels(models)){
+  for(const {route,efforts,supportsFastMode,name,providerName,visible} of localTaskModels(models,catalog)){
     const key=modelKey(route.agentKind,route.providerId,route.model);seen.add(key);
     const info=named.get(key)||{};
+    const isAcp=route.agentKind==='acp';
     out.push({name:info.name||str(name,200)||route.model,provider:info.providerName||str(providerName,120)||'',visible:info.visible!==false&&visible!==false,
+      harnessName:str(info.harnessName,80),
       description:str(info.description,600),icon:str(info.icon,64),group:str(info.group,64),logoKind:str(info.logoKind,64),
       contextWindow:Number.isSafeInteger(info.contextWindow)?info.contextWindow:undefined,
       efforts:Array.isArray(efforts)?efforts.filter(e=>typeof e==='string').slice(0,9):[],
       effortDisplayNames:info.effortDisplayNames&&typeof info.effortDisplayNames==='object'?info.effortDisplayNames:undefined,
-      defaultEffort:route.effort||'',supportsFastMode:supportsFastMode===true||info.supportsFastMode===true,
-      route:{agentKind:route.agentKind,providerId:route.providerId,model:route.model,effort:route.effort||'',fastMode:route.fastMode??false}});
-    if(out.length>=200)break;
+      defaultEffort:route.effort||'',supportsFastMode:isAcp?false:(supportsFastMode===true||info.supportsFastMode===true),
+      route:{agentKind:route.agentKind,providerId:route.providerId,model:route.model,effort:route.effort||'',fastMode:isAcp?false:(route.fastMode??false)}});
+    if(out.length>=500)break;
   }
   let partial=false,moreUnavailable=false;
   if(caps.remoteRoutes===true){
@@ -233,19 +235,21 @@ async function sidePanelModels(initialProvider,localOnly=false) {
     partial=remote.partial;
     moreUnavailable=remote.unavailable;
     for(const {m,loc} of remote.rows){
-      if(out.length>=320)break;
+      if(out.length>=640)break;
       const agentKind=MODEL_AGENT[m?.agent];
       if(!agentKind||typeof m.id!=='string'||typeof m.providerId!=='string')continue;
       const providerId=encodeRemoteProvider(loc.agentDeviceId,m.providerId);
       if(providerId.length>200||m.id.length>200)continue;
       const key=modelKey(agentKind,providerId,m.id);if(seen.has(key))continue;seen.add(key);
       const place=str(loc.name,80)||loc.agentDeviceId.slice(0,12);
+      const isAcp=agentKind==='acp';
       out.push({name:str(m.name,200)||m.id,provider:(str(m.providerName,120)||m.providerId)+' · '+place,visible:m.visible!==false,
+        harnessName:str(m.harnessName,80),
         description:str(m.description,600)?.slice(0,240),icon:str(m.icon,64),group:str(m.group,64),logoKind:str(m.logoKind,64),
         contextWindow:Number.isSafeInteger(m.contextWindow)?m.contextWindow:undefined,
         efforts:Array.isArray(m.efforts)?m.efforts.filter(e=>typeof e==='string').slice(0,9):[],
         effortDisplayNames:m.effortDisplayNames&&typeof m.effortDisplayNames==='object'?m.effortDisplayNames:undefined,
-        defaultEffort:typeof m.defaultEffort==='string'?m.defaultEffort:'',supportsFastMode:m.supportsFastMode===true,
+        defaultEffort:typeof m.defaultEffort==='string'?m.defaultEffort:'',supportsFastMode:isAcp?false:m.supportsFastMode===true,
         route:{agentKind,providerId,model:m.id,effort:typeof m.defaultEffort==='string'?m.defaultEffort:'',fastMode:false}});
     }
   }

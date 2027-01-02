@@ -75,9 +75,29 @@ const CODEX_MARK_SVG =
   + '<path d="M22.282 9.821a5.985 5.985 0 0 0-.516-4.91 6.046 6.046 0 0 0-6.51-2.9A6.065 6.065 0 0 0 4.981 4.18a5.985 5.985 0 0 0-3.998 2.9 6.046 6.046 0 0 0 .743 7.097 5.98 5.98 0 0 0 .51 4.911 6.051 6.051 0 0 0 6.515 2.9A5.985 5.985 0 0 0 13.26 24a6.056 6.056 0 0 0 5.772-4.206 5.99 5.99 0 0 0 3.997-2.9 6.056 6.056 0 0 0-.747-7.073zM13.26 22.43a4.476 4.476 0 0 1-2.876-1.04l.142-.08 4.778-2.758a.795.795 0 0 0 .393-.681v-6.737l2.02 1.168a.071.071 0 0 1 .038.052v5.583a4.504 4.504 0 0 1-4.495 4.494zM3.6 18.304a4.47 4.47 0 0 1-.535-3.014l.142.085 4.783 2.759a.771.771 0 0 0 .78 0l5.843-3.369v2.332a.08.08 0 0 1-.033.062L9.74 19.95a4.5 4.5 0 0 1-6.14-1.646zM2.34 7.896a4.485 4.485 0 0 1 2.366-1.973V11.6a.766.766 0 0 0 .388.676l5.815 3.355-2.02 1.168a.076.076 0 0 1-.071 0l-4.83-2.786A4.504 4.504 0 0 1 2.34 7.872zm16.597 3.855l-5.833-3.387L15.119 7.2a.076.076 0 0 1 .071 0l4.83 2.787a4.49 4.49 0 0 1-.676 8.105v-5.678a.79.79 0 0 0-.407-.674zm2.01-3.026l-.142-.085-4.774-2.782a.776.776 0 0 0-.785 0L9.409 9.23V6.897a.066.066 0 0 1 .028-.061l4.83-2.787a4.5 4.5 0 0 1 6.68 4.66zm-12.64 4.135l-2.02-1.164a.08.08 0 0 1-.038-.057V6.075a4.5 4.5 0 0 1 7.375-3.453l-.142.08L8.704 5.46a.795.795 0 0 0-.393.681zm1.097-2.365l2.602-1.5 2.607 1.5v2.999l-2.607 1.5-2.602-1.5z"/>'
   + '</svg>';
 
-function brandMeta(service: Account['service']) {
-  if (service === 'Claude') return { title: 'Claude', icon: CLAUDE_MARK_SVG };
-  if (service === 'Antigravity') return { title: 'Antigravity', icon: ANTIGRAVITY_MARK_SVG };
+const GROK_MARK_SVG =
+  '<svg class="brand-icon" viewBox="0 0 466.73 532.09" fill="currentColor" aria-hidden="true">'
+  + '<path d="M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z"/>'
+  + '</svg>';
+
+const PLUGIN_MARK_SVG =
+  '<svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  + '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 20 7.5"/><path d="M12 12v9"/><path d="M12 12 4 7.5"/>'
+  + '</svg>';
+
+function pluginBrandTitle(a: Account): string {
+  const head = a.name.split(' · ')[0]?.trim();
+  return head || 'Plugin';
+}
+
+function brandMeta(a: Account) {
+  if (a.service === 'Claude') return { title: 'Claude', icon: CLAUDE_MARK_SVG };
+  if (a.service === 'Antigravity') return { title: 'Antigravity', icon: ANTIGRAVITY_MARK_SVG };
+  if (a.service === 'Plugin') {
+    const title = pluginBrandTitle(a);
+    const isGrok = title.toLowerCase().includes('grok') || a.providerId.toLowerCase().includes('grok');
+    return { title, icon: isGrok ? GROK_MARK_SVG : PLUGIN_MARK_SVG };
+  }
   return { title: 'Codex', icon: CODEX_MARK_SVG };
 }
 
@@ -153,7 +173,7 @@ function sortedWindows(a: Account): Quota[] {
 
 function formatPercent(a: Account, remaining: number): string {
   const clamped = Math.max(0, Math.min(100, remaining));
-  if (a.service === 'Antigravity' && Math.abs(clamped - Math.round(clamped)) >= 0.05) {
+  if ((a.service === 'Antigravity' || a.service === 'Plugin') && Math.abs(clamped - Math.round(clamped)) >= 0.05) {
     return `${poolPercent(clamped)}%`;
   }
   return `${Math.round(clamped)}%`;
@@ -162,10 +182,11 @@ function formatPercent(a: Account, remaining: number): string {
 function subtitleOf(a: Account): string {
   const email = a.identity?.trim();
   if (email) return email;
-  const generic = new Set(['Claude', 'Codex', 'ChatGPT', 'Antigravity', 'Agy']);
+  const brandTitle = brandMeta(a).title;
+  const generic = new Set(['Claude', 'Codex', 'ChatGPT', 'Antigravity', 'Agy', brandTitle]);
   const name = a.name.trim();
   if (!name || generic.has(name)) return '';
-  for (const prefix of ['Claude · ', 'Codex · ', 'ChatGPT · ', 'Antigravity · ', 'Agy · ']) {
+  for (const prefix of ['Claude · ', 'Codex · ', 'ChatGPT · ', 'Antigravity · ', 'Agy · ', `${brandTitle} · `]) {
     if (name.startsWith(prefix)) return name.slice(prefix.length).trim();
   }
   return name;
@@ -187,7 +208,7 @@ function quotaRow(a: Account, q: Quota, now: number): string {
 }
 
 function accountCard(a: Account, now: number): string {
-  const brand = brandMeta(a.service);
+  const brand = brandMeta(a);
   const subtitle = subtitleOf(a);
   const refreshing = (snapshot.refreshingAccountIds ?? []).includes(a.id) || demoRefreshingIds.has(a.id);
   const windows = sortedWindows(a);
@@ -242,7 +263,7 @@ function lastReadingNote(): string {
 
 function sortView(): string {
   const rows = visibleAccounts().map(a => {
-    const brand = brandMeta(a.service), subtitle = subtitleOf(a);
+    const brand = brandMeta(a), subtitle = subtitleOf(a);
     return `<button type="button" class="sort-row" id="order-${escape(a.id)}" data-sort-id="${escape(a.id)}" aria-label="${escape(`调整 ${brand.title}${subtitle ? ` (${subtitle})` : ''} 的顺序，按上下方向键移动`)}">`
       + brand.icon
       + `<span class="sort-copy"><span class="sort-title"><span class="card-brand">${escape(brand.title)}</span>${a.plan ? `<span class="card-plan">${escape(a.plan)}</span>` : ''}</span>`

@@ -27,6 +27,29 @@ test('Agy uses account-specific names from the later catalog and keeps the userâ
   assert.deepEqual(localTaskModels([named,main]),[named]);
 });
 
+test('localTaskModels hides built-in harnesses excluded by /agent-models and includes ACP plugin engines with fastMode false',()=>{
+  const cc={route:{agentKind:'cc',providerId:'anthropic',model:'claude-opus-4',effort:'high',fastMode:false}};
+  const pi={route:{agentKind:'pi',providerId:'anthropic',model:'claude-opus-4',effort:'',fastMode:false}};
+  const agy={route:{agentKind:'antigravity',providerId:'antigravity',model:'gemini-4-neon',effort:'high',fastMode:false},name:'Gemini Neon',providerName:'Agy'};
+  const grokTask={route:{agentKind:'acp',providerId:'acp-plugin:_ns__local__grok-build-acp:grok-build',model:'grok-4.7',effort:'high',fastMode:true},supportsFastMode:true,efforts:['low','high']};
+  const catalogWithPiHidden={
+    ok:true,
+    models:[
+      {agent:'claude-code',providerId:'anthropic',id:'claude-opus-4',name:'Claude Opus 4'},
+      {agent:'acp',providerId:'acp-plugin:_ns__local__grok-build-acp:grok-build',id:'composer-2.5',name:'Composer 2.5',providerName:'Grok',harnessName:'Grok',efforts:['low','high'],defaultEffort:'high'},
+    ],
+  };
+  const rows=localTaskModels([cc,pi,agy,grokTask],catalogWithPiHidden);
+  assert.equal(rows.some(r=>r.route.agentKind==='pi'),false);
+  assert.equal(rows.some(r=>r.route.agentKind==='cc'),true);
+  assert.equal(rows.some(r=>r.route.agentKind==='antigravity'),true);
+  const grokRows=rows.filter(r=>r.route.agentKind==='acp');
+  assert.equal(grokRows.length,2);
+  assert.equal(grokRows[0].route.fastMode,false);
+  assert.equal(grokRows[0].supportsFastMode,false);
+  assert.equal(grokRows[1].route.model,'composer-2.5');
+});
+
 test('a saved local model uses no remote round trips until the picker opens',async()=>{
   const reads=[];
   const fetcher=async url=>{reads.push(host(url));return ok(host(url));};

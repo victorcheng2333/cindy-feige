@@ -10,7 +10,7 @@ const MAX_READING_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 export type AccountOrderEntry = { id: string; alias?: string };
 export type AccountOrder = readonly AccountOrderEntry[];
-type Orderable = Pick<Account, 'id' | 'service' | 'identity'>;
+type Orderable = { id: string; service: string; identity?: string };
 
 export type QuotaAccountsCache = {
   order: AccountOrderEntry[];
@@ -125,7 +125,7 @@ const finite = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 const list = (value: unknown, limit: number): unknown[] => (Array.isArray(value) ? value.slice(0, limit) : []);
 
-const SERVICES: readonly string[] = ['Claude', 'ChatGPT', 'Antigravity'] satisfies Account['service'][];
+const SERVICES: readonly string[] = ['Claude', 'ChatGPT', 'Antigravity', 'Plugin'] satisfies Account['service'][];
 const ISSUES: readonly string[] = ['signed-out', 'unavailable', 'agy-unavailable', 'stale-reading'] satisfies AccountIssue[];
 
 function parseQuota(value: unknown): Quota[] {

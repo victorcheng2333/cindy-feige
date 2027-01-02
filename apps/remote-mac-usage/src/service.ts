@@ -199,7 +199,7 @@ export class UsageService {
               for (const agy of await agyReads) if (agy) accounts.push(agy);
               this.check(epoch);
               if (accounts.some(a => a.service === 'Antigravity')) entries.push({ id: 'antigravity', name: 'Antigravity', service: 'Antigravity' });
-              const serviceOrder = { Claude: 0, Antigravity: 1, ChatGPT: 2 };
+              const serviceOrder = { Claude: 0, Antigravity: 1, ChatGPT: 2, Plugin: 3 };
               device.accounts = accounts.sort((a, b) => serviceOrder[a.service] - serviceOrder[b.service]);
               device.providers = withAccountLabels(entries, device.accounts, device.providers);
               device.checkedAt = Date.now(); device.error = null;

@@ -130,6 +130,7 @@ import {
 import {
   pluginEngineQuickSpeed,
   PluginEngineSessionPanel,
+  PluginEnginesSection,
   usePluginEngineChoiceLabel,
   usePluginEngineEffortLabel,
   usePluginEngineSpeedLabel,
@@ -138,6 +139,9 @@ import {
   type PluginEnginesPickerProps,
 } from './PluginEnginesSection';
 import {
+  isPureHostRoutedPluginEngine,
+  isSamePluginEngineChoice,
+  pluginEngineChoiceKey,
   pluginEngineModelRows,
   PLUGIN_ENGINE_DEFAULT_MODEL,
   findPluginEngineForDisplay,
@@ -146,6 +150,7 @@ import {
   pluginEngineSpeedField,
   resolvePluginEngineEffort,
   resolvePluginEngineFastMode,
+  visiblePluginEngineChoices,
   type PluginEngineChoice,
 } from '@/lib/pluginEngineSelection';
 import { parsePluginEngineProviderId } from '../../../shared/pluginEngineProviderId';
@@ -154,7 +159,7 @@ import { stopWheelPropagation } from '@/lib/stopWheelPropagation';
 import type { ProviderGroupUsageOf, ProviderUsageScope } from './useProviderWeeklyQuota';
 import { ThinkingToggle } from './ThinkingToggle';
 import { useModelDiscoveryPending } from './useModelDiscoveryPending';
-import { VendorSegmentedSwitcher } from './VendorSegmentedSwitcher';
+import { GrokMonochromeMark, isGrokPluginOption, VendorSegmentedSwitcher } from './VendorSegmentedSwitcher';
 import { AgentSelect } from './AgentSelect';
 import {
   evictDeviceCapabilities,
@@ -1551,11 +1556,39 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
     useAgentDeviceModelMemoryVersion();
   void storeVersion;
 
+  const legacyDirectPluginEngines = useMemo(
+    () =>
+      visiblePluginEngineChoices(effectivePluginEngines?.engines ?? [], effectivePluginEngines?.active).filter(
+        (engine) =>
+          !isSourceRouteProviderId(engine.providerId) &&
+          (!isPureHostRoutedPluginEngine(engine) || isSamePluginEngineChoice(effectivePluginEngines?.active, engine)),
+      ),
+    [effectivePluginEngines?.engines, effectivePluginEngines?.active],
+  );
+  const activeLegacyPluginKey = useMemo(() => {
+    const active = effectivePluginEngines?.active;
+    if (!active) return null;
+    const match = legacyDirectPluginEngines.find((engine) => isSamePluginEngineChoice(active, engine));
+    return match ? pluginEngineChoiceKey(match) : null;
+  }, [effectivePluginEngines?.active, legacyDirectPluginEngines]);
+  const [browsingPluginEngineKey, setBrowsingPluginEngineKey] = useState<string | null>(activeLegacyPluginKey);
+  useEffect(() => {
+    setBrowsingPluginEngineKey(activeLegacyPluginKey);
+  }, [activeLegacyPluginKey]);
+  const selectedLegacyPluginEngine = useMemo(
+    () =>
+      browsingPluginEngineKey
+        ? legacyDirectPluginEngines.find((engine) => pluginEngineChoiceKey(engine) === browsingPluginEngineKey) ?? null
+        : null,
+    [browsingPluginEngineKey, legacyDirectPluginEngines],
+  );
+  const legacyPluginEngineLabel = usePluginEngineChoiceLabel();
+
   const listRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (!showEngineTabs) return;
     listRef.current?.dispatchEvent(new CustomEvent(MORPH_CONTENT_RESIZE_EVENT, { bubbles: true }));
-  }, [browseVendor, showEngineTabs]);
+  }, [browseVendor, browsingPluginEngineKey, showEngineTabs]);
   const agyDiscovery = useModelDiscoveryPending();
   const highlightOptions = {
     current: (rows: readonly HTMLElement[]) =>
@@ -4290,7 +4323,18 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
           <VendorSegmentedSwitcher
             value={browseVendor}
             onChange={(next) => {
+              setBrowsingPluginEngineKey(null);
               if (next !== 'orca') void handleBrowseVendorChange(next);
+            }}
+            extraOptions={legacyDirectPluginEngines.map((engine) => ({
+              value: `plugin:${pluginEngineChoiceKey(engine)}`,
+              label: legacyPluginEngineLabel(engine),
+              ...(engine.iconDataUrl ? { iconDataUrl: engine.iconDataUrl } : {}),
+            }))}
+            activeExtra={selectedLegacyPluginEngine ? `plugin:${pluginEngineChoiceKey(selectedLegacyPluginEngine)}` : null}
+            onExtraSelect={(extra) => {
+              closeOptionsPanel();
+              setBrowsingPluginEngineKey(extra.slice('plugin:'.length));
             }}
             hiddenVendors={(['cc', 'codex', 'pi', 'antigravity'] as const).filter((vendor) =>
               !!unifiedAgents && !unifiedAgents.includes(vendorKeyToAgentKind(vendor)!),
@@ -4358,7 +4402,17 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
         }}
       >
         {!catalogSection && <MenuHighlightLayer />}
-        {!hasAnyModel && combinedRemoteDevices.length === 0 ? (
+        {selectedLegacyPluginEngine && effectivePluginEngines ? (
+          <PluginEnginesSection
+            picker={{ ...effectivePluginEngines, engines: [selectedLegacyPluginEngine] }}
+            query={trimmedQuery}
+            onPicked={() => onDismiss?.()}
+            configurationEnabled
+            interactionDisabled={interactionDisabled}
+            showsSourceRow={false}
+            compact
+          />
+        ) : !hasAnyModel && combinedRemoteDevices.length === 0 ? (
           <>
             {catalogSection && (
               <>
@@ -4448,7 +4502,7 @@ function ModelSelectorContentView(props: ModelSelectorContentViewProps) {
         ) : (
           (flatModels ?? []).map((m) => renderModelItem(null, m))
         )}
-        {combinedRemoteDevices.map((device, index) => (
+        {!selectedLegacyPluginEngine && combinedRemoteDevices.map((device, index) => (
           <ModelSelectorContentView
             {...props}
             key={device.deviceId}
@@ -6456,11 +6510,18 @@ export function ModelSelector({
                 )}
               >
                 <RouteSourceMark markSize={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}>
-                  <PluginEngineIcon
-                    size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
-                    iconDataUrl={engineIconOnly ? undefined : triggerEngine.iconDataUrl}
-                    className="text-current"
-                  />
+                  {!engineIconOnly && isGrokPluginOption({ name: triggerEngine.name, providerId: triggerEngine.engine?.providerId }) ? (
+                    <GrokMonochromeMark
+                      size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
+                      className="text-current"
+                    />
+                  ) : (
+                    <PluginEngineIcon
+                      size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
+                      iconDataUrl={engineIconOnly ? undefined : triggerEngine.iconDataUrl}
+                      className="text-current"
+                    />
+                  )}
                 </RouteSourceMark>
               </span>
             ) : triggerEngine.engine?.deviceId && !triggerEngineIsDraftRoute ? (
@@ -6473,12 +6534,29 @@ export function ModelSelector({
                     : 'text-[var(--model-trigger-text)]',
                 )}
               >
-                <PluginEngineIcon
-                  size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
-                  iconDataUrl={engineIconOnly ? undefined : triggerEngine.iconDataUrl}
-                  className="text-current"
-                />
+                {!engineIconOnly && isGrokPluginOption({ name: triggerEngine.name, providerId: triggerEngine.engine?.providerId }) ? (
+                  <GrokMonochromeMark
+                    size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
+                    className="text-current"
+                  />
+                ) : (
+                  <PluginEngineIcon
+                    size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
+                    iconDataUrl={engineIconOnly ? undefined : triggerEngine.iconDataUrl}
+                    className="text-current"
+                  />
+                )}
               </RemoteSourceMark>
+            ) : !engineIconOnly && isGrokPluginOption({ name: triggerEngine.name, providerId: triggerEngine.engine?.providerId }) ? (
+              <GrokMonochromeMark
+                size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
+                className={cn(
+                  'mr-1.5',
+                  isCreateAgentVariant
+                    ? 'text-[var(--create-agent-control-icon)]'
+                    : 'text-[var(--model-trigger-text)]',
+                )}
+              />
             ) : (
               <PluginEngineIcon
                 size={isCreateAgentVariant ? 12 : dense ? 12.3 : 13}
@@ -6602,7 +6680,11 @@ export function ModelSelector({
                 return (
                   <span className={cn('mr-1.5 inline-flex', iconColor)} aria-hidden="true">
                     <RouteSourceMark markSize={iconSize}>
-                      <PluginEngineIcon size={iconSize} iconDataUrl={candidateEngine.iconDataUrl} className="text-current" />
+                      {isGrokPluginOption(candidateEngine) ? (
+                        <GrokMonochromeMark size={iconSize} className="text-current" />
+                      ) : (
+                        <PluginEngineIcon size={iconSize} iconDataUrl={candidateEngine.iconDataUrl} className="text-current" />
+                      )}
                     </RouteSourceMark>
                   </span>
                 );

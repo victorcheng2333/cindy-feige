@@ -124,6 +124,15 @@
   布局在同目录，画面在 `src/components/feizai/`，图片在 `assets/login/feizai/`；接入点是 `MobileLoginHandoffStage.tsx` 与 `LoginSkinControls.tsx`。
   应用图标 `apps/mobile/assets/icon.png` 与桌面母版同图，iOS 原生启动底色在 `app.json` 里改为绿色，Android 原生启动画面仍是上游的。
   Chrome 插件图标由 `plugins/cindy-chrome/scripts/make-icons.sh` 从同一母版生成。同步上游后跑 `src/auth/feizai` 的测试。
+- **Grok 引擎是本地 ACP 插件**：源码在 `plugins/grok-build-acp`，自带 2.x 运行时和独立登录，不碰终端里的 `grok`。
+  客户端里只有两处接入：原版模型选择器的插件引擎标签（`VendorSegmentedSwitcher.tsx`、`ModelSelector.tsx`、`PluginEnginesSection.tsx` 的 `compact`），
+  以及常热备用进程（`maker-host/pluginEngineSpares.ts`，接在 `acpHostCore.ts`，只对 Grok 的本机任务生效，引擎键写在该文件里）。
+  手机端由 `apps/mobile/src/session/UnifiedModelPickerTabs.tsx` 包在上游选择器外面，给插件引擎单独的标签；图标按型号在 `pluginEngineBrand.ts` 里选。
+  插件会告诉 Grok「Cindy 已经起好标题」，因为账号里的改标题规则会让它每轮多跑一两次请求去找不存在的工具。
+  手机端选 Grok 的入口（新建、任务中、自动化、伙伴、协作成员、创建失败后重选）都要传 `speedConfigurable` 并在提交时带上 `fastMode`；
+  电脑端新增可调项时，逐个核对这些入口，没传的入口不显示速度。
+  改插件或升级 Grok CLI 后跑 `node --test plugins/grok-build-acp/tests/plugin.test.mjs`，再跑 `node plugins/grok-build-acp/tests/live.mjs`（用真实账号，会消耗少量额度）。
+  同步上游后跑桌面端的 `pluginEngineSpares`、`pluginEngineTab` 和手机端的 `pluginEngineTabs` 测试。
 
 ## 七、飞书里的任务链接
 

@@ -3,6 +3,8 @@ import { formatClaudeSubscriptionPlanLabel, formatCodexPlanLabel } from './subsc
 
 const DEFAULT_ACCOUNT_USAGE_SCOPE = 'default-subscription-account';
 export const SUBSCRIPTION_ACCOUNTS_CHANNEL = 'maker:subscription-accounts';
+const PLUGIN_ENGINES_LIST_CHANNEL = 'maker:list-plugin-engines';
+const PLUGIN_ENGINE_USAGE_CHANNEL = 'maker:get-plugin-engine-usage';
 const MAX_POOL_ACCOUNTS = 64;
 
 export type AccountIssue = 'signed-out' | 'unavailable' | 'agy-unavailable' | 'stale-reading';
@@ -21,7 +23,7 @@ export type Account = {
   accountKey?: string;
   name: string;
   plan: string;
-  service: 'Claude' | 'ChatGPT' | 'Antigravity';
+  service: 'Claude' | 'ChatGPT' | 'Antigravity' | 'Plugin';
   identity?: string;
   maskedIdentity?: { email: string; accountId: string };
   issue?: AccountIssue;
@@ -283,6 +285,17 @@ function parseClaudeAccount(
   return account;
 }
 
+function pluginEngineKeyFromProviderId(providerId: string): string | null {
+  if (!providerId.startsWith('acp-plugin:')) return null;
+  const rest = providerId.slice('acp-plugin:'.length).split('@')[0] ?? '';
+  return rest.trim() ? rest.trim() : null;
+}
+
+function pluginEngineSlug(providerId: string): string {
+  const key = pluginEngineKeyFromProviderId(providerId) ?? providerId;
+  return key.replace(/^_ns__(?:local__)?/, '').toLowerCase();
+}
+
 function parsePluginEngineUsage(base: Account, usage: Record<string, unknown>): Account {
   const account: Account = {
     ...base,
@@ -294,28 +307,46 @@ function parsePluginEngineUsage(base: Account, usage: Record<string, unknown>): 
   const windows = Array.isArray(usage.windows) ? usage.windows.slice(0, 32) : [];
   for (const item of windows) {
     const w = asRecord(item);
-    const minutes = w.windowMinutes;
-    if (minutes !== 300 && minutes !== 10080) continue;
-    const rawLabel = trimmedText(w.label, 200) ?? '';
-    const splitAt = rawLabel.lastIndexOf(' · ');
-    const group = (splitAt >= 0 ? rawLabel.slice(0, splitAt) : rawLabel).trim();
     const remaining = w.remainingPercent;
-    if (
-      !group ||
-      typeof remaining !== 'number' ||
-      !Number.isFinite(remaining) ||
-      remaining < 0 ||
-      remaining > 100
-    ) {
+    if (typeof remaining !== 'number' || !Number.isFinite(remaining) || remaining < 0 || remaining > 100) {
       continue;
     }
-    const key = JSON.stringify([group, minutes]);
+    const rawMinutes =
+      typeof w.windowMinutes === 'number' && Number.isSafeInteger(w.windowMinutes) && w.windowMinutes > 0
+        ? w.windowMinutes
+        : null;
+    if (base.service === 'Antigravity') {
+      if (rawMinutes !== 300 && rawMinutes !== 10080) continue;
+      const rawLabel = trimmedText(w.label, 200) ?? '';
+      const splitAt = rawLabel.lastIndexOf(' · ');
+      const group = (splitAt >= 0 ? rawLabel.slice(0, splitAt) : rawLabel).trim();
+      if (!group) continue;
+      const key = JSON.stringify([group, rawMinutes]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const resetMs = positiveTimestamp(w.resetsAt);
+      account.windows.push({
+        minutes: rawMinutes,
+        label: group,
+        left: remaining,
+        reset: resetMs === null ? null : resetMs / 1000,
+      });
+      continue;
+    }
+    const rawLabel = trimmedText(w.label, 200) ?? '';
+    const redundant =
+      rawMinutes !== null &&
+      ['weekly', 'week', '7d', 'monthly', 'month', '30d', 'daily', 'day', '24h', '5h', 'five_hour', 'plan'].includes(
+        rawLabel.toLowerCase(),
+      );
+    const label = redundant || !rawLabel ? undefined : rawLabel;
+    const key = JSON.stringify([label ?? '', rawMinutes]);
     if (seen.has(key)) continue;
     seen.add(key);
     const resetMs = positiveTimestamp(w.resetsAt);
     account.windows.push({
-      minutes,
-      label: group,
+      minutes: rawMinutes,
+      ...(label ? { label } : {}),
       left: remaining,
       reset: resetMs === null ? null : resetMs / 1000,
     });
@@ -373,7 +404,7 @@ function parsePoolMembers(base: Account, rawPool: unknown): Account[] | null {
       } catch {
         account = null;
       }
-    } else if (base.service === 'Antigravity' && usage.plugin && typeof usage.plugin === 'object') {
+    } else if ((base.service === 'Antigravity' || base.service === 'Plugin') && usage.plugin && typeof usage.plugin === 'object') {
       account = parsePluginEngineUsage(base, asRecord(usage.plugin));
     }
 
@@ -457,13 +488,19 @@ function rawAccountKey(deviceId: string, account: Account): string {
     }
     return `codex:raw:${deviceId}:${account.id}`;
   }
+  if (account.service === 'Plugin') {
+    const slug = pluginEngineSlug(account.providerId ?? account.id);
+    if (email) return `plugin:${slug}:email:${email}`;
+    if (crossKey) return `plugin:${slug}:key:${crossKey}`;
+    return `plugin:${slug}:raw:${deviceId}:${account.id}`;
+  }
   if (email) return `agy:email:${email}`;
   if (crossKey) return `agy:key:${crossKey}`;
   return `agy:raw:${deviceId}:${account.id}`;
 }
 
 function isRawCanonicalKey(key: string): boolean {
-  return /^(?:(?:claude|codex|agy):raw|codex:masked):/.test(key);
+  return /^(?:(?:claude|codex|agy):raw|codex:masked):/.test(key) || /^plugin:.+?:raw:/.test(key);
 }
 
 function windowsMatchSameAccount(raw: Account, identified: Account, now: number): boolean {
@@ -586,6 +623,7 @@ export function deduplicateAccounts(entries: readonly DeviceAccountsEntry[], now
     Claude: 0,
     Antigravity: 1,
     ChatGPT: 2,
+    Plugin: 3,
   };
   return merged.sort(
     (a, b) =>
@@ -810,8 +848,65 @@ export async function readDeviceAccounts(
     }),
   );
 
-  const [providerGroups, agyResults] = await Promise.all([providerReads, agyReads]);
+  const pluginReads: Promise<Account[]> = (async () => {
+    let rawEngines: unknown;
+    try {
+      rawEngines = await read(PLUGIN_ENGINES_LIST_CHANNEL, []);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(rawEngines)) return [];
+    const seenIds = new Set<string>();
+    const eligible: Array<{ key: string; providerId: string; name: string; hasAccounts: boolean }> = [];
+    for (const item of rawEngines.slice(0, 64)) {
+      const obj = asRecord(item);
+      if (obj.reportsUsage !== true || obj.suspended === true || typeof obj.accountProviderOf === 'string') continue;
+      if (asRecord(obj.availability).state === 'unavailable') continue;
+      const key = typeof obj.key === 'string' && obj.key && !obj.key.includes('~') ? obj.key : '';
+      const providerId = typeof obj.providerId === 'string' && obj.providerId.startsWith('acp-plugin:') ? obj.providerId : '';
+      if (!key || !providerId || seenIds.has(providerId)) continue;
+      seenIds.add(providerId);
+      const methods = asRecord(obj.accounts).methods;
+      eligible.push({
+        key,
+        providerId,
+        name: trimmedText(obj.name, 80) ?? 'Plugin',
+        hasAccounts: Array.isArray(methods) && methods.length > 0,
+      });
+    }
+    const lists = await Promise.all(
+      eligible.map(async (engine): Promise<Account[]> => {
+        const base: Account = {
+          id: engine.providerId,
+          providerId: engine.providerId,
+          name: engine.name,
+          service: 'Plugin',
+          plan: '',
+          windows: [],
+          updated: null,
+          failed: false,
+        };
+        if (engine.hasAccounts) {
+          try {
+            const rawPool = await read(SUBSCRIPTION_ACCOUNTS_CHANNEL, [{ action: 'read', providerId: engine.providerId }]);
+            const members = parsePoolMembers(base, rawPool);
+            if (members?.length) return members;
+          } catch {}
+        }
+        try {
+          const rawUsage = await read(PLUGIN_ENGINE_USAGE_CHANNEL, [engine.key]);
+          const parsed = parsePluginEngineUsage(base, asRecord(rawUsage));
+          if (parsed.windows.length) return [parsed];
+        } catch {}
+        return [];
+      }),
+    );
+    return lists.flat();
+  })();
+
+  const [providerGroups, agyResults, pluginAccounts] = await Promise.all([providerReads, agyReads, pluginReads]);
   const accounts: Account[] = providerGroups.flat();
+  accounts.push(...pluginAccounts);
   const collectedAgy = agyResults.flatMap((r) => r.accounts);
   const validAgy = collectedAgy.filter((m) => !m.failed && m.windows.length > 0);
   const anyAgyFailed = agyResults.some((r) => r.failed);
@@ -831,7 +926,7 @@ export async function readDeviceAccounts(
     agyCache = undefined;
     accounts.push(...collectedAgy);
   }
-  const order = { Claude: 0, Antigravity: 1, ChatGPT: 2 };
+  const order: Record<Account['service'], number> = { Claude: 0, Antigravity: 1, ChatGPT: 2, Plugin: 3 };
   return {
     accounts: accounts.sort((a, b) => order[a.service] - order[b.service]),
     agyCache,
@@ -860,7 +955,14 @@ export async function refreshDeviceAccount(
   const base: Account = {
     id: providerId,
     providerId,
-    name: source.service === 'Claude' ? 'Claude' : source.service === 'Antigravity' ? 'Antigravity' : 'Codex',
+    name:
+      source.service === 'Claude'
+        ? 'Claude'
+        : source.service === 'Antigravity'
+          ? 'Antigravity'
+          : source.service === 'Plugin'
+            ? (source.name.split(' · ')[0]?.trim() || 'Plugin')
+            : 'Codex',
     service: source.service,
     plan: '',
     windows: [],
@@ -918,6 +1020,13 @@ export async function refreshDeviceAccount(
       const args = providerId === 'openai' ? ['openai', DEFAULT_ACCOUNT_USAGE_SCOPE] : [providerId];
       const raw = await invoke('maker:usage:codex-rate-limits', args);
       refreshed = parseCodexAccount(base, asRecord(raw), true, source.identity, source.accountKey);
+    } else if (source.service === 'Plugin') {
+      const key = pluginEngineKeyFromProviderId(providerId);
+      if (key) {
+        const raw = await invoke(PLUGIN_ENGINE_USAGE_CHANNEL, [key, { forceRefresh: true }]);
+        const parsed = parsePluginEngineUsage(base, asRecord(raw));
+        refreshed = parsed.windows.length ? parsed : null;
+      }
     } else {
       const args = providerId === 'antigravity' ? [] : [providerId];
       const raw = await invoke('maker:usage:antigravity-subscription', args);
@@ -948,9 +1057,13 @@ export function poolPercent(value: number): string {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(bounded);
 }
 
-export function brandTitle(service: Account['service']): string {
+export function brandTitle(
+  service: Account['service'],
+  account?: Pick<Account, 'name' | 'providerId'>,
+): string {
   if (service === 'Claude') return 'Claude';
   if (service === 'Antigravity') return 'Antigravity';
+  if (service === 'Plugin') return account?.name.split(' · ')[0]?.trim() || 'Plugin';
   return 'Codex';
 }
 
@@ -1007,7 +1120,7 @@ export function sortedWindows(a: Account): Quota[] {
 
 export function formatPercent(a: Account, remaining: number): string {
   const clamped = Math.max(0, Math.min(100, remaining));
-  if (a.service === 'Antigravity' && Math.abs(clamped - Math.round(clamped)) >= 0.05) {
+  if ((a.service === 'Antigravity' || a.service === 'Plugin') && Math.abs(clamped - Math.round(clamped)) >= 0.05) {
     return `${poolPercent(clamped)}%`;
   }
   return `${Math.round(clamped)}%`;
@@ -1016,10 +1129,11 @@ export function formatPercent(a: Account, remaining: number): string {
 export function subtitleOf(a: Account): string {
   const email = a.identity?.trim() || a.maskedIdentity?.email;
   if (email) return email;
-  const generic = new Set(['Claude', 'Codex', 'ChatGPT', 'Antigravity', 'Agy']);
+  const brand = brandTitle(a.service, a);
+  const generic = new Set(['Claude', 'Codex', 'ChatGPT', 'Antigravity', 'Agy', brand]);
   const name = a.name.trim();
   if (!name || generic.has(name)) return '';
-  for (const prefix of ['Claude · ', 'Codex · ', 'ChatGPT · ', 'Antigravity · ', 'Agy · ']) {
+  for (const prefix of ['Claude · ', 'Codex · ', 'ChatGPT · ', 'Antigravity · ', 'Agy · ', `${brand} · `]) {
     if (name.startsWith(prefix)) return name.slice(prefix.length).trim();
   }
   return name;

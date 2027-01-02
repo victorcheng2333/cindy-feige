@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body {
+    margin: 0;
+    padding: 16px;
+    font: 13px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text-primary, #1a1a1a);
+    background: transparent;
+  }
+  [hidden] { display: none !important; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .title { font-size: 14px; font-weight: 600; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; flex: none;
+    height: 22px; padding: 0 10px; border-radius: 999px;
+    font-size: 12px; font-weight: 500;
+    background: var(--surface-chip, rgba(128,128,128,0.14));
+    color: var(--text-secondary, #5c5c58);
+  }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .badge[data-tone="success"] { color: var(--status-success, #2f7d4f); }
+  .badge[data-tone="error"] { color: var(--error-fg, #b42318); }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 14px 0 0; align-items: center; }
+  .facts dt { color: var(--text-secondary, #5c5c58); }
+  .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-default, rgba(128,128,128,0.2)); }
+  .note { margin: 10px 0 0; color: var(--text-secondary, #5c5c58); font-size: 12px; }
+  .note[data-tone="error"] { color: var(--error-fg, #b42318); }
+  input[type="text"] {
+    flex: 1 1 240px; min-width: 0; height: 32px; padding: 0 10px;
+    border-radius: 8px; border: 1px solid var(--border-default, rgba(128,128,128,0.3));
+    background: transparent; color: inherit; font: inherit;
+  }
+  button {
+    height: 32px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid var(--border-default, rgba(128,128,128,0.3));
+    background: transparent; color: inherit; font: inherit; font-weight: 500; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--surface-chip, rgba(128,128,128,0.14)); }
+  button:disabled { opacity: 0.5; cursor: default; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="title">Grok</div>
+    <span id="status-badge" class="badge">检测中</span>
+  </div>
+
+  <dl class="facts">
+    <dt>CLI 版本</dt>
+    <dd id="cli-version" class="mono">—</dd>
+    <dt>CLI 路径</dt>
+    <dd id="cli-path" class="mono">—</dd>
+    <dt>默认账号</dt>
+    <dd id="account-info">—</dd>
+    <dt>已发现模型</dt>
+    <dd id="models-count">—</dd>
+  </dl>
+
+  <div class="section row">
+    <button id="btn-open-providers" type="button" hidden>前往模型供应商管理账号</button>
+    <button id="btn-install" type="button" hidden>安装 2.x CLI</button>
+    <button id="btn-check" type="button">检查更新</button>
+    <button id="btn-refresh" type="button">重新检测</button>
+  </div>
+  <p id="providers-hint" class="note">在「设置 → 模型供应商 → Grok」中登录账号、管理多账号与模型开关。</p>
+  <p id="cli-progress" class="note" hidden></p>
+  <p id="error-note" class="note" data-tone="error" hidden></p>
+
+  <div class="section">
+    <div class="row">
+      <input id="custom-path" type="text" placeholder="可选：手动指定 Grok Build 2.x 可执行文件绝对路径">
+      <button id="btn-save-path" type="button">保存路径</button>
+      <button id="btn-clear-path" type="button">恢复自动</button>
+    </div>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

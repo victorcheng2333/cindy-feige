@@ -117,8 +117,10 @@
     if(input.route!==undefined) {
       const r=input.route;
       if(!((out.op==='conversation'&&out.scenario==='webpage-chat')||out.op==='translation-model')||!r||typeof r!=='object'||Array.isArray(r)||r.agentDeviceId!==undefined||
-        !['cc','codex','pi','antigravity'].includes(r.agentKind)||![true,false,'ultrafast'].includes(r.fastMode)||(r.agentKind==='antigravity'&&r.fastMode!==false)||(r.effort!==''&&!efforts.has(r.effort)))throw Error('INVALID_INPUT');
-      out.route={agentKind:r.agentKind,providerId:string(r.providerId,200,true),model:string(r.model,200,true),effort:r.effort,fastMode:r.fastMode};
+        !['cc','codex','pi','antigravity','acp'].includes(r.agentKind)||![true,false,'ultrafast'].includes(r.fastMode)||((r.agentKind==='antigravity'||r.agentKind==='acp')&&r.fastMode!==false)||(r.effort!==''&&!efforts.has(r.effort)))throw Error('INVALID_INPUT');
+      const pid=string(r.providerId,200,true);
+      if(r.agentKind==='acp'&&!(pid.startsWith('acp-plugin:')||/^remote~[A-Za-z0-9_.:-]{1,128}~acp-plugin:/.test(pid)))throw Error('INVALID_INPUT');
+      out.route={agentKind:r.agentKind,providerId:pid,model:string(r.model,200,true),effort:r.effort,fastMode:r.fastMode};
     }
     // A screenshot of the visible page the user chose to send with a side panel question: a JPEG,
     // PNG or WebP picture of at most imageMaxChars characters of base64.

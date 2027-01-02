@@ -4,8 +4,9 @@
   const PANEL_HEIGHT=408;
   const EFFORT_ORDER=['none','minimal','low','medium','high','xhigh','max','ultra','persistent'];
   const TIER={none:'#a3a3a3',minimal:'#2AAE5B',low:'#2AAE5B',medium:'#14B8A6',high:'#3B82F6',xhigh:'#4F46E5',max:'#8B5CF6',ultra:'#8B5CF6',persistent:'#8B5CF6'};
-  const ENGINE={cc:{label:'Claude',title:'Claude Code',color:'#d97757'},codex:{label:'Codex',title:'Codex',color:'#7a9dff'},pi:{label:'Pi',title:'Pi',color:'#607f71'},antigravity:{label:'Agy',title:'Agy',color:'#4f8df5'}};
-  const HIDDEN_ENGINES=new Set(['acp']);
+  const ENGINE={cc:{label:'Claude',title:'Claude Code',color:'#d97757'},codex:{label:'Codex',title:'Codex',color:'#7a9dff'},pi:{label:'Pi',title:'Pi',color:'#607f71'},antigravity:{label:'Agy',title:'Agy',color:'#4f8df5'},acp:{label:'Plugin',title:'Plugin Engine',color:'#111111'}};
+  const HIDDEN_ENGINES=new Set();
+  const GROK_CUBE_PATH='M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z';
   const COPY={
     en:{effort:'Reasoning effort',engine:'Engine',noEngineModels:'No models for this engine yet.',back:'Back',recent:'Recent',favorites:'Favorites',all:'All',list:'Model list',noFavorites:'No favorites yet — hover a model and hit ☆ to pin it here',noRecent:'No recent models yet — pick a model and it will show up here',loading:'Loading models…',failed:'Could not load models.',retry:'Retry',configure:'Configure models',save:'Save to favorites',unsave:'Remove from favorites',customize:'Customize',context:'context',faster:'Faster',smarter:'Smarter',recommended:'Recommended',fast:'Fast · priority speed · uses more quota',recommendedSetup:'Recommended setup',customized:'Customized',reset:'Reset to recommended',savedSetup:'Saved setup',prefsDenied:'Allow Cindy Chrome to read your model favorites in Cindy to see favorites and recent models here.',prefsUnsupported:'Update Cindy to see your favorites and recent models here.',prefsUnavailable:'Open Cindy to load your favorites and recent models.',updateCindy:'Update Cindy to choose models here.',favoriteFailed:'Could not update favorites.',
       efforts:{none:'Off',minimal:'Minimal',low:'Low',medium:'Medium',high:'High',xhigh:'Extra High',max:'Maximum',ultra:'Ultra',persistent:'Persistent'},compact:{xhigh:'Extra',max:'Max'}},
@@ -32,14 +33,26 @@
   }
   function modelMark(model,size=13){
     const icon=(model.icon||'').toLowerCase();
-    if(/claude|anthropic/.test(icon))return single(MARKS().anthropic,size);
-    if(/codex|openai|gpt/.test(icon))return single(MARKS().openai,size);
+    const id=String(model.modelId||model.route?.model||'').toLowerCase();
+    const grp=String(model.group||'').toLowerCase();
+    if(/claude|anthropic/.test(icon)||id.startsWith('claude-')||grp==='claude')return single(MARKS().anthropic,size);
+    if(/codex|openai|gpt/.test(icon)||id.startsWith('gpt-')||grp==='openai')return single(MARKS().openai,size);
     if(/cindy|xd/.test(icon))return cindyMark(size);
+    if(/gemini/.test(icon)||id.startsWith('gemini-')||grp==='gemini')return engineMark('antigravity',size);
+    if(/grok|composer/.test(icon)||id.startsWith('grok')||id.startsWith('composer')||grp==='grok'||grp==='composer'||String(model.providerId||'').toLowerCase().includes('grok'))return grokMark(size);
     return providerMark(model,size);
   }
   function single(d,size){const s=svg(size);if(d)path(s,d);return s;}
+  function grokMark(size){const s=single(GROK_CUBE_PATH,size);s.setAttribute('viewBox','0 0 466.73 532.09');return s;}
   function cindyMark(size){const m=MARKS().cindy||{},s=svg(size),g=document.createElementNS(NS,'g');g.setAttribute('transform',m.transform||'');path(g,m.path||'');path(g,m.earring||'',{fill:m.earringColor||'#F70121'});s.append(g);return s;}
-  function engineMark(agent,size=12){
+  function acpEngineMeta(list){
+    const acpRows=(list||[]).filter(r=>r.visible&&r.engines.some(e=>e.agent==='acp'));
+    const names=[...new Set(acpRows.map(r=>(r.harnessName||r.remote?.provider||r.provider||'').trim()).filter(Boolean))];
+    const label=names.length===1?names[0]:'Plugin';
+    const isGrok=label.toLowerCase().includes('grok')||acpRows.some(r=>String(r.providerId||'').toLowerCase().includes('grok'));
+    return {label,title:label,isGrok};
+  }
+  function engineMark(agent,size=12,meta=null){
     const m=MARKS(),s=svg(size);
     if(agent==='cc')path(s,m.claudeCode||'',{'fill-rule':'evenodd'});
     else if(agent==='codex'){const g=document.createElementNS(NS,'g');g.setAttribute('transform','translate(12 12) scale(1.1) translate(-12 -12)');path(g,(m.codexOutline||'')+'z',{fill:'none',stroke:'currentColor','stroke-width':2,'stroke-linejoin':'round'});path(g,m.codexGlyphs||'',{stroke:'currentColor','stroke-width':.5,'stroke-linejoin':'round'});s.append(g);}
@@ -47,6 +60,10 @@
     else if(agent==='antigravity'){
       s.setAttribute('viewBox','14 14 152 152');
       path(s,'M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z');
+    }
+    else if(agent==='acp'){
+      if(meta?.isGrok)return grokMark(size);
+      else path(s,'M12 3 4 7.5v9L12 21l8-4.5v-9L12 3ZM12 12 20 7.5M12 12v9M12 12 4 7.5',{fill:'none',stroke:'currentColor','stroke-width':1.9,'stroke-linecap':'round','stroke-linejoin':'round'});
     }
     else{const c=document.createElementNS(NS,'circle');c.setAttribute('cx','12');c.setAttribute('cy','12');c.setAttribute('r','4');c.setAttribute('fill','currentColor');s.append(c);}
     return s;
@@ -76,7 +93,7 @@
     for(const m of list||[]){
       const key=m.route.providerId+'\n'+m.route.model;
       let row=rows.get(key);
-      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:displayName(m),provider:m.provider,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
+      if(!row){row={key,providerId:m.route.providerId,modelId:m.route.model,name:displayName(m),provider:m.provider,harnessName:m.harnessName,group:m.group,remote:placeOf(m.route.providerId,m.provider),description:m.description,icon:m.icon,logoKind:m.logoKind,contextWindow:m.contextWindow,visible:m.visible!==false,engines:[]};rows.set(key,row);}
       row.visible||=m.visible!==false;
       if(HIDDEN_ENGINES.has(m.route.agentKind))continue;
       row.engines.push({agent:m.route.agentKind,efforts:(m.efforts||[]).filter(e=>EFFORT_ORDER.includes(e)).sort((a,b)=>EFFORT_ORDER.indexOf(a)-EFFORT_ORDER.indexOf(b)),defaultEffort:m.defaultEffort||m.route.effort||'',supportsFastMode:m.supportsFastMode===true,route:m.route});
@@ -87,7 +104,7 @@
   const configOf=c=>({providerId:c.providerId,modelId:c.modelId,agent:c.agent,...(c.effort?{effort:c.effort}:{}),...(c.fast?{fast:c.fast}:{})});
 
   // Engines in the order the app's engine bar shows them.
-  const ENGINE_ORDER=['cc','codex','pi','antigravity'];
+  const ENGINE_ORDER=['cc','codex','pi','antigravity','acp'];
   function create({trigger,locale:getLocale,data,selected,select,favorite,memory,configure,status,subscriptions}){
     let copy=COPY.en,host=null,panel=null,inner=null,list=null,bar=null,footer=null,flyout=null,engine='cc',rows=[];
     const access=new Map();
@@ -139,10 +156,11 @@
       const box=trigger;box.replaceChildren();
       if(sel&&row){
         const {engine:e,effort}=label(sel,row);
-        const em=el('span','trigger-engine');em.style.color=ENGINE[e.agent]?.color||'';em.append(engineMark(e.agent,12));box.append(em,el('span','trigger-name',row.name));
+        const acpMeta=e.agent==='acp'?{label:row.harnessName||row.remote?.provider||row.provider||'Plugin',title:row.harnessName||row.remote?.provider||row.provider||'Plugin',isGrok:String(row.providerId||'').toLowerCase().includes('grok')||String(row.provider||'').toLowerCase().includes('grok')}:null;
+        const em=el('span','trigger-engine');em.style.color=e.agent==='acp'?'':(ENGINE[e.agent]?.color||'');em.append(engineMark(e.agent,12,acpMeta));box.append(em,el('span','trigger-name',row.name));
         if(effort)box.append(el('span','trigger-effort',effortText(effort)));
         if(sel.fast){const z=el('span','trigger-bolt');z.append(lucide('zap',13,{fill:true,stroke:1.5}));box.append(z);}
-        box.title=[ENGINE[e.agent]?.title,row.name,row.remote?.device,effort&&effortText(effort),sel.fast&&copy.fast].filter(Boolean).join(' · ');
+        box.title=[acpMeta?.title||ENGINE[e.agent]?.title,row.name,row.remote?.device,effort&&effortText(effort),sel.fast&&copy.fast].filter(Boolean).join(' · ');
       }else{
         box.title=sel?.label||status.defaultLabel();
         box.append(el('span','trigger-name',box.title));
@@ -233,9 +251,12 @@
     // ---- Engine bar (the app's VendorSegmentedSwitcher) ----
     function drawBar(){
       bar.replaceChildren();
+      const acpMeta=acpEngineMeta(rows);
       for(const a of engines()){
-        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.tabIndex=on?0:-1;b.setAttribute('aria-selected',String(on));b.title=ENGINE[a]?.title||a;
-        const m=el('span','mp-engine-mark');m.append(engineMark(a,13));b.append(m,el('span','mp-engine-label',ENGINE[a]?.label||a));
+        const on=a===engine,b=el('button','mp-engine-tab'+(on?' active':''));b.type='button';b.setAttribute('role','tab');b.tabIndex=on?0:-1;b.setAttribute('aria-selected',String(on));
+        const info=a==='acp'?acpMeta:ENGINE[a];
+        b.title=info?.title||a;
+        const m=el('span','mp-engine-mark');m.append(engineMark(a,13,a==='acp'?acpMeta:null));b.append(m,el('span','mp-engine-label',info?.label||a));
         b.onclick=()=>{if(engine===a)return;engine=a;closeFlyout();draw();panel.style.height=fit()+'px';list.scrollTop=0;scrollToSelected();bar.querySelector('.active')?.focus({preventScroll:true});};bar.append(b);
       }
     }
@@ -299,7 +320,16 @@
         group(current,title(current),sources.length>1);
         if(expandedSources)for(const items of sources)if(items!==current)group(items,title(items));
       }
-      byProvider(local.filter(r=>!builtin.includes(r))).forEach(items=>group(items));
+      const nonBuiltinLocal=byProvider(local.filter(r=>!builtin.includes(r)));
+      if(engine==='acp'&&nonBuiltinLocal.length===1&&nonBuiltinLocal[0].some(r=>r.group)){
+        const byGroup=new Map();
+        for(const r of nonBuiltinLocal[0]){
+          const g=r.group||(r.provider||r.providerId);
+          if(!byGroup.has(g))byGroup.set(g,[]);
+          byGroup.get(g).push(r);
+        }
+        for(const [g,items] of byGroup)group(items,g);
+      }else nonBuiltinLocal.forEach(items=>group(items));
       byProvider(shown.filter(r=>r.remote)).forEach(items=>group(items));
       if(d.partial||d.moreUnavailable){
         const zh=getLocale()==='zh-CN';
