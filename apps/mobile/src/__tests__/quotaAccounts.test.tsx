@@ -24,6 +24,7 @@ vi.mock('@/widgets/usageWidgetSync', () => ({
 vi.mock('@/components/MobilePrimitives', () => ({
   MainWindowEmptyState: ({ title, testID }: { title: string; testID?: string }) => <div data-testid={testID}>{title}</div>,
 }));
+vi.mock('@/session/GrokMark', () => ({ GrokMark: () => <i data-logo="grok" /> }));
 vi.mock('@/session/MobileProviderMark', () => ({
   MobileProviderMark: ({ logoKind }: { logoKind?: string }) => <u data-logo-kind={logoKind} />,
 }));

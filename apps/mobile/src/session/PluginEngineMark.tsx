@@ -10,9 +10,11 @@ import { Puzzle } from 'lucide-react-native';
 import { Image, View } from 'react-native';
 
 import { iconSize, iconStroke, radius, useTheme } from '@/theme';
+import { GrokMark } from './GrokMark';
 import { RemoteSourceMark, RoutedCornerMark } from './RemoteSourceMark';
 
 export interface PluginEngineMarkProps {
+  brand?: 'grok' | 'gemini';
   iconDataUrl?: string | null;
   size?: number;
   tint?: string;
@@ -22,10 +24,12 @@ export interface PluginEngineMarkProps {
   testID?: string;
 }
 
-export const PluginEngineMark = memo(function PluginEngineMark({ iconDataUrl, size = iconSize.sm, tint, glyphColor, routed, remote, testID }: PluginEngineMarkProps) {
+export const PluginEngineMark = memo(function PluginEngineMark({ brand, iconDataUrl, size = iconSize.sm, tint, glyphColor, routed, remote, testID }: PluginEngineMarkProps) {
   const { colors } = useTheme();
   const ink = tint ?? glyphColor ?? colors.textSecondary;
-  const glyph = iconDataUrl === GOOGLE_GEMINI_MARK_DATA_URL ? (
+  const glyph = brand === 'grok' ? (
+    <GrokMark color={ink} size={size} testID={testID} />
+  ) : brand === 'gemini' || iconDataUrl === GOOGLE_GEMINI_MARK_DATA_URL ? (
     <Svg width={size} height={size} viewBox="0 0 24 24" testID={testID}>
       <Path d={GOOGLE_GEMINI_MARK_PATH} fill={ink} />
     </Svg>

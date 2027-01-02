@@ -168,6 +168,7 @@ export function restoreNewSessionDraft(
             ...(isPluginEngineEffort(pluginEngine.effort)
               ? { effort: pluginEngine.effort }
               : {}),
+            ...(pluginEngine.fastMode ? { fastMode: pluginEngine.fastMode } : {}),
             ...(pluginDeviceId ? { deviceId: pluginDeviceId } : {}),
           },
           permissionMode: pluginPermissionMode,

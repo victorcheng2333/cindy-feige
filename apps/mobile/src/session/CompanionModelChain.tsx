@@ -211,9 +211,10 @@ export function CompanionModelPicker({
           ...(route.agentDeviceId ? { deviceId: route.agentDeviceId } : {}),
           modelId: route.model || PLUGIN_ENGINE_DEFAULT_MODEL,
           ...(isPluginEngineEffort(route.effort) ? { effort: route.effort } : {}),
+          fastMode: route.fastMode,
         }
       : null),
-    [route?.harness, route?.providerId, route?.agentDeviceId, route?.model, route?.effort],
+    [route?.harness, route?.providerId, route?.agentDeviceId, route?.model, route?.effort, route?.fastMode],
   );
   const selectPluginEngine = useCallback((selection: MobilePluginEngineSelection) => {
     const sameModel = route?.harness === 'acp' && route.providerId === selection.providerId
@@ -225,7 +226,7 @@ export function CompanionModelPicker({
       model: selection.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
       providerId: selection.providerId,
       effort: selection.effort ?? '',
-      fastMode: sameModel ? route.fastMode : false,
+      fastMode: selection.fastMode ?? (sameModel ? route.fastMode : false),
     };
     lastSelectedRouteRef.current = next;
     return onSelect(next);
@@ -313,6 +314,7 @@ export function CompanionModelPicker({
           pluginEngines: {
             engines: allPluginEngines,
             active: activePluginEngine,
+            speedConfigurable: true as const,
             onSelect: selectPluginEngine,
             onOpen: onPluginEnginesOpen,
           },

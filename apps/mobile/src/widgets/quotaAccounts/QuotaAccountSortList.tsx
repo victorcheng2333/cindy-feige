@@ -19,6 +19,8 @@ import { playHaptic } from '@/platform/haptics';
 import { MobileProviderMark } from '@/session/MobileProviderMark';
 import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
 import { fontWeight, iconSize, motionDuration, motionEasing, radius, spacing, textStyles } from '@/theme/tokens';
+import { GrokMark } from '@/session/GrokMark';
+import { isGrokEngine } from '@/session/pluginEngineBrand';
 import { QUOTA_ACCOUNT_LOGO } from './accountLogo';
 
 const ROW_GAP = spacing.sm;
@@ -38,7 +40,7 @@ function SortRow({ account, index, count, rowHeight, dragFrom, dragY, onLift, on
   const { colors } = useTheme();
   const s = useThemedStyles(styles);
   const step = rowHeight + ROW_GAP;
-  const title = brandTitle(account.service);
+  const title = brandTitle(account.service, account);
   const identity = subtitleOf(account);
   const gesture = useMemo(() => Gesture.Pan()
     .minDistance(1)
@@ -76,7 +78,11 @@ function SortRow({ account, index, count, rowHeight, dragFrom, dragY, onLift, on
   });
   return (
     <Animated.View style={[s.row, { height: rowHeight }, animated]} testID={`usage.account.sort.${account.id}`}>
-      <MobileProviderMark name={title} color={colors.textPrimary} logoKind={QUOTA_ACCOUNT_LOGO[account.service]} />
+      {isGrokEngine(account) ? (
+        <GrokMark color={colors.textPrimary} size={iconSize.md} />
+      ) : (
+        <MobileProviderMark name={title} color={colors.textPrimary} logoKind={QUOTA_ACCOUNT_LOGO[account.service]} />
+      )}
       <View style={s.copy}>
         <View style={s.titleRow}>
           <Text style={s.title} numberOfLines={1}>{title}</Text>

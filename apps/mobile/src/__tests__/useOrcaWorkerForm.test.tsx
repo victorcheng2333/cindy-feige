@@ -1402,6 +1402,17 @@ it('switches back to a built-in agent and clears the plugin model when choosing 
     expect(latest!.form.agent).toBe('acp');
     expect(latest!.form.model).toMatchObject({ id: 'deepseek-v4', providerId: 'acp-plugin:dsh:dsh' });
     expect(latest!.valid).toBe(true);
+    expect(latest!.form.model?.fast).toBe(false);
+    expect(latest!.modelPicker.pluginEngines).toMatchObject({ speedConfigurable: true, active: { fastMode: false } });
+
+    await act(async () => {
+      latest!.modelPicker.pluginEngines!.onSelect({
+        providerId: 'acp-plugin:dsh:dsh', modelId: 'deepseek-v4', effort: 'high', fastMode: true,
+      });
+      await flush();
+    });
+    expect(latest!.form.model?.fast).toBe(true);
+    expect(latest!.modelPicker.pluginEngines!.active).toMatchObject({ modelId: 'deepseek-v4', fastMode: true });
 
     await act(async () => {
       latest!.modelPicker.modelGroups!.onSelect('smart');

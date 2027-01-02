@@ -557,6 +557,8 @@ import {
   findPluginEngine,
   pluginEngineModelName,
   resolveNewSessionPluginEngineSelection,
+  resolvePluginEngineFastMode,
+  pluginEngineSpeedChoices,
   resolvePluginEngineEffort,
   usePluginEngines,
   PLUGIN_ENGINE_DEFAULT_MODEL,
@@ -1059,6 +1061,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
         providerId: activePluginEngineRaw.providerId,
         model: activePluginEngineRaw.modelId,
         effort: activePluginEngineRaw.effort ?? '',
+        ...(activePluginEngineRaw.fastMode ? { fastMode: activePluginEngineRaw.fastMode } : {}),
         permissionMode: activePluginEngineRaw.permissionMode,
         ...(activePluginEngineRaw.engine.deviceId ? { agentDeviceId: activePluginEngineRaw.engine.deviceId } : {}),
       }
@@ -3296,11 +3299,13 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
                 providerId: activePluginEngine.providerId,
                 modelId: activePluginEngine.modelId,
                 ...(activePluginEngine.effort ? { effort: activePluginEngine.effort } : {}),
+                fastMode: activePluginEngine.fastMode,
                 ...(activePluginEngine.engine.deviceId ? { deviceId: activePluginEngine.engine.deviceId } : {}),
               }
             : null,
           onSelect: selectPluginEngineForDraft,
           onConfigure: configurePluginEngineForDraft,
+          speedConfigurable: true as const,
           onOpen: pluginEngines.refresh,
         }
       : undefined
@@ -3447,15 +3452,17 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     });
     requestHostChoiceWrite(false);
   }, [persistModelPreferences, rememberDraftChoice, remoteAgentPick, requestHostChoiceWrite, selectedDeviceId]);
-  const changePluginEngineDraftEffort = useCallback((nextEffort: string) => {
+  const changePluginEngineDraftConfig = useCallback((patch: { effort?: string; fastMode?: boolean | 'ultrafast' }) => {
     if (creating || !selectedDeviceId || !activePluginEngine) return;
-    const validEffort = resolvePluginEngineEffort(activePluginEngine.engine, activePluginEngine.modelId, nextEffort);
-    if (!validEffort) return;
+    const validEffort = resolvePluginEngineEffort(activePluginEngine.engine, activePluginEngine.modelId, patch.effort ?? activePluginEngine.effort);
+    if (patch.effort !== undefined && !validEffort) return;
+    const fastMode = resolvePluginEngineFastMode(activePluginEngine.engine, activePluginEngine.modelId, patch.fastMode ?? activePluginEngine.fastMode);
     userTouchedRuntimeRef.current = true;
     const selection: MobilePluginEngineSelection = {
       providerId: activePluginEngine.providerId,
       modelId: activePluginEngine.modelId,
-      effort: validEffort,
+      ...(validEffort ? { effort: validEffort } : {}),
+      ...(fastMode ? { fastMode } : {}),
       ...(activePluginEngine.engine.deviceId ? { deviceId: activePluginEngine.engine.deviceId } : {}),
     };
     setPluginEngineChoice((current) => (current ? { ...current, selection } : current));
@@ -3464,7 +3471,10 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
       providerId: activePluginEngine.providerId,
       modelId: activePluginEngine.modelId,
       agentDeviceId: activePluginEngine.engine.deviceId ?? null,
-    }, { effort: validEffort });
+    }, {
+      ...(patch.effort !== undefined && validEffort ? { effort: validEffort } : {}),
+      ...(patch.fastMode !== undefined ? { fast: fastMode } : {}),
+    });
     persistModelPreferences({
       pluginEngineForDevice: { deviceId: selectedDeviceId, selection },
     });
@@ -3495,17 +3505,25 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     if (activePluginEngine) {
       const pluginModel = activePluginEngine.engine.models.find((item) => item.id === activePluginEngine.modelId);
       const efforts = pluginModel?.efforts ?? [];
-      if (efforts.length < 2) return null;
+      const speeds = pluginEngineSpeedChoices(pluginModel);
+      if (efforts.length < 2 && !speeds.length) return null;
       const effort = resolvePluginEngineEffort(activePluginEngine.engine, activePluginEngine.modelId, activePluginEngine.effort)
         ?? efforts[0]
         ?? null;
       return {
         kind: 'engine',
-        label: effort ? labelOf(effort) : '',
+        label: effort ? labelOf(effort) : speedLabelOf(activePluginEngine.fastMode),
         efforts,
         effort,
         labelOf,
-        onEffortChange: changePluginEngineDraftEffort,
+        onEffortChange: (next) => changePluginEngineDraftConfig({ effort: next }),
+        speed: speeds.length
+          ? {
+              value: activePluginEngine.fastMode,
+              ultrafast: speeds.includes('ultrafast'),
+              onChange: (next) => changePluginEngineDraftConfig({ fastMode: next }),
+            }
+          : null,
       };
     }
     if (remoteAgentPick) {
@@ -3592,7 +3610,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
     catalogModel?.efforts,
     catalogModel?.supportsUltrafastMode,
     catalogModelName,
-    changePluginEngineDraftEffort,
+    changePluginEngineDraftConfig,
     changeSelectedEffort,
     changeSelectedFastMode,
     creationPending,
@@ -4833,9 +4851,9 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
           </RemoteSourceMark>
         ) : <MobileAgentMark agentKind={draft.agentKind} color={colors.textSecondary} size={iconSizeValue} />}
         <Text style={standalone ? styles.selectorText : styles.modelPillText} numberOfLines={1}>{pillSelectionSummary}</Text>
-        {!activePluginEngine && !activeHostModelGroup && (remoteAgentPick ? remoteAgentPick.fastMode : triggerFastOn)
+        {!activeHostModelGroup && (activePluginEngine ? activePluginEngine.fastMode : remoteAgentPick ? remoteAgentPick.fastMode : triggerFastOn)
           ? (
-          <ModelSpeedIcon mode={(remoteAgentPick ? remoteAgentPick.fastMode : draft.fastMode) ?? false} color={colors.textTertiary} size={iconSizeValue} />
+          <ModelSpeedIcon mode={(activePluginEngine ? activePluginEngine.fastMode : remoteAgentPick ? remoteAgentPick.fastMode : draft.fastMode) ?? false} color={colors.textTertiary} size={iconSizeValue} />
         ) : null}
         <ChevronDown color={colors.textTertiary} size={iconSizeValue} strokeWidth={iconStroke.regular} />
       </Pressable>
@@ -4922,8 +4940,8 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
             disabled={creating}
             effortTestID="newSession.effortIndicator"
             errorTone={Boolean(draftModelWarning)}
-            fallbackFastOn={!activePluginEngine && !effectiveModelGroupId
-              ? (remoteAgentPick ? remoteAgentPick.fastMode : hasResolvedDraftModel && triggerFastOn)
+            fallbackFastOn={!effectiveModelGroupId
+              ? (activePluginEngine ? activePluginEngine.fastMode : remoteAgentPick ? remoteAgentPick.fastMode : hasResolvedDraftModel && triggerFastOn)
               : false}
             label={composerEffortShortcut ? splitBaseLabel : pillModelSummary}
             leading={pillLeading}
@@ -6406,7 +6424,7 @@ function NewRemoteSessionContent({ creatingRef }: { creatingRef: { current: bool
       const goalIsSourceRoute = !effectiveModelGroupId && Boolean(goalRouteId);
       const goalCustomRouteTaskEffort = effectiveModelGroupId && modelGroupDraftEffort ? modelGroupDraftEffort : undefined;
       const goalSourceEffort = pluginEnginePick?.effort || remoteAgentPick?.effort || draft.effort;
-      const goalSourceFastMode = pluginEnginePick ? false : (remoteAgentPick?.fastMode ?? draft.fastMode);
+      const goalSourceFastMode = pluginEnginePick ? (pluginEnginePick.fastMode ?? false) : (remoteAgentPick?.fastMode ?? draft.fastMode);
       const goalKeptModelName = basePillModelSummary;
       const resolveGoalModelGroup = (routeId: string) => resolveHostModelGroup(maker, routeId, {
             hasImages: false,

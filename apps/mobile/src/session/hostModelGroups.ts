@@ -777,6 +777,7 @@ export function applyHostModelGroupRoute(draft: NewSessionDraft, result: HostMod
         providerId: route.providerId,
         model: route.model,
         effort: route.effort ?? '',
+        ...(route.fastMode ? { fastMode: route.fastMode } : {}),
         permissionMode: draft.permissionMode,
         ...(route.agentDeviceId ? { agentDeviceId: route.agentDeviceId } : {}),
       },

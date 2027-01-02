@@ -1,6 +1,7 @@
 import { useMoneyDisplayPreferences } from '@/settings/moneyDisplayPreferences';
 import { Platform } from 'react-native';
 import { ModelSwitchFailure } from "./ModelSwitchFailure";
+import { convergeFastMode, modelSpeedOf, offersFastMode, type FastMode } from '@cindy/maker-shared/agent-capabilities';
 import { isAntigravityEngine } from '@cindy/maker-shared/branding';
 import { subscriptionQuotaOverview } from '@cindy/maker-shared/subscription-selection';
 import { deviceDisplayName, knownMobileDeviceName } from "@/device-link/deviceName";
@@ -74,6 +75,8 @@ import {
   resolveHostRoutedPluginHarnessModelId,
   resolveMobilePluginEngineFavorite,
   resolvePluginEngineEffort,
+  resolvePluginEngineFastMode,
+  withoutPluginEngineSpeeds,
   type MobilePluginEngine,
   type MobilePluginEngineSelection,
   type PluginEngineEffort,
@@ -103,7 +106,7 @@ import {
   remoteAgentModelMemoryFor,
   useRemoteAgentModelMemoryVersion,
 } from "./remoteAgentModelMemory";
-import { UnifiedModelPickerView } from "./UnifiedModelPickerView";
+import { UnifiedModelPickerTabs } from "./UnifiedModelPickerTabs";
 import { budgetRowDisabled, presentPickerPrice } from "./modelPickerRows";
 import { mobileCycleQuota, mobileWeeklyQuota } from "./mobileModelRowPresentation";
 import { useMobileMixedBalances } from "./useMobileMixedBalances";
@@ -130,6 +133,11 @@ import {
 import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 
 type PluginEngineModelChoice = Pick<UnifiedMobilePluginEngineRow, "providerId" | "deviceId" | "modelId">;
+
+interface PluginEngineConfigPatch {
+  effort?: PluginEngineEffort;
+  fastMode?: FastMode;
+}
 
 interface FavoriteTarget {
   source: string | null;
@@ -345,6 +353,7 @@ export interface UnifiedMobilePluginEngineOptions {
   active: MobilePluginEngineSelection | null;
   onSelect(selection: MobilePluginEngineSelection): Promise<boolean> | boolean;
   onConfigure?(selection: MobilePluginEngineSelection): Promise<boolean> | boolean;
+  speedConfigurable?: true;
   onOpen?(): void;
 }
 
@@ -468,7 +477,13 @@ export interface UnifiedMobilePickerViewProps {
     onSelect(row: UnifiedMobilePluginEngineRow, effort?: PluginEngineEffort): void;
     onOptions?(row: UnifiedMobilePluginEngineRow): void;
     onQuickEffort?(row: UnifiedMobilePluginEngineRow, effort: PluginEngineEffort): void;
+    onQuickSpeed?(row: UnifiedMobilePluginEngineRow, fastMode: FastMode): void;
     favorite?: UnifiedMobileRowFavorite<UnifiedMobilePluginEngineRow>;
+  };
+  pluginTabs?: {
+    tabs: readonly { key: string; label: string }[];
+    active: string | null;
+    onSelect(key: string): void;
   };
   subTabs?: {
     label: string;
@@ -522,6 +537,7 @@ export interface UnifiedMobilePickerViewProps {
     effort: PluginEngineEffort | null;
     efforts: PluginEngineEffort[];
     onChangeEffort(effort: PluginEngineEffort): void;
+    onChangeSpeed?(fastMode: FastMode): void;
     favoritesDisabled: boolean;
     isFavorite: boolean;
     configurationSummary: string;
@@ -649,13 +665,15 @@ function UnifiedModelPickerSheetBody(
     modelId: string;
     uid?: string;
     effort?: PluginEngineEffort | null;
+    fastMode?: FastMode;
   } | null>(null);
   const [pluginEfforts, setPluginEfforts] = useState<
-    ReadonlyMap<string, PluginEngineEffort>
+    ReadonlyMap<string, { effort?: PluginEngineEffort; fastMode?: FastMode }>
   >(new Map());
   const [pluginFavoriteEdit, setPluginFavoriteEdit] = useState<{
     original: MobileModelFavorite;
     effort: PluginEngineEffort | null;
+    fastMode: FastMode;
   } | null>(null);
   const capabilityDeviceId = p.unified.capabilitiesDeviceId ?? (p.unified.remote?.hostDeviceId || scopeDeviceId(p.unified.scope));
   const [notice, setNotice] = useState<string | null>(null);
@@ -676,11 +694,19 @@ function UnifiedModelPickerSheetBody(
   const rawPluginEnginesRef = useRef(rawPluginEngines);
   rawPluginEnginesRef.current = rawPluginEngines;
   const hasPluginEngines = !!rawPluginEngines;
-  const rawPluginEngineList = rawPluginEngines?.engines;
+  const pluginSpeedConfigurable = rawPluginEngines?.speedConfigurable === true;
+  const suppliedPluginEngineList = rawPluginEngines?.engines;
+  const rawPluginEngineList = useMemo(
+    () => (!suppliedPluginEngineList || pluginSpeedConfigurable
+      ? suppliedPluginEngineList
+      : withoutPluginEngineSpeeds(suppliedPluginEngineList)),
+    [suppliedPluginEngineList, pluginSpeedConfigurable],
+  );
   const rawPluginActive = rawPluginEngines?.active ?? null;
   const rawPluginActiveProviderId = rawPluginActive?.providerId ?? null;
   const rawPluginActiveModelId = rawPluginActive?.modelId ?? null;
   const rawPluginActiveEffort = rawPluginActive?.effort;
+  const rawPluginActiveFastMode = rawPluginActive?.fastMode;
   const rawPluginActiveDeviceId = rawPluginActive?.deviceId;
   const stablePluginEngineSelect = useCallback(
     (selection: MobilePluginEngineSelection) =>
@@ -699,10 +725,11 @@ function UnifiedModelPickerSheetBody(
           providerId: rawPluginActiveProviderId,
           modelId: rawPluginActiveModelId,
           ...(rawPluginActiveEffort !== undefined ? { effort: rawPluginActiveEffort } : {}),
+          ...(rawPluginActiveFastMode !== undefined ? { fastMode: rawPluginActiveFastMode } : {}),
           ...(rawPluginActiveDeviceId !== undefined ? { deviceId: rawPluginActiveDeviceId } : {}),
         }
       : null),
-    [modelGroupActive, rawPluginActiveProviderId, rawPluginActiveModelId, rawPluginActiveEffort, rawPluginActiveDeviceId],
+    [modelGroupActive, rawPluginActiveProviderId, rawPluginActiveModelId, rawPluginActiveEffort, rawPluginActiveFastMode, rawPluginActiveDeviceId],
   );
   const pluginEngineOptions = useMemo<UnifiedMobilePluginEngineOptions | undefined>(
     () => (hasPluginEngines && rawPluginEngineList
@@ -919,6 +946,9 @@ function UnifiedModelPickerSheetBody(
           modelId: pendingMergedVirtualModelId,
           ...(isPluginEngineEffort(pendingSourceDeferredEffort)
             ? { effort: pendingSourceDeferredEffort }
+            : {}),
+          ...(modelGroupOptions?.pendingSourceRoute?.deferredFastMode
+            ? { fastMode: modelGroupOptions.pendingSourceRoute.deferredFastMode }
             : {}),
         }
       : null),
@@ -2069,8 +2099,11 @@ function UnifiedModelPickerSheetBody(
   const pluginEffortKey = (choice: PluginEngineModelChoice) =>
     `${pluginEngineChoiceKey(choice)}#${choice.modelId}`;
   const rememberedPluginEffort = (choice: PluginEngineModelChoice) =>
-    pluginEfforts.get(pluginEffortKey(choice))
+    pluginEfforts.get(pluginEffortKey(choice))?.effort
       ?? pluginMemoryOf(choice)?.getEffort("acp", choice.providerId, choice.modelId);
+  const rememberedPluginFastMode = (choice: PluginEngineModelChoice) =>
+    pluginEfforts.get(pluginEffortKey(choice))?.fastMode
+      ?? pluginMemoryOf(choice)?.getFast("acp", choice.providerId, choice.modelId);
   const pluginEngineQuotaOf = (choiceKey: string, focus?: Parameters<typeof formatPluginEnginePickerQuota>[5]) =>
     formatPluginEnginePickerQuota(
       pluginEngineQuotas?.[choiceKey],
@@ -2142,7 +2175,11 @@ function UnifiedModelPickerSheetBody(
           if (pluginRow.selected) return pluginRow;
           const remembered = rememberedPluginEffort(pluginRow);
           const effort = pluginRow.efforts.find((offered) => offered === remembered);
-          return effort ? { ...pluginRow, effort, effortLabel: pluginEngineLabels.effort(effort) } : pluginRow;
+          return {
+            ...pluginRow,
+            ...(effort ? { effort, effortLabel: pluginEngineLabels.effort(effort) } : {}),
+            ...(pluginRow.speeds ? { fastMode: convergeFastMode(pluginRow.speeds, rememberedPluginFastMode(pluginRow)) } : {}),
+          };
         });
         const mixedPlugin = !group.deviceId ? mixedQuota(group.providerId) : undefined;
         const quota = mixedPlugin
@@ -2345,6 +2382,15 @@ function UnifiedModelPickerSheetBody(
               pluginTarget.modelId,
               selected ? effectivePluginEngineOptions?.active?.effort : rememberedPluginEffort(pluginTarget),
             );
+    const fastMode = resolvePluginEngineFastMode(
+      activePluginEngine,
+      pluginTarget.modelId,
+      pluginFavoriteEdit?.fastMode
+        ?? pluginTarget.fastMode
+        ?? (originPluginFavorite
+          ? originPluginFavorite.fast
+          : selected ? effectivePluginEngineOptions?.active?.fastMode : rememberedPluginFastMode(pluginTarget)),
+    );
     const choiceKey = pluginEngineChoiceKey(activePluginEngine);
     const deviceLabel = activePluginEngine.deviceId
       ? (activePluginEngine.deviceName ?? activePluginEngine.deviceId)
@@ -2364,6 +2410,7 @@ function UnifiedModelPickerSheetBody(
       effort,
       efforts: model ? [...model.efforts] : [],
       ...(model?.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+      ...(model?.speeds ? { speeds: [...model.speeds], fastMode } : {}),
       effortLabel: effort ? pluginEngineLabels.effort(effort) : "",
       selected: !originPluginFavorite && selected,
       disabled: false,
@@ -2389,10 +2436,12 @@ function UnifiedModelPickerSheetBody(
           && shown.row.favorite?.uid === item.uid
           && isSamePluginEngineChoice(shown.row, value)
           && shown.row.modelId === value.modelId
-          && shown.row.effort === value.effort))
+          && shown.row.effort === value.effort
+          && (shown.row.fastMode ?? false) === (value.fastMode ?? false)))
         || (item.providerId === source
           && item.modelId === modelId
-          && resolvePluginEngineEffort(engine, value.modelId, item.effort) === value.effort),
+          && resolvePluginEngineEffort(engine, value.modelId, item.effort) === value.effort
+          && resolvePluginEngineFastMode(engine, value.modelId, item.fast) === (value.fastMode ?? false)),
     };
   };
   const pluginFavoriteTarget = activePluginRow && pluginFavoriteTargetOf(activePluginRow);
@@ -2401,7 +2450,9 @@ function UnifiedModelPickerSheetBody(
     activePluginEngine &&
     originPluginFavorite &&
     resolvePluginEngineEffort(activePluginEngine, activePluginRow.modelId, originPluginFavorite.effort) ===
-      activePluginRow.effort
+      activePluginRow.effort &&
+    resolvePluginEngineFastMode(activePluginEngine, activePluginRow.modelId, originPluginFavorite.fast) ===
+      (activePluginRow.fastMode ?? false)
       ? originPluginFavorite
       : pluginFavoriteTarget && savedFavoriteOf(pluginFavoriteTarget);
 
@@ -2557,7 +2608,7 @@ function UnifiedModelPickerSheetBody(
       prefs.value.favorites.find((item) => isModelGroupFavoriteProviderId(item.providerId) && item.modelId === id),
     );
   const pluginFavoriteConfig = (value: UnifiedMobilePluginEngineRow) =>
-    ({ agent: PLUGIN_ENGINE_MOBILE_WIRE_AGENT, effort: value.effort ?? "", fast: false }) as const;
+    ({ agent: PLUGIN_ENGINE_MOBILE_WIRE_AGENT, effort: value.effort ?? "", fast: value.fastMode ?? false }) as const;
   const rowFavorite: UnifiedMobileRowFavorite<UnifiedMobileRow> = {
     savedOf: (value) => favoritedOf(favoriteTargetOf(value)),
     onToggle: (value) => {
@@ -2584,8 +2635,23 @@ function UnifiedModelPickerSheetBody(
         });
       }
     : undefined;
-  const rememberPluginEffort = (choice: PluginEngineModelChoice, effort: PluginEngineEffort) =>
-    pluginMemoryOf(choice)?.setEffort("acp", choice.providerId, choice.modelId, effort);
+  const rememberPluginConfig = (choice: PluginEngineModelChoice, { effort, fastMode }: PluginEngineConfigPatch) => {
+    const memory = pluginMemoryOf(choice);
+    if (effort !== undefined) memory?.setEffort("acp", choice.providerId, choice.modelId, effort);
+    if (fastMode !== undefined) memory?.setFast("acp", choice.providerId, choice.modelId, fastMode);
+  };
+  const overridePluginConfig = (choice: PluginEngineModelChoice, patch: PluginEngineConfigPatch) =>
+    setPluginEfforts((current) => {
+      const key = pluginEffortKey(choice);
+      return new Map(current).set(key, { ...current.get(key), ...patch });
+    });
+  const pluginConfigFields = (row: UnifiedMobilePluginEngineRow, patch: PluginEngineConfigPatch) => {
+    const effort = patch.effort ?? row.effort;
+    return {
+      ...(effort ? { effort } : {}),
+      ...(row.speeds ? { fastMode: patch.fastMode ?? row.fastMode ?? false } : {}),
+    };
+  };
   const forgetPluginEffortOverride = (choice: PluginEngineModelChoice) =>
     setPluginEfforts((current) => {
       const key = pluginEffortKey(choice);
@@ -2594,10 +2660,10 @@ function UnifiedModelPickerSheetBody(
       next.delete(key);
       return next;
     });
-  const selectPluginEngine = (row: UnifiedMobilePluginEngineRow, effort?: PluginEngineEffort) => {
+  const selectPluginEngine = (row: UnifiedMobilePluginEngineRow, patch?: PluginEngineConfigPatch) => {
     if (row.disabled || !pluginEngineOptions) return;
     void transact(async (isCurrent) => {
-      const nextEffort = effort ?? row.effort ?? undefined;
+      const fields = pluginConfigFields(row, patch ?? {});
       const mergedHit = !row.deviceId
         ? sourceRoutePluginEngines.hit(row.providerId, row.modelId)
         : null;
@@ -2610,57 +2676,61 @@ function UnifiedModelPickerSheetBody(
               agent: p.agentKind,
               providerId: mergedHit.candidate.providerId,
               modelId: mergedHit.candidate.model,
-              effort: nextEffort ?? "",
-              fast: false,
+              effort: fields.effort ?? "",
+              fast: fields.fastMode ?? false,
             },
-            effort !== undefined ? { taskEffort: true } : undefined,
+            patch?.fastMode !== undefined
+              ? { speedOnly: true }
+              : patch ? { taskEffort: true } : undefined,
           );
         } else {
-          const apply = effort !== undefined
+          const apply = patch
             ? (pluginEngineOptions.onConfigure ?? pluginEngineOptions.onSelect)
             : pluginEngineOptions.onSelect;
           applied = await apply({
             providerId: mergedHit.candidate.providerId,
             ...(mergedHit.candidate.agentDeviceId ? { deviceId: mergedHit.candidate.agentDeviceId } : {}),
             modelId: mergedHit.candidate.model,
-            ...(nextEffort ? { effort: nextEffort } : {}),
+            ...fields,
           });
           if (applied !== false && isCurrent()) {
             modelGroupOptions?.onAttach?.(mergedHit.route.id);
           }
         }
       } else {
-        const apply = effort !== undefined
+        const apply = patch
           ? (pluginEngineOptions.onConfigure ?? pluginEngineOptions.onSelect)
           : pluginEngineOptions.onSelect;
         applied = await apply({
           providerId: row.providerId,
           ...(row.deviceId ? { deviceId: row.deviceId } : {}),
           modelId: row.modelId,
-          ...(nextEffort ? { effort: nextEffort } : {}),
+          ...fields,
         });
         if (applied !== false && isCurrent()) {
           modelGroupOptions?.onAttach?.(null);
         }
       }
-      if (applied !== false && effort !== undefined) rememberPluginEffort(row, effort);
+      if (applied !== false && patch) rememberPluginConfig(row, patch);
       if (applied !== false && isCurrent()) {
         forgetPluginEffortOverride(row);
-        if (effort === undefined) p.onClose();
+        if (!patch) p.onClose();
       } else if (applied === false && isCurrent()) {
         setError(t("models.unified.saveFailed"));
       }
     }, { modelKey: `pluginEngine:${row.key}` });
   };
-  const quickPluginEngineEffort = (pluginRow: UnifiedMobilePluginEngineRow, effort: PluginEngineEffort) => {
-    if (pluginRow.disabled || pluginRow.favorite || !pluginRow.efforts.includes(effort)) return;
+  const quickPluginEngineConfig = (pluginRow: UnifiedMobilePluginEngineRow, patch: PluginEngineConfigPatch) => {
+    if (pluginRow.disabled || pluginRow.favorite) return;
+    if (patch.effort !== undefined && !pluginRow.efforts.includes(patch.effort)) return;
+    if (patch.fastMode !== undefined && !offersFastMode(pluginRow.speeds, patch.fastMode)) return;
     if (pluginRow.selected) {
-      selectPluginEngine(pluginRow, effort);
+      selectPluginEngine(pluginRow, patch);
       return;
     }
     if (lock.current || p.disabled) return;
-    setPluginEfforts((current) => new Map(current).set(pluginEffortKey(pluginRow), effort));
-    rememberPluginEffort(pluginRow, effort);
+    overridePluginConfig(pluginRow, patch);
+    rememberPluginConfig(pluginRow, patch);
   };
   const openPluginEngineOptions = (pluginRow: UnifiedMobilePluginEngineRow) => {
     if (lock.current || pluginRow.disabled) return;
@@ -2674,14 +2744,14 @@ function UnifiedModelPickerSheetBody(
       ...(pluginRow.deviceId ? { deviceId: pluginRow.deviceId } : {}),
       modelId: pluginRow.modelId,
       uid: pluginRow.favorite?.uid,
-      ...(pluginRow.favorite ? { effort: pluginRow.effort } : {}),
+      ...(pluginRow.favorite ? { effort: pluginRow.effort, fastMode: pluginRow.fastMode ?? false } : {}),
     });
   };
-  const changePluginEngineEffort = (nextEffort: PluginEngineEffort) => {
+  const changePluginEngineConfig = (patch: PluginEngineConfigPatch) => {
     if (!activePluginRow || !activePluginEngine || !pluginEngineOptions) return;
     if (pluginFavoriteEdit) {
       if (!lock.current && !p.disabled) {
-        setPluginFavoriteEdit({ ...pluginFavoriteEdit, effort: nextEffort });
+        setPluginFavoriteEdit({ ...pluginFavoriteEdit, ...patch });
       }
       return;
     }
@@ -2690,7 +2760,10 @@ function UnifiedModelPickerSheetBody(
       isSamePluginEngineChoice(effectivePluginEngineOptions?.active, activePluginRow) &&
       effectivePluginEngineOptions?.active?.modelId === activePluginRow.modelId &&
       resolvePluginEngineEffort(activePluginEngine, activePluginRow.modelId, effectivePluginEngineOptions?.active?.effort) ===
-        activePluginRow.effort;
+        activePluginRow.effort &&
+      resolvePluginEngineFastMode(activePluginEngine, activePluginRow.modelId, effectivePluginEngineOptions?.active?.fastMode) ===
+        (activePluginRow.fastMode ?? false);
+    const fields = pluginConfigFields(activePluginRow, patch);
     const savedNotice = t(
       pluginTarget?.uid && pluginFavoriteToRemove
         ? "models.unified.originalFavoriteKept"
@@ -2709,10 +2782,10 @@ function UnifiedModelPickerSheetBody(
               agent: p.agentKind,
               providerId: mergedHit.candidate.providerId,
               modelId: mergedHit.candidate.model,
-              effort: nextEffort,
-              fast: false,
+              effort: fields.effort ?? "",
+              fast: fields.fastMode ?? false,
             },
-            { taskEffort: true },
+            patch.fastMode !== undefined ? { speedOnly: true } : { taskEffort: true },
           );
         } else {
           const configurePlugin = pluginEngineOptions.onConfigure ?? pluginEngineOptions.onSelect;
@@ -2722,16 +2795,16 @@ function UnifiedModelPickerSheetBody(
               ? { deviceId: mergedHit ? mergedHit.candidate.agentDeviceId : activePluginRow.deviceId }
               : {}),
             modelId: mergedHit ? mergedHit.candidate.model : activePluginRow.modelId,
-            effort: nextEffort,
+            ...fields,
           });
           if (applied !== false && isCurrent()) {
             modelGroupOptions?.onAttach?.(mergedHit ? mergedHit.route.id : null);
           }
         }
-        if (applied !== false) rememberPluginEffort(activePluginRow, nextEffort);
+        if (applied !== false) rememberPluginConfig(activePluginRow, patch);
         if (applied !== false && isCurrent()) {
           forgetPluginEffortOverride(activePluginRow);
-          setPluginTarget((current) => (current ? { ...current, effort: nextEffort } : current));
+          setPluginTarget((current) => (current ? { ...current, ...patch } : current));
           setNotice(savedNotice);
         } else if (applied === false && isCurrent()) {
           setError(t("models.unified.saveFailed"));
@@ -2740,9 +2813,9 @@ function UnifiedModelPickerSheetBody(
       return;
     }
     if (lock.current || p.disabled) return;
-    setPluginEfforts((current) => new Map(current).set(pluginEffortKey(activePluginRow), nextEffort));
-    rememberPluginEffort(activePluginRow, nextEffort);
-    setPluginTarget((current) => (current ? { ...current, effort: nextEffort } : current));
+    overridePluginConfig(activePluginRow, patch);
+    rememberPluginConfig(activePluginRow, patch);
+    setPluginTarget((current) => (current ? { ...current, ...patch } : current));
     setNotice(savedNotice);
   };
   const detailRow = row;
@@ -3778,17 +3851,20 @@ function UnifiedModelPickerSheetBody(
   const selectPluginEngineRef = useRef(selectPluginEngine);
   selectPluginEngineRef.current = selectPluginEngine;
   const handleSelectPluginEngine = useCallback((item: UnifiedMobilePluginEngineRow, effort?: PluginEngineEffort) => {
-    selectPluginEngineRef.current(item, effort);
+    selectPluginEngineRef.current(item, effort === undefined ? undefined : { effort });
   }, []);
   const openPluginEngineOptionsRef = useRef(openPluginEngineOptions);
   openPluginEngineOptionsRef.current = openPluginEngineOptions;
   const handleOpenPluginEngineOptions = useCallback((item: UnifiedMobilePluginEngineRow) => {
     openPluginEngineOptionsRef.current(item);
   }, []);
-  const quickPluginEngineEffortRef = useRef(quickPluginEngineEffort);
-  quickPluginEngineEffortRef.current = quickPluginEngineEffort;
+  const quickPluginEngineConfigRef = useRef(quickPluginEngineConfig);
+  quickPluginEngineConfigRef.current = quickPluginEngineConfig;
   const handleQuickPluginEngineEffort = useCallback((item: UnifiedMobilePluginEngineRow, effort: PluginEngineEffort) => {
-    quickPluginEngineEffortRef.current(item, effort);
+    quickPluginEngineConfigRef.current(item, { effort });
+  }, []);
+  const handleQuickPluginEngineSpeed = useCallback((item: UnifiedMobilePluginEngineRow, fastMode: FastMode) => {
+    quickPluginEngineConfigRef.current(item, { fastMode });
   }, []);
   const pluginRowFavoriteRef = useRef(pluginRowFavorite);
   pluginRowFavoriteRef.current = pluginRowFavorite;
@@ -3972,6 +4048,7 @@ function UnifiedModelPickerSheetBody(
           onSelect: handleSelectPluginEngine,
           onOptions: handleOpenPluginEngineOptions,
           onQuickEffort: handleQuickPluginEngineEffort,
+          onQuickSpeed: handleQuickPluginEngineSpeed,
           ...(stablePluginRowFavorite ? { favorite: stablePluginRowFavorite } : {}),
         }
       : undefined),
@@ -3982,6 +4059,7 @@ function UnifiedModelPickerSheetBody(
       handleSelectPluginEngine,
       handleOpenPluginEngineOptions,
       handleQuickPluginEngineEffort,
+      handleQuickPluginEngineSpeed,
       stablePluginRowFavorite,
     ],
   );
@@ -4137,7 +4215,8 @@ function UnifiedModelPickerSheetBody(
             : activePluginEngine.name,
           effort: activePluginRow.effort,
           efforts: activePluginRow.efforts,
-          onChangeEffort: changePluginEngineEffort,
+          onChangeEffort: (effort) => changePluginEngineConfig({ effort }),
+          onChangeSpeed: (fastMode) => changePluginEngineConfig({ fastMode }),
           favoritesDisabled: !favoritesEnabled || !prefs.favoritesReady || pluginFavoriteTarget!.source === null,
           isFavorite: !!pluginFavoriteToRemove,
           configurationSummary: [
@@ -4146,13 +4225,15 @@ function UnifiedModelPickerSheetBody(
               ? (activePluginEngine.deviceName ?? activePluginEngine.deviceId)
               : null,
             activePluginRow.effortLabel || null,
+            activePluginRow.fastMode ? t(`models.options.speed.${modelSpeedOf(activePluginRow.fastMode)}`) : null,
           ]
             .filter(Boolean)
             .join(" · "),
           notice,
           editingFavorite: !!pluginFavoriteEdit,
           onEditFavorite:
-            favoritesEnabled && originPluginFavorite && !pluginFavoriteEdit && activePluginRow.efforts.length > 1
+            favoritesEnabled && originPluginFavorite && !pluginFavoriteEdit
+              && (activePluginRow.efforts.length > 1 || (activePluginRow.speeds?.length ?? 0) > 1)
               ? () => {
                   if (lock.current || p.disabled) return;
                   setPluginFavoriteEdit({
@@ -4161,6 +4242,11 @@ function UnifiedModelPickerSheetBody(
                       activePluginEngine,
                       activePluginRow.modelId,
                       originPluginFavorite.effort,
+                    ),
+                    fastMode: resolvePluginEngineFastMode(
+                      activePluginEngine,
+                      activePluginRow.modelId,
+                      originPluginFavorite.fast,
                     ),
                   });
                   setNotice(null);
@@ -4186,7 +4272,8 @@ function UnifiedModelPickerSheetBody(
                     !original ||
                     original.providerId !== pluginFavoriteEdit.original.providerId ||
                     original.modelId !== pluginFavoriteEdit.original.modelId ||
-                    original.effort !== pluginFavoriteEdit.original.effort
+                    original.effort !== pluginFavoriteEdit.original.effort ||
+                    original.fast !== pluginFavoriteEdit.original.fast
                   ) {
                     setError(t("models.unified.favoriteChanged"));
                     return;
@@ -4200,7 +4287,7 @@ function UnifiedModelPickerSheetBody(
                     setError(t("models.unified.favoriteExists"));
                     return;
                   }
-                  const nextEffort = pluginFavoriteEdit.effort;
+                  const { effort: nextEffort, fastMode: nextFastMode } = pluginFavoriteEdit;
                   await prefs.save({
                     ...prefs.value,
                     favorites: prefs.value.favorites.map((item) =>
@@ -4209,14 +4296,14 @@ function UnifiedModelPickerSheetBody(
                             ...item,
                             agent: PLUGIN_ENGINE_MOBILE_WIRE_AGENT,
                             effort: nextEffort ?? "",
-                            fast: false,
+                            fast: nextFastMode,
                           }
                         : item,
                     ),
                   });
                   if (!isCurrent()) return;
                   setPluginFavoriteEdit(null);
-                  setPluginTarget((current) => (current ? { ...current, effort: nextEffort } : current));
+                  setPluginTarget((current) => (current ? { ...current, effort: nextEffort, fastMode: nextFastMode } : current));
                   setNotice(t("models.unified.favoriteUpdated"));
                 }, { requirePrefsReady: true });
               }
@@ -4230,7 +4317,7 @@ function UnifiedModelPickerSheetBody(
         }
       : undefined;
   return (
-    <UnifiedModelPickerView
+    <UnifiedModelPickerTabs
       visible={p.visible}
       {...(viewSubTabs ? { subTabs: viewSubTabs } : {})}
       onClose={handleClose}

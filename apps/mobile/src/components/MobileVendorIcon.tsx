@@ -2,6 +2,7 @@ import { ANTIGRAVITY_MARK_DATA_URL } from '@cindy/maker-shared/branding';
 import { useLoopingAnimation } from '@/hooks/useLoopingAnimation';
 import { RemoteSourceMark } from '@/session/RemoteSourceMark';
 import { PluginEngineMark } from '@/session/PluginEngineMark';
+import { isGrokEngine } from '@/session/pluginEngineBrand';
 import { useTheme } from '@/theme';
 
 import { LoopMotion } from './LoopMotion';
@@ -41,10 +42,12 @@ export function MobileVendorIcon({
   const agentKind: AgentMarkKind = vendor === 'antigravity' || vendor === 'codex' || vendor === 'pi' ? vendor : 'claude-code';
   const pluginEngineTask = vendor === 'acp';
   const pluginIcon = pluginEngine?.iconDataUrl;
-  const keepArtworkColor = running && pluginIcon && pluginIcon !== ANTIGRAVITY_MARK_DATA_URL;
+  const grok = !!pluginEngine && isGrokEngine(pluginEngine);
+  const keepArtworkColor = running && !grok && pluginIcon && pluginIcon !== ANTIGRAVITY_MARK_DATA_URL;
   const mark = pluginEngineTask
     ? (
       <PluginEngineMark
+        brand={grok ? 'grok' : undefined}
         iconDataUrl={pluginIcon}
         size={size}
         tint={keepArtworkColor ? undefined : color}

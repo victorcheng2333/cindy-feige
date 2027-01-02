@@ -235,7 +235,7 @@ export function AutomationModelPickerSheet({
         model: mappedAgent === 'acp' ? (route.model || PLUGIN_ENGINE_DEFAULT_MODEL) : route.model,
         providerId: route.providerId,
         effort: route.effort ?? overrides?.effort ?? '',
-        fastMode: mappedAgent === 'acp' ? false : (route.fastMode ?? overrides?.fastMode ?? false),
+        fastMode: route.fastMode ?? overrides?.fastMode ?? false,
         modelGroup: id,
       },
       { routeName, modelName: resolved.modelName },
@@ -263,6 +263,7 @@ export function AutomationModelPickerSheet({
         ...(draft.modelAgentDeviceId ? { deviceId: draft.modelAgentDeviceId } : {}),
         modelId: draft.model || PLUGIN_ENGINE_DEFAULT_MODEL,
         ...(isPluginEngineEffort(draft.effort) ? { effort: draft.effort } : {}),
+        fastMode: draft.fastMode,
       }
     : null;
 
@@ -347,6 +348,7 @@ export function AutomationModelPickerSheet({
               pluginEngines: {
                 engines: allPluginEngines,
                 active: activePluginEngine,
+                speedConfigurable: true as const,
                 onOpen: onPluginEnginesOpen,
                 onSelect: async (selection) => {
                   const matched = findPluginEngine(
@@ -372,7 +374,7 @@ export function AutomationModelPickerSheet({
                       model: modelId,
                       providerId: selection.providerId,
                       effort: selection.effort || '',
-                      fastMode: sameEngineModel ? draft.fastMode : false,
+                      fastMode: selection.fastMode ?? (sameEngineModel ? draft.fastMode : false),
                       modelGroup: null,
                     },
                     { modelName: modelLabel, routeName: null },

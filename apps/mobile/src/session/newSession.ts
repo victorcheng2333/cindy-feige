@@ -87,6 +87,7 @@ export interface NewSessionPluginEngine {
   providerId: string;
   model: string;
   effort: string;
+  fastMode?: boolean | 'ultrafast';
   permissionMode: string;
   agentDeviceId?: string | null;
 }
@@ -468,11 +469,12 @@ export function summarizeNewSessionDraft(
   const effort = (draft.modelGroup?.id?.trim()
     ? (draft.modelGroup.effort ?? '')
     : draft.pluginEngine ? (draft.pluginEngine.effort ?? '') : draft.effort).trim();
-  const fastLabel = draft.modelGroup?.id?.trim() || draft.pluginEngine
+  const fastMode = draft.pluginEngine ? draft.pluginEngine.fastMode : draft.fastMode;
+  const fastLabel = draft.modelGroup?.id?.trim()
     ? null
-    : draft.fastMode === 'ultrafast'
+    : fastMode === 'ultrafast'
       ? i18n.t('models.options.speed.ultrafast')
-      : draft.fastMode ? 'Fast' : null;
+      : fastMode ? 'Fast' : null;
   const workspaceLabel = draft.workspaceKind === 'dialogue'
     ? i18n.t('session.new.workspaceDialogue')
     : i18n.t('session.new.workspaceProject');
@@ -1224,7 +1226,7 @@ export function buildRemoteCreateSessionOptions(draft: NewSessionDraft, projectD
     workspaceKind: draft.workspaceKind,
     model: engine.model || 'default',
     permissionMode: engine.permissionMode,
-    fastMode: false,
+    fastMode: engine.fastMode ?? false,
     effort: engine.effort,
     providerId: engine.providerId,
     ...(engine.agentDeviceId ? { agentDeviceId: engine.agentDeviceId } : {}),
@@ -1303,7 +1305,7 @@ export function sessionFromCreateResult(
     model: engine ? (engine.model || 'default') : fallback.model,
     effort: engine ? engine.effort : fallback.effort,
     permissionMode: engine ? engine.permissionMode : fallback.permissionMode,
-    fastMode: engine ? false : fallback.fastMode,
+    fastMode: engine ? engine.fastMode ?? false : fallback.fastMode,
     status: 'active',
     agentKind: engine || result.agentKind === 'acp'
       ? 'acp'

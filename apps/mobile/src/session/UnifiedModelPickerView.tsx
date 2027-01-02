@@ -56,6 +56,7 @@ import {
   type ContextSheetSnap,
 } from "./contextSheetModel";
 import { mobileAgentLabel } from "./sessionAgentSwitch";
+import { pluginEngineSpeedChoices } from "./pluginEngines";
 import type {
   UnifiedMobileModelGroupRow,
   UnifiedMobilePickerViewProps,
@@ -70,6 +71,8 @@ import type {
 import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
 import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 import { PluginEngineMark } from "./PluginEngineMark";
+import { isGrokEngine } from "./pluginEngineBrand";
+import { PluginEngineRowMark } from "./PluginEngineRowMark";
 import { mobileInteractionStyles } from "@/components/mobileInteractionStyles";
 
 type MobileGroup = UnifiedMobilePickerViewProps["groups"][number];
@@ -864,17 +867,28 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
 
   const listHeader = (
     <View style={styles.listHeader}>
-      {(p.agents?.length ?? 0) > 1 ? (
+      {(p.agents?.length ?? 0) + (p.pluginTabs?.tabs.length ?? 0) > 1 ? (
         <View style={styles.segments} accessibilityRole="tablist" testID={`${p.testID}.agentSwitcher`}>
           {p.agents.map(agent => (
             <Pressable key={agent} accessibilityRole="tab"
               accessibilityLabel={mobileAgentLabel(agent)}
-              accessibilityState={{ selected: p.browsingAgent === agent, disabled: p.busy }}
+              accessibilityState={{ selected: !p.pluginTabs?.active && p.browsingAgent === agent, disabled: p.busy }}
               disabled={p.busy} onPress={() => void p.onBrowseAgent(agent)}
-              style={[styles.segment, p.browsingAgent === agent && styles.segmentSelected]}
+              style={[styles.segment, !p.pluginTabs?.active && p.browsingAgent === agent && styles.segmentSelected]}
               testID={`${p.testID}.agent.${agent}`}>
               <MobileAgentMark agentKind={agent} color={colors.textPrimary} size={iconSize.sm} />
               <Text style={styles.segmentText}>{mobileAgentLabel(agent)}</Text>
+            </Pressable>
+          ))}
+          {(p.pluginTabs?.tabs ?? []).map((tab) => (
+            <Pressable key={tab.key} accessibilityRole="tab"
+              accessibilityLabel={tab.label}
+              accessibilityState={{ selected: p.pluginTabs?.active === tab.key, disabled: p.busy }}
+              disabled={p.busy} onPress={() => p.pluginTabs?.onSelect(tab.key)}
+              style={[styles.segment, p.pluginTabs?.active === tab.key && styles.segmentSelected]}
+              testID={`${p.testID}.agent.plugin.${tab.key}`}>
+              <PluginEngineMark brand={isGrokEngine({ name: tab.label }) ? "grok" : undefined} glyphColor={colors.textPrimary} size={iconSize.sm} />
+              <Text numberOfLines={1} style={styles.segmentText}>{tab.label}</Text>
             </Pressable>
           ))}
         </View>
@@ -1266,6 +1280,20 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
           </View>
         </Group>
       ) : null}
+      {pluginOptions.onChangeSpeed && pluginEngineSpeedChoices(pluginOptions.row).length ? (
+        <Group title={t("models.options.speed.label")}>
+          {pluginEngineSpeedChoices(pluginOptions.row).map((speed) => (
+            <Row
+              key={speed}
+              disabled={p.busy}
+              selected={quickSpeedOf(pluginOptions.row.fastMode ?? false) === speed}
+              testID={`${p.testID}.speed.${speed}`}
+              title={t(`models.options.speed.${speed}`)}
+              onPress={() => pluginOptions.onChangeSpeed?.(quickSpeedFast(speed))}
+            />
+          ))}
+        </Group>
+      ) : null}
       {pluginOptions.editingFavorite ? (
         <Group>
           <Row
@@ -1522,16 +1550,24 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
   const pluginEngineRow = (row: UnifiedMobilePluginEngineRow, mixed = false) => {
     const disabled = p.busy || row.disabled;
     const onPluginOptions = !row.disabled ? p.pluginEngines?.onOptions : undefined;
-    const onQuickEffort = !row.disabled && !row.favorite && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
+    const quickable = !row.disabled && !row.favorite;
+    const speeds = pluginEngineSpeedChoices(row);
+    const speedLabel = speeds.length ? t(`models.options.speed.${quickSpeedOf(row.fastMode ?? false)}`) : "";
+    const onQuickEffort = quickable && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
+    const onQuickSpeed = quickable && speeds.length ? p.pluginEngines?.onQuickSpeed : undefined;
     const details = pluginEngineRowDetails(row, mixed);
     const testID = `${p.testID}.pluginEngine.${row.key}`;
     const configureLabel = t("models.picker.configureAccessibility", { model: row.title });
-    const quickA11yLabel = `${t("models.options.reasoningEffortAccessibility", { label: row.effortLabel })}, ${row.title}`;
+    const quickA11yLabel = [
+      ...(onQuickEffort ? [t("models.options.reasoningEffortAccessibility", { label: row.effortLabel })] : []),
+      speedLabel,
+      row.title,
+    ].filter(Boolean).join(", ");
     return (
       <View key={row.key}>
         <View style={styles.modelRow}>
           <Pressable
-            accessibilityLabel={[row.title, row.remoteDevice?.name, row.effortLabel, row.subtitle, row.quotaLabel, row.notice].filter(Boolean).join(", ")}
+            accessibilityLabel={[row.title, row.remoteDevice?.name, row.effortLabel, speedLabel, row.subtitle, row.quotaLabel, row.notice].filter(Boolean).join(", ")}
             accessibilityRole="button"
             accessibilityState={{ selected: row.selected, disabled }}
             disabled={disabled}
@@ -1540,7 +1576,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
             testID={testID}
           >
             <View style={styles.leading}>
-              <PluginEngineMark iconDataUrl={row.iconDataUrl} remote={row.remoteDevice != null} routed={row.routed} size={iconSize.action} />
+              <PluginEngineRowMark row={row} size={iconSize.action} />
             </View>
             <View style={styles.rowMain}>
               <Text numberOfLines={1} style={[styles.rowTitle, styles.titleText, row.selected && styles.rowTitleSelected]}>{row.title}</Text>
@@ -1552,12 +1588,12 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
               <ActivityIndicator size="small" color={colors.textSecondary} />
             ) : row.selected ? selectedCheck : null}
           </Pressable>
-          {onQuickEffort ? (
+          {onQuickEffort || onQuickSpeed ? (
             <NativePullDownMenu
               accessibilityLabel={quickA11yLabel}
               keepMountedWhenDisabled
               actions={[
-                {
+                ...(onQuickEffort ? [{
                   id: "effort",
                   title: t("models.options.reasoningEffort"),
                   displayInline: true,
@@ -1567,7 +1603,18 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                     state: effort === (row.effort ?? row.efforts[0]) ? "on" as const : "off" as const,
                     keepPresented: true,
                   })),
-                },
+                }] : []),
+                ...(onQuickSpeed ? [{
+                  id: "speed",
+                  title: t("models.options.speed.label"),
+                  displayInline: true,
+                  subactions: speeds.map((speed) => ({
+                    id: `speed:${speed}`,
+                    title: t(`models.options.speed.${speed}`),
+                    state: quickSpeedOf(row.fastMode ?? false) === speed ? "on" as const : "off" as const,
+                    keepPresented: true,
+                  })),
+                }] : []),
                 ...favoriteActions(p.pluginEngines?.favorite, row, t),
                 ...(onPluginOptions ? [moreSettingsAction] : []),
               ]}
@@ -1583,7 +1630,9 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                   return;
                 }
                 const effort = row.efforts.find((item) => `effort:${item}` === id);
-                if (effort) onQuickEffort(row, effort);
+                if (effort) onQuickEffort?.(row, effort);
+                const speed = speeds.find((item) => `speed:${item}` === id);
+                if (speed) onQuickSpeed?.(row, quickSpeedFast(speed));
               }}
               testID={`${testID}.quickMenu`}
             >
@@ -1595,7 +1644,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                 style={({ pressed }) => [styles.rowEnd, pressed && styles.pressed]}
                 testID={`${testID}.quick`}
               >
-                {trailingChip({ text: row.effortLabel || level(row.efforts[0]!) }, "menu")}
+                {trailingChip({ text: row.effortLabel || (row.efforts.length ? level(row.efforts[0]!) : speedLabel), fast: row.fastMode }, "menu")}
               </Pressable>
             </NativePullDownMenu>
           ) : onPluginOptions ? (
@@ -1608,7 +1657,7 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
               style={({ pressed }) => [styles.rowEnd, pressed && styles.pressed]}
               testID={`${testID}.optionsButton`}
             >
-              {trailingChip({ text: row.effortLabel }, "detail")}
+              {trailingChip({ text: row.effortLabel || speedLabel, fast: row.fastMode }, "detail")}
             </Pressable>
           ) : row.effortLabel ? (
             <Text numberOfLines={1} style={[styles.meta, styles.rowEndText]}>{row.effortLabel}</Text>

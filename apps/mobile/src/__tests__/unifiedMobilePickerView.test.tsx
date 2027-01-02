@@ -1682,3 +1682,29 @@ it('suppresses iOS initialScrollTargetId while hidden, searching, pending, or af
   await act(async () => root.render(createElement(IosModelPickerView, { ...baseProps, filter: 'all' } as any)));
   expect(target()).toBeNull();
 });
+
+it.each([['Android', UnifiedModelPickerView], ['iOS', IosModelPickerView]] as const)(
+  'lets a plugin model switch between standard and fast mode on %s', async (platformName, Component) => {
+    const onQuickSpeed = vi.fn();
+    const base = { providerId: 'acp-plugin:grok:grok', engineName: 'Grok', selected: false, disabled: false, speeds: ['standard', 'fast'] };
+    const rows = [
+      { ...base, key: 'grok', modelId: 'grok-4.7', title: 'Grok 4.7', effort: 'high', efforts: ['low', 'high'], effortLabel: 'High', fastMode: true },
+      { ...base, key: 'composer', modelId: 'composer-2.5', title: 'Composer 2.5', effort: null, efforts: [], effortLabel: '', fastMode: false },
+    ];
+    await act(async () => root.render(createElement(Component, {
+      visible: true, testID: 'picker', title: 'Models', query: '', filter: 'all', filters: [], groups: [], agents: [],
+      pluginEngines: { groups: [{ key: 'grok', providerId: base.providerId, choiceKey: base.providerId, title: 'Grok', rows }],
+        onSelect: vi.fn(), onOptions: vi.fn(), onQuickEffort: vi.fn(), onQuickSpeed },
+    } as any)));
+    for (const [key, next] of [['grok', 'standard'], ['composer', 'fast']] as const) {
+      if (platformName === 'iOS') {
+        await act(async () => host.querySelector<HTMLElement>(`[data-testid="picker.pluginEngine.${key}.quick.speed.${next}"]`)!.click());
+      } else {
+        const menu = nativeMenus.byId.get(`picker.pluginEngine.${key}.quickMenu`)!;
+        expect(menu.actions.find((action: any) => action.id === 'speed').subactions.map((action: any) => action.id)).toEqual(['speed:standard', 'speed:fast']);
+        await act(async () => menu.onAction(`speed:${next}`));
+      }
+      expect(onQuickSpeed).toHaveBeenLastCalledWith(rows.find((row) => row.key === key), next === 'fast');
+    }
+  },
+);

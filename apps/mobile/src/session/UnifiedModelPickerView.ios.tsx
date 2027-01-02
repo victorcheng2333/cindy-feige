@@ -75,6 +75,7 @@ import { MobileModelIconMark, MobileProviderMark } from "./MobileProviderMark";
 import { groupSourceFilters } from "./remoteSourceFilters";
 import { modelPickerGroupLayout, pluginEngineRowDetails } from "./modelPickerGroupLayout";
 import { mobileAgentLabel } from "./sessionAgentSwitch";
+import { pluginEngineSpeedChoices } from "./pluginEngines";
 import type {
   UnifiedMobileGroup,
   UnifiedMobileModelGroupRow,
@@ -88,6 +89,7 @@ import type {
 import { MODEL_GROUPS_FILTER_ID } from "./sourceRouteProviders";
 import { LOCAL_PREFERENCE_MINIMAL_MODEL_PICKER } from "./localModelPickerPreference";
 import { PluginEngineMark } from "./PluginEngineMark";
+import { PluginEngineRowMark } from "./PluginEngineRowMark";
 
 type SourceFilter = UnifiedMobilePickerViewProps["filters"][number];
 
@@ -98,6 +100,7 @@ const ROW_MIN_HEIGHT = 50;
 const ROW_LEADING = 24;
 const QUOTA_BAR_HEIGHT = 3;
 const ROW_END_CHIP = 30;
+const PLUGIN_TAB_PREFIX = "plugin:";
 
 const RowLeading = memo(function RowLeading({ children }: { children: ReactNode }) {
   return (
@@ -917,14 +920,20 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
         <HStack modifiers={[padding({ horizontal: 16 })]}>
           <Picker
             label={t("models.unified.harness")}
-            selection={p.browsingAgent}
-            onSelectionChange={(agent: string) => { void p.onBrowseAgent(agent as typeof p.browsingAgent); }}
+            selection={p.pluginTabs?.active ? `${PLUGIN_TAB_PREFIX}${p.pluginTabs.active}` : p.browsingAgent}
+            onSelectionChange={(next: string) => {
+              if (next.startsWith(PLUGIN_TAB_PREFIX)) p.pluginTabs?.onSelect(next.slice(PLUGIN_TAB_PREFIX.length));
+              else void p.onBrowseAgent(next as typeof p.browsingAgent);
+            }}
             modifiers={[pickerStyle("segmented"), disabled(p.busy), frame({ minHeight: 44 })]}
             testID={`${p.testID}.agentSwitcher`}
           >
-            {p.agents.map((agent) => (
-              <Text key={agent} modifiers={[tag(agent)]}>
-                {agent === "claude-code" ? "Claude" : mobileAgentLabel(agent)}
+            {[
+              ...p.agents.map((agent) => ({ value: agent as string, label: agent === "claude-code" ? "Claude" : mobileAgentLabel(agent) })),
+              ...(p.pluginTabs?.tabs ?? []).map((item) => ({ value: `${PLUGIN_TAB_PREFIX}${item.key}`, label: item.label })),
+            ].map((item) => (
+              <Text key={item.value} modifiers={[tag(item.value)]}>
+                {item.label}
               </Text>
             ))}
           </Picker>
@@ -1097,11 +1106,15 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
     />
   );
   const renderPluginEngineRow = (groupKey: string, row: UnifiedMobilePluginEngineRow, mixed = false) => {
+    const speeds = pluginEngineSpeedChoices(row);
+    const speedLabel = speeds.length ? t(`models.options.speed.${quickSpeedOf(row.fastMode ?? false)}`) : "";
     const onPluginOptions = !row.disabled ? p.pluginEngines?.onOptions : undefined;
-    const onQuickEffort = !row.disabled && !row.favorite && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
+    const quickable = !row.disabled && !row.favorite;
+    const onQuickEffort = quickable && row.efforts.length >= 2 ? p.pluginEngines?.onQuickEffort : undefined;
+    const onQuickSpeed = quickable && speeds.length ? p.pluginEngines?.onQuickSpeed : undefined;
     const details = pluginEngineRowDetails(row, mixed);
     const testID = `${p.testID}.pluginEngine.${row.key}`;
-    const parts = { text: row.effortLabel };
+    const parts = { text: row.effortLabel || speedLabel, fast: row.fastMode };
     return pickerRow({
       key: row.key,
       scrollId: `${groupKey}:${row.key}`,
@@ -1116,26 +1129,30 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
           {row.notice ? secondary(row.notice, undefined, 2) : null}
         </VStack>
       ) : undefined,
-      accessibility: [row.title, row.remoteDevice?.name, row.effortLabel, row.subtitle, row.quotaLabel, row.notice].filter(Boolean).join(", "),
+      accessibility: [row.title, row.remoteDevice?.name, row.effortLabel, speedLabel, row.subtitle, row.quotaLabel, row.notice].filter(Boolean).join(", "),
       leading: (
         <RowLeading>
-          <PluginEngineMark iconDataUrl={row.iconDataUrl} remote={row.remoteDevice != null} routed={row.routed} size={iconSize.action} />
+          <PluginEngineRowMark row={row} size={iconSize.action} />
         </RowLeading>
       ),
       selected: row.selected,
       disabled: p.busy || row.disabled,
       busy: p.selectingModelKey === `pluginEngine:${row.key}`,
       onPress: () => p.pluginEngines?.onSelect(row),
-      trailing: onQuickEffort ? (
+      trailing: onQuickEffort || onQuickSpeed ? (
         <Menu
           testID={`${testID}.quick`}
           label={trailingChip(parts, "menu")}
           modifiers={[
             disabled(p.busy),
-            accessibilityLabel(`${t("models.options.reasoningEffortAccessibility", { label: row.effortLabel })}, ${row.title}`),
+            accessibilityLabel([
+              ...(onQuickEffort ? [t("models.options.reasoningEffortAccessibility", { label: row.effortLabel })] : []),
+              speedLabel,
+              row.title,
+            ].filter(Boolean).join(", ")),
           ]}
         >
-          <MenuSection title={t("models.options.reasoningEffort")}>
+          {onQuickEffort ? <MenuSection title={t("models.options.reasoningEffort")}>
             <Picker
               label={t("models.options.reasoningEffort")}
               selection={row.effort ?? row.efforts[0]!}
@@ -1152,7 +1169,27 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
                 </Text>
               ))}
             </Picker>
-          </MenuSection>
+          </MenuSection> : null}
+          {onQuickSpeed ? (
+            <MenuSection title={t("models.options.speed.label")}>
+              <Picker
+                label={t("models.options.speed.label")}
+                selection={quickSpeedOf(row.fastMode ?? false)}
+                onSelectionChange={(speed: string) => {
+                  const next = speeds.find((item) => item === speed);
+                  if (next) onQuickSpeed(row, quickSpeedFast(next));
+                }}
+                modifiers={[pickerStyle("inline")]}
+                testID={`${testID}.quick.speed`}
+              >
+                {speeds.map((speed) => (
+                  <Text key={speed} modifiers={[tag(speed)]}>
+                    {t(`models.options.speed.${speed}`)}
+                  </Text>
+                ))}
+              </Picker>
+            </MenuSection>
+          ) : null}
           {onPluginOptions ? (
             <MenuSection>
               {favoriteMenuItem(p.pluginEngines?.favorite, row, testID, t)}
@@ -2020,6 +2057,26 @@ export const UnifiedModelPickerView = memo(function UnifiedModelPickerView(p: Un
           ) : (
             <Section>{hint(pluginOptions.context)}</Section>
           )}
+          {pluginOptions.onChangeSpeed && pluginEngineSpeedChoices(pluginOptions.row).length ? (
+            <Section>
+              <Picker
+                label={t("models.options.speed.label")}
+                selection={quickSpeedOf(pluginOptions.row.fastMode ?? false)}
+                onSelectionChange={(speed: string) => {
+                  const next = pluginEngineSpeedChoices(pluginOptions.row).find((item) => item === speed);
+                  if (next) pluginOptions.onChangeSpeed?.(quickSpeedFast(next));
+                }}
+                modifiers={[pickerStyle("menu"), disabled(p.busy), tint(colors.textSecondary)]}
+                testID={`${p.testID}.speed`}
+              >
+                {pluginEngineSpeedChoices(pluginOptions.row).map((speed) => (
+                  <Text key={speed} modifiers={[tag(speed)]}>
+                    {t(`models.options.speed.${speed}`)}
+                  </Text>
+                ))}
+              </Picker>
+            </Section>
+          ) : null}
           {pluginOptions.notice ? <Section>{hint(pluginOptions.notice, `${p.testID}.notice`)}</Section> : null}
         </>
       ) : null}

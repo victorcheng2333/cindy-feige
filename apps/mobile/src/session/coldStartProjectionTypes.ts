@@ -1,4 +1,5 @@
 import type { ProviderShareFavoriteSource } from '@cindy/device-link';
+import type { ModelSpeed } from '@cindy/maker-shared/agent-capabilities';
 
 export type DeviceApiKeyStatus = 'present' | 'absent' | 'unknown';
 
@@ -54,6 +55,7 @@ export interface MobilePluginEngineModel {
   description?: string;
   efforts: PluginEngineEffort[];
   defaultEffort?: PluginEngineEffort;
+  speeds?: ModelSpeed[];
 }
 
 export interface MobilePluginEngine {

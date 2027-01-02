@@ -473,6 +473,7 @@ function withPluginEngineSelection(
       providerId: selection.providerId,
       modelId: selection.modelId,
       ...(selection.effort && isPluginEngineEffort(selection.effort) ? { effort: selection.effort } : {}),
+      ...(selection.fastMode ? { fastMode: selection.fastMode } : {}),
       ...(selection.deviceId ? { deviceId: selection.deviceId } : {}),
     },
   };
@@ -588,6 +589,7 @@ function normalizePluginEngineByDevice(value: unknown): Record<string, MobilePlu
       providerId,
       modelId,
       ...(effort ? { effort } : {}),
+      ...(item.fastMode === true || item.fastMode === 'ultrafast' ? { fastMode: item.fastMode } : {}),
       ...(deviceId ? { deviceId } : {}),
     };
   }

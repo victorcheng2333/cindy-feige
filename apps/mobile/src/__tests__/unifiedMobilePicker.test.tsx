@@ -3589,3 +3589,93 @@ it('leaves favorites out of the row menus until they are ready', async () => {
   expect(test.view.rowQuick.favorite.savedOf(firstRow())).toBe(false);
   expect(test.view.pluginEngines.favorite.savedOf(harnessRows()[0])).toBe(false);
 });
+
+const GROK = 'acp-plugin:_ns__local__grok-build-acp:grok-build';
+const grokEngine = {
+  key: '_ns__local__grok-build-acp:grok-build', providerId: GROK, name: 'Grok', availability: { state: 'available' }, permissionModes: [], defaultPermissionMode: 'ask',
+  models: [
+    { id: 'grok-4.7', displayName: 'Grok 4.7', efforts: ['low', 'high'], defaultEffort: 'high', speeds: ['standard', 'fast'] },
+    { id: 'grok-4.6', displayName: 'Grok 4.6', efforts: ['low', 'high'], defaultEffort: 'high', speeds: ['standard', 'fast'] },
+    { id: 'default', displayName: 'Auto', efforts: [] },
+  ],
+};
+async function mountGrok(extra: Record<string, unknown> = {}) {
+  const onSelect = vi.fn(async () => true);
+  const onConfigure = vi.fn(async () => true);
+  const fast = new Map<string, unknown>();
+  const modelMemory = {
+    getEffort: () => undefined, setEffort: vi.fn(), clearEffort: vi.fn(), clearFast: vi.fn(),
+    getFast: (_agent: string, _provider: string, model: string) => fast.get(model),
+    setFast: (_agent: string, _provider: string, model: string, value: unknown) => { fast.set(model, value); },
+  };
+  const mounted = await mount(undefined, {
+    modelMemory,
+    unified: {
+      scope: 'user-device', agents: ['codex', 'claude-code'], loadCapabilities: async () => ({ hasFastMode: true }), onSelect: vi.fn(),
+      pluginEngines: {
+        engines: [grokEngine], active: { providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: false },
+        onSelect, onConfigure, speedConfigurable: true, ...extra,
+      },
+    },
+  });
+  const rowOf = (modelId: string) => test.view.pluginEngines.groups[0].rows.find((row: any) => row.modelId === modelId);
+  return { ...mounted, onSelect, onConfigure, fast, rowOf };
+}
+
+it('switches the running plugin model to fast mode and back without closing the picker', async () => {
+  const { onConfigure, onSelect, onClose, rowOf, fast } = await mountGrok();
+  await act(async () => test.view.pluginEngines.onQuickSpeed(rowOf('grok-4.7'), true));
+  expect(onConfigure).toHaveBeenLastCalledWith({ providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: true });
+  expect(fast.get('grok-4.7')).toBe(true);
+  await act(async () => test.view.pluginEngines.onQuickSpeed(rowOf('grok-4.7'), false));
+  expect(onConfigure).toHaveBeenLastCalledWith({ providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: false });
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('keeps the running speed when only the effort changes', async () => {
+  const { onConfigure, rowOf } = await mountGrok({ active: { providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: true } });
+  expect(rowOf('grok-4.7').fastMode).toBe(true);
+  await act(async () => test.view.pluginEngines.onQuickEffort(rowOf('grok-4.7'), 'low'));
+  expect(onConfigure).toHaveBeenCalledWith({ providerId: GROK, modelId: 'grok-4.7', effort: 'low', fastMode: true });
+});
+
+it('remembers fast mode for another plugin model and uses it once that model is picked', async () => {
+  const { onConfigure, onSelect, rowOf } = await mountGrok();
+  await act(async () => test.view.pluginEngines.onQuickSpeed(rowOf('grok-4.6'), true));
+  await act(async () => test.view.pluginEngines.onQuickEffort(rowOf('grok-4.6'), 'low'));
+  expect(onConfigure).not.toHaveBeenCalled();
+  expect(rowOf('grok-4.6')).toMatchObject({ effort: 'low', fastMode: true });
+  await act(async () => test.view.pluginEngines.onSelect(rowOf('grok-4.6')));
+  expect(onSelect).toHaveBeenCalledWith({ providerId: GROK, modelId: 'grok-4.6', effort: 'low', fastMode: true });
+});
+
+it('changes plugin speed from the settings page', async () => {
+  const { onConfigure, rowOf } = await mountGrok();
+  await act(async () => test.view.pluginEngines.onOptions(rowOf('grok-4.7')));
+  expect(test.view.pluginEngineOptions.row).toMatchObject({ speeds: ['standard', 'fast'], fastMode: false });
+  await act(async () => test.view.pluginEngineOptions.onChangeSpeed(true));
+  expect(onConfigure).toHaveBeenCalledWith({ providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: true });
+});
+
+it('saves fast mode with a plugin favorite and applies it when the favorite is used', async () => {
+  const { onSelect, rowOf } = await mountGrok();
+  await act(async () => test.view.pluginEngines.onQuickSpeed(rowOf('grok-4.6'), true));
+  await act(async () => test.view.pluginEngines.onOptions(rowOf('grok-4.6')));
+  await act(async () => test.view.pluginEngineOptions.onFavorite());
+  expect(test.prefs.favorites.at(-1)).toMatchObject({ providerId: GROK, modelId: 'grok-4.6', fast: true });
+  const favorite = test.view.groups.find((group: any) => group.key === 'favorites').items.find((item: any) => item.kind === 'pluginEngine').row;
+  await act(async () => test.view.pluginEngines.onSelect(favorite));
+  expect(onSelect).toHaveBeenCalledWith({ providerId: GROK, modelId: 'grok-4.6', effort: 'high', fastMode: true });
+});
+
+it('offers no plugin speed where the page cannot keep it or the model has none', async () => {
+  const unsupported = await mountGrok({ speedConfigurable: undefined });
+  expect(unsupported.rowOf('grok-4.7').speeds).toBeUndefined();
+  await act(async () => test.view.pluginEngines.onSelect(unsupported.rowOf('grok-4.7')));
+  expect(unsupported.onSelect).toHaveBeenCalledWith({ providerId: GROK, modelId: 'grok-4.7', effort: 'high' });
+  const supported = await mountGrok();
+  expect(supported.rowOf('default').speeds).toBeUndefined();
+  await act(async () => test.view.pluginEngines.onQuickSpeed(supported.rowOf('default'), true));
+  expect(supported.onConfigure).not.toHaveBeenCalled();
+});

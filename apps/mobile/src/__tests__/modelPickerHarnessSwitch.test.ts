@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('react-native', () => ({ Alert: { alert: vi.fn() } }));
 
@@ -1507,4 +1507,54 @@ it('recovers a masked model push for selectComposerPluginEngine when superseded 
   } finally {
     remoteSessionStore.clear();
   }
+});
+
+describe('plugin engine speed from the task page', () => {
+  const GROK = 'acp-plugin:grok:grok';
+  function grokPage(session: Partial<RemoteSession>, sessionId: string) {
+    const deviceId = `dev-${sessionId}`;
+    remoteSessionStore.clear();
+    const currentSession = makeRemoteSession(sessionId, { modelGroupBinding: null, ...session });
+    remoteSessionStore.setDeviceSessions(deviceId, 'Mac', [currentSession]);
+    const maker = {
+      setModel: vi.fn(async () => undefined),
+      switchSessionAgent: vi.fn(async () => ({ switched: false, deferred: true })),
+    };
+    const patches: Record<string, unknown>[] = [];
+    const env = {
+      canUseRemoteSessionControls: true, currentSession, controlBusy: false, deviceId, sessionId, maker,
+      isBoundByokRoute: () => false, boundByokEngines: [], isBoundByokSelectionAvailable: () => true, findPluginEngine: () => undefined,
+      setError: vi.fn(), t: (key: string) => key, safetySwitchInFlightCountRef: { current: 0 }, currentPluginEngineIsRemote: false,
+      pluginEngineTask: currentSession.agentKind === 'acp', isSamePluginEngineChoice, pluginEngineSwitchEligible: true, sessionAgentSwitchSupported: true,
+      agentSwitchWriteSeqRef: { current: 0 }, setControlBusy: vi.fn(), sessionMetaWriteGuard, SESSION_MODEL_SELECTION_FIELDS,
+      remoteSessionStore, sessionPendingWrites, isAgentSwitchSuperseded, isModelSetSuperseded, reconcileFailedAgentSwitch, reconcileImmediateAgentSwitch,
+      showTransientNotice: vi.fn(), noteSafetyRefusalModelSwitched: vi.fn(), formatRemoteError: String, parseAgentErrorCode: () => null,
+      requestPostSettleModelSync: vi.fn(), setSafetySwitchSettledSeq: vi.fn(),
+      runControlAction: async (action: () => Promise<boolean>, patch: Record<string, unknown>) => { patches.push(patch); return action(); },
+    };
+    const select = new Function(...Object.keys(env), pluginEngineJs)(...Object.values(env)) as (selection: unknown) => Promise<boolean>;
+    const shown = () => remoteSessionStore.getSessions().find((item) => item.id === sessionId);
+    return { select, maker, patches, shown };
+  }
+  const running = { agentKind: 'acp' as const, providerId: GROK, model: 'grok-4.7', effort: 'high' };
+
+  it.each([true, false])('sets the running model to fast = %s', async (fastMode) => {
+    const { select, maker, patches } = grokPage({ ...running, fastMode: !fastMode }, `s-grok-${fastMode}`);
+    expect(await select({ providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode })).toBe(true);
+    expect(maker.setModel).toHaveBeenCalledWith(`s-grok-${fastMode}`, 'grok-4.7', undefined, { effort: 'high', fastMode });
+    expect(patches[0]).toMatchObject({ model: 'grok-4.7', fastMode });
+  });
+
+  it('moves to another model of the same engine with its own speed', async () => {
+    const { select, maker } = grokPage({ ...running, fastMode: false }, 's-grok-model');
+    await select({ providerId: GROK, modelId: 'grok-4.6', effort: 'low', fastMode: true });
+    expect(maker.setModel).toHaveBeenCalledWith('s-grok-model', 'grok-4.6', undefined, { effort: 'low', fastMode: true });
+  });
+
+  it('switches a Claude task to the engine in fast mode and shows it while waiting', async () => {
+    const { select, maker, shown } = grokPage({ agentKind: 'cc', providerId: 'anthropic', model: 'sonnet', effort: 'high', fastMode: false }, 's-to-grok');
+    expect(await select({ providerId: GROK, modelId: 'grok-4.7', effort: 'high', fastMode: true })).toBe(true);
+    expect(maker.switchSessionAgent).toHaveBeenCalledWith('s-to-grok', 'acp', 'grok-4.7', GROK, 'high', true, undefined);
+    expect(shown()?.pluginEngineSwitchIntent).toMatchObject({ model: 'grok-4.7', fastMode: true });
+  });
 });

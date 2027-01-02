@@ -1495,7 +1495,7 @@ export function useOrcaWorkerForm(params: {
         id: selection.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
         providerId: selection.providerId,
         effort: selection.effort ?? null,
-        fast: false,
+        fast: selection.fastMode ?? false,
       },
       ...(agentLocationSelectableRef.current ? { agentDeviceId: selection.deviceId ?? null } : {}),
     }));
@@ -1514,8 +1514,10 @@ export function useOrcaWorkerForm(params: {
                 deviceId: selectedDeviceId,
                 modelId: form.model.id || PLUGIN_ENGINE_DEFAULT_MODEL,
                 ...(isPluginEngineEffort(form.model.effort) ? { effort: form.model.effort } : {}),
+                fastMode: form.model.fast,
               }
             : null,
+          speedConfigurable: true as const,
           onSelect: selectPluginEngine,
           onOpen: refreshPluginEngines,
         }

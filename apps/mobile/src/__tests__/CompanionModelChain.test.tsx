@@ -280,6 +280,7 @@ it('renders plugin engine companion routes and selects plugin engines from the m
     providerId: 'acp-plugin:dsh-acp:dsh',
     modelId: 'deepseek-v4',
     effort: 'high',
+    fastMode: false,
   });
   h.picker.unified.pluginEngines.onSelect({
     providerId: 'acp-plugin:dsh-acp:dsh',
@@ -336,6 +337,7 @@ it('renders and selects remote/shared plugin engine companion routes', async () 
     deviceId: 'share:s1',
     modelId: 'deepseek-v4',
     effort: 'high',
+    fastMode: false,
   });
   h.picker.unified.pluginEngines.onSelect({
     providerId: 'acp-plugin:dsh-acp:dsh',
@@ -499,4 +501,21 @@ it('keeps CompanionModelPicker enabled when host catalog is unready but follow-d
   } finally {
     h.catalog = prevCatalog;
   }
+});
+
+it('lets a companion use a plugin model in fast mode and go back to standard', async () => {
+  const providerId = 'acp-plugin:grok:grok';
+  const grokRoute = { harness: 'acp', model: 'grok-4.7', providerId, effort: 'high', fastMode: true };
+  const select = vi.fn(() => true);
+  await act(async () => root.render(createElement(CompanionModelPicker, {
+    visible: true, deviceId: 'remote-mac', route: grokRoute as any, onClose() {}, onClosed() {}, onSelect: select,
+  })));
+  const engines = h.picker.unified.pluginEngines;
+  expect(engines).toMatchObject({ speedConfigurable: true, active: { modelId: 'grok-4.7', fastMode: true } });
+  engines.onSelect({ providerId, modelId: 'grok-4.7', effort: 'high', fastMode: false });
+  expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'grok-4.7', fastMode: false }));
+  engines.onSelect({ providerId, modelId: 'grok-4.6', effort: 'high', fastMode: true });
+  expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'grok-4.6', fastMode: true }));
+  engines.onSelect({ providerId, modelId: 'default' });
+  expect(select).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'default', fastMode: false }));
 });

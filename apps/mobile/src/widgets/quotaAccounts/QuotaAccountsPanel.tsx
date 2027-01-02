@@ -18,6 +18,8 @@ import { playHaptic } from '@/platform/haptics';
 import { MobileProviderMark } from '@/session/MobileProviderMark';
 import { useTheme, useThemedStyles, type ThemeColors } from '@/theme';
 import { fontWeight, iconSize, iconStroke, radius, spacing, textStyles } from '@/theme/tokens';
+import { GrokMark } from '@/session/GrokMark';
+import { isGrokEngine } from '@/session/pluginEngineBrand';
 import { QUOTA_ACCOUNT_LOGO } from './accountLogo';
 import { QuotaAccountSortList } from './QuotaAccountSortList';
 import type { QuotaAccountsState } from './quotaAccountsStore';
@@ -71,7 +73,7 @@ function AccountCard({ account, now, refreshing, onRefresh }: {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const s = useThemedStyles(styles);
-  const title = brandTitle(account.service);
+  const title = brandTitle(account.service, account);
   const identity = subtitleOf(account);
   const windows = sortedWindows(account);
   const notice = account.issue === 'signed-out'
@@ -85,7 +87,11 @@ function AccountCard({ account, now, refreshing, onRefresh }: {
     <View style={s.card} testID={`usage.account.${account.id}`}>
       <View style={s.header}>
         <View style={s.mark}>
-          <MobileProviderMark name={title} color={colors.textPrimary} logoKind={QUOTA_ACCOUNT_LOGO[account.service]} />
+          {isGrokEngine(account) ? (
+            <GrokMark color={colors.textPrimary} size={iconSize.md} />
+          ) : (
+            <MobileProviderMark name={title} color={colors.textPrimary} logoKind={QUOTA_ACCOUNT_LOGO[account.service]} />
+          )}
         </View>
         <View style={s.identity}>
           <View style={s.titleRow}>

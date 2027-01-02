@@ -211,6 +211,26 @@ describe('AutomationModelPickerSheet', () => {
     );
   });
 
+  it('saves the speed chosen for a plugin model', async () => {
+    const providerId = 'acp-plugin:grok:grok';
+    let draft: any = {
+      ...createMobileScheduleDraft(), name: 'Daily', prompt: 'Go', agentKind: 'acp' as const, modelAgentKind: 'acp' as const,
+      providerId, model: 'grok-4.7', effort: 'high', fastMode: false,
+    };
+    const onChange = vi.fn((patch: object) => { draft = { ...draft, ...patch }; });
+    const open = () => act(async () => root.render(createElement(AutomationModelPickerSheet, {
+      visible: true, deviceId: 'mac-1', deviceName: 'Studio Mac', draft, onChange, onClose: vi.fn(),
+    })));
+    await open();
+    expect(h.picker.unified.pluginEngines).toMatchObject({ speedConfigurable: true, active: { modelId: 'grok-4.7', fastMode: false } });
+    await h.picker.unified.pluginEngines.onSelect({ providerId, modelId: 'grok-4.7', effort: 'high', fastMode: true });
+    expect(buildMobileScheduleInput(draft)).toMatchObject({ modelAgentKind: 'acp', model: 'grok-4.7', fastMode: true });
+    await open();
+    expect(h.picker.unified.pluginEngines.active).toMatchObject({ fastMode: true });
+    await h.picker.unified.pluginEngines.onSelect({ providerId, modelId: 'grok-4.7', effort: 'high', fastMode: false });
+    expect(buildMobileScheduleInput(draft)).toMatchObject({ fastMode: false });
+  });
+
   it('clears stale ACP agentKind, preserves bound-session modelAgentKind, and clears remote device marker on edit', async () => {
     const onChange = vi.fn();
     const draft = {

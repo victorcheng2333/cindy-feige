@@ -558,6 +558,7 @@ describe('session model picker stability on incoming messages', () => {
     await settle();
     expect(onSelectGroup).toHaveBeenCalledWith('route-fast', 11);
 
+    await act(async () => h.lastViewProps.pluginTabs.onSelect(h.lastViewProps.pluginTabs.tabs[0].key));
     const pluginRow = h.lastViewProps.pluginEngines.groups[0].rows[0];
     await act(async () => {
       h.lastViewProps.pluginEngines.onSelect(pluginRow);
@@ -566,6 +567,7 @@ describe('session model picker stability on incoming messages', () => {
     expect(onSelectPlugin).toHaveBeenCalledTimes(1);
     expect(onSelectPlugin.mock.calls[0]?.[1]).toBe(11);
 
+    await act(async () => h.lastViewProps.onBrowseAgent(h.lastViewProps.browsingAgent));
     await act(async () => {
       root.render(createElement(SessionModelPickerHarness, {
         session: baseSession({ model: 'claude-opus-4-6', effort: 'high' }),

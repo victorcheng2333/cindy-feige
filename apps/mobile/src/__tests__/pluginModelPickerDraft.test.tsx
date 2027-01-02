@@ -92,6 +92,7 @@ async function mount(initial?: PluginModelPickerRequest['initial'], key = 'reque
     key, request: { ...request, requestId: key, initial, allowRemote }, deviceId: 'host', onAnswer: state.answer,
   })));
 }
+const openPluginTab = () => act(async () => state.view.pluginTabs.onSelect(state.view.pluginTabs.tabs[0].key));
 const ordinaryRow = () => state.view.groups.flatMap((group: any) => group.rows).find((row: any) => !row.favorite);
 function expectNoWrites() {
   expect(state.setItem).not.toHaveBeenCalled();
@@ -105,6 +106,9 @@ it('leaves favorites out of row menus, because this one-time choice never saves 
   await mount();
   expect(state.view.rowQuick.optionsOf(ordinaryRow()).efforts).toEqual(['medium', 'high']);
   expect(state.view.rowQuick.favorite).toBeUndefined();
+  expect(state.view.pluginEngines.groups).toEqual([]);
+  await openPluginTab();
+  expect(state.view.groups).toEqual([]);
   expect(state.view.pluginEngines.groups[0].rows).toHaveLength(1);
   expect(state.view.pluginEngines.favorite).toBeUndefined();
 });
@@ -237,6 +241,7 @@ it('reads each catalog once when opening with only a shared engine and no initia
       availability: { state: 'available' }, permissionModes: [], defaultPermissionMode: 'ask',
       models: [{ id: 'model', displayName: 'Model' }], remoteUse: { supported: true, enabled: true } }]);
   await mount(undefined, 'remote-only', true);
+  await openPluginTab();
   expect(state.view.pluginEngines.groups.flatMap((group: any) => group.rows)).toEqual(
     expect.arrayContaining([expect.objectContaining({ deviceId: 'share:fixture' })]));
   expect(state.invoke).toHaveBeenCalledTimes(2);
@@ -271,12 +276,15 @@ it('preserves existing selection when onAnswer rejects a new choice', async () =
     .flatMap((g: any) => g.rows)
     .find((r: any) => r.selected);
   expect(selectedBefore?.entry.modelId).toBe('model');
+  await openPluginTab();
   const acpRow = state.view.pluginEngines.groups.flatMap((g: any) => g.rows)[0];
   expect(acpRow).toBeTruthy();
   await act(async () => state.view.pluginEngines.onSelect(acpRow));
+  await act(async () => state.view.onBrowseAgent('codex'));
   const selectedAfter = state.view.groups
     .flatMap((g: any) => g.rows)
     .find((r: any) => r.selected);
   expect(selectedAfter?.entry.modelId).toBe('model');
+  await openPluginTab();
   expect(state.view.pluginEngines.groups.flatMap((g: any) => g.rows)[0].selected).toBe(false);
 });

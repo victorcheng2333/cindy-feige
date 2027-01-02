@@ -29,7 +29,15 @@ import { subscriptionQuotaOverview } from '@cindy/maker-shared/subscription-sele
 import { resolvePermissionModeForOptions } from '@cindy/maker-shared/permission-mode';
 import { createPluginHarnessUsageReader, type GhostHarnessUsage } from '@cindy/plugin-protocol';
 
-import type { MobileAgentCapabilities, MobileChoiceOption, MobileModelOption } from '@cindy/maker-shared/agent-capabilities';
+import {
+  convergeFastMode,
+  normalizeModelSpeeds,
+  type FastMode,
+  type MobileAgentCapabilities,
+  type MobileChoiceOption,
+  type MobileModelOption,
+  type ModelSpeed,
+} from '@cindy/maker-shared/agent-capabilities';
 
 import { getMobileAuthOwner, isMobileAuthOwnerCurrent, subscribeMobileAuthOwner } from '@/auth/authOwnerGeneration';
 import type { RemoteInvoke } from '@/device-link/mobileMakerTransport';
@@ -91,6 +99,7 @@ export interface MobilePluginEngineSwitchIntent {
   providerId: string;
   model: string;
   effort?: string;
+  fastMode?: FastMode;
   agentDeviceId?: string | null;
 }
 
@@ -98,6 +107,7 @@ export interface MobilePluginEngineSelection {
   providerId: string;
   modelId: string;
   effort?: PluginEngineEffort;
+  fastMode?: FastMode;
   deviceId?: string | null;
 }
 
@@ -249,12 +259,14 @@ function normalizeModel(raw: unknown): MobilePluginEngineModel | null {
     ? item.defaultEffort
     : undefined;
   const description = text(item.description, 200);
+  const speeds = normalizeModelSpeeds(item.speeds);
   return {
     id,
     displayName: text(item.displayName, 200) ?? id.slice(0, 200),
     ...(description ? { description } : {}),
     efforts,
     ...(defaultEffort ? { defaultEffort } : {}),
+    ...(speeds ? { speeds } : {}),
   };
 }
 
@@ -466,6 +478,7 @@ export function resolveNewSessionPluginEngineSelection(
     effort: hostRouted
       ? (isPluginEngineEffort(selection.effort) ? selection.effort : null)
       : resolvePluginEngineEffort(engine, modelId, selection.effort),
+    fastMode: resolvePluginEngineFastMode(engine, modelId, selection.fastMode),
     permissionMode: pluginEnginePermissionMode(permissionMode, engine),
   };
 }
@@ -479,6 +492,26 @@ export function resolvePluginEngineEffort(
   const offered = model?.efforts ?? [];
   if (isPluginEngineEffort(requested) && offered.includes(requested)) return requested;
   return model?.defaultEffort && offered.includes(model.defaultEffort) ? model.defaultEffort : null;
+}
+
+export function resolvePluginEngineFastMode(
+  engine: Pick<MobilePluginEngine, 'models'> | null | undefined,
+  modelId: string | null | undefined,
+  requested: unknown,
+): FastMode {
+  return convergeFastMode(engine?.models.find((item) => item.id === modelId)?.speeds, requested);
+}
+
+export function pluginEngineSpeedChoices(model: { speeds?: readonly ModelSpeed[] } | null | undefined): readonly ModelSpeed[] {
+  return model?.speeds && model.speeds.length > 1 ? model.speeds : [];
+}
+
+export function withoutPluginEngineSpeeds(engines: readonly MobilePluginEngine[]): readonly MobilePluginEngine[] {
+  if (!engines.some((engine) => engine.models.some((model) => model.speeds))) return engines;
+  return engines.map((engine) => ({
+    ...engine,
+    models: engine.models.map(({ speeds: _speeds, ...model }) => model),
+  }));
 }
 
 export function pluginEnginePermissionMode(
@@ -505,8 +538,8 @@ export function pluginEngineModelName(
 
 export function pluginEngineCreateSessionFields(
   engine: MobilePluginEngine,
-  selection: { modelId: string; effort?: string | null; permissionMode?: string | null },
-): { agentKind: typeof PLUGIN_ENGINE_AGENT_KIND; providerId: string; model: string; effort: string; permissionMode: string; fastMode: false; agentDeviceId?: string } {
+  selection: { modelId: string; effort?: string | null; fastMode?: FastMode; permissionMode?: string | null },
+): { agentKind: typeof PLUGIN_ENGINE_AGENT_KIND; providerId: string; model: string; effort: string; permissionMode: string; fastMode: FastMode; agentDeviceId?: string } {
   const model = selection.modelId || PLUGIN_ENGINE_DEFAULT_MODEL;
   return {
     agentKind: PLUGIN_ENGINE_AGENT_KIND,
@@ -514,7 +547,7 @@ export function pluginEngineCreateSessionFields(
     model,
     effort: resolvePluginEngineEffort(engine, model, selection.effort) ?? '',
     permissionMode: pluginEnginePermissionMode(selection.permissionMode, engine),
-    fastMode: false,
+    fastMode: resolvePluginEngineFastMode(engine, model, selection.fastMode),
     ...(engine.deviceId ? { agentDeviceId: engine.deviceId } : {}),
   };
 }
@@ -567,6 +600,7 @@ export function normalizePluginEngineSwitchIntent(value: unknown): MobilePluginE
     ...(item.preparation === 'preparing' || item.preparation === 'failed' ? { preparation: item.preparation } : {}),
     ...(typeof item.preparationError === 'string' ? { preparationError: item.preparationError.slice(0, 4000) } : {}),
     ...(typeof item.effort === 'string' && item.effort ? { effort: item.effort } : {}),
+    ...(item.fastMode === true || item.fastMode === 'ultrafast' ? { fastMode: item.fastMode } : {}),
     ...(agentDeviceId !== undefined ? { agentDeviceId } : {}),
   };
 }
@@ -598,6 +632,8 @@ export interface UnifiedMobilePluginEngineRow {
   effort: PluginEngineEffort | null;
   efforts: PluginEngineEffort[];
   defaultEffort?: PluginEngineEffort;
+  speeds?: ModelSpeed[];
+  fastMode?: FastMode;
   effortLabel: string;
   selected: boolean;
   disabled: boolean;
@@ -937,6 +973,10 @@ export function buildPluginEngineGroups(
           effort,
           efforts: [...model.efforts],
           ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+          ...(model.speeds ? {
+            speeds: [...model.speeds],
+            fastMode: resolvePluginEngineFastMode(engine, model.id, selected ? active?.fastMode : undefined),
+          } : {}),
           effortLabel: effort ? labels.effort(effort) : '',
           selected,
           disabled: !selectable,
@@ -990,6 +1030,7 @@ export function resolveMobilePluginEngineFavorite(
   let title: string;
   let efforts: PluginEngineEffort[];
   let defaultEffort: PluginEngineEffort | undefined;
+  let speeds: ModelSpeed[] | undefined;
   if (item.modelId === PLUGIN_ENGINE_DEFAULT_MODEL) {
     if (engine.defaultModelAllowed === false) return null;
     title = labels.defaultModel;
@@ -1000,6 +1041,7 @@ export function resolveMobilePluginEngineFavorite(
     title = model.displayName;
     efforts = [...model.efforts];
     defaultEffort = model.defaultEffort;
+    speeds = model.speeds;
   }
   const effort = resolvePluginEngineEffort(engine, item.modelId, item.effort);
   const deviceLabel = engine.deviceId ? (engine.deviceName ?? engine.deviceId) : null;
@@ -1018,6 +1060,7 @@ export function resolveMobilePluginEngineFavorite(
     effort,
     efforts,
     ...(defaultEffort ? { defaultEffort } : {}),
+    ...(speeds ? { speeds: [...speeds], fastMode: resolvePluginEngineFastMode(engine, item.modelId, item.fast) } : {}),
     effortLabel: effort ? labels.effort(effort) : '',
     selected: false,
     disabled: false,

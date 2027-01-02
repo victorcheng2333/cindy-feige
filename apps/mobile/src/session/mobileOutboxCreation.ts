@@ -178,6 +178,7 @@ export function createMobileOutboxCreationHandlers(deps: MobileOutboxCreationDep
       const hasImages = currentRecord.item.slotMeta.some((slot) => slot.kind === 'image')
         || currentRecord.uploads.some((u) => u.kind === 'image');
       const draftEffort = effectiveDraft.pluginEngine?.effort || effectiveDraft.effort;
+      const draftFastMode = effectiveDraft.pluginEngine ? effectiveDraft.pluginEngine.fastMode : effectiveDraft.fastMode;
       let resolvedResult: HostModelGroupResult | null = null;
       try {
         resolvedResult = await resolveModelGroup(
@@ -188,8 +189,8 @@ export function createMobileOutboxCreationHandlers(deps: MobileOutboxCreationDep
             ...(modelRoute.taskEffort
               ? { effort: modelRoute.taskEffort, taskEffort: true as const }
               : modelRoute.isSourceRoute && draftEffort ? { effort: draftEffort } : {}),
-            ...(modelRoute.isSourceRoute && !effectiveDraft.pluginEngine && effectiveDraft.fastMode
-              ? { fastMode: effectiveDraft.fastMode }
+            ...(modelRoute.isSourceRoute && draftFastMode
+              ? { fastMode: draftFastMode }
               : {}),
           },
           undefined,

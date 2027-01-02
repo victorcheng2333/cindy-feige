@@ -8,7 +8,7 @@ import { __testing as authTesting } from '@/auth/authOwnerGeneration';
 import { clearSessionMirror, refreshSessionModelMirror } from '@/session/sessionModelMirror';
 import * as phoneMemory from '@/session/draftModelMemory';
 import { rememberModelChoice } from '@/session/mergedModelMemory';
-import { PLUGIN_ENGINE_DEFAULT_MODEL, resolvePluginEngineEffort } from '@/session/pluginEngines';
+import { isPluginEngineEffort, PLUGIN_ENGINE_DEFAULT_MODEL, pluginEngineSpeedChoices, resolvePluginEngineEffort } from '@/session/pluginEngines';
 import * as otherComputerMemory from '@/session/remoteAgentModelMemory';
 import {
   __resetForTest as resetSessionModelMemory,
@@ -246,11 +246,11 @@ function effortControl(state: Record<string, unknown> = {}) {
     composerPillFastOn: false, rowFastEditable: () => true, nextAgentDeviceId: null, composerPreparationIntent: null,
     agentSwitchIntent: null, activeManagedRouteQuickEffort: null, pendingMergedSourceInfo: null,
     activeSessionModelGroupBinding: null, sessionHostModelGroupsPayload: null,
-    composerPluginEngine: null, pluginEngineTask: false, pluginEngineSwitchIntent: null,
+    composerPluginEngine: null, composerPluginEngineFastOn: false, currentPluginEngine: null, pluginEngineTask: false, pluginEngineSwitchIntent: null,
     pluginEngineTargetIsRemote: false, pluginEngineTargetId: null,
     stableRunControlAction: applied, stableWriteSessionAgentSwitchIntent: applied, stableSelectComposerPluginEngine: applied,
     stableUpdatePendingRouteDeferredEffort: applied,
-    resolvePluginEngineEffort, PLUGIN_ENGINE_DEFAULT_MODEL, isModelSetSuperseded, rememberModelChoice,
+    resolvePluginEngineEffort, pluginEngineSpeedChoices, isPluginEngineEffort, PLUGIN_ENGINE_DEFAULT_MODEL, isModelSetSuperseded, rememberModelChoice,
     remoteAgentModelMemoryFor: otherComputerMemory.remoteAgentModelMemoryFor,
     sessionModelMemory: makeSessionModelMemory('mac', send),
     ...state,
@@ -343,6 +343,51 @@ describe('the effort and speed control beside the input box', () => {
     });
     await control.onEffortChange('high');
     expect(onMac().getEffort('acp', 'acp-plugin:agy', 'gemini')).toBe('high');
+    expect(control.speed).toBeNull();
+  });
+
+  const grok = { providerId: 'acp-plugin:grok', models: [
+    { id: 'grok-4.7', efforts: ['low', 'high'], defaultEffort: 'high', speeds: ['standard', 'fast'] },
+    { id: 'composer', efforts: [], speeds: ['standard', 'fast'] },
+  ] };
+  const grokTask = (model: string, state: Record<string, unknown> = {}) => {
+    const setFastMode = vi.fn(async () => undefined);
+    const patches: unknown[] = [];
+    const { control } = effortControl({
+      pluginEngineTask: true, currentPluginEngine: grok, currentSession: { model },
+      composerPluginEngine: { engine: grok, modelId: model, effort: null, fastMode: false },
+      maker: { setFastMode },
+      stableRunControlAction: async (action: () => Promise<unknown>, patch: unknown) => { patches.push(patch); await action(); return true; },
+      ...state,
+    });
+    return { control, setFastMode, patches };
+  };
+
+  it.each(['grok-4.7', 'composer'])('switches a running plugin task on %s to fast mode', async (model) => {
+    const { control, setFastMode, patches } = grokTask(model);
+    expect(control.speed).toMatchObject({ value: false, ultrafast: false });
+    await control.speed.onChange(true);
+    expect(setFastMode).toHaveBeenCalledWith('task', true);
+    expect(patches).toEqual([{ fastMode: true }]);
+    expect(onMac().getFast('acp', 'acp-plugin:grok', model)).toBe(true);
+  });
+
+  it('offers fast mode when the plugin task runs on a merged source', async () => {
+    const { control, setFastMode } = grokTask('grok-4.7', {
+      ...mergedTask, activeManagedRouteQuickEffort: { effort: 'high', effortLabel: '', efforts: ['low', 'high'], onChange: vi.fn() },
+    });
+    await control.speed.onChange(true);
+    expect(setFastMode).toHaveBeenCalledWith('task', true);
+  });
+
+  it('carries fast mode into a plugin model picked for the next message', async () => {
+    const stableSelectComposerPluginEngine = vi.fn(async () => true);
+    const { control, setFastMode } = grokTask('grok-4.7', {
+      stableSelectComposerPluginEngine, pluginEngineSwitchIntent: { providerId: 'acp-plugin:grok', model: 'grok-4.7' },
+    });
+    await control.speed.onChange(true);
+    expect(stableSelectComposerPluginEngine).toHaveBeenCalledWith({ providerId: 'acp-plugin:grok', modelId: 'grok-4.7', effort: 'high', fastMode: true });
+    expect(setFastMode).not.toHaveBeenCalled();
   });
 
   it.each([

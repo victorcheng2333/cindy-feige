@@ -5,6 +5,7 @@ import {
   type ProviderShareFavoriteSource,
   type RemoteModelFavorite,
 } from '@cindy/device-link';
+import { normalizeModelSpeeds } from '@cindy/maker-shared/agent-capabilities';
 import { isProviderLogoKind } from '@cindy/model-providers/branding';
 import type { ProviderView } from '@cindy/model-providers/registry';
 import type { DeviceProvidersPayload } from '../device-link/deviceProvidersCache';
@@ -384,11 +385,13 @@ function projectPluginEngineItem(input: unknown): MobilePluginEngine | null {
     if (!safeKey(m.id, 256)) return [];
     const modelEfforts = list(m.efforts).filter((e): e is PluginEngineEffort => pluginEfforts.some((p) => p === e));
     const defaultEffort = pluginEfforts.find((p) => p === m.defaultEffort && modelEfforts.includes(p));
+    const speeds = normalizeModelSpeeds(m.speeds);
     return [{
       id: m.id,
       displayName: text(m.displayName, 200) ?? m.id,
       efforts: modelEfforts,
       ...(defaultEffort ? { defaultEffort } : {}),
+      ...(speeds ? { speeds } : {}),
     }];
   });
   const permissionModes = list(item.permissionModes).slice(0, 16).flatMap((pmItem) => {

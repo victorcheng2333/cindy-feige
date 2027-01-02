@@ -710,6 +710,8 @@ import {
   pluginEnginePermissionMode,
   pluginEngineSessionCapabilities,
   resolvePluginEngineEffort,
+  resolvePluginEngineFastMode,
+  pluginEngineSpeedChoices,
   useControlledRemotePluginEngines,
   usePluginEngines,
   usePluginEngineUsageSupport,
@@ -3628,10 +3630,11 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
         ),
         modelId: pluginEngineSwitchIntent.model,
         effort: pluginEngineSwitchIntent.effort ?? null,
+        fastMode: pluginEngineSwitchIntent.fastMode ?? false,
         pending: true,
       }
     : pluginEngineTask && !agentSwitchIntent && currentSession
-      ? { engine: currentPluginEngine, modelId: currentSession.model, effort: currentSession.effort, pending: false }
+      ? { engine: currentPluginEngine, modelId: currentSession.model, effort: currentSession.effort, fastMode: currentSession.fastMode ?? false, pending: false }
       : null;
   const boundByokNeedsReselection = composerDeviceProviders.mobileBoundByok?.version === 1
     && pluginEngineSwitchEligible && !currentSession?.agentDeviceId && !pluginEngineTargetIsRemote
@@ -3640,6 +3643,9 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
     && !isBoundByokSelectionAvailable(
       composerPluginEngine.engine, composerPluginEngine.modelId, composerPluginEngine.effort,
     );
+  const composerPluginEngineFastOn = composerPluginEngine
+    ? resolvePluginEngineFastMode(composerPluginEngine.engine, composerPluginEngine.modelId, composerPluginEngine.fastMode)
+    : false;
   const composerPluginEngineDisplay = (() => {
     if (!composerPluginEngine) return null;
     const { engine, modelId, effort, pending } = composerPluginEngine;
@@ -9809,7 +9815,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
             accessibilityLabel={composerRuntimeAccessibilityLabel}
             effortTestID="session.composerEffortButton"
             errorTone={composerSelectedSourceDisconnected}
-            fastOn={customManagedRoute || pendingMergedSourceInfo || composerPluginEngineDisplay ? false : composerPillFastOn}
+            fastOn={customManagedRoute || pendingMergedSourceInfo ? false : composerPluginEngineDisplay ? composerPluginEngineFastOn : composerPillFastOn}
             label={customManagedRoute
               ? customManagedRoute.routeName
               : pendingMergedSourceInfo
@@ -12026,7 +12032,8 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
       );
       if (sameRunningEngine) {
         const effort = selection.effort ?? null;
-        const fastMode = selection.modelId === currentSession.model ? currentSession.fastMode ?? false : false;
+        const fastMode = selection.fastMode
+          ?? (selection.modelId === currentSession.model ? currentSession.fastMode ?? false : false);
         const applied = await runControlAction(async () => {
           const modelWrite = sessionMetaWriteGuard.begin(sessionId, [], ['model']);
           if (currentSession.agentSwitchIntent || currentSession.pluginEngineSwitchIntent) {
@@ -12052,6 +12059,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
         }, {
           model: selection.modelId,
           ...(boundByok || effort ? { effort: effort ?? '' } : {}),
+          ...(selection.fastMode !== undefined ? { fastMode } : {}),
           agentSwitchIntent: null,
           pluginEngineSwitchIntent: null,
           ...(!preserveModelGroupBinding && currentSession.modelGroupBinding ? { modelGroupBinding: null } : {}),
@@ -12081,12 +12089,13 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
           model: selection.modelId,
           agentDeviceId: targetDeviceId,
           ...(selection.effort ? { effort: selection.effort } : {}),
+          ...(selection.fastMode ? { fastMode: selection.fastMode } : {}),
         },
         ...(clearModelGroup ? { modelGroupBinding: null } : {}),
       });
       try {
         const result = await maker.switchSessionAgent(
-          sessionId, 'acp', selection.modelId, selection.providerId, selection.effort ?? '', false,
+          sessionId, 'acp', selection.modelId, selection.providerId, selection.effort ?? '', selection.fastMode ?? false,
           sendAgentDeviceId ? { agentDeviceId: targetDeviceId } : undefined);
         if (!isCurrentWrite()) return true;
         if (isAgentSwitchSuperseded(result)) {
@@ -12110,7 +12119,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
               model: selection.modelId,
               providerId: selection.providerId,
               ...(selection.effort ? { effort: selection.effort } : {}),
-              fastMode: false,
+              fastMode: selection.fastMode ?? false,
               ...(sendAgentDeviceId ? { agentDeviceId: targetDeviceId } : {}),
             },
             preserveModelGroupBinding,
@@ -12173,6 +12182,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
   const pluginSwitchProviderId = pluginEngineSwitchIntent?.providerId ?? null;
   const pluginSwitchModel = pluginEngineSwitchIntent?.model ?? '';
   const pluginSwitchEffort = pluginEngineSwitchIntent?.effort;
+  const pluginSwitchFastMode = pluginEngineSwitchIntent?.fastMode ?? false;
   const composerPluginEngineOptions = useMemo(() => {
     if (!pluginEngineSwitchEligible && !pluginEngineTask) return undefined;
     if (!hasCurrentSession || allSessionPluginEngines.length === 0) return undefined;
@@ -12181,6 +12191,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
           providerId: pluginSwitchProviderId,
           modelId: pluginSwitchModel,
           ...(isPluginEngineEffort(pluginSwitchEffort) ? { effort: pluginSwitchEffort } : {}),
+          fastMode: pluginSwitchFastMode,
           ...(pluginEngineTargetIsRemote && pluginEngineTargetId ? { deviceId: pluginEngineTargetId } : {}),
         }
       : pluginEngineTask && !hasAgentSwitchIntent && currentProviderId
@@ -12188,6 +12199,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
             providerId: currentProviderId,
             modelId: currentSessionModel || PLUGIN_ENGINE_DEFAULT_MODEL,
             ...(isPluginEngineEffort(currentSessionEffort) ? { effort: currentSessionEffort } : {}),
+            fastMode: currentSessionFastMode,
             ...(currentPluginEngineIsRemote && currentSessionAgentDeviceId ? { deviceId: currentSessionAgentDeviceId } : {}),
           }
         : null;
@@ -12196,6 +12208,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
       active,
       onSelect: stableSelectComposerPluginEngine,
       onOpen: refreshSessionPluginEngines,
+      speedConfigurable: true as const,
     };
   }, [
     allSessionPluginEngines,
@@ -12203,6 +12216,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
     currentProviderId,
     currentSessionAgentDeviceId,
     currentSessionEffort,
+    currentSessionFastMode,
     currentSessionModel,
     hasAgentSwitchIntent,
     hasCurrentSession,
@@ -12211,6 +12225,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
     pluginEngineTargetIsRemote,
     pluginEngineTask,
     pluginSwitchEffort,
+    pluginSwitchFastMode,
     pluginSwitchModel,
     pluginSwitchProviderId,
     refreshSessionPluginEngines,
@@ -12374,6 +12389,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
             modelId: route.model,
             ...(route.agentDeviceId ? { deviceId: route.agentDeviceId } : {}),
             ...(isPluginEngineEffort(route.effort) ? { effort: route.effort } : {}),
+            ...(route.fastMode ? { fastMode: route.fastMode } : {}),
           }, { preserveModelGroupBinding: true })
         : await selectUnifiedComposerModel(
             {
@@ -12765,6 +12781,15 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
           agentDeviceId: nextAgentDeviceId,
         }
       : null;
+    const applyRunningFast = (source: ModelSource | null, next: boolean | 'ultrafast') => rememberComposerChoice(
+      runTaskControl(
+        () => maker.setFastMode(sessionId, next),
+        { fastMode: next },
+        { recover: 'refetch', protectModelSelection: true },
+      ),
+      source,
+      { fast: next },
+    );
     const applyBuiltinFast = (next: boolean | 'ultrafast') => {
       if (agentSwitchIntent) {
         return rememberComposerChoice(
@@ -12773,21 +12798,13 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
           { fast: next },
         );
       }
-      if (!pluginEngineTask) {
-        return rememberComposerChoice(
-          runTaskControl(
-            () => maker.setFastMode(sessionId, next),
-            { fastMode: next },
-            { recover: 'refetch', protectModelSelection: true },
-          ),
-          shownSource,
-          { fast: next },
-        );
-      }
-      return false;
+      return pluginEngineTask ? false : applyRunningFast(shownSource, next);
     };
     if (activeManagedRouteQuickEffort && activeSessionModelGroupBinding) {
       const routeEffort = activeManagedRouteQuickEffort.effort || null;
+      const routePluginSpeeds = pluginEngineTask && !agentSwitchIntent && !pluginEngineSwitchIntent
+        ? pluginEngineSpeedChoices(currentPluginEngine?.models.find((item) => item.id === currentSession?.model))
+        : [];
       return {
         kind: 'route',
         label: activeManagedRouteQuickEffort.effortLabel || (routeEffort ? labelOf(routeEffort) : ''),
@@ -12803,7 +12820,18 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
               ultrafast: canUltrafastBuiltin,
               onChange: applyBuiltinFast,
             }
-          : null,
+          : !activeSessionModelGroupBinding.pendingSwitch && routePluginSpeeds.length && currentPluginEngine && currentSession
+            ? {
+                value: composerPluginEngineFastOn,
+                ultrafast: routePluginSpeeds.includes('ultrafast'),
+                onChange: (next) => applyRunningFast({
+                  agent: 'acp',
+                  providerId: currentPluginEngine.providerId,
+                  modelId: currentSession.model || PLUGIN_ENGINE_DEFAULT_MODEL,
+                  agentDeviceId: currentPluginEngine.deviceId ?? null,
+                }, next),
+              }
+            : null,
         hint: activeManagedRouteQuickEffort.hint ?? null,
         followOption: activeManagedRouteQuickEffort.customOption
           ? { ...activeManagedRouteQuickEffort.customOption, onSelect: forThisTask(activeManagedRouteQuickEffort.customOption.onSelect) }
@@ -12831,7 +12859,16 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
         (item) => item.id === composerPluginEngine.modelId,
       );
       const efforts = pluginModel?.efforts ?? [];
-      if (efforts.length < 2) return null;
+      const speeds = pluginEngineSpeedChoices(pluginModel);
+      if (efforts.length < 2 && !speeds.length) return null;
+      const engineSource: ModelSource | null = composerPluginEngine.engine
+        ? {
+            agent: 'acp',
+            providerId: composerPluginEngine.engine.providerId,
+            modelId: composerPluginEngine.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
+            agentDeviceId: composerPluginEngine.engine.deviceId ?? null,
+          }
+        : null;
       const effort = resolvePluginEngineEffort(
         composerPluginEngine.engine,
         composerPluginEngine.modelId,
@@ -12839,10 +12876,25 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
       ) ?? efforts[0] ?? null;
       return {
         kind: 'engine',
-        label: effort ? labelOf(effort) : '',
+        label: effort ? labelOf(effort) : speedLabelOf(composerPluginEngineFastOn),
         efforts,
         effort,
         labelOf,
+        speed: speeds.length && engineSource
+          ? {
+              value: composerPluginEngineFastOn,
+              ultrafast: speeds.includes('ultrafast'),
+              onChange: (next) => pluginEngineSwitchIntent
+                ? rememberComposerChoice(selectTaskPluginEngine({
+                    providerId: pluginEngineSwitchIntent.providerId,
+                    modelId: pluginEngineSwitchIntent.model,
+                    ...(isPluginEngineEffort(effort) ? { effort } : {}),
+                    fastMode: next,
+                    ...(pluginEngineTargetIsRemote && pluginEngineTargetId ? { deviceId: pluginEngineTargetId } : {}),
+                  }), engineSource, { fast: next })
+                : applyRunningFast(engineSource, next),
+            }
+          : null,
         onEffortChange: (next) => {
           const valid = resolvePluginEngineEffort(
             composerPluginEngine.engine,
@@ -12850,19 +12902,12 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
             next,
           );
           if (!valid) return false;
-          const engineSource: ModelSource | null = composerPluginEngine.engine
-            ? {
-                agent: 'acp',
-                providerId: composerPluginEngine.engine.providerId,
-                modelId: composerPluginEngine.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
-                agentDeviceId: composerPluginEngine.engine.deviceId ?? null,
-              }
-            : null;
           if (pluginEngineSwitchIntent) {
             return rememberComposerChoice(selectTaskPluginEngine({
               providerId: pluginEngineSwitchIntent.providerId,
               modelId: pluginEngineSwitchIntent.model,
               effort: valid,
+              fastMode: composerPluginEngineFastOn,
               ...(pluginEngineTargetIsRemote && pluginEngineTargetId ? { deviceId: pluginEngineTargetId } : {}),
             }), engineSource, { effort: valid });
           }
@@ -12936,7 +12981,9 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
     composerDisplaySession,
     composerPillFastOn,
     composerPluginEngine,
+    composerPluginEngineFastOn,
     composerSelectedSourceDisconnected,
+    currentPluginEngine,
     currentSession,
     deviceId,
     isCurrentComposerTask,
@@ -13130,6 +13177,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
             modelId: offer.model,
             ...(offer.agentDeviceId ? { deviceId: offer.agentDeviceId } : {}),
             ...(isPluginEngineEffort(offer.effort) ? { effort: offer.effort } : {}),
+            ...(offer.fastMode ? { fastMode: offer.fastMode } : {}),
           }, { preserveModelGroupBinding: true })
         : await selectUnifiedComposerModel(
             {
@@ -15691,9 +15739,11 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                       providerId: activeDraft.pluginEngine.providerId,
                       modelId: activeDraft.pluginEngine.model || PLUGIN_ENGINE_DEFAULT_MODEL,
                       ...(isPluginEngineEffort(activeDraft.pluginEngine.effort) ? { effort: activeDraft.pluginEngine.effort } : {}),
+                      fastMode: activeDraft.pluginEngine.fastMode ?? false,
                       ...(activeDraft.pluginEngine.agentDeviceId ? { deviceId: activeDraft.pluginEngine.agentDeviceId } : {}),
                     } : null,
                     onOpen: refreshSessionPluginEngines,
+                    speedConfigurable: true as const,
                     onSelect: (selection) => applyPendingCreationModelUpdate((record) => {
                       const matchedEngine = findPluginEngine(
                         allSessionPluginEngines,
@@ -15709,6 +15759,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                           providerId: selection.providerId,
                           model: selection.modelId || PLUGIN_ENGINE_DEFAULT_MODEL,
                           effort: selection.effort ?? '',
+                          ...(selection.fastMode ? { fastMode: selection.fastMode } : {}),
                           permissionMode,
                           agentDeviceId: selection.deviceId ?? null,
                         }),
@@ -15723,7 +15774,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                           model: nextDraft.pluginEngine!.model,
                           providerId: nextDraft.pluginEngine!.providerId,
                           effort: nextDraft.pluginEngine!.effort,
-                          fastMode: false,
+                          fastMode: nextDraft.pluginEngine!.fastMode ?? false,
                           permissionMode,
                           agentDeviceId: nextDraft.agentDeviceId ?? undefined,
                         },
@@ -15788,6 +15839,7 @@ function SessionScreenContent({ beforeSessionSwitchRef, deferSendNavigationRef, 
                 ...composerPluginEngineOptions,
                 active: null,
                 engines: composerPluginEngineOptions.engines.filter((engine) => !engine.boundByok),
+                speedConfigurable: undefined,
                 onSelect: selection => forkRecovery.pick({ agentKind: 'acp', providerId: selection.providerId,
                   model: selection.modelId || PLUGIN_ENGINE_DEFAULT_MODEL, effort: selection.effort ?? '',
                   fastMode: false, agentDeviceId: selection.deviceId ?? null }),
